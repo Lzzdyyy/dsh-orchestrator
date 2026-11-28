@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.37.3（2026-11-29）—— worker 开放 apply_patch + 最小改动纪律
+
+**一句话**：任务子会话现在可以直接调用 `apply_patch`（跨文件/分散改动不再拆成很多次 `edit`），W1 每回合新增“只做达成验收所必需的改动”，交付回报补上“零改动也要给证据”的分支；协调者预设仍是只读，不新增写工具。
+
+**为什么**：worker 之前有 `write`/`edit`，但 `apply_patch` 默认关闭。多文件或同一文件分散区域的改动只能拆成多次编辑，既慢又容易在两次调用之间偏离上下文；同时旧 W1 只规定回报形状，没有明确改动范围，容易顺手重构、补无关测试或生成没被要求的文件。
+
+**改了什么**
+- `cordis.patch.yml`：worker 预设的 `tool-fs.applyPatch` 由 `false` 改为 `true`；协调者预设保持 `applyPatch: false`。
+- `src/copy.js`：新增 `WORKER_SCOPE_HINT`，固定为“只做达成验收所必需的改动；不顺手重构、不新建没被要求的文件、不补没被要求的测试/文档/注释；无关问题只写进 summary；除非目标/验收要求，不跑构建/起服务/生成交付文件”。`CONFIRM_HINT` 增加零改动任务的证据回报口径。
+- `src/prompt-layers.js`：W1 从固定六句扩为七句，范围句排在“先读详情”之后、“执行中上报”之前；`PROMPT_LAYERS` 的 owns 登记同步。
+- `test/prompt-layers.test.js`：锁定七句顺序、范围句来源与 W1 owns，防止 brief / persona 再各写一份。
+
+**边界**：不改协调者工具面、派发、队列、状态机、权限、配置 schema 与默认预算；`apply_patch` 仍受 worker 的 `workspace-write` 沙箱与可写根约束。
+
+**验证**：全量 `pnpm test` 1,579 项（1,574 pass / 5 skip / 0 fail）；隔离 Web 测试 profile + 本地 Messages stub 12/12 通过，实际派任务后 worker 工具表含 `apply_patch`，调用创建目标文件，W1 范围提示随请求下发，`task_report(done)` 后任务到 `delivered`；客户端构建、体积、文档与版本口径门禁通过。
+
 ## 0.37.2（2026-11-28）—— 协调者检索回挂 + 子会话失败结构化 + 提示词跨层去重
 
 **一句话**：协调者重新拿到只读 `glob`/`grep`（随包 ripgrep，保守返回上限），先定位再用 `read` 看局部；子会话的权限/环境失败落成结构化快照（`category`/`retryable`/`action`），`git index.lock` 区分并发锁与 ACL 拒绝；同时按「schema 管契约、policy 管判断、skill 管细节」收敛提示词的跨层重复。
