@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布 —— 跨工作区会话设为协调者（最小可行版，版本号未 bump）
+## 0.39.0（2026-11-29）—— 跨工作区协调者 + 看门狗按协调者投递
 
 **一句话**：`adopt`（会话头「设为协调者」）不再只认「指挥舱」——任何**已登记工作区**里的会话都能设为协调者；同时把**产物根**与**受控读根**从「协调者 cwd」拆出来固定在 `<state>/workspace`，并把重建/代建的落点改成跟随原主协调者的 `header.cwd`，避免协调者搬进用户仓库后把 `artifacts/` 写进去。
 
@@ -14,9 +14,21 @@
 - 文案与文档：`src/copy.js` 的 `SCRATCH_TEXT`、`src/main-context.js` 四处「在指挥舱新建」、`src/action-errors.js` 的 `ADOPT_NOT_COCKPIT` / `ADOPT_PRESET_LOCKED`；`docs/ARCHITECTURE.md`（adopt 校验口径、`open-main` 重建跟随 cwd、记忆默认键 global 的决策理由、目录树）、`docs/LIMITATIONS.md`（跨工作区两条后果：重建跟随/取不到才回落指挥舱；无 target 子会话 cwd 跟派活协调者，产物根与读根固定）、`docs/testing.md` 第 10 条补跨工作区手工用例。
 - 测试：`test/main-session.test.js` fixture 支持登记表命中/不命中（`resolveByPath` + `list`），改写 `ADOPT_NOT_COCKPIT` 用例为「未登记拒绝 + 文案不再只说指挥舱」，新增「跨工作区已登记接受」「已登记工作区子目录接受」「代建跟随 cwd」「重建跟随 cwd」「取不到 cwd 回落指挥舱」「cwd 未登记时建目录并以目录名登记」6 条；`test/index.test.js` 的产物根用例改为断言 `artifact_dir === <state>/workspace/artifacts/<taskId>`（协调者 cwd 指到假仓库），并新增「retry 路由（面板重派）」同口径断言；`test/panel-actions.test.js` 新增「retry / message 的产物根用 artifactCwd（不落协调者仓库）」。
 
+**同版修复：空闲看门狗按协调者分组投递**
+
+**为什么**：多协调者上线后，看门狗仍把所有空闲任务合成一条 `summary`，且没传 `target`；`index.js` 的目标解析只能按「显式 target → 任务创建者」走，没有 target 就全部落到主协调者。结果副协调者派出的任务卡住时，告警只出现在主协调者会话，副协调者看不到。
+
+**改了什么**
+- `src/watchdog.js`：`fresh` 按 `task.coordinator_session` 分组，每组单独渲染并调用 `notifier.summary(items, text, target)`；无归属（旧任务/空字段）仍不传 target，回落主协调者。
+- `src/notify.js`：`summary(items, text, target)` 增加可选 `target`；旧调用不传仍投主协调者，返回形状不变。
+- `index.js`：`send` 对 target 做「在 `main_session_ids` 名单里 + agent 在线」校验；不在名单或不在线时回落主协调者并记 `notify.route.fallback`（`not-coordinator` / `not-live`），告警不会丢。
+- 回归：`test/watchdog.test.js` 覆盖 A/B 两个协调者各收各的、无归属回落主协调者；`test/notify.test.js` 覆盖 `summary` 可选 target。
+
+**边界**：只有看门狗的空闲告警按任务协调者分组；启动对账汇总、子会话工具失败等仍走不带 target 的 `summary`，继续固定投主协调者。目标协调者不在名单或不在线时按设计回落主协调者，并留 `notify.route.fallback` 审计。
+
 **边界**：`ADOPT_PRESET_LOCKED` 照旧生效——已用其他预设开始的会话换不了协调者预设，所以能力只对「在目标工作区新建空白会话 + 选「协调者」预设」生效；缺省目录（`defaultDir()`）仍跟**主**协调者 cwd、不跟调用者（面板/工具的写域判定与 worktree 基线探测口径未变）；`open()` 不支持在多个工作区之间「切换」；台账/产物视图不按工作区隔离。
 
-**验证**：`test/main-session.test.js` 52/52、`test/panel-actions.test.js` 49/49 通过；验收测试文件（含新增的 `test/panel-actions.test.js`）合计 308 项（304 pass / 3 skip / 1 fail），唯一失败项 `D5：结算自动 done 的通知…` 在**未改动的 HEAD 副本**上同样失败（本机沙箱下 Node `child_process` 管道 spawn `git` 返回 `EPERM`，`inspectGit` 降级为 `unknown`），属既有环境限制、非本次回归；`node --check index.js` 通过；`node scripts/check-docs.mjs` 仍 1800/1800 行通过；未 commit、未 push。
+**验证**：全量 `pnpm test` **1,615 项（1,610 pass / 5 skip / 0 fail）**；`check-docs` 1800/1800（配置 27 键、工具 12 个）、`check-client-size` 199,606 B / 204,800 B（余 5.1 KB）、`node --check index.js`、`pnpm run check:client`、`pnpm run check:version` 均通过。另用隔离 `DSH_HOME` + 本地 link 的真机 Web 测试 profile 验证：WS-A / WS-B 两个协调者（`main_session_ids=[B,A]`）各派一条空闲任务后，两条看门狗告警分别送达各自会话，`notify.route.fallback` 为 0；临时环境已清理，真实台账 mtime 未变。
 
 ## 0.38.0（2026-11-29）—— 记忆遗忘与整理（最小版，路线 B）
 
