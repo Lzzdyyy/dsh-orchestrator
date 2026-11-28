@@ -404,7 +404,8 @@ export const BLOCKED_HINT = `执行中只把**堵塞项**交给用户拍板：${
 
 /** 交付与确认（W1 唯一措辞；`done` 会清空 question/options 是平台事实）。 */
 export const CONFIRM_HINT = '完成后用 task_report 回报：'
-  + `summary 写「结论 + ${SUMMARY_FIELDS}」并带待确认要点，done 会清空 question/options。`
+  + `summary 写「结论 + ${SUMMARY_FIELDS}」并带待确认要点，done 会清空 question/options；`
+  + '本任务不需要改代码时，summary 写成「结论 + 证据（file:line 或命令输出）」，不要为了凑改动清单去改文件。'
   + `报 done 只是「交付」：任务停在「${DELIVERY_LINES.state}」，由协调者/用户确认或${DELIVERY_LINES.timeout}；`
   + '收到追问就在同一个会话继续，不要自行宣告任务结束。'
   + '阶段文档用 artifact_save。'
@@ -436,6 +437,15 @@ export const WORKTREE_INSTALL_HINT = '本任务在独立检出里跑，检出目
   + '只安装不升级（不改依赖声明与版本）。'
 
 /**
+ * 改动范围（W1 唯一措辞）：先写"允许改什么"，再写"没改就怎么说"。
+ * 为什么必须有：W1 现有六条只讲"回报什么形状"（copy.js:406-411 的改动清单），
+ * 不讲"改多少"；分层约定里也没有别处拥有这条口径（prompt-layers.js:239-247 的 owns 列表缺这一项）。
+ */
+export const WORKER_SCOPE_HINT = '只做达成验收所必需的改动：不顺手重构、不新建没被要求的文件、'
+  + '不补没被要求的测试/文档/注释；发现无关问题只写进 summary，不动手。'
+  + '除非目标或验收明确要求，不要跑构建/起服务/生成交付文件。'
+
+/**
  * 子会话「主动读上下文」的引导（W1 唯一措辞）。
  *
  * 配套事实（不在本句里重复讲）：`context` 只读且子会话可用（worker 预设 keep 声明它出生即可用）；
@@ -461,6 +471,7 @@ export const WORKER_POLICY_HEADING = '回报与确认（任务子会话每回合
 /** W1 的固定句子：一句一件事，渲染顺序也在这里定。 */
 export const WORKER_POLICY_LINES = Object.freeze({
   detail: WORKER_DETAIL_HINT,
+  scope: WORKER_SCOPE_HINT,
   blocked: BLOCKED_HINT,
   permission: WORKER_PERMISSION_HINT,
   report: CONFIRM_HINT,

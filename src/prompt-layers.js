@@ -180,7 +180,7 @@ ${PARALLEL_CRITERIA}。`
  * 为什么从 brief/persona 迁过来：brief 与 persona 只在**出生那一刻**到达子会话，续派或多轮之后
  * 容易被上下文挤掉；per-turn policy 每回合重渲染，口径不会丢。句子本体全部来自 `src/copy.js`
  * （`WORKER_POLICY_LINES`），本模块只决定哪一句在什么条件下出现：
- *   - 固定六句：先读详情 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
+ *   - 固定七句：先读详情 / 改动范围 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
  *   - 条件一句：worktree 装依赖，仅当台账 `worktree_state` 属于真隔离（requested/created/reused）。
  *
  * @param {{ worktreeState?: string }} [task]  台账任务的 `worktree_state`（可空）
@@ -190,6 +190,7 @@ export function renderWorkerPolicy({ worktreeState } = {}) {
     `## ${WORKER_POLICY_HEADING}`,
     '',
     `- ${WORKER_POLICY_LINES.detail}`,
+    `- ${WORKER_POLICY_LINES.scope}`,
     `- ${WORKER_POLICY_LINES.blocked}`,
     `- ${WORKER_POLICY_LINES.permission}`,
     `- ${WORKER_POLICY_LINES.report}`,
@@ -238,6 +239,7 @@ export const PROMPT_LAYERS = Object.freeze([
     audience: 'worker',
     owns: Object.freeze([
       '开工先调 task_detail 读详情（字段清单与「不要凭 brief 猜任务内容」；WORKER_DETAIL_HINT）',
+      '改动范围：只做达成验收所必需的改动（不顺手重构、不新建没被要求的文件、不补没被要求的测试/文档/注释、无关问题只写进 summary；除非目标/验收要求不跑构建与生成交付文件；WORKER_SCOPE_HINT）',
       '执行中怎么上报（blocked + question/options；堵塞项口径引用 BLOCKER_RULE；BLOCKED_HINT）',
       '权限/环境失败必须写进回报（执行期先按窄一级沙箱重试一次，仍失败就把命令 + code/提示 + 试过什么写进 summary；WORKER_PERMISSION_HINT）',
       '交付时怎么回报与完成动作（task_report 四状态 + summary + done 清空 question/options + 两段式终态；CONFIRM_HINT）',

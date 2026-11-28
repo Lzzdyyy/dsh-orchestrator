@@ -14,7 +14,7 @@ import {
 } from '../src/prompt-layers.js'
 import {
   ADVANCE_LOOP_LINES, ADVANCE_NOTICE_HINT, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES, WORKER_PERMISSION_HINT,
-  WORKER_POLICY_HEADING, WORKER_POLICY_LINES,
+  WORKER_POLICY_HEADING, WORKER_POLICY_LINES, WORKER_SCOPE_HINT,
 } from '../src/copy.js'
 import { renderCoordinatorPolicy } from '../index.js'
 import { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, renderBrief } from '../src/brief.js'
@@ -122,7 +122,7 @@ test('任务链归 L1：判据句逐字来自 copy.js + 技能指针，W1/L2/L3 
 
 // ---- W1：任务执行者 per-turn policy（t-4f7ce108） ---------------------------------
 
-test('W1 段落固定六句 + 条件一句：句子逐字来自 copy.js', () => {
+test('W1 段落固定七句 + 条件一句：句子逐字来自 copy.js', () => {
   const plain = renderWorkerPolicy()
   assert.match(plain, new RegExp(`^## ${WORKER_POLICY_HEADING}`))
   for (const [key, line] of Object.entries(WORKER_POLICY_LINES)) {
@@ -132,6 +132,11 @@ test('W1 段落固定六句 + 条件一句：句子逐字来自 copy.js', () => 
     }
     assert.ok(plain.includes(line), `W1 缺少 ${key} 的句子`)
   }
+  // 2026-11-28（P0 最小修补）：范围句插在「先读详情」之后、「执行中上报」之前——先讲改多少，再讲怎么报。
+  assert.ok(plain.includes(WORKER_SCOPE_HINT), 'W1 应有改动范围一句')
+  const scopeOrder = ['detail', 'scope', 'blocked'].map(key => plain.indexOf(WORKER_POLICY_LINES[key]))
+  assert.ok(scopeOrder.every(index => index >= 0), 'W1 应同时含 detail / scope / blocked')
+  assert.deepEqual([...scopeOrder].sort((a, b) => a - b), scopeOrder, 'W1 渲染顺序应为 detail → scope → blocked')
   // W1 只说「要沉淀」；可写种类、project 归属、单任务上限归 memory_note schema。
   assert.ok(plain.includes(WORKER_MEMORY_HINT), 'W1 应有项目经验沉淀引导')
   assert.match(WORKER_MEMORY_HINT, /有值得复用的项目经验就用 memory_note 写一条/)
@@ -153,10 +158,10 @@ test('W1 段落固定六句 + 条件一句：句子逐字来自 copy.js', () => 
   }
 })
 
-test('W1 拥有执行中上报 / 权限·环境失败回报 / 交付回报 / 装依赖 / 主动读 context / 沉淀项目经验（brief 与 persona 不再各写一份）', () => {
+test('W1 拥有改动范围 / 执行中上报 / 权限·环境失败回报 / 交付回报 / 装依赖 / 主动读 context / 沉淀项目经验（brief 与 persona 不再各写一份）', () => {
   const w1 = PROMPT_LAYERS.find(layer => layer.id === 'W1')
   assert.equal(w1.audience, 'worker')
-  for (const marker of ['BLOCKED_HINT', 'CONFIRM_HINT', 'WORKTREE_INSTALL_HINT', 'WORKER_CONTEXT_HINT', 'WORKER_DETAIL_HINT', 'WORKER_MEMORY_HINT', 'WORKER_PERMISSION_HINT']) {
+  for (const marker of ['BLOCKED_HINT', 'CONFIRM_HINT', 'WORKTREE_INSTALL_HINT', 'WORKER_CONTEXT_HINT', 'WORKER_DETAIL_HINT', 'WORKER_MEMORY_HINT', 'WORKER_PERMISSION_HINT', 'WORKER_SCOPE_HINT']) {
     assert.ok(w1.owns.some(item => item.includes(marker)), `W1 owns 应登记 ${marker}`)
   }
   // 归层自检：W1 段落本身干净（不讲协调者口径），L2 不许把它抄回去。

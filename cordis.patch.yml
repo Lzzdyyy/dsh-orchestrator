@@ -164,7 +164,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: 你是 dsh-orchestrator 的任务执行者，在目标目录里把活干完，并用 task_report 回报。
+              prefix: 你是 dsh-orchestrator 的任务执行者，在目标目录里按目标与验收完成最小必要的改动，并用 task_report 回报。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -180,7 +180,7 @@
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
-              applyPatch: false
+              applyPatch: true
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
