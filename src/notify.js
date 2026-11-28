@@ -580,14 +580,14 @@ export function createNotifier({
     },
     /**
      * 汇总通知（启动对账等）：多条任务共用一条文案、只投递一次，notifications 仍按任务逐条落库。
-     * 0.36.0：汇总文案是跨任务的，固定投**主协调者**（拆给每个协调者会重复推同一段话）。
+     * 0.36.0：汇总文案默认投**主协调者**；调用方知道任务归属时可传 target（看门狗按协调者分组后分别投）。
      * 返回 { delivered, reason }（异步通道返回 Promise）；调用方据此决定是否保留待发。
      */
-    summary(items, text) {
+    summary(items, text, target) {
       const list = (Array.isArray(items) ? items : []).filter(item => item !== null && typeof item === 'object')
       const body = typeof text === 'string' ? text : ''
       if (list.length === 0 || body.trim() === '') return { delivered: false, reason: 'empty' }
-      return deliver(body, list, undefined)
+      return deliver(body, list, target)
     },
     async drain() {
       if (timer !== null) clearTimeout(timer)

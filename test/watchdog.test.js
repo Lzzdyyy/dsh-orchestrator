@@ -12,8 +12,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function setup() {
   const db = await openLedger(tempDir())
-  const create = (title, { status = 'running', sessionId } = {}) => {
-    const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1' })
+  const create = (title, { status = 'running', sessionId, coordinatorSession = 's-1' } = {}) => {
+    const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession })
     const session = sessionId ?? `c-${task.id}`
     if (status !== 'pending') transition(db, task.id, 'running', { sessionId: session, target: session })
     // 终态夹具走合法路径（running → done 已删，见 status-facts.js）；其余状态直接迁。
@@ -36,9 +36,9 @@ function fakeNotifier({ deliver } = {}) {
   return {
     summaries,
     pushes,
-    summary(items, text) {
-      summaries.push({ items, text })
-      return typeof deliver === 'function' ? deliver(items, text) : { delivered: true }
+    summary(items, text, target) {
+      summaries.push({ items, text, target })
+      return typeof deliver === 'function' ? deliver(items, text, target) : { delivered: true }
     },
     push(item) { pushes.push(item) },
   }
@@ -169,6 +169,27 @@ test('看门狗：多个空闲任务合并成一条通知，逐任务计入去�
   assert.match(notifier.summaries[0].text, /2 个任务在 running/)
   assert.equal(watchdog.notifiedCount(), 2)
   assert.deepEqual(watchdog.scan().alerted, [])
+  db.close()
+})
+
+test('看门狗：按任务所属协调者分组投递，副协调者不再收不到', async () => {
+  const { db, create, age } = await setup()
+  const main = create('主协调者任务', { coordinatorSession: 's-main' })
+  const subA = create('副协调者任务甲', { coordinatorSession: 's-sub' })
+  const subB = create('副协调者任务乙', { coordinatorSession: 's-sub' })
+  age(main.id, 40)
+  age(subA.id, 30)
+  age(subB.id, 25)
+  const notifier = fakeNotifier()
+  const watchdog = createIdleWatchdog({ db, notifier, idleMinutes: 15 })
+  const result = watchdog.scan()
+  assert.equal(result.alerted.length, 3)
+  assert.equal(notifier.summaries.length, 2)
+  const byTarget = new Map(notifier.summaries.map(summary => [summary.target, summary]))
+  assert.equal(byTarget.get('s-main').items.length, 1)
+  assert.equal(byTarget.get('s-sub').items.length, 2)
+  assert.match(byTarget.get('s-sub').text, /2 个任务在 running/)
+  assert.equal(watchdog.notifiedCount(), 3)
   db.close()
 })
 

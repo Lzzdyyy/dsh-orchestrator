@@ -315,6 +315,20 @@ test('合并窗口外再投一条', async () => {
   assert.equal(delivered.length, 2)
 })
 
+test('汇总通知可指定目标协调者；不传仍投主协调者', () => {
+  const targets = []
+  const notifier = createNotifier({
+    send: (text, items, target) => {
+      targets.push(target)
+      return true
+    },
+  })
+  const item = { taskId: 't-1', title: 'A', status: 'stalled', summary: '卡住', system: true }
+  assert.deepEqual(notifier.summary([item], '看门狗', 's-sub'), { delivered: true })
+  notifier.summary([item], '看门狗')
+  assert.deepEqual(targets, ['s-sub', undefined])
+})
+
 test('只读任务通知标「只读」；普通任务不变', async () => {
   const delivered = []
   const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
