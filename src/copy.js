@@ -99,7 +99,7 @@ const REPORT_SUMMARY = `${REPORT_SUMMARY_SHORT}（做什么、改哪些文件、
 const REPORT_QUESTION = '计划文档绝对路径 + 待拍板问题清单'
 const NO_DIRECT_HUMAN = '子会话没有直接人类，批准会悬空'
 // 计划阶段「能写什么」的原子句：沙箱说明、explore 条、task_detail 权限提示都引用它，避免同一句话写两遍。
-const SCRATCH_TEXT = '临时文件可写（$TMPDIR 或指挥舱 scratch/<任务引用>/）'
+const SCRATCH_TEXT = '临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）'
 
 /**
  * 计划阶段（planFirst）的原子句：下面所有对外文案都从这里拼，别再各写一份。

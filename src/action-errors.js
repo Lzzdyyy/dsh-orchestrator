@@ -277,7 +277,8 @@ export const ACTION_ERRORS = Object.freeze({
   ADOPT_NO_SESSION: define({ http: 409, panel: () => '会话不存在或还没加载：请先打开那个会话再试。' }),
   ADOPT_NOT_COCKPIT: define({
     http: 409,
-    panel: ({ cwd, workspace }) => `只能把「指挥舱」工作区里的会话设为协调者（指挥舱：${workspace ?? '未知'}；该会话目录：${cwd ?? '未知'}）。`,
+    panel: ({ cwd }) => `只能把已登记工作区里的会话设为协调者（该会话目录：${cwd ?? '未知'}，不是任何已登记工作区）。`
+      + '先在目标工作区新建一个空白会话、选「协调者」预设，再点「设为协调者」。',
   }),
   ADOPT_NOT_LIVE: define({
     http: 409,
@@ -286,7 +287,8 @@ export const ACTION_ERRORS = Object.freeze({
   ADOPT_PRESET_LOCKED: define({
     http: 409,
     panel: ({ preset, reason }) => `该会话已经用其他预设开始（${preset ?? '未知'}），宿主不允许中途换预设：`
-      + `请新建一个空白会话并选「协调者」预设，再设为协调者。${reason === undefined ? '' : `（${reason}）`}`,
+      + `请在该会话所在工作区新建一个空白会话并选「协调者」预设，再设为协调者（任意已登记工作区同理）。`
+      + `${reason === undefined ? '' : `（${reason}）`}`,
   }),
   ADOPT_BUSY: define({ http: 409, panel: () => '另一次「设为协调者」正在进行，请稍后再试。' }),
   ADOPT_FAILED: define({ http: 500, panel: ({ reason }) => `切换协调者失败：${reason ?? '未知原因'}` }),

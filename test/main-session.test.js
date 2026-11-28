@@ -2,9 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { openLedger, createTask, getSetting, getMainSessionId, setMainSessionId, getMainSessionPreset, setMainSessionPreset, setSetting, getCoordinatorIds, setCoordinatorIds } from '../src/ledger.js'
 import { createMainSession, PRESET_ID } from '../src/main-session.js'
+import { panelFailure } from '../src/action-errors.js'
 import { onboardingKey } from '../src/onboarding.js'
 
 const fake = ({ live = new Set() } = {}) => {
@@ -425,18 +426,22 @@ test('presetFor 用 session.header.agentPreset 兜底', async () => {
 // 语义：只切指针。旧会话不改名、不归档、不退役（用户随时能回去看）。
 // ---------------------------------------------------------------------------
 const COCKPIT = 'C:/orch/workspace'
+// 跨工作区用例里的「用户仓库」：宿主已登记的工作区（不是指挥舱）。
+const REPO = 'C:/Users/72489/WebstormProjects/gomoku-ai'
 
 /** adopt 用的替身：sessions 里带 header（cwd + agentPreset），agents 只对 live 集合可见。 */
-const adoptFake = ({ live = [], cwd = COCKPIT, preset = PRESET_ID, select } = {}) => {
+const adoptFake = ({ live = [], cwd = COCKPIT, preset = PRESET_ID, select, workspaces } = {}) => {
   const created = []
   const renamed = []
   const selected = []
+  const workspacesCreated = []
   const set = new Set(live)
   const sessions = new Map([...set].map(id => [id, { id, header: { id, cwd, agentPreset: preset } }]))
   return {
     created,
     renamed,
     selected,
+    workspacesCreated,
     sessions,
     agents: { get: id => set.has(id) ? { id, session: sessions.get(id) } : undefined },
     presetFor: () => preset,
@@ -444,14 +449,25 @@ const adoptFake = ({ live = [], cwd = COCKPIT, preset = PRESET_ID, select } = {}
       create: async request => { created.push(request); return { sessionId: 'session-new' } },
       rename: async request => { renamed.push(request) },
     },
-    workspaces: {
-      resolveByPath: async () => ({ id: 'ws-1' }),
-      create: async (path, title) => ({ id: 'ws-new', path, title }),
+    // 默认登记表只有指挥舱；跨工作区用例用 `workspaces` 显式注入自己的登记表。
+    workspaces: workspaces ?? {
+      resolveByPath: async path => (path === COCKPIT ? { id: 'ws-1', path } : undefined),
+      list: () => [{ id: 'ws-1', title: '指挥舱', path: COCKPIT }],
+      create: async (path, title) => { workspacesCreated.push([path, title]); return { id: 'ws-new', path, title } },
     },
     sessionsService: { get: id => sessions.get(id) },
     selectPreset: select ?? (async (agent, id) => { selected.push([agent.id, id]); return id }),
   }
 }
+
+/** 指挥舱 + 用户仓库都在宿主登记表里（跨工作区的「正常」形态）。 */
+const repoWorkspaces = () => ({
+  resolveByPath: async path => (path === COCKPIT
+    ? { id: 'ws-1', path }
+    : (path === REPO ? { id: 'ws-repo', path } : undefined)),
+  list: () => [{ id: 'ws-1', title: '指挥舱', path: COCKPIT }, { id: 'ws-repo', title: 'gomoku-ai', path: REPO }],
+  create: async (path, title) => ({ id: 'ws-new', path, title }),
+})
 
 const adoptMain = (db, f, extras = {}) => createMainSession({
   db,
@@ -571,7 +587,7 @@ test('adopt：同一会话幂等（unchanged，不重写台账）', async () => 
   db.close()
 })
 
-test('adopt：非「指挥舱」工作区的会话拒绝（ADOPT_NOT_COCKPIT）', async () => {
+test('adopt：未登记工作区的会话拒绝（ADOPT_NOT_COCKPIT，文案不再只说指挥舱）', async () => {
   const db = await ledger()
   const f = adoptFake({ live: ['session-other'], cwd: 'C:/somewhere/else' })
   setMainSessionId(db, 'session-old')
@@ -579,8 +595,40 @@ test('adopt：非「指挥舱」工作区的会话拒绝（ADOPT_NOT_COCKPIT）'
   const result = await main.adoptSession({ sessionId: 'session-other' })
   assert.equal(result.ok, false)
   assert.equal(result.code, 'ADOPT_NOT_COCKPIT')
-  assert.equal(result.params.workspace, COCKPIT)
+  assert.equal(result.params.cwd, 'C:/somewhere/else')
   assert.equal(getMainSessionId(db), 'session-old', '失败不改指针')
+  // 文案口径：任意已登记工作区都行，不再把「指挥舱」说成唯一合法工作区。
+  const text = panelFailure('ADOPT_NOT_COCKPIT', result.params).error
+  assert.match(text, /已登记工作区/)
+  assert.doesNotMatch(text, /指挥舱/)
+  db.close()
+})
+
+test('adopt：其他已登记工作区（用户仓库）里的会话接受：前插名单 + 钉只读 + 旧协调者保留', async () => {
+  const db = await ledger()
+  const f = adoptFake({ live: ['session-old', 'session-repo'], cwd: REPO, workspaces: repoWorkspaces() })
+  const pinned = []
+  const permissions = { current: () => 'workspace-write', set: (session, name) => { pinned.push([session?.id, name]) } }
+  setMainSessionId(db, 'session-old')
+  const main = adoptMain(db, f, { permissionPresets: () => permissions })
+  const result = await main.adoptSession({ sessionId: 'session-repo' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.ids, ['session-repo', 'session-old'])
+  assert.equal(result.primary, 'session-repo')
+  assert.equal(getMainSessionId(db), 'session-repo', 'main_session_id 同步首位')
+  assert.equal(getMainSessionPreset(db), PRESET_ID)
+  assert.deepEqual(pinned, [['session-repo', 'read-only']], '跨工作区照样钉只读')
+  db.close()
+})
+
+test('adopt：已登记工作区的子目录会话也接受（resolveByPath 只认精确路径，靠 list 包含性）', async () => {
+  const db = await ledger()
+  const f = adoptFake({ live: ['session-old', 'session-sub'], cwd: join(REPO, 'packages', 'web'), workspaces: repoWorkspaces() })
+  setMainSessionId(db, 'session-old')
+  const main = adoptMain(db, f)
+  const result = await main.adoptSession({ sessionId: 'session-sub' })
+  assert.equal(result.ok, true)
+  assert.equal(result.primary, 'session-sub')
   db.close()
 })
 
@@ -669,11 +717,65 @@ test('代建：create → 切指针 → onboarding=sent → 改名 → 审计，
   assert.equal(result.created, true)
   assert.equal(f.created.length, 1)
   assert.equal(f.created[0].agentPreset, PRESET_ID)
+  assert.equal(f.created[0].workspaceId, 'ws-1', '取不到 cwd 时回落指挥舱工作区')
   assert.equal(getMainSessionId(db), 'session-new')
   assert.equal(getMainSessionPreset(db), PRESET_ID)
   assert.equal(getSetting(db, onboardingKey('session-new')), 'sent', '跳过首次介绍/索引任务')
   assert.deepEqual(f.renamed, [{ sessionId: 'session-new', title: '主会话' }], '只改新会话标题')
   assert.ok(logs.some(([event]) => event === 'main.adopt.created'))
+  db.close()
+})
+
+test('代建：跟随当前主协调者 cwd 新建（不把人从用户仓库弹回指挥舱）', async () => {
+  const db = await ledger()
+  const f = adoptFake({ live: ['session-old'], cwd: REPO, workspaces: repoWorkspaces() })
+  setMainSessionId(db, 'session-old')
+  const main = adoptMain(db, f)
+  const result = await main.createCoordinatorSession()
+  assert.equal(result.ok, true)
+  assert.equal(f.created[0].workspaceId, 'ws-repo')
+  assert.equal(f.created[0].agentPreset, PRESET_ID)
+  assert.deepEqual(f.workspacesCreated, [], '已登记工作区直接复用，不重复建')
+  db.close()
+})
+
+test('open：主协调者失效后重建落在原主协调者 header.cwd 对应的工作区', async () => {
+  const db = await ledger()
+  const f = adoptFake({ live: [], workspaces: repoWorkspaces() })
+  // agent 已失效，只剩会话记录（header.cwd 才拿得到旧主协调者目录）。
+  f.sessions.set('session-gone', { id: 'session-gone', header: { id: 'session-gone', cwd: REPO } })
+  setCoordinatorIds(db, ['session-gone', 'session-b'])
+  const main = adoptMain(db, f)
+  const result = await main.open()
+  assert.equal(result.ok, true)
+  assert.equal(f.created[0].workspaceId, 'ws-repo')
+  assert.deepEqual(f.workspacesCreated, [], '已登记工作区直接复用')
+  assert.deepEqual(getCoordinatorIds(db), ['session-new', 'session-b'], '首位原位替换，名单不增长')
+  db.close()
+})
+
+test('open：取不到旧主协调者 cwd 时回落指挥舱工作区', async () => {
+  const db = await ledger()
+  const f = adoptFake({ live: [] })
+  setCoordinatorIds(db, ['session-dead'])
+  const main = adoptMain(db, f)
+  const result = await main.open()
+  assert.equal(result.ok, true)
+  assert.equal(f.created[0].workspaceId, 'ws-1')
+  db.close()
+})
+
+test('open：原 cwd 还不是宿主工作区时先建目录、用目录名登记（不硬写「指挥舱」）', async () => {
+  const db = await ledger()
+  const repo = mkdtempSync(join(tmpdir(), 'orch-repo-'))
+  const f = adoptFake({ live: [] })
+  f.sessions.set('session-gone', { id: 'session-gone', header: { id: 'session-gone', cwd: repo } })
+  setCoordinatorIds(db, ['session-gone'])
+  const main = adoptMain(db, f)
+  const result = await main.open()
+  assert.equal(result.ok, true)
+  assert.deepEqual(f.workspacesCreated, [[repo, basename(repo)]])
+  assert.equal(f.created[0].workspaceId, 'ws-new')
   db.close()
 })
 

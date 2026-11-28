@@ -332,8 +332,10 @@ test('P2-3 交接事件：交付写 task.handoff.delivered、确认写 task.hand
   assert.equal(readEvents().length, 2)
 }))
 
-test('apply 给 createTools 传 defaultCwd：无 target 时相对产物按主会话目录（指挥舱）解析', withHome(async home => {
+test('apply 给 createTools 传 artifactCwd：产物落 <state>/workspace/artifacts，不落协调者所在仓库', withHome(async home => {
   const s1 = makeAgent('s-1')
+  // 跨工作区协调者的形态：会话 cwd 在用户仓库里（defaultCwd 跟着它），产物根仍固定插件工作区。
+  s1.session.header.cwd = join(home, 'repo')
   const { ctx, registered } = fakeCtx({ agents: [s1] })
   await apply(ctx, { coordinatorSession: 's-1' })
   const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
@@ -341,8 +343,18 @@ test('apply 给 createTools 传 defaultCwd：无 target 时相对产物按主会
   const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   const db = new DatabaseSync(dbPath)
-  const task = db.prepare('SELECT id, session_id FROM tasks').get()
+  const task = db.prepare('SELECT id, session_id, artifact_dir FROM tasks').get()
+  assert.equal(
+    task.artifact_dir,
+    join(home, 'state', 'orchestrator', 'workspace', 'artifacts', task.id),
+    '产物根固定插件工作区，不跟协调者 cwd 漂移',
+  )
   db.close()
+  // 受控读根同样固定插件工作区：协调者仓库里的文件不算「工作区内的文件」。
+  writeFileSync(join(home, 'state', 'orchestrator', 'workspace', 'notes.md'), '# 工作区', 'utf8')
+  writeFileSync(join(home, 'repo-secret.md'), '# 仓库', 'utf8')
+  assert.match(await byName.read_workspace.execute({ path: 'notes.md' }, { agent: s1 }), /# 工作区/)
+  assert.match(await byName.read_workspace.execute({ path: join(home, 'repo-secret.md') }, { agent: s1 }), /读取失败/)
   await byName.task_report.execute({
     task_id: task.id, status: 'done', summary: 'ok', artifacts: [{ path: 'out.txt' }],
   }, { agent: { id: task.session_id } })
@@ -350,6 +362,40 @@ test('apply 给 createTools 传 defaultCwd：无 target 时相对产物按主会
   const saved = JSON.parse(after.prepare('SELECT artifacts_json FROM tasks WHERE id = ?').get(task.id).artifacts_json)
   after.close()
   assert.match(saved[0].path, /manifest\.json$/)
+}))
+
+test('apply 给 createPanelActions 传 artifactCwd：面板「重派」的产物根同样固定插件工作区', withHome(async home => {
+  const s1 = makeAgent('s-1')
+  // 跨工作区协调者的形态：会话 cwd 在用户仓库里。
+  s1.session.header.cwd = join(home, 'repo')
+  mkdirSync(join(home, 'repo'))
+  const { ctx, registered, routes } = fakeCtx({ agents: [s1] })
+  await apply(ctx, { coordinatorSession: 's-1' })
+  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  await byName.task_create.execute({ title: '仓库任务', goal: 'g', acceptance: ['a'], target: join(home, 'repo') }, { agent: s1 })
+  const { DatabaseSync } = await import('node:sqlite')
+  const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
+  const db = new DatabaseSync(dbPath)
+  const task = db.prepare('SELECT id FROM tasks').get()
+  // 只有 failed/orphaned 能面板重派（与面板门控同源）。
+  db.prepare("UPDATE tasks SET status = 'failed', error = 'boom' WHERE id = ?").run(task.id)
+  db.close()
+  const route = routes.find(spec => spec.path === '/api/orchestrator')
+  const response = await route.fetch(new Request('http://localhost/api/orchestrator', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: 'retry', taskId: task.id }),
+  }))
+  const body = await response.json()
+  assert.equal(body.ok, true, JSON.stringify(body))
+  const after = new DatabaseSync(dbPath)
+  const next = after.prepare('SELECT id, artifact_dir FROM tasks WHERE retry_of = ?').get(task.id)
+  after.close()
+  assert.equal(
+    next.artifact_dir,
+    join(home, 'state', 'orchestrator', 'workspace', 'artifacts', next.id),
+    '面板重派不往协调者仓库写 artifacts',
+  )
 }))
 
 test('无 coordinatorSession：warn 但工具注册；派活给「先打开主会话」提示', withHome(async () => {

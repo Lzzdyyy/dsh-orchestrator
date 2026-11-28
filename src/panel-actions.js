@@ -114,7 +114,7 @@ const followupFailure = task => {
   }
 }
 
-export function createPanelActions({ db, dispatcher, queue, config, coordinatorStatus, logger, goalBridge, cleanupWorktree, teamBoard, bodySource, defaultCwd }) {
+export function createPanelActions({ db, dispatcher, queue, config, coordinatorStatus, logger, goalBridge, cleanupWorktree, teamBoard, bodySource, defaultCwd, artifactCwd }) {
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志不能影响 UI 动作 */ }
   }
@@ -126,6 +126,15 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     } catch {
       return undefined
     }
+  }
+  // 产物根与工具层同源（`<state>/workspace`，见 src/tools.js 的 workspaceRoot）：不跟协调者 cwd 漂移，
+  // 否则跨工作区的协调者一点「重派/追问」就往用户仓库里写 `artifacts/<taskId>/`。没装配时回落 defaultCwd。
+  const artifactDir = () => {
+    try {
+      const value = typeof artifactCwd === 'function' ? artifactCwd() : artifactCwd
+      if (typeof value === 'string' && value.trim() !== '') return value
+    } catch { /* 取不到就走下面的回落 */ }
+    return defaultDir()
   }
   const current = () => typeof coordinatorStatus === 'function' ? coordinatorStatus() : { id: undefined, live: true }
   // 正文读取器（P1）：细节接口按需冷读宿主会话日志；没装配时一律按摘要降级（不报错）。
@@ -469,7 +478,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     let retried
     try {
       retried = createTask(db, {
-        artifactRoot: defaultDir(),
+        artifactRoot: artifactDir(),
         brief: task.brief,
         // 0.36.0：重派沿用原任务的协调者归属（同一次需求的延续）；创建者已不在名单时才回落主协调者。
         coordinatorSession: (() => {
@@ -526,7 +535,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     // 与面板按钮同源（panel-gates.followupGate）：终态/等前置/待派发/失败/无会话一律拒绝。
     const denied = followupFailure(task)
     if (denied !== undefined) return denied
-    ensureArtifactDirectory(db, task, defaultDir())
+    ensureArtifactDirectory(db, task, artifactDir())
     // 幂等：同任务 + 同文本 + 窗口内已成功投递过 → 视为同一次点击，不重复发、不重复累计 attempts。
     // 上一次投递失败（后面有 delivery_failed 行）不算成功，窗口内允许立刻重发。
     const dedupeMs = Number.isFinite(config?.messageDedupeMs)

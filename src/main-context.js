@@ -422,7 +422,7 @@ export function createContextObserver({
     return {
       visible: true,
       text: `主会话日志已 ${Math.round(logMiB)} MiB（≥ ${MAIN_LOG_HINT_MIB} MiB）：压缩只减请求、不减日志。`
-        + '需要更轻的会话就在指挥舱新建会话、选「协调者」预设，再点会话头的「设为协调者」；旧会话可自行归档。',
+        + '需要更轻的会话就在当前工作区（或任意已登记工作区）新建会话、选「协调者」预设，再点会话头的「设为协调者」；旧会话可自行归档。',
     }
   }
 
@@ -568,7 +568,7 @@ export function createContextObserver({
       const service = resolve(userQuestions)
       if (service === undefined || service === null || typeof service.ask !== 'function') {
         warnOnce('user-questions-missing',
-          'dsh-orchestrator: 上下文压力已到提醒阈值，但宿主没有 userQuestions 服务，无法弹问题卡（本次不提醒；可手动在指挥舱新建协调者会话）')
+          'dsh-orchestrator: 上下文压力已到提醒阈值，但宿主没有 userQuestions 服务，无法弹问题卡（本次不提醒；可手动在任意已登记工作区新建协调者会话）')
         writeAlertState(db, { at: now(), ratio, band: decision.band, state: 'unavailable' })
         return { action: 'skip', reason: 'user-questions-missing' }
       }
@@ -582,7 +582,7 @@ export function createContextObserver({
       if (agent === undefined) {
         warnOnce('ask-without-agent',
           'dsh-orchestrator: 压力提醒拿不到主会话的存活 agent（会话刚建、agent 还没起）：问题卡可能不会出现在任何客户端；'
-          + '本次仍按全局作用域提问，可手动在指挥舱新建协调者会话')
+          + '本次仍按全局作用域提问，可手动在任意已登记工作区新建协调者会话')
       }
       // 先记 band 再提问：防止同一段压力弹两次（用户关掉卡片也不会重复弹）。
       writeAlertState(db, { at: now(), ratio, band: decision.band, state: 'asked' })
@@ -608,7 +608,7 @@ export function createContextObserver({
         const code = typeof error?.code === 'string' ? error.code : ''
         if (code === 'NO_PROVIDER') {
           warnOnce('user-questions-no-provider',
-            'dsh-orchestrator: 上下文压力已到提醒阈值，但当前没有在线客户端可以回答问题卡（本次不提醒；可手动在指挥舱新建协调者会话）')
+            'dsh-orchestrator: 上下文压力已到提醒阈值，但当前没有在线客户端可以回答问题卡（本次不提醒；可手动在任意已登记工作区新建协调者会话）')
           writeAlertState(db, { at: now(), ratio, band: decision.band, state: 'unavailable' })
           log('main.context.alert.no-provider', { detail: { ratio, band: decision.band, agentId, hasAgent: agent !== undefined } })
           return { action: 'skip', reason: 'no-provider' }

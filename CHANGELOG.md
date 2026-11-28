@@ -1,5 +1,23 @@
 # Changelog
 
+## 未发布 —— 跨工作区会话设为协调者（最小可行版，版本号未 bump）
+
+**一句话**：`adopt`（会话头「设为协调者」）不再只认「指挥舱」——任何**已登记工作区**里的会话都能设为协调者；同时把**产物根**与**受控读根**从「协调者 cwd」拆出来固定在 `<state>/workspace`，并把重建/代建的落点改成跟随原主协调者的 `header.cwd`，避免协调者搬进用户仓库后把 `artifacts/` 写进去。
+
+**为什么**：以前协调者只能待在插件自己的「指挥舱」目录里，仓库里的会话点了按钮会被 `ADOPT_NOT_COCKPIT` 拒掉；而「协调者 cwd = 指挥舱」这个假设被写进了产物根、`read_workspace` 读根和 `open()` 重建落点，直接放开会让用户仓库长出一堆 `artifacts/t-xxxx/`、受控读边界一起放大、重建还把主协调者偷偷弹回指挥舱。
+
+**改了什么**
+- `src/main-session.js`：adopt 的 cwd 校验换成 `acceptableWorkspace()`——① 指挥舱；② `workspaces.resolveByPath(cwd)` 命中宿主登记表；③ `list()` 包含性（会话 cwd 是已登记工作区的子目录时兜底）。未登记目录仍拒，**错误码保留 `ADOPT_NOT_COCKPIT`**、只改文案。`ensureWorkspace(cwd = workspacePath)` 接受目标目录（工作区名用目录名，不再硬写「指挥舱」）；`open()` 重建与 `createCoordinatorSession()` 代建都先读原主协调者的 `header.cwd`（`sessionCwdOf`），取不到才回落指挥舱；两处「指挥舱工作区不可用」文案改「主会话工作区不可用」。
+- `src/tools.js`：`createTools` 新增 `artifactCwd`，新增 `workspaceRoot()`（= `artifactCwd` → `<state>/workspace` → 老装配的 `defaultCwd` 三级回落）；6 处产物根（`message`/`retry`/`resume`/`task_create`/`task_report` 交付与阶段收集）与 `plan_save`/`artifact_save` 的 `mainDir` 改用它；`read_workspace` 的读根也从 `defaultDir()` 换成它（**不随协调者 cwd 漂移**）。`defaultDir()` 语义不变（仍 = 主协调者 cwd，供同写域守卫回退、worktree 基线探测、无 target 归一使用）。
+- `src/panel-actions.js`：`createPanelActions` 新增 `artifactCwd`（缺省回落 `defaultCwd`，老装配行为不变），面板「重派」新建任务的 `artifactRoot` 与「追问」的 `ensureArtifactDirectory` 改用固定的产物根——跨工作区协调者在面板上点重派/追问也不会往用户仓库写 `artifacts/<taskId>/`。
+- `index.js`：抽出 `pluginWorkspaceDir = join(dir,'workspace')` 一处同源，`createTools({ artifactCwd })`、`createPanelActions({ artifactCwd })` 与 `artifactDelivery.mainDir` 共用（产物根/受控读根固定，老任务没有 `artifact_dir` 时也兜底到同一根）。
+- 文案与文档：`src/copy.js` 的 `SCRATCH_TEXT`、`src/main-context.js` 四处「在指挥舱新建」、`src/action-errors.js` 的 `ADOPT_NOT_COCKPIT` / `ADOPT_PRESET_LOCKED`；`docs/ARCHITECTURE.md`（adopt 校验口径、`open-main` 重建跟随 cwd、记忆默认键 global 的决策理由、目录树）、`docs/LIMITATIONS.md`（跨工作区两条后果：重建跟随/取不到才回落指挥舱；无 target 子会话 cwd 跟派活协调者，产物根与读根固定）、`docs/testing.md` 第 10 条补跨工作区手工用例。
+- 测试：`test/main-session.test.js` fixture 支持登记表命中/不命中（`resolveByPath` + `list`），改写 `ADOPT_NOT_COCKPIT` 用例为「未登记拒绝 + 文案不再只说指挥舱」，新增「跨工作区已登记接受」「已登记工作区子目录接受」「代建跟随 cwd」「重建跟随 cwd」「取不到 cwd 回落指挥舱」「cwd 未登记时建目录并以目录名登记」6 条；`test/index.test.js` 的产物根用例改为断言 `artifact_dir === <state>/workspace/artifacts/<taskId>`（协调者 cwd 指到假仓库），并新增「retry 路由（面板重派）」同口径断言；`test/panel-actions.test.js` 新增「retry / message 的产物根用 artifactCwd（不落协调者仓库）」。
+
+**边界**：`ADOPT_PRESET_LOCKED` 照旧生效——已用其他预设开始的会话换不了协调者预设，所以能力只对「在目标工作区新建空白会话 + 选「协调者」预设」生效；缺省目录（`defaultDir()`）仍跟**主**协调者 cwd、不跟调用者（面板/工具的写域判定与 worktree 基线探测口径未变）；`open()` 不支持在多个工作区之间「切换」；台账/产物视图不按工作区隔离。
+
+**验证**：`test/main-session.test.js` 52/52、`test/panel-actions.test.js` 49/49 通过；验收测试文件（含新增的 `test/panel-actions.test.js`）合计 308 项（304 pass / 3 skip / 1 fail），唯一失败项 `D5：结算自动 done 的通知…` 在**未改动的 HEAD 副本**上同样失败（本机沙箱下 Node `child_process` 管道 spawn `git` 返回 `EPERM`，`inspectGit` 降级为 `unknown`），属既有环境限制、非本次回归；`node --check index.js` 通过；`node scripts/check-docs.mjs` 仍 1800/1800 行通过；未 commit、未 push。
+
 ## 0.38.0（2026-11-29）—— 记忆遗忘与整理（最小版，路线 B）
 
 **一句话**：`memories` 从「只增不减」补上遗忘与整理——6 列生命周期 + 读侧统一有效过滤 + 状态事实 7 天 TTL（同文续期 / 软删复活）+ 写时对账与启动一轮确定性取代 + `memory_note({action:'forget'})`；**不新增工具**（仍 12 个），不删任何记忆行（唯一物理删是协调者的 `hard+confirm`）。

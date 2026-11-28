@@ -33,7 +33,8 @@ function setup(options = {}) {
   const dispatcher = options.makeDispatcher ? options.makeDispatcher(() => db) : defaultDispatcher
   const actions = () => createPanelActions({
     db,
-    defaultCwd: tempDir(),
+    defaultCwd: options.defaultCwd ?? tempDir(),
+    artifactCwd: options.artifactCwd,
     dispatcher,
     queue,
     config: options.config ?? {},
@@ -196,6 +197,29 @@ test('message 投递续派并记录 attempts/清问题', async () => {
   assert.equal(next.question, null)
   // 追问必达（与工具层 task_message 同口径）：面板追问投递成功也要置「等回报」，下一条 progress 才必达。
   assert.ok(next.report_expected_at > 0)
+  db.close()
+})
+
+test('retry / message 的产物根用 artifactCwd：不落协调者所在仓库', async () => {
+  const { join } = await import('node:path')
+  // 跨工作区协调者的形态：defaultCwd 指用户仓库，产物根固定在插件工作区（<state>/workspace）。
+  const repo = tempDir()
+  const workspace = tempDir()
+  const env = setup({ defaultCwd: repo, artifactCwd: workspace })
+  const { db, actions } = await env.init()
+  const old = createTask(db, { brief: sampleBrief({ title: '仓库里的失败任务' }), coordinatorSession: 's-1' })
+  transition(db, old.id, 'failed', { error: 'boom' })
+  const retried = await actions.retry(old.id)
+  assert.equal(retried.ok, true)
+  const next = getTask(db, retried.taskId)
+  assert.equal(next.artifact_dir, join(workspace, 'artifacts', next.id))
+  assert.equal(next.artifact_dir.startsWith(repo), false, '面板重派不往协调者仓库写 artifacts')
+  // 追问：老任务还没有产物目录时也补在插件工作区。
+  const legacy = createTask(db, { brief: sampleBrief({ title: '没有产物目录的老任务' }), coordinatorSession: 's-1' })
+  transition(db, legacy.id, 'running', { sessionId: 'c-legacy', target: 'c-legacy' })
+  assert.equal(getTask(db, legacy.id).artifact_dir, null)
+  assert.equal((await actions.message(legacy.id, '继续')).ok, true)
+  assert.equal(getTask(db, legacy.id).artifact_dir, join(workspace, 'artifacts', legacy.id))
   db.close()
 })
 

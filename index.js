@@ -1067,11 +1067,14 @@ export async function apply(ctx, rawConfig = {}) {
   })
 
   // 两个生命周期来源共用同一个 promise；只有保存完成后结算器才能释放工作占用。
+  // 插件工作区（指挥舱）：产物根 / 受控读根的唯一来源，**不跟协调者 cwd 漂移**（协调者可以在任一工作区）。
+  const pluginWorkspaceDir = join(dir, 'workspace')
   const artifactDelivery = createArtifactDelivery({
     db, settlement,
     sessionOf: id => service('agents')?.get?.(id)?.session ?? service('sessions')?.get?.(id),
     workspaceChanges: () => service('workspaceChanges'),
-    mainDir: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
+    // 产物根固定在插件工作区（任务创建时已落该根；这里只兜底老任务没有 artifact_dir 的情况）。
+    mainDir: () => pluginWorkspaceDir,
     log: (event, fields) => logger.log(event, fields),
   })
   function reportSettle(input) {
@@ -1143,6 +1146,9 @@ export async function apply(ctx, rawConfig = {}) {
     workspaces: () => service('workspaceRegistry'),
     // 相对产物/项目上下文默认跟主会话目录；主会话重建后 getter 自动取到新目录。
     defaultCwd: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
+    // 产物根 / 受控读根固定在插件工作区（不跟协调者 cwd 漂移）：协调者在用户仓库里时，
+    // 派任务的 artifacts 与 plan_save/artifact_save 的文档都还落这里，不往用户仓库写。
+    artifactCwd: pluginWorkspaceDir,
     sessionQuery: () => service('sessionQuery'),
     sessions: () => service('sessions'),
     // P1：正文读取器（task_status include=full 冷读宿主会话日志）。
@@ -1190,6 +1196,8 @@ export async function apply(ctx, rawConfig = {}) {
     bodySource,
     // F：面板 message/retry 的「无 target 归一目录」与工具层 defaultCwd 同源。
     defaultCwd: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
+    // 面板「重派/追问」的产物根与工具层同源（固定插件工作区，不落用户仓库）。
+    artifactCwd: pluginWorkspaceDir,
   })
 
   // 工作台 v1（P11）：组 / 排期（L1）/ 自动化（L2，宿主 ctx.schedule 的桥）。

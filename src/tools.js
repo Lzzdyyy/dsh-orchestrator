@@ -166,7 +166,7 @@ function taskLine(db, task, { staleMinutes = 30 } = {}) {
   return parts.join('｜')
 }
 
-export function createTools({ db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree, taskOfAgent, capabilityPacks, runAcceptance = runChecks }) {
+export function createTools({ db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd, sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree, taskOfAgent, capabilityPacks, runAcceptance = runChecks }) {
   const staleMinutes = config?.staleMinutes ?? 30
   const coordinatorSession = config?.coordinatorSession ?? 'unknown'
   // P9：宿主侧 git 能力（测试注入 fake；生产用 execFile）。普通任务一次都不会调用它。
@@ -369,6 +369,17 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     } catch {
       return undefined
     }
+  }
+  // 产物根 / 受控读根：**固定插件的指挥舱目录**（`<state>/workspace`），不跟协调者 cwd 漂移——
+  // 协调者搬进用户仓库后，派任务不再往那个仓库里写 `artifacts/`，`read_workspace` 的边界也不跟着放大。
+  // 产线装配见 index.js（`artifactCwd: join(dir,'workspace')`）；没给就按 stateDir 推；
+  // 两者都没有的老装配（单测只注入 defaultCwd）仍沿用原来的根，行为不变。
+  const workspaceRoot = () => {
+    try {
+      const value = typeof artifactCwd === 'function' ? artifactCwd() : artifactCwd
+      if (typeof value === 'string' && value.trim() !== '') return value
+    } catch { /* 取不到就走下面的回落 */ }
+    return lessonStateDir === undefined ? defaultDir() : join(lessonStateDir, 'workspace')
   }
   const workspaceForPath = path => {
     if (typeof path !== 'string' || path === '') return undefined
@@ -596,7 +607,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     const task = found.task
     // 与面板「追加」按钮同源（src/panel-gates.js）：终态/等前置/待派发/失败/无会话各自给可执行提示。
     if (task.delivery_pending) return '交付收集中，暂不能追加；请等回合结束。'
-    ensureArtifactDirectory(db, task, defaultDir())
+    ensureArtifactDirectory(db, task, workspaceRoot())
     const gate = followupGate(task)
     if (gate.ok !== true) {
       if (gate.reason === 'waiting_dep') {
@@ -947,7 +958,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     // G1：旧尝试的目标到此为止（failed/orphaned），清掉后再建新任务；新子会话派发时重新 create。
     void goalBridge?.clear?.(task.id, task.session_id)
     const retried = createTask(db, {
-      artifactRoot: defaultDir(),
+      artifactRoot: workspaceRoot(),
       brief: task.brief,
       coordinatorSession: attributorOf(exec),
       targetDir: retryTarget,
@@ -1011,7 +1022,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     const task = found.task
     const history = countTaskMessages(db, task.id)
     if (task.delivery_pending) return '交付收集中，暂不能续跑。'
-    ensureArtifactDirectory(db, task, defaultDir())
+    ensureArtifactDirectory(db, task, workspaceRoot())
     const gate = resumeGate(task, { history })
     if (gate.ok !== true) {
       if (gate.reason === 'closed') return toolFailure('RESUME_CLOSED', { label: labelFor(task), closeReason: closeReasonLabel(task.close_reason) ?? '已确认' })
@@ -1572,7 +1583,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         log('task.create.rejected', { agentId, detail: { reason: 'target', message: targetError, callId } })
         return `${targetError}。`
       }
-      // 没传 target 时才推断：唯一命中用它的 path 并落 target_dir；多命中列候选、不建任务；无命中仍回指挥舱。
+      // 没传 target 时才推断：唯一命中用它的 path 并落 target_dir；多命中列候选、不建任务；无命中仍回主协调者工作区。
       let effectiveTarget = targetText === '' ? (args.title === INDEX_TITLE ? defaultDir() : undefined) : targetText
       let inferred
       if (effectiveTarget === undefined) {
@@ -1704,7 +1715,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         }
       } else {
         // resolve：只有「可能真的建树」时才探测 git（普通任务一次 git 都不调）。
-        // 没传 target 时探测协调者默认目录（指挥舱通常不是仓库 → 降级，行为可解释）。
+        // 没传 target 时探测协调者默认目录（通常是它自己的工作区：是仓库就真的建检出，不是就降级）。
         const probeDir = effectiveTarget ?? defaultDir() ?? stateDir
         const facts = await worktreeService.probeRepo(probeDir)
         let baseExists
@@ -1831,7 +1842,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         })
       }
       const task = createTask(db, {
-        artifactRoot: defaultDir(),
+        artifactRoot: workspaceRoot(),
         brief,
         coordinatorSession: agentId ?? coordinatorSession,
         targetDir: effectiveTarget,
@@ -2162,9 +2173,10 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     // 受控读（协调者读产物）：平台的文件工具没有读路径白名单（沙箱只管写、cwd 不是边界、
     // glob 直接 ripgrep 全树枚举），所以产物侧自建一条边界由插件算的入口；协调者预设的 read/glob/grep
     // 仍是全盘可读、没有产物边界。
-    // 边界 = **主会话工作区包含性 OR 已登记产物**（审计 §2.1 方案 C）：子会话按契约把产物写在
-    // target 目录内，而 target 通常不在工作区里；把台账 artifacts 当第二判据，读取面仍然只有
+    // 边界 = **插件工作区（`<state>/workspace`）包含性 OR 已登记产物**（审计 §2.1 方案 C）：子会话按契约
+    // 把产物写在 target 目录内，而 target 通常不在工作区里；把台账 artifacts 当第二判据，读取面仍然只有
     // 「工作区 + 已登记集合」，不必为看一眼产物新派任务，也不把整个 target 仓库暴露出来。
+    // 读根固定插件工作区、**不跟协调者 cwd 漂移**：协调者可以在任一工作区，读面不因此放大到用户仓库。
     wrap('read_workspace', '读产物正文：主会话工作区内的文件/目录，或任务回报过 artifacts 的已登记产物（子会话产物通常写在 target 目录内，不在工作区里）。越界、未登记、符号链接逃逸、路径穿越一律拒绝；大文件按行窗口截断并给续读 offset。', objectSchema({
       path: str('主会话工作区内的相对路径（如 reports/plans/计划.md、diag/）、工作区内的绝对路径，或已登记产物的绝对路径'),
       offset: { type: 'number', description: '起始行号（1 起），默认 1' },
@@ -2172,7 +2184,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     }), async (args, exec) => {
       const denied = requireMain(exec)
       if (denied !== undefined) return denied
-      const root = defaultDir()
+      // 受控读根固定插件工作区（不跟协调者 cwd 漂移，见上面 workspaceRoot 的注释）。
+      const root = workspaceRoot()
       if (root === undefined) return '读取失败：没有主会话工作区可用（主会话尚未打开），请先从面板「打开主会话」。'
       // 已登记产物是第二个判据（与 present 同源）：一次性汇总台账里所有任务的 artifacts，
       // 台账量级是几百行、产物上限 50/任务，开销可忽略（不做缓存，避免登记后读不到）。
@@ -2517,7 +2530,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       }
       // done 先持久记录请求，最终阶段由回合结束统一收集，避免下一任务覆盖源文件。
       if (deliveredNow) {
-        ensureArtifactDirectory(db, task, defaultDir())
+        ensureArtifactDirectory(db, task, workspaceRoot())
         if (WAITING_STATUS.has(task.status)) transition(db, task.id, 'running', { error: null })
         const normalized = normalizeArtifacts(task, args.artifacts)
         const request = {
@@ -2542,7 +2555,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         const service = typeof workspaceChanges === 'function' ? workspaceChanges() : workspaceChanges
         const normalized = normalizeArtifacts(task, args.artifacts)
         stage = await collectArtifactStage({
-          db, task, cwd: baseDirOf(task), mainDir: defaultDir(), session: reportSession(task, exec),
+          db, task, cwd: baseDirOf(task), mainDir: workspaceRoot(), session: reportSession(task, exec),
           workspaceChanges: service, changedFiles: args.changedFiles ?? [], artifacts: normalized.artifacts, artifactsOmitted: normalized.omitted,
           key: `checkpoint:${task.attempts ?? 0}:${exec?.callId ?? randomUUID()}`,
         })
@@ -2709,7 +2722,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       if (content.length > MAX_PLAN_CHARS) {
         return `计划正文太长（${content.length} 字，上限 ${MAX_PLAN_CHARS} 字）：请精简（步骤级即可）或拆成更小的计划。`
       }
-      const mainDir = defaultDir()
+      const mainDir = workspaceRoot()
       if (mainDir === undefined) return '计划未落盘：找不到主会话工作区（主会话尚未打开），请让协调者先从面板「打开主会话」。'
       const written = saveArtifactDocument({ db, mainDir, task, name: task.title.replace(/[\\/]/g, '-'), content, callId: exec?.callId })
       // 登记产物：通知、task_status、面板抽屉都从台账产物里读，不需要另开一套视图。
@@ -2734,7 +2747,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       const caller = exec?.agent?.id ?? exec?.agent?.session?.id
       if (!caller || !task.session_id || String(caller) !== String(task.session_id)) return '文档保存被拒绝：仅任务自己的执行者可保存。'
       if (task.delivery_pending || (task.status !== 'running' && !WAITING_STATUS.has(task.status))) return '当前任务不接受新文档。'
-      const saved = saveArtifactDocument({ db, task, mainDir: defaultDir(), name: args.name, content: args.content, callId: exec?.callId })
+      const saved = saveArtifactDocument({ db, task, mainDir: workspaceRoot(), name: args.name, content: args.content, callId: exec?.callId })
       return `文档已保存并登记：${saved.path}`
     }),
 

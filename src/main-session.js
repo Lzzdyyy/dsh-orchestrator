@@ -19,13 +19,14 @@
 // 用户手动切走的预设拉回。**每个名单成员都钉**（index.js 的 agent/created 也会对成员补钉）。
 // 宿主没有「锁死权限选择器」的 API，能做的只有这个（如实写进 LIMITATIONS）。
 import { mkdir } from 'node:fs/promises'
-import { resolve as resolvePath } from 'node:path'
+import { basename, resolve as resolvePath } from 'node:path'
 import {
   getCoordinatorIds, getMainSessionPreset, removeCoordinatorId,
   setCoordinatorIds, setMainSessionPreset, setSetting,
 } from './ledger.js'
 import { MAX_COORDINATORS } from './coordinator-set.js'
 import { onboardingKey } from './onboarding.js'
+import { isInside } from './artifact-location.js'
 
 export const PRESET_ID = 'dsh-orchestrator-coordinator'
 export const WORKER_PRESET_ID = 'dsh-orchestrator-worker'
@@ -37,7 +38,7 @@ export const MAIN_SESSION_HINT = '尚未打开主会话，请先从面板「打�
 // workspace-write（`src/dispatch.js` 显式钉，父会话覆盖会被宿主种进子会话）。
 export const MAIN_PERMISSION_PRESET = 'read-only'
 
-/** 路径等价判断：同一目录（Windows 大小写不敏感）。adopt 只接受「指挥舱」工作区里的会话。 */
+/** 路径等价判断：同一目录（Windows 大小写不敏感）。 */
 const sameDir = (left, right) => {
   if (typeof left !== 'string' || typeof right !== 'string') return false
   if (left.trim() === '' || right.trim() === '') return false
@@ -117,16 +118,48 @@ export function createMainSession({
     }
   }
 
-  const ensureWorkspace = async () => {
+  /**
+   * adopt 接受哪些目录：插件自己的「指挥舱」（`workspacePath`）或宿主**已登记工作区**里的会话。
+   *
+   * 原来只认与 `workspacePath` 完全相同的目录（= 协调者只能在指挥舱）。放开后仍不放宽其它校验：
+   * agent 必须已加载、预设必须能拉回协调者、权限照样钉只读。判定顺序：
+   * ① 指挥舱本身；② 宿主 `resolveByPath` 命中（宿主自己的真实路径索引）；
+   * ③ `list()` 包含性（会话 cwd 可能是已登记工作区的子目录，而 resolveByPath 只认精确路径）。
+   * 取不到 workspaces 服务时只看指挥舱（老宿主/裁剪 profile 的降级）。
+   */
+  const acceptableWorkspace = async cwd => {
+    if (typeof cwd !== 'string' || cwd.trim() === '') return false
+    if (sameDir(cwd, workspacePath)) return true
+    const services = resolveWorkspaces()
+    if (services === undefined) return false
+    try {
+      const found = await services.resolveByPath?.(cwd)
+      if (found !== undefined && found !== null) return true
+    } catch { /* 目录不存在/未登记：交给下面的包含性判定 */ }
+    let list
+    try { list = services.list?.() } catch { list = undefined }
+    return Array.isArray(list)
+      && list.some(item => typeof item?.path === 'string' && item.path !== '' && isInside(item.path, cwd))
+  }
+
+  /**
+   * 确保某个目录是宿主工作区：命中就复用，没登记就先建目录再登记。
+   *
+   * @param {string} [cwd] 目标目录。默认插件自己的「指挥舱」（`workspacePath`）；
+   *   重建/代建会传入**原主协调者的 cwd**，让新会话留在用户自己的工作区里（取不到 cwd 才回落指挥舱）。
+   */
+  const ensureWorkspace = async (cwd = workspacePath) => {
     const services = resolveWorkspaces()
     if (services === undefined) return undefined
+    const target = typeof cwd === 'string' && cwd.trim() !== '' ? cwd : workspacePath
     // 工作区 API 是位置参数：create(path, title?)；目录必须先存在。
     // 注意 resolveByPath 是 async（内部 realpath，目录不存在会 reject ENOENT），必须 await 才能接住。
     let found
-    try { found = await services.resolveByPath?.(workspacePath) } catch { found = undefined }
+    try { found = await services.resolveByPath?.(target) } catch { found = undefined }
     if (found !== undefined) return found.id
-    await mkdir(workspacePath, { recursive: true })
-    const created = await services.create?.(workspacePath, workspaceName)
+    await mkdir(target, { recursive: true })
+    // 工作区名：指挥舱沿用构造参数；别的目录用目录名（不硬写「指挥舱」）。
+    const created = await services.create?.(target, sameDir(target, workspacePath) ? workspaceName : basename(target))
     return created?.id
   }
 
@@ -141,6 +174,13 @@ export function createMainSession({
     } catch {
       return undefined
     }
+  }
+
+  /** 会话所在的 cwd（重建/代建都跟着它走）；读不到返回 undefined（由 ensureWorkspace 回落指挥舱）。 */
+  const sessionCwdOf = sessionId => {
+    if (typeof sessionId !== 'string' || sessionId === '') return undefined
+    const cwd = sessionOf(sessionId, liveAgent(sessionId))?.header?.cwd
+    return typeof cwd === 'string' && cwd.trim() !== '' ? cwd : undefined
   }
 
   /**
@@ -182,7 +222,7 @@ export function createMainSession({
    * 0.36.0：**加入名单并提升为主**（不再替换指针）——旧协调者留在名单里，仍有任务入口与工具权限。
    * 不改名、不归档、不退役。校验（失败给可读 code，宿主路由渲染文案）：
    *   `ADOPT_NO_SESSION` 会话不存在/未加载；
-   *   `ADOPT_NOT_COCKPIT` 不在「指挥舱」工作区；
+   *   `ADOPT_NOT_COCKPIT` 不在任何已登记工作区（指挥舱也算；错误码沿用旧名，只改了文案）；
    *   `ADOPT_NOT_LIVE` agent 还没起（先在该会话里发一条消息再试）；
    *   `ADOPT_PRESET_LOCKED` 已用其他预设开始（宿主拒绝中途换预设：请新建空白会话并选「协调者」）；
    *   `ADOPT_BUSY` 另一次切换正在进行。
@@ -203,8 +243,9 @@ export function createMainSession({
       const session = sessionOf(sessionId, agent)
       if (session === undefined) return { ok: false, code: 'ADOPT_NO_SESSION' }
       const cwd = session?.header?.cwd
-      if (!sameDir(cwd, workspacePath)) {
-        return { ok: false, code: 'ADOPT_NOT_COCKPIT', params: { cwd: cwd ?? '未知', workspace: workspacePath } }
+      const inWorkspace = await acceptableWorkspace(cwd)
+      if (!inWorkspace) {
+        return { ok: false, code: 'ADOPT_NOT_COCKPIT', params: { cwd: cwd ?? '未知' } }
       }
       if (agent === undefined) return { ok: false, code: 'ADOPT_NOT_LIVE' }
       let preset = sessionPreset(agent) ?? (typeof session?.header?.agentPreset === 'string' ? session.header.agentPreset : undefined)
@@ -319,9 +360,10 @@ export function createMainSession({
       if (engine?.create === undefined) return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: '缺少 sessionController 服务（平台尚未就绪）' } }
       let workspaceId
       try {
-        workspaceId = await ensureWorkspace()
+        // 跟随当前主协调者所在的工作区（压力换新不该把人从用户仓库弹回指挥舱）；取不到 cwd 才回落指挥舱。
+        workspaceId = await ensureWorkspace(sessionCwdOf(previous))
       } catch (error) {
-        return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: `指挥舱工作区不可用：${error?.message ?? error}` } }
+        return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: `主会话工作区不可用：${error?.message ?? error}` } }
       }
       let created
       try {
@@ -452,8 +494,9 @@ export function createMainSession({
     const engines = resolveSessionController()
     if (engines?.create === undefined) return { ok: false, error: '创建主会话失败：缺少 sessionController 服务（平台尚未就绪）' }
     let workspaceId
-    try { workspaceId = await ensureWorkspace() } catch (error) {
-      return { ok: false, error: `指挥舱工作区不可用：${error?.message ?? error}` }
+    // 重建跟着原主协调者的工作区走（会话可能不在指挥舱）；取不到旧会话 cwd 才回落指挥舱。
+    try { workspaceId = await ensureWorkspace(sessionCwdOf(id)) } catch (error) {
+      return { ok: false, error: `主会话工作区不可用：${error?.message ?? error}` }
     }
     let created
     try {
