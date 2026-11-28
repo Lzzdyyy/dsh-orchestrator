@@ -136,11 +136,11 @@ export function createIdleWatchdog({
     system: true,
   }))
 
-  const deliver = (entries, text) => {
+  const deliver = (entries, text, target) => {
     if (notifier === undefined) return { delivered: false, reason: 'no-notifier' }
     const items = itemsOf(entries)
     try {
-      if (typeof notifier.summary === 'function') return notifier.summary(items, text) ?? { delivered: false, reason: 'unknown' }
+      if (typeof notifier.summary === 'function') return notifier.summary(items, text, target) ?? { delivered: false, reason: 'unknown' }
       for (const item of items) notifier.push?.(item)
       return { delivered: true }
     } catch (error) {
@@ -188,18 +188,28 @@ export function createIdleWatchdog({
     }
     // 先落去重标记再投递：严格「每任务一次」，投递被跳过也不会每轮重复刷。
     for (const entry of fresh) alerted.set(entry.task.id, entry.lastActivity)
-    const text = idleSummary(fresh, { max: maxSummary, labelFor, idleMinutes: idleThreshold })
-    try {
-      const outcome = deliver(fresh, text)
-      const count = fresh.length
-      if (isThenable(outcome)) {
-        // 异步通知通道：结果只用于日志，不阻塞巡检。
-        void outcome.then(value => reportOutcome(value, count), error => reportOutcome({ delivered: false, reason: error?.message ?? String(error) }, count))
-      } else {
-        reportOutcome(outcome, count)
+    // 多协调者：告警按任务所属协调者分组；未归属（旧任务/单协调者）回落到主协调者。
+    const groups = new Map()
+    for (const entry of fresh) {
+      const owner = typeof entry.task.coordinator_session === 'string' ? entry.task.coordinator_session.trim() : ''
+      const list = groups.get(owner)
+      if (list === undefined) groups.set(owner, [entry])
+      else list.push(entry)
+    }
+    for (const [owner, entries] of groups) {
+      const text = idleSummary(entries, { max: maxSummary, labelFor, idleMinutes: idleThreshold })
+      try {
+        const outcome = deliver(entries, text, owner === '' ? undefined : owner)
+        const count = entries.length
+        if (isThenable(outcome)) {
+          // 异步通知通道：结果只用于日志，不阻塞巡检。
+          void outcome.then(value => reportOutcome(value, count), error => reportOutcome({ delivered: false, reason: error?.message ?? String(error) }, count))
+        } else {
+          reportOutcome(outcome, count)
+        }
+      } catch (error) {
+        onWarn(`dsh-orchestrator: 空闲看门狗告警失败：${error?.message ?? error}`)
       }
-    } catch (error) {
-      onWarn(`dsh-orchestrator: 空闲看门狗告警失败：${error?.message ?? error}`)
     }
     return { checked: running.length, idle: idleIds, alerted: fresh.map(entry => entry.task.id) }
   }
