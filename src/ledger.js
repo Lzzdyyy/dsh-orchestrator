@@ -51,10 +51,14 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
 );
+-- 记忆生命周期（v2 计划 §1.1）：失效状态 + 过期 + 最后确认 + 取代来源 + 截断标记。
+-- 全部是**软失效**列：status 只改状态不删行；expired 是读侧派生态（active 且 expires_at<=now），不落库。
 CREATE TABLE IF NOT EXISTS memories (
   id TEXT PRIMARY KEY, project_key TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
   source_task_id TEXT, source_session_id TEXT, source TEXT, hash TEXT NOT NULL UNIQUE,
-  created_at INTEGER NOT NULL, last_used_at INTEGER, use_count INTEGER NOT NULL DEFAULT 0
+  created_at INTEGER NOT NULL, last_used_at INTEGER, use_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active', expires_at INTEGER, last_confirmed_at INTEGER,
+  superseded_by TEXT, truncated INTEGER NOT NULL DEFAULT 0, invalid_reason TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_memories_project ON memories(project_key, created_at DESC);
 -- 工作台 v1（P11）：组元数据。id 就是 tasks.group_id 字符串且**不可变**（改名只改 name）：
@@ -101,6 +105,20 @@ export async function openLedger(stateDir) {
     // 旧库/存量行 NULL = 协调者或早期版本写入。
     const memoryColumns = db.prepare('PRAGMA table_info(memories)').all().map(row => row.name)
     if (!memoryColumns.includes('source')) db.exec('ALTER TABLE memories ADD COLUMN source TEXT')
+    // 记忆生命周期（2026-11-29）：旧库逐列补齐 6 列，全部带默认值（SQLite 才能在非空表上 ADD）；
+    // 存量行因此自动是 active / 无过期 / 未截断——升级当天不产生可见行为变化，失效由启动的整理完成。
+    for (const [column, definition] of Object.entries({
+      status: "TEXT NOT NULL DEFAULT 'active'",
+      expires_at: 'INTEGER',
+      last_confirmed_at: 'INTEGER',
+      superseded_by: 'TEXT',
+      truncated: 'INTEGER NOT NULL DEFAULT 0',
+      invalid_reason: 'TEXT',
+    })) {
+      if (!memoryColumns.includes(column)) db.exec(`ALTER TABLE memories ADD COLUMN ${column} ${definition}`)
+    }
+    // 索引必须建在补列之后（旧库上先建会因列不存在直接抛）。
+    db.exec('CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(project_key, status, created_at DESC)')
     const taskColumns = db.prepare('PRAGMA table_info(tasks)').all().map(row => row.name)
     if (!taskColumns.includes('queued_at')) db.exec('ALTER TABLE tasks ADD COLUMN queued_at INTEGER')
     if (!taskColumns.includes('target_dir')) db.exec('ALTER TABLE tasks ADD COLUMN target_dir TEXT')

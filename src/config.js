@@ -7,6 +7,7 @@ import {
   CONTEXT_PRESSURE_THRESHOLD_DEFAULT, CONTEXT_PRESSURE_THRESHOLD_MAX, CONTEXT_PRESSURE_THRESHOLD_MIN,
 } from './main-context.js'
 import { DEFAULT_MAX_CHARS as DEFAULT_PREFERENCE_MAX_CHARS } from './preferences.js'
+import { DEFAULT_STATE_TTL_DAYS, MAX_STATE_TTL_DAYS } from './memory.js'
 import {
   POLICY_MAX_CHARS_DEFAULT, POLICY_MAX_CHARS_MAX, POLICY_MAX_CHARS_MIN, POLICY_PROFILE_DEFAULT, POLICY_PROFILES,
 } from './prompt-layers.js'
@@ -110,6 +111,11 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
   config.snapshotRetentionDays = Number.isFinite(raw?.snapshotRetentionDays) && raw.snapshotRetentionDays >= 1
     ? Math.min(30, Math.floor(raw.snapshotRetentionDays))
     : DEFAULTS.snapshotRetentionDays
+  // 记忆生命周期（2026-11-29）：状态/快照类事实的过期天数（0 = 关闭，不写 expires_at）。
+  // 启动时按当前值重算已有状态事实（不只影响新写入）；只碰 memories 事实层，不碰偏好单一事实源。
+  config.memoryStateTtlDays = Number.isFinite(raw?.memoryStateTtlDays)
+    ? Math.min(MAX_STATE_TTL_DAYS, Math.max(0, Math.floor(raw.memoryStateTtlDays)))
+    : DEFAULT_STATE_TTL_DAYS
   // 每日日报默认关闭；配置 HH:MM 才启用（例如 "09:00"）。
   config.digestAt = typeof raw?.digestAt === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.digestAt.trim())
     ? raw.digestAt.trim()

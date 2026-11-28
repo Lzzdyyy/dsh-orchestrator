@@ -624,6 +624,43 @@ test('M1 迁移：旧 kind=task-done 迁到 task-log 并重算 hash，重复打�
   again.close()
 })
 
+test('记忆生命周期迁移：旧库补 6 列 + status 索引，重复打开幂等，存量行默认 active/无过期/未截断', async () => {
+  const dir = tempDir()
+  // 手写「升级前」的 memories 表（没有生命周期列），插一行存量数据。
+  const legacy = new DatabaseSync(join(dir, 'tasks.sqlite'))
+  legacy.exec(`CREATE TABLE memories (
+    id TEXT PRIMARY KEY, project_key TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL,
+    source_task_id TEXT, source_session_id TEXT, source TEXT, hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL, last_used_at INTEGER, use_count INTEGER NOT NULL DEFAULT 0)`)
+  legacy.prepare('INSERT INTO memories (id, project_key, kind, text, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run('m-old1', 'c:/work/old', 'lesson', '结论：0.35.1 已完整发布', 'hash-old1', Date.now())
+  legacy.close()
+
+  const db = await openLedger(dir)
+  const columns = db.prepare('PRAGMA table_info(memories)').all().map(row => row.name)
+  for (const column of ['status', 'expires_at', 'last_confirmed_at', 'superseded_by', 'truncated', 'invalid_reason']) {
+    assert.equal(columns.includes(column), true, `旧库必须补出 ${column} 列`)
+  }
+  const row = db.prepare("SELECT status, expires_at, truncated, superseded_by, invalid_reason FROM memories WHERE id = 'm-old1'").get()
+  assert.equal(row.status, 'active')
+  assert.equal(row.expires_at, null)
+  assert.equal(Number(row.truncated), 0)
+  assert.equal(row.superseded_by, null)
+  assert.equal(row.invalid_reason, null)
+  assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_memories_status'").get(),
+    '补列后必须建 idx_memories_status（旧库上先建会抛）')
+  db.close()
+
+  // 第二次打开：不抛、列不重复、存量行值不变（迁移幂等）。
+  const again = await openLedger(dir)
+  const columnsAgain = again.prepare('PRAGMA table_info(memories)').all().map(item => item.name)
+  assert.equal(columnsAgain.length, columns.length)
+  const rowAgain = again.prepare("SELECT status, expires_at FROM memories WHERE id = 'm-old1'").get()
+  assert.equal(rowAgain.status, 'active')
+  assert.equal(rowAgain.expires_at, null)
+  again.close()
+})
+
 test('deleteTask：删任务行并级联 messages/notifications，返回删除计数；不存在返回 undefined', async () => {
   const db = await openLedger(tempDir())
   const task = createTask(db, { brief: sampleBrief({ title: '待删' }), coordinatorSession: 's-1' })

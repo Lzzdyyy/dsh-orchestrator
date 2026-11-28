@@ -128,6 +128,13 @@ export const CONFIG_FIELDS = Object.freeze([
     key: 'snapshotRetentionDays', group: 'memory', kind: 'number', min: 1, max: 30, integer: true, default: 7,
     label: '台账快照保留（天）',
   }),
+  // 记忆生命周期（2026-11-29）：状态/快照类事实的 TTL。
+  // 0 = 关闭过期（状态事实仍标 [现状]，但不再设 expires_at）。
+  Object.freeze({
+    key: 'memoryStateTtlDays', group: 'memory', kind: 'number', min: 0, max: 365, integer: true, default: 7,
+    label: '状态事实过期（天）',
+    hint: '版本/现状/快照类事实的 TTL：过期后不进 brief 注入与默认检索（context 审计视图仍可见）；启动时按当前值重算已有状态事实，0 = 关闭过期并清空过期时间',
+  }),
 
   // ── 偏好注入 ──────────────────────────────────────────────────
   Object.freeze({

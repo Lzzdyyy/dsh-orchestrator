@@ -36,7 +36,7 @@ test('addMemory 幂等；searchMemories 按项目隔离并命中中文关键词'
   const first = addMemory(db, { projectKey: project, kind: 'decision', text: '登录模块统一走 session cookie，不再新增 token 参数' })
   assert.ok(first)
   const duplicate = addMemory(db, { projectKey: project, kind: 'decision', text: '登录模块统一走 session cookie，不再新增 token 参数' })
-  assert.equal(duplicate, undefined)
+  assert.equal(duplicate.outcome, 'duplicate')
   addMemory(db, { projectKey: projectKeyOf('C:/work/b'), kind: 'note', text: '登录模块用另一个方案' })
   addMemory(db, { projectKey: GLOBAL_PROJECT, kind: 'preference', text: '用户偏好 pnpm' })
 

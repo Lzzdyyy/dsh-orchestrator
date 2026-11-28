@@ -33,6 +33,7 @@ import { createStartupReconciler } from './src/reconcile.js'
 import { createContextObserver, cleanupLegacyRotation, probeCompaction } from './src/main-context.js'
 import { createMainNav, planCoordinatorNav } from './src/main-nav.js'
 import { createIdleWatchdog } from './src/watchdog.js'
+import { maintainMemories, reconcileStateExpiry } from './src/memory.js'
 // 2026-11-23：子会话工具失败监听（只观察 tools/result，不改结果、不拦子会话自我纠错）。
 import { createChildToolFailureWatcher } from './src/child-tool-failure.js'
 import { createGoalBridge } from './src/goal.js'
@@ -318,6 +319,25 @@ export async function apply(ctx, rawConfig = {}) {
     migrateLegacyPreferences({ db, log: (event, fields) => logger.log(event, fields) })
   } catch (error) {
     warnings(`dsh-orchestrator: 旧偏好迁移失败（不影响加载，下次启动重试）：${error?.message ?? error}`)
+  }
+  // 记忆生命周期（2026-11-29）：openLedger 之后先回填 + 按当前 TTL 重算，再跑一轮确定性整理。
+  // 两步都幂等、只软失效；任一步失败只 warn，不阻断加载（读侧默认「全可见」，不会丢记忆）。
+  try {
+    const reconciled = reconcileStateExpiry(db, {
+      ttlDays: config.memoryStateTtlDays,
+      log: (event, fields) => logger.log(event, fields),
+    })
+    if (reconciled.changed > 0 || reconciled.backfilled > 0) {
+      logger.info?.(`dsh-orchestrator: 记忆生命周期回填 ${reconciled.backfilled} 条最后确认时间、`
+        + `按 ${reconciled.ttlDays} 天重算 ${reconciled.changed} 条过期时间（已过期 ${reconciled.expired} 条）`)
+    }
+  } catch (error) {
+    warnings(`dsh-orchestrator: 记忆生命周期回填/TTL 重算失败（不影响加载，下次启动重试）：${error?.message ?? error}`)
+  }
+  try {
+    maintainMemories(db, { log: (event, fields) => logger.log(event, fields), onWarn: warnings })
+  } catch (error) {
+    warnings(`dsh-orchestrator: 记忆整理失败（不影响加载）：${error?.message ?? error}`)
   }
   // 宿主自检（只诊断）：版本落在声明基线外时 warn 一次。真正拦人的是宿主：`package.json` 的
   // `engines.dsh` 会让宿主在**装载前**禁用本插件（装的时候拒装、启动的时候行被禁用），所以这条 warn
@@ -1005,6 +1025,8 @@ export async function apply(ctx, rawConfig = {}) {
     reportsDir: join(dir, 'reports'),
     releaseSession: target => dispatcher.releaseWritableRoots?.(target),
     pump: () => queue?.pump(),
+    // 记忆生命周期：自动沉淀（done → lesson）与 memory_note 共用同一个状态事实 TTL 口径。
+    stateTtlDays: config.memoryStateTtlDays,
     // G1：结算自动收场时收敛平台 goal：done → complete；其余终态（cancelled/failed/orphaned）→ clear。
     onTerminal: (task, status) => {
       void (status === 'done' ? goalBridge.complete(task.id, task.session_id) : goalBridge.clear(task.id, task.session_id))

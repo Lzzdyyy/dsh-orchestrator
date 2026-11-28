@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.38.0（2026-11-29）—— 记忆遗忘与整理（最小版，路线 B）
+
+**一句话**：`memories` 从「只增不减」补上遗忘与整理——6 列生命周期 + 读侧统一有效过滤 + 状态事实 7 天 TTL（同文续期 / 软删复活）+ 写时对账与启动一轮确定性取代 + `memory_note({action:'forget'})`；**不新增工具**（仍 12 个），不删任何记忆行（唯一物理删是协调者的 `hard+confirm`）。
+
+**为什么**：记忆只增不减，旧版本快照、被推翻的结论和过期的现状会一直注入 brief / 检索结果，越用越容易被不准确或陈旧的记忆误导。最小版只补「失效 + 过期 + 取代 + 人工遗忘」四件事，180 天归档、700 条容量归档、dry-run 预览与面板（用户拍板不做）都不做。
+
+**改了什么**
+- **数据模型**：`memories` 加 6 列（`status` / `expires_at` / `last_confirmed_at` / `superseded_by` / `truncated` / `invalid_reason`）+ `idx_memories_status`；旧库逐列 `ALTER` 幂等补列。`expired` 是读侧派生态（`active` 且 `expires_at<=now`），不落库。
+- **读侧单一判据**：`MEMORY_LIVE_SQL = status='active' AND (expires_at IS NULL OR expires_at > ?)`，检索/注入/计数/整理全部继承；`context({mode:'history'})` 默认打印一行【隐藏】计数，`includeInvalid:true` 用**独立窗口（≤5）**给审计视图（不占 active 的 `limit`）。
+- **状态事实 TTL**：`isStateFact(text)`（状态词 + 版本/提交锚点，排除过程类文本）+ `memoryStateTtlDays`（0–365，默认 **7**，0 = 关闭）；`addMemory` 写入即算 `expires_at`，同文重写对「active 已过期」续期、对 `archived` 复活（`superseded` 不复活）；启动时 `reconcileStateExpiry` 回填 `last_confirmed_at` 并按当前配置重算（同值不写）。
+- **确定性取代**：写时对账（同项目最近 200 条 live 事实）+ 启动一轮 `maintainMemories`；三组规则共用共享词 ≥4 闸门——状态取代 4/0.20、更正取代 4/0.25、近似重复 0.90 + **数字 token 全等**（否则 0.35.1/0.35.2 会被并掉）。只改 `status`/`superseded_by`，不删行、不改文本、不碰 `lessons/`。
+- **人工遗忘**：`memory_note({action:'forget', id})` 仅协调者；默认软删（`archived` + `forgot`，可审计可恢复），`hard:true + confirm:true` 才物理删；子会话调用拒绝并记 `memory.forget.rejected`。
+- **入口/配置**：`memory_note` 描述与 schema 加 `action`/`id`/`reason`/`hard`/`confirm`；`context` 加 `includeInvalid`；新增配置键 `memoryStateTtlDays`（配置面 26 → 27 键）；`settlement` 把同一 TTL 口径透传给自动沉淀（done → lesson）；`index.js` 启动接线（`openLedger` → `reconcileStateExpiry` → `maintainMemories`，各步 try/catch + warn）。
+- **文档**：`docs/LIMITATIONS.md` 改写「记忆生命周期、容量与检索」段（口径 + 不做的三件事 + 已知偏差）；`docs/ARCHITECTURE.md` 补生命周期/统一判据/整理触发点/遗忘入口；`docs/CONFIG.md`、`docs/TOOLS.md`、`README.md` 同步；文档总行数仍 **1800/1800**（CONFIG +1 行、其余等量压缩）。
+
+**边界**：不改偏好单一事实源（全局偏好仍只写 settings）、不改 worker 单任务 3 条护栏与检索打分/配额/停用词；`lessons/*.md` 不重写、不清理；不新增定时器（只在启动跑一轮 + 写时对账）。
+
+**验证**：全量 `pnpm test` **1,605 项（1,600 pass / 5 skip / 0 fail）**（基线 1,579 项 / 1,574 pass）；新增 `test/memory-lifecycle.test.js` 16 条覆盖状态判定/TTL/取代/过滤/审计窗口/回填重算/整理幂等/不碰文件/遗忘；`check:docs` 通过（1800/1800、配置 27 键、工具 12 个）、`check:client`/`check:client-size`（199,606 B / 204,800 B，余 5.1 KB）/`check:version` 通过；**真实台账只读副本演练**（887 行）：首轮 `expired=9` + `superseded=4` → 隐藏 13 条（lesson 7 / note 4 / decision 2），第二轮写步全 0、指纹一致，零 DELETE，`lessons/` 10 文件 10,717 B 不变，正常检索仍命中 5 条；反向演练「软失效→默认查不到 / 审计可见→SQL 还原恢复」全部成立；原件 `tasks.sqlite` 31,186,944 B / mtime 2026-11-29 01:11:50 前后一致。
+
 ## 0.37.3（2026-11-29）—— worker 开放 apply_patch + 最小改动纪律
 
 **一句话**：任务子会话现在可以直接调用 `apply_patch`（跨文件/分散改动不再拆成很多次 `edit`），W1 每回合新增“只做达成验收所必需的改动”，交付回报补上“零改动也要给证据”的分支；协调者预设仍是只读，不新增写工具。
@@ -2767,4 +2786,3 @@ L1 把目标与经验外置（brief 只留指引与指针），P1 让协调者�
 | 0.3.x | 发布流水线（provenance + 重复发布保护）、client id 回归、MIT LICENSE |
 | 0.2.x | 插件入口直达主会话、显示名文案、只读子任务（`readOnly`） |
 | 0.0.0-stage | npm 占位版本（已 deprecate） |
-

@@ -70,6 +70,37 @@ test('索引缺完整持久化时自然completed落failed；成功证据按任�
   db.close()
 })
 
+test('自动沉淀按配置 TTL：stateTtlDays 透传到 addMemory，stateTtlDays=0 不吃默认 7 天', async () => {
+  const db = await openLedger(tempDir())
+  const task = createTask(db, { brief: sampleBrief({ title: '自动沉淀' }), coordinatorSession: 's-1' })
+  transition(db, task.id, 'running', { sessionId: 'child-1' })
+  const reporter = createSettlementReporter({ db, notifier: { push() {} }, stateTtlDays: 0 })
+  const result = reporter.report({
+    taskId: task.id,
+    stopReason: 'completed',
+    output: '结论：当前版本 0.37.2 已完整发布（npm latest，带 provenance）',
+  })
+  assert.equal(result.to, 'delivered')
+  const rows = db.prepare("SELECT text, expires_at FROM memories WHERE kind = 'lesson'").all()
+  assert.equal(rows.length, 1, 'done 自动沉淀出一条 lesson')
+  assert.equal(rows[0].expires_at, null, 'TTL=0 时自动沉淀同样不设 expires_at')
+  db.close()
+
+  // 默认口径：7 天（与 memory_note 共用同一读侧规则）。
+  const db2 = await openLedger(tempDir())
+  const task2 = createTask(db2, { brief: sampleBrief({ title: '自动沉淀2' }), coordinatorSession: 's-1' })
+  transition(db2, task2.id, 'running', { sessionId: 'child-2' })
+  const reporter2 = createSettlementReporter({ db: db2, notifier: { push() {} } })
+  reporter2.report({
+    taskId: task2.id,
+    stopReason: 'completed',
+    output: '结论：当前版本 0.37.3 已完整发布（npm latest）',
+  })
+  const row2 = db2.prepare("SELECT expires_at, created_at FROM memories WHERE kind = 'lesson'").get()
+  assert.equal(Math.round((Number(row2.expires_at) - Number(row2.created_at)) / 86_400_000), 7)
+  db2.close()
+})
+
 test('mapSettle：平台五个 stopReason 的映射与死因', () => {
   // 两段式终态：completed 先落「已交付待确认」，确认/超时才 done。
   assert.deepEqual(mapSettle('completed'), { status: 'delivered', reason: null, stopReason: 'completed' })

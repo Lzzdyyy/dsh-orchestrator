@@ -40,16 +40,15 @@
 - **子会话能读上下文，也能写项目记忆（但只限自己任务的项目）**：`context` 三种 mode 对子会话只读开放（与协调者同一条实现）；`memory_note` 子会话可用（worker 预设 `preset-tools` 是 keep-only），但执行层按台账归属做硬护栏——只能写自己任务 `target_dir` 的项目 `note`/`lesson`/`decision`，单任务最多 3 条、同 `kind`+`text` 幂等、行上记 `source:'worker'` + taskId/sessionId；`preference`、全局/跨项目记忆、没有 target 的任务、找不到归属的会话一律拒绝，并给替代路径（写 `task_report` 的 summary / 让协调者记），记 `memory.note.rejected`。**能力声明在预设层、归属校验在执行层**：换成自带 allow 名单的 `workerPreset` 时要自己把 `memory_note` 放进 allow，否则子会话看不到它。
 - **`context` 不是任意文件读取**：只读台账/记忆/已登记工作区与白名单文件（README/AGENTS/`docs/ARCHITECTURE.md`/package 等），不枚举全盘、不读 `.env`；子会话拿到的默认项目目录仍是主会话目录（要读自己的目标仓库请显式传 `target` / `project`）。
 
-## 记忆容量与检索（0.25.1）
+## 记忆生命周期、容量与检索（0.25.1 / 2026-11-29）
 
-- **淘汰分层**：日志层 `task-log` 单项目留最新 **200 条**（超出按 `created_at` 删最老的日志），**事实层不参与淘汰**。旧口径「单项目 300 条总量」已删除——它把事实和日志混算，日志写入量是事实的 2–3 倍，活跃一两天就会删掉手记的 decision/note。事实层没有全表上限，长期只增；要清只能手删台账行。
+- **生命周期与淘汰分层**：`memories` 有 6 个生命周期列（`status`/`expires_at`/`last_confirmed_at`/`superseded_by`/`truncated`/`invalid_reason`）；读/计数/注入/整理统一用 `MEMORY_LIVE_SQL`（`active` 且未过期），`expired` 是**派生态**不落库。状态/快照类事实按 `memoryStateTtlDays`（默认 7 天）过期，同文重写会续期、软删的同文重写会复活。日志层 `task-log` 单项目留最新 **200 条**；事实层不做容量淘汰，但会被确定性取代（状态/更正/近似重复）或人工 `forget` 软失效——**行永不自动删除**（旧「单项目 300 条总量」口径已删除）。
+- **不做的三件事**：180 天未用归档、700 条/项目容量归档、dry-run 预览入口（用户拍板不做）。代价是「长期不用」本身不会让记忆消失，只能靠 TTL、取代和人工 `forget`；失效条可用一条 SQL 还原（`UPDATE memories SET status='active', superseded_by=NULL, expires_at=NULL, invalid_reason=NULL`），整体回滚靠 `snapshots/`。
+- **已知偏差**：① 复活/续期**不刷新** `source_task_id`，worker 单任务 3 条名额按旧任务计；② `isStateFact` 是启发式——误判的条 7 天后退出注入（可审计可恢复），漏判的条按旧行为常驻；③ `lessons/*.md` 仍是派发时覆盖的快照，整理**不重写、不清理**它。
 - **检索默认范围**：`context({ mode: 'history' })` 不传 `project` 时**只查 `global` 跨项目记忆**（首行【检索范围】写明「未含项目记忆」）。这是有意的：协调者没有单一项目上下文，猜一个项目会串味。查项目记忆要传绝对目录/工作区名；数组最多合并 2 个项目键（另自动带 `global`），`'all'` 查全部项目。未知名项目给一行警告，不静默回落。
-- **质量门槛的代价**：多词查询要求命中 ≥2 个词（或分数 ≥2），单词查询命中即相关；「任务/插件/测试/代码/文件/项目」等通用词不进 token。所以「只共一个通用词」的记忆不再返回——召回变少是有意的，别把「查不到」直接当丢数据。
-- **配额**：`decision`/`preference` 在一次检索里最多占 2 条，其余槽位给 `lesson`/`note`；如果候选全是决策/偏好，仍按分数补满（不为配额少返回结果）。
+- **质量门槛与配额的代价**：多词查询要求命中 ≥2 个词（或分数 ≥2），单词查询命中即相关；「任务/插件/测试/代码/文件/项目」等通用词不进 token——「只共一个通用词」的记忆不再返回，召回变少是有意的。`decision`/`preference` 一次检索最多占 2 条，其余槽位给 `lesson`/`note`（候选全是决策类时按分数补满）。
 - **架构文档的截断**：`context({ mode: 'project' })` 默认只读 `docs/ARCHITECTURE.md` 前 1200 字（项目背景总输出 ≤8000 字），`include: ['docs/ARCHITECTURE.md']` 才给前 4000 字；`include` 白名单外一律不读。
-- **旧偏好迁移是一次性写操作**：启动时把 `memories` 里 `project='global'` 的 `preference` 搬进 `settings.orchestrator_preferences`，幂等标记 `orchestrator_preferences_migrated`；带「更正/修正/纠正」标记的条目取代它指向的旧条目（如 present 展示数量取 1–4）。迁移成功后旧行**从 `memories` 删除**（不双写），迁移了哪几条记在日志 `memory.preferences.migrated`；没有旧行时不写任何 settings。
-- **worktree 记忆只归一未来写入**：`done` 的 projectKey 取 `brief.target → repo_root → target_dir`，新写入不再落到 `.agents/worktrees/t-*` 键；历史上已经在分裂键下的旧行**没有迁移代码**（要查旧经验得显式传检出路径）。
-
+- **旧偏好迁移与 worktree 归一**：启动时把 `memories` 里 `project='global'` 的 `preference` 搬进 `settings.orchestrator_preferences`（幂等标记 `orchestrator_preferences_migrated`；带「更正/修正/纠正」标记的条目取代旧条目；成功后旧行从 `memories` 删除，不双写）。`done` 的 projectKey 取 `brief.target → repo_root → target_dir`，新写入不再落到 `.agents/worktrees/t-*` 键；历史分裂键下的旧行**没有迁移代码**（要查旧经验得显式传检出路径）。
 
 ## 交接契约（D2）
 

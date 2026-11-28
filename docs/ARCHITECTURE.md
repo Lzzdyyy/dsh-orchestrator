@@ -421,13 +421,13 @@
 
 审计（`reports/memory-and-main-session-audit.md`）的结论是「写健康、读靠运气」：默认 `history` 只查 `global`（254 条项目记忆一条查不到）、注入命中 token 重合度均值 20%、日志层占 65% 却在混算配额里淘汰手记事实、worktree 任务的记忆落在 8 个分裂键下。落地包只改检索与配额、不改表：
 
-- **检索范围可见（P0-a）**：`historyView` 首行固定打印 `【检索范围】<project_key>｜+ global` 或 `【检索范围】global（未含项目记忆）`；L1 硬规则与 W1 的上下文引导（`WORKER_CONTEXT_HINT`）都写明「查本项目经验要显式传 `project:<target_dir 或工作区名>`」。**默认键仍是 global**（不采纳「默认改 `defaultDir()`」：协调者 cwd 是指挥舱，推断出来的项目键对指挥舱无效）。
-- **多键与 all（P0-b）**：`resolveHistoryScope` 接受 绝对路径 / 工作区名 / 数组（去重后取前 **2** 个键）/ `'all'`；`normalizeProjectKeys` 统一归一（自动补 `global`，`'all'` = 不按项目过滤），`searchMemories` 合并后统一按分数截 `limit`。未知名项目给一行 `【警告】`，不再静默回落。
-- **质量门槛**：`memoryTokens` 的停用词表扩到 27 个（任务/插件/测试/代码/文件/项目… + 常见英文）；`searchMemories` 对多词查询要求命中 ≥2 个词或 `score ≥ 2`（decision 的 +2 权重也算分），单词查询命中即相关。
-- **分层配额**：`pickLayered` 让 `decision`/`preference` 在一次结果里最多占 2 条，剩余槽位先给 `lesson`/`note`；候选全是决策类时按分数补满。
+- **检索范围可见 + 多键（P0-a/P0-b）**：`historyView` 首行固定打印 `【检索范围】<project_key>｜+ global` 或 `【检索范围】global（未含项目记忆）`；L1 硬规则与 W1 的上下文引导（`WORKER_CONTEXT_HINT`）都写明「查本项目经验要显式传 `project:<target_dir 或工作区名>`」。**默认键仍是 global**（不采纳「默认改 `defaultDir()`」：协调者 cwd 是指挥舱，推断出来的项目键对指挥舱无效）。`resolveHistoryScope` 接受绝对路径 / 工作区名 / 数组（去重后取前 **2** 个键）/ `'all'`；`normalizeProjectKeys` 统一归一（自动补 `global`，`'all'` = 不按项目过滤），`searchMemories` 合并后统一按分数截 `limit`；未知名项目给一行 `【警告】`，不再静默回落。
+- **质量门槛与分层配额**：`memoryTokens` 的停用词表扩到 27 个（任务/插件/测试/代码/文件/项目… + 常见英文）；`searchMemories` 对多词查询要求命中 ≥2 个词或 `score ≥ 2`（decision 的 +2 权重也算分），单词查询命中即相关。`pickLayered` 让 `decision`/`preference` 在一次结果里最多占 2 条，剩余槽位先给 `lesson`/`note`；候选全是决策类时按分数补满。
 - **结果分块**：`historyView` 把事实层（`MEMORY_FACT_KINDS`）与日志层（`task-log`/旧 `task-done`）分两次查，日志单独成块、最多 2 条、排在事实层之后，不再挤占 `limit` 槽位。
-- **淘汰分层**：`addMemory` 只在写入日志层时执行淘汰，单项目保留最新 `MAX_TASK_LOG_PER_PROJECT = 200` 条；事实层一条不删（旧「单项目 300 条」常量已删除）。
-- **worktree 归一**：`task_report done` 的 projectKey 取 `brief.target ?? repo_root ?? target_dir`——隔离任务的 `target_dir` 是检出目录，以前直接用它写出 `.agents/worktrees/t-*` 分裂键。
+- **淘汰分层与 worktree 归一**：`addMemory` 只在写入日志层时执行淘汰，单项目保留最新 `MAX_TASK_LOG_PER_PROJECT = 200` 条；事实层不按容量删（旧「单项目 300 条」常量已删除）。`task_report done` 的 projectKey 取 `brief.target ?? repo_root ?? target_dir`——隔离任务的 `target_dir` 是检出目录，以前直接用它写出 `.agents/worktrees/t-*` 分裂键。
+- **记忆生命周期（2026-11-29）**：`memories` 加 6 列（`status`/`expires_at`/`last_confirmed_at`/`superseded_by`/`truncated`/`invalid_reason`）+ `idx_memories_status`；`MEMORY_LIVE_SQL = status = 'active' AND (expires_at IS NULL OR expires_at > ?)` 是读/计数/整理/注入的**唯一**有效判据（`expired` 是派生态，不落库），状态事实由 `isStateFact` 判定并按 `memoryStateTtlDays`（默认 7、0=关闭）带 TTL。
+- **整理触发点**：`addMemory` 写时对账（同项目最近 200 条 live 事实）+ `index.js` 启动一轮 `maintainMemories`（状态取代 4/0.20、更正取代 4/0.25、近似重复 0.90+数字全等）；只改 `status`/`superseded_by`，永不删行、不碰 `lessons/`。
+- **遗忘与审计入口**：`memory_note({action:'forget'})` 仅协调者，默认软删（`archived` + `invalid_reason='forgot'`，可审计可恢复），`hard:true + confirm:true` 才 DELETE；`context({mode:'history'})` 默认只给 live 并打印【隐藏】计数，`includeInvalid:true` 用独立窗口（≤5）给审计视图。
 - **项目背景白名单**：`projectContextFor` 增加 `docs/ARCHITECTURE.md`（默认前 1200 字，`include:['docs/ARCHITECTURE.md']` 给前 4000 字；总输出 ≤8000 字），未识别 include 给一行提示。
 - **旧偏好迁移**：`migrateLegacyPreferences`（`src/preferences.js`）启动时把 `memories` 的 global `preference` 搬进 `settings.orchestrator_preferences`：带「更正/修正/纠正/推翻/不再用」标记的条目按共享主题词（≥3）取代旧条目，写成功后删除 memories 行（不双写），失败不写标记、下次重试；没有旧行时不动 settings。
 

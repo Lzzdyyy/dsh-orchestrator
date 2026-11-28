@@ -8,7 +8,9 @@
 // B1：结算同时把子会话最后一条 assistant 消息落进台账（短内联 / 长写 reports 文件），
 //     主会话用 task_status 就能读到全文，不必再打开子会话历史；delivered/done 上只补消息、不改状态。
 import { addMessage, findTaskBySession, getTask, getSetting, setTaskLastMessage, transition, setTaskDeliveryPending } from './ledger.js'
-import { addMemory, projectKeyOf, taskLogText, TASK_LOG_KIND, LESSON_KIND, distillLessons } from './memory.js'
+import {
+  DEFAULT_STATE_TTL_DAYS, addMemory, projectKeyOf, taskLogText, TASK_LOG_KIND, LESSON_KIND, distillLessons,
+} from './memory.js'
 // 链式自动放行（chain:'auto'）：交付时仍有 waiting_dep 下游 → 复用确认入口收成 done（见 src/delivered.js）。
 import { autoCloseChainDelivered } from './delivered.js'
 // 自动放行的通知追加句（与 task_report 那条交付路径共用同一句）。
@@ -80,6 +82,9 @@ export function createSettlementReporter({
   // 返回 undefined/null 表示不改。钩子内部吞错，收集失败不能回滚已经落库的终态。
   beforeNotify = () => undefined,
   senderOf = () => undefined,
+  // 记忆生命周期：自动沉淀（done → lesson）也要用同一个状态事实 TTL 口径，
+  // 否则 memoryStateTtlDays 只对 memory_note 生效、对自动经验不生效（两份口径）。
+  stateTtlDays = DEFAULT_STATE_TTL_DAYS,
 } = {}) {
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志失败不能打断结算 */ }
@@ -271,7 +276,7 @@ export function createSettlementReporter({
       try {
         const projectKey = projectKeyOf(task.brief?.target ?? task.repo_root ?? task.target_dir)
         addMemory(db, { projectKey, kind: TASK_LOG_KIND, text: taskLogText(task.title, summary), sourceTaskId: task.id, sourceSessionId: task.session_id })
-        for (const text of distillLessons(summary, { max: 2 })) addMemory(db, { projectKey, kind: LESSON_KIND, text, sourceTaskId: task.id, sourceSessionId: task.session_id })
+        for (const text of distillLessons(summary, { max: 2 })) addMemory(db, { projectKey, kind: LESSON_KIND, text, sourceTaskId: task.id, sourceSessionId: task.session_id, stateTtlDays })
       } catch { /* 记忆失败不能影响交付 */ }
       try {
         chainAuto = autoCloseChainDelivered({

@@ -14,8 +14,8 @@
 | `task_list` | 活跃/历史任务（`active` / `group` 过滤）；`view:'inbox'` 是收件箱：待决、待确认、失败/丢失、长时间没动静 |
 | `task_status` | 单任务详情：依赖、写域、分组、优先级、问题、交付/关闭时间、验收（每条检查的退出码/耗时）、交接、目标状态与轮次（`x/y`）、官方 Team 关联、最近消息、最近一次结构化工具失败（工具/category/可重试性/证据首行）；`include:'full'` 从宿主会话日志冷读最新回复全文（读不到给摘要 + 原因） |
 | `task_message` | 子任务动作统一入口：`action:'message'`（默认，续派/追问，复用原会话；计划任务上只记讨论或转修订，**不批准**）/ `'approve'` 显式批准计划（前置：已交回 blocked 报告 + 计划文档已落盘 + 子会话停在等你确认；成功切回可写 + 落审批审计，之后再用 message 续派）/ `'resume'` 续跑失败·丢失（或超时完成）任务的原会话 / `'stop'` 停止 / `'retry'` 重派 failed·orphaned（新任务新会话）/ `'close'` 把「已交付待确认」确认成 `done` |
-| `context` | 只读读上下文（协调者与子会话都能调）：`mode:'history'`（默认，记忆/历史任务/历史会话；首行【检索范围】，查项目记忆要传 `project`）/ `'project'`（项目白名单文件含 `docs/ARCHITECTURE.md`、结构、最近任务、相关记忆）/ `'workspaces'`（已登记工作区与仓库采样索引） |
-| `memory_note` | 记一条跨任务有效的决策/经验，或一条偏好。协调者（主会话）可写任意项目与全局偏好；任务子会话只能写**自己任务 `target_dir`** 的项目记忆（`note`/`lesson`/`decision`，单任务最多 3 条、同 `kind`+`text` 幂等），写 `preference` 与全局/跨项目记忆会被拒并给替代路径；`kind:'preference'` 不传 `project` 时写进协调者偏好（每回合注入、立即生效） |
+| `context` | 只读读上下文（协调者与子会话都能调）：`mode:'history'`（默认，记忆/历史任务/历史会话；首行【检索范围】，查项目记忆要传 `project`；默认只给未失效/未过期的记忆并打印【隐藏】计数，`includeInvalid:true` 加一块独立窗口的审计视图）/ `'project'`（项目白名单文件含 `docs/ARCHITECTURE.md`、结构、最近任务、相关记忆）/ `'workspaces'`（已登记工作区与仓库采样索引） |
+| `memory_note` | 记忆操作统一入口。`action:'remember'`（默认）：记一条跨任务有效的决策/经验/偏好；协调者可写任意项目与全局偏好，任务子会话只能写**自己任务 `target_dir`** 的项目记忆（`note`/`lesson`/`decision`，单任务最多 3 条、同 `kind`+`text` 幂等），写 `preference` 与全局/跨项目记忆会被拒并给替代路径；`kind:'preference'` 不传 `project` 时写进协调者偏好（每回合注入、立即生效）；版本/现状类事实默认 7 天后过期，同文重写按当前 TTL 续期。`action:'forget'`（仅协调者，需 `id`）：默认软删（`archived`，可审计可恢复），`hard:true + confirm:true` 才物理删除 |
 | `read_workspace` | 读产物正文：主会话工作区内文件/目录，或任务已登记产物；越界/`../`/符号链接逃逸/未登记均被拒；大文件按行窗口截断给续读 `offset` |
 | `capability_pack` | 能力包工厂：`list` / `describe` / `create` / `update` / `delete` / `open` / `install` / `uninstall` / `health` / `export-static`。写动作先不传 `confirm` 看 dry-run 计划（文件树 + 预设行 + 安装确认卡），再带 `confirm:true` + `clientRequestId` 执行；装 CLI 须先看确认卡（实测体积/耗时）再带 `planHash`；内置包只读；包会话是普通根会话（不写台账、不进队列） |
 

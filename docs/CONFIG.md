@@ -25,6 +25,7 @@
 | `policyMaxChars` | `8000` | 协调者 policy 字符预算（2000–20000）：超出按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，**硬规则段与拍板流程段永不丢**，每次丢段 warn 一次 |
 | `promptProfile` | `full` | policy 档位：`full` 八段全渲染 / `minimal` 只留硬规则 + 拍板流程（省预算、不可逆闸门不丢） |
 | `snapshotRetentionDays` | `7` | 台账快照保留天数（1–30） |
+| `memoryStateTtlDays` | `7` | 状态/快照类事实（版本、发布状态、workspace 快照…）的过期天数（0–365，**0 = 关闭**并清空已有过期时间）；过期后不进 brief 注入与默认检索，`context(includeInvalid:true)` 审计视图仍可见；启动时按当前值重算已有状态事实 |
 | `sameDirGuard` | `require` | 同写域并发防护：`require`（默认，拒绝）/ `warn`（只警告）/ `off`（关闭） |
 | `worktreePolicy` | `auto` | `required` / `auto` / `off`；渲染进协调者 policy，只兜底「要不要隔离」，不包办分支名（名字由 `task_create.worktreeBranch` 传） |
 | `worktreeRecentDays` | `7` | 「近期活跃分支」窗口（1–90） |

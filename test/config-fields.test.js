@@ -116,7 +116,7 @@ test('废弃键不出现在 UI 字段表', () => {
   }
 })
 
-test('语义对齐：字段表只投影 loadConfig({}) 实际产出的 26 个键', () => {
+test('语义对齐：字段表只投影 loadConfig({}) 实际产出的 27 个键', () => {
   // 反向验证：把已删的 7 键任意一个加回 config-fields.js → 本条立刻红。
   const deleted = ['keepAlive', 'keepAliveMode', 'keepAliveMaxRounds', 'keepAlivePrompt', 'mergeWindowMs', 'stallRounds', 'preferencesMaxItems', 'worktreeBranchPrefix']
   for (const key of deleted) {
@@ -129,7 +129,7 @@ test('语义对齐：字段表只投影 loadConfig({}) 实际产出的 26 个键
   ]) {
     assert.equal(FIELD_KEYS.includes(key), false, `${key} 已删除（轮换整套下线）`)
   }
-  assert.equal(FIELD_KEYS.length, 26, '字段表应与 loadConfig({}) 的 26 键同规模')
+  assert.equal(FIELD_KEYS.length, 27, '字段表应与 loadConfig({}) 的 27 键同规模')
   // 续跑只剩「按任务声明」这一条路：不再有续跑分组，也没有任何 keepalive 分组。
   assert.deepEqual(FIELD_GROUPS.map(group => group.id).includes('keepalive'), false, '续跑分组应随四个续跑键一起删除')
 })
@@ -161,7 +161,7 @@ test('「主会话」分组：2 个字段（提醒阈值可编辑 + 协调者覆
   // 只读只有一处，且理由明确：填错会让协调者指向不存在的会话（高危误操作）。
   assert.equal(FIELD_BY_KEY.coordinatorSession.readonly, true, 'coordinatorSession 应保持只读')
   assert.equal(EDITABLE_KEYS.includes('coordinatorSession'), false, 'coordinatorSession 不得下发保存')
-  assert.equal(EDITABLE_KEYS.length, CONFIG_FIELDS.length - 1, '22 键里只有 coordinatorSession 只读')
+  assert.equal(EDITABLE_KEYS.length, CONFIG_FIELDS.length - 1, '只有 coordinatorSession 只读')
 
   // 卡片保存路径：提醒阈值经 loadConfig 归一化后真读到新值；coordinatorSession 走手改 YAML。
   assert.equal(loadConfig({ contextPressureThreshold: 0.55 }).contextPressureThreshold, 0.55)
@@ -185,6 +185,31 @@ test('P0-3 volatile 必须解包：不解包时 loadConfig 丢弃配置，解包
   assert.deepEqual(unwrapVolatile({ a: 1 }), { a: 1 })
   assert.deepEqual(unwrapVolatile(null), {})
   assert.equal(unwrapVolatile({ v: lookalike }).v, lookalike)
+})
+
+// ── 记忆生命周期（2026-11-29）：1 个新配置键 ──────────────────────
+
+test('记忆生命周期 1 键：memoryStateTtlDays（0–365，默认 7，0=关闭）', () => {
+  const ttl = FIELD_BY_KEY.memoryStateTtlDays
+  assert.ok(ttl !== undefined, '字段表必须有 memoryStateTtlDays')
+  assert.equal(ttl.kind, 'number')
+  assert.equal(ttl.integer, true)
+  assert.equal(ttl.default, 7)
+  assert.equal(ttl.min, 0)
+  assert.equal(ttl.max, 365)
+  assert.ok(EDITABLE_KEYS.includes('memoryStateTtlDays'))
+  assert.match(ttl.hint, /0 = 关闭/)
+  // 运行时归一化与字段表一致：默认 7；0 = 关闭；越界夹取；非数字回落默认。
+  assert.equal(loadConfig({}).memoryStateTtlDays, 7)
+  assert.equal(loadConfig({ memoryStateTtlDays: 0 }).memoryStateTtlDays, 0)
+  assert.equal(loadConfig({ memoryStateTtlDays: 999 }).memoryStateTtlDays, 365)
+  assert.equal(loadConfig({ memoryStateTtlDays: -3 }).memoryStateTtlDays, 0)
+  assert.equal(loadConfig({ memoryStateTtlDays: 'x' }).memoryStateTtlDays, 7)
+  // 分组：键落在「记忆与快照」组，页面上一眼能找到。
+  const group = FIELDS_BY_GROUP.find(item => item.id === 'memory')
+  assert.ok(group)
+  assert.deepEqual(group.fields.map(item => item.key),
+    ['memoryInject', 'memoryLimit', 'snapshotRetentionDays', 'memoryStateTtlDays'])
 })
 
 // ── P0-4：schemastery 解析失败不得拖垮整个插件 ────────────────────

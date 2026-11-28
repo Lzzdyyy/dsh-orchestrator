@@ -16,9 +16,10 @@ import { dependencyState, promoteDependents, upstreamBrief, validateDepends } fr
 import { renderTaskDetail } from './task-detail.js'
 import { failureRecordLines, normalizeFailureRecord } from './failure-record.js'
 import {
-  GLOBAL_PROJECT, LESSON_KIND, MAX_FACT_CHARS, MAX_WORKER_MEMORIES_PER_TASK, MEMORY_FACT_KINDS,
-  MEMORY_SOURCE_WORKER, TASK_LOG_KIND, addMemory, buildLessonBlock, buildMemoryBlock, countWorkerMemories,
-  distillText, memoryKindLabel, memoryTokens, projectKeyOf, remember, searchMemories,
+  DEFAULT_STATE_TTL_DAYS, GLOBAL_PROJECT, LESSON_KIND, MAX_FACT_CHARS, MAX_WORKER_MEMORIES_PER_TASK,
+  MEMORY_FACT_KINDS, MEMORY_SOURCE_WORKER, TASK_LOG_KIND, buildLessonBlock, buildMemoryBlock,
+  countWorkerMemories, distillText, forgetMemory, memoryAgeLabel, memoryHiddenCounts, memoryInvalidLabel,
+  memoryLineLabel, memoryRowState, memoryTokens, projectKeyOf, remember, searchMemories,
 } from './memory.js'
 import {
   addMessage, createTask, findTaskBySession, getTask, lastSentMessageId, listTasks, recentMessages, setMessageDelivery,
@@ -1204,6 +1205,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
   // - task-log 单独成块、最多 2 条、排在事实层之后（把检索槽位还给事实层）。
   const MAX_HISTORY_PROJECT_KEYS = 2
   const MAX_HISTORY_LOG_ROWS = 2
+  // 审计视图的失效块：独立窗口（不占 active 的 limit），最多 5 条（F1 的教训）。
+  const MAX_HISTORY_INVALID_ROWS = 5
   const LOG_LAYER_KINDS = Object.freeze([TASK_LOG_KIND, 'task-done'])
   /** project 参数 → { keys: string[]|null, label, warnings }；keys=null 表示 'all'（不按项目过滤）。 */
   const resolveHistoryScope = value => {
@@ -1244,10 +1247,31 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     const limit = Number.isFinite(args.limit) ? Math.min(10, Math.max(1, Math.floor(args.limit))) : 5
     const scope = resolveHistoryScope(args.project)
     const tokens = memoryTokens(query)
-    // 事实层与日志层分开查：日志层单独成块、最多 2 条，不占事实层的 limit 槽位。
+    // 记忆生命周期：默认只查 active/未过期；includeInvalid 是**审计视图**，回答「被隐藏的旧说法写了什么」。
+    // 失效块用**独立查询 + 独立窗口**（≤5），不与 active 共用 limit——否则 limit=5 时 active 满额就把
+    // 失效行挤出窗口，审计视图反而看不到它们（F1）。
+    const includeInvalid = args.includeInvalid === true
+    const now = Date.now()
     const memoryScope = scope.keys === null ? 'all' : scope.keys
+    // 事实层与日志层分开查：日志层单独成块、最多 2 条，不占事实层的 limit 槽位。
     const facts = searchMemories(db, { projectKeys: memoryScope, query, limit, kinds: MEMORY_FACT_KINDS })
     const logs = searchMemories(db, { projectKeys: memoryScope, query, limit: MAX_HISTORY_LOG_ROWS, kinds: LOG_LAYER_KINDS })
+    const invalidRows = includeInvalid
+      ? searchMemories(db, {
+        projectKeys: memoryScope, query, limit: MAX_HISTORY_INVALID_ROWS, includeInvalid: true, invalidOnly: true,
+      })
+      : []
+    const hidden = memoryHiddenCounts(db, { projectKeys: memoryScope })
+    const memoryLine = row => {
+      const state = memoryRowState(row, now)
+      const age = memoryAgeLabel(row.createdAt, now)
+      const agePart = age === '' ? '' : `（${age}）`
+      const truncated = row.truncated ? '（写入时截断）' : ''
+      if (state === 'active') return `- ${row.id} [${memoryLineLabel(row)}]${agePart} ${row.text}${truncated}`
+      const reason = state === 'expired' ? '已过期' : memoryInvalidLabel(row.invalidReason)
+      const target = row.supersededBy === null || row.supersededBy === undefined ? '' : `→${row.supersededBy}`
+      return `- ${row.id} [${reason}${target}]${agePart} ${row.text}${truncated}`
+    }
     const tasks = listTasks(db, { active: false })
       .map(task => {
         const latest = recentMessages(db, task.id, 1)[0]?.rendered ?? ''
@@ -1276,13 +1300,33 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     // 首行必须是【检索范围】——调用方据此判断「要不要显式传 project 再查一次」。
     const blocks = [`【检索范围】${scope.label}`]
     for (const warning of scope.warnings) blocks.push(`【警告】${warning}`)
-    if (facts.length > 0) {
+    const activeFacts = facts.filter(row => memoryRowState(row, now) === 'active')
+    if (activeFacts.length > 0) {
       // 标出层：lesson/decision/preference/note 是事实层（可注入 brief）。
-      blocks.push(`【记忆】\n${facts.map(row => `- [${memoryKindLabel(row.kind)}] ${row.text}`).join('\n')}`)
+      blocks.push(`【记忆】\n${activeFacts.map(memoryLine).join('\n')}`)
     }
     if (logs.length > 0) {
       // 日志层单独一块、最多 2 条：task-log 只归档、不注入 brief，别挤掉事实层的槽位。
-      blocks.push(`【任务日志】最多 ${MAX_HISTORY_LOG_ROWS} 条（日志层，只归档）\n${logs.map(row => `- [${memoryKindLabel(row.kind)}] ${row.text}`).join('\n')}`)
+      blocks.push(`【任务日志】最多 ${MAX_HISTORY_LOG_ROWS} 条（日志层，只归档）\n${logs.map(memoryLine).join('\n')}`)
+    }
+    if (!includeInvalid && hidden.total > 0) {
+      // 隐藏计数：让人看见「这里少了几条」，并给出唯一的审计入口。
+      const parts = [
+        hidden.superseded > 0 ? `${hidden.superseded} 条已被取代` : '',
+        hidden.expired > 0 ? `${hidden.expired} 条已过期` : '',
+        hidden.archived > 0 ? `${hidden.archived} 条已归档/遗忘` : '',
+      ].filter(Boolean).join('、')
+      blocks.push(`【隐藏】另有 ${hidden.total} 条失效/过期记忆未显示（${parts}）`
+        + '：context({ mode: "history", query: "…", includeInvalid: true }) 可查看')
+    }
+    if (invalidRows.length > 0) {
+      blocks.push(`【已失效/过期记忆】最多 ${MAX_HISTORY_INVALID_ROWS} 条（审计视图，独立于上面 active 结果的 limit）`
+        + `\n${invalidRows.map(memoryLine).join('\n')}`)
+    }
+    if (includeInvalid && hidden.total > invalidRows.length) {
+      // 审计视图里明确说「这里只显示这么多」，避免把「没列出的」当成「不存在」。
+      blocks.push(`【审计提示】范围内共有 ${hidden.total} 条失效/过期记忆，本次显示 ${invalidRows.length} 条`
+        + '（其余用更精确的 query 或 limit 再查）')
     }
     if (tasks.length > 0) {
       blocks.push(`【历史任务】\n${tasks.map(({ task }) => `- ${taskLabelWithRef(task)}｜${labelOf(task.status)}｜${short(task.goal, 80)}${task.artifacts?.length > 0 ? `｜产物 ${task.artifacts.length}` : ''}`).join('\n')}`)
@@ -1319,6 +1363,52 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     try { isDir = statSync(dir).isDirectory() } catch { isDir = false }
     if (!isDir) return `项目目录不存在或不是目录：${dir}`
     return projectContextFor(dir, String(args.query ?? ''), { include: args.include })
+  }
+
+  // 遗忘（memory_note 的 action:'forget'）：默认软删，硬删必须 hard+confirm；只对协调者开放。
+  // 这是全仓唯一的物理删入口（v2 计划 §1.3 不变量 6），worker 调用一律拒绝并留审计日志。
+  const forgetMemoryAction = (args, exec) => {
+    const callerId = exec?.agent?.id
+    const ids = coordinatorIds()
+    if (ids.length === 0) return UNBOUND_HINT
+    if (typeof callerId !== 'string' || !ids.includes(callerId)) {
+      log('memory.forget.rejected', {
+        agentId: callerId ?? null,
+        detail: { reason: 'worker-denied', callId: exec?.callId },
+      })
+      return '拒绝：遗忘只对协调者开放（子会话只能写自己任务的项目记忆，不能遗忘/删除记忆）。'
+        + '如果这条是任务里写错的，请在 task_report 的 summary 里说明，由协调者处理。'
+    }
+    const result = forgetMemory(db, {
+      id: args.id,
+      reason: args.reason,
+      hard: args.hard === true,
+      confirm: args.confirm === true,
+    })
+    if (result.ok !== true) {
+      if (result.reason === 'invalid-id') return 'id 不合法：应形如 m-xxxxxxxx（在 context({ mode: "history" }) 的每行开头）。'
+      if (result.reason === 'not-found') return '找不到这条记忆（可能已被硬删除）：用 context({ mode: "history", includeInvalid: true }) 查现存 id。'
+      if (result.reason === 'confirm-required') {
+        return '拒绝硬删除：hard:true 必须同时给 confirm:true。推荐先用软删（只给 id），确认没问题再硬删。'
+      }
+      return `没能完成遗忘（${result.reason ?? '未知原因'}）：台账暂时不可用，稍后重试。`
+    }
+    const row = result.row ?? {}
+    const label = `[${memoryLineLabel(row)}] ${short(row.text, 60)}`
+    log('memory.forget', {
+      agentId: callerId,
+      detail: {
+        id: row.id,
+        kind: row.kind,
+        projectKey: row.project_key,
+        hard: result.hard === true,
+        reason: args.reason ?? null,
+        callId: exec?.callId,
+      },
+    })
+    if (result.hard === true) return `已硬删除（不可恢复）：${row.id} ${label}`
+    if (result.already === true) return `这条已经是失效/已遗忘状态，无需重复遗忘：${row.id} ${label}`
+    return `已遗忘（软删，可审计可恢复）：${row.id} ${label}`
   }
 
   return [
@@ -2123,6 +2213,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       target: str('project：项目绝对目录；不传则按 query 推断或使用主会话目录'),
       include: strList('project：可选，显式包含的白名单文档（目前支持 docs/ARCHITECTURE.md；默认给前 1200 字，显式 include 给前 4000 字）'),
       limit: { type: 'number', description: 'history：事实层最多几条，默认 5，最大 10（日志层 task-log 另给 ≤2 条、排在事实层之后）' },
+      includeInvalid: { type: 'boolean', description: 'history：审计视图——同时返回已失效/已过期/已遗忘的记忆（默认 false，只给 active 且未过期的；默认输出会有一行「隐藏了几条」计数）' },
       workspaces: { type: 'boolean', description: '兼容旧调用 project_context({ workspaces: true })：等价 mode:"workspaces"（新调用请直接用 mode）' },
     }), async (args, exec) => {
       const mode = typeof args.mode === 'string' ? args.mode.trim() : ''
@@ -2140,11 +2231,22 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     // 一条事实只落一处，不存在「两份真相」。
     // 写入权（2026-11-21）：协调者可写全局偏好与任意项目；任务子会话可写**自己任务目录**的项目记忆
     // （note/lesson/decision，单任务 ≤3 条、去重、来源留痕），preference 与全局/跨项目记忆仍只属协调者。
-    wrap('memory_note', '记住一条跨任务有效的决策/经验，或一条偏好。协调者（主会话）可写任意项目与全局偏好：kind:preference 不传 project 时写进协调者偏好（每回合注入提示词，立即生效）。任务子会话只能写自己任务 target_dir 的项目记忆（note/lesson/decision，project 强制为本任务目录、单任务最多 3 条、重复内容幂等；写 preference 与全局/跨项目记忆会被拒并给替代路径）。其余写进 memories 事实层（供 context({ mode: "history" }) 与 task_detail 注入）。只收原子事实，长日志/verbatim 会被蒸馏丢弃。', objectSchema({
+    wrap('memory_note', '记忆操作统一入口。默认 action:"remember"：记住一条跨任务有效的决策/经验/偏好。协调者（主会话）可写任意项目与全局偏好；任务子会话只能写自己任务 target_dir 的项目记忆（note/lesson/decision，project 强制为本任务目录、单任务最多 3 条、重复内容幂等；写 preference 与全局/跨项目记忆会被拒并给替代路径）。版本/现状/快照类事实默认 7 天后过期，重新写同一条会按当前 TTL 续期；新状态自动取代同主题旧状态，带「更正/修正/推翻」等标记会取代同 kind 旧事实（旧条只软失效）。空内容/重复 active/已被取代分别回执，不会伪装成已写入。action:"forget"（协调者专用）：默认软删（archived，可审计可恢复），hard:true + confirm:true 才物理删；子会话调用一律拒绝。', objectSchema({
+      action: { type: 'string', enum: ['remember', 'forget'], description: '默认 remember；forget 需要 id，协调者专用' },
       text: str('要记住的内容，一两句话'),
       project: str('可选：项目绝对路径或工作区名；不传记为全局'),
       kind: { type: 'string', enum: ['note', 'decision', 'preference', 'lesson'], description: '类型，默认 note' },
+      id: str('forget：记忆 id（形如 m-xxxxxxxx；在 context({ mode: "history" }) 的每行开头）'),
+      reason: str('forget：可选，遗忘原因（简短，写进审计日志）'),
+      hard: { type: 'boolean', description: 'forget：硬删除（物理删除行）；默认 false = 软删，必须同时给 confirm:true' },
+      confirm: { type: 'boolean', description: 'forget：硬删除的二次确认' },
     }), async (args, exec) => {
+      if (args.action === 'forget') return forgetMemoryAction(args, exec)
+      const stateTtlDays = config?.memoryStateTtlDays ?? DEFAULT_STATE_TTL_DAYS
+      // 取代回执：只在真的取代了旧条时追加一句，不改变既有「已记住／这条已经记过」文案。
+      const supersededNote = saved => (Array.isArray(saved?.superseded) && saved.superseded.length > 0
+        ? `（同时取代 ${saved.superseded.length} 条旧说法：${saved.superseded.join('、')}；可在 context 审计视图查看）`
+        : '')
       const callerId = exec?.agent?.id
       const ids = coordinatorIds()
       if (ids.length === 0) return UNBOUND_HINT
@@ -2178,14 +2280,36 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
           projectKey: hint.key,
           kind,
           sourceSessionId: exec?.agent?.id,
+          stateTtlDays,
         })
-        if (saved === undefined) return '这条已经记过，未重复写入。'
+        if (saved?.outcome === 'empty') return '未写入：内容为空，或全是日志/代码/路径，已在蒸馏阶段被丢弃。'
+        if (saved?.outcome === 'duplicate') return '这条已经记过（active），未重复写入。'
+        if (saved?.outcome === 'superseded') {
+          return `未写入：这条旧说法已被 ${saved.supersededBy ?? '更新的结论'} 取代，保持失效；`
+            + '如需重新确认，请写一条新的现状/更正事实。'
+        }
+        if (saved?.outcome === 'unknown') return '未写入：本轮没能判断是否已存在（台账暂时不可用），请稍后重试。'
         log('memory.note', {
           agentId: exec?.agent?.id,
-          detail: { projectKey: hint.key, kind, route: 'memories', callId: exec?.callId },
+          detail: {
+            projectKey: hint.key,
+            kind,
+            route: 'memories',
+            callId: exec?.callId,
+            outcome: saved.outcome,
+            state: saved.state === true,
+            superseded: saved.superseded?.length ?? 0,
+            renewed: saved.renewed === true,
+          },
         })
-        if (kind === 'preference') return projectPreferenceSavedHint(hint.title)
-        return `已记住（${hint.title ?? '全局'}）。`
+        if (saved.outcome === 'revived') {
+          return `已恢复（${hint.title ?? '全局'}）：原条已重新生效。${supersededNote(saved)}`
+        }
+        if (saved.renewed === true) {
+          return `已续期（${hint.title ?? '全局'}）：原条已过期，按当前 TTL 重新生效。${supersededNote(saved)}`
+        }
+        if (kind === 'preference') return `${projectPreferenceSavedHint(hint.title)}${supersededNote(saved)}`
+        return `已记住（${hint.title ?? '全局'}）。${supersededNote(saved)}`
       }
 
       // 子会话：归属 → 项目 → kind → 去重/上限，全部是硬护栏（拒绝时不写库）。
@@ -2230,15 +2354,30 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         source: MEMORY_SOURCE_WORKER,
         sourceTaskId: workerTask.id,
         sourceSessionId: callerId,
+        stateTtlDays,
       })
-      if (saved === undefined) return '已存在（already）：这条项目记忆已经记过，未重复写入。'
+      if (saved?.outcome === 'empty') return '未写入：内容为空，或全是日志/代码/路径，已在蒸馏阶段被丢弃。'
+      if (saved?.outcome === 'duplicate') return '已存在（already）：这条项目记忆已经记过（active），未重复写入。'
+      if (saved?.outcome === 'superseded') {
+        return `未写入：这条项目记忆已被 ${saved.supersededBy ?? '更新的结论'} 取代，保持失效；`
+          + '如需重新确认，请在 task_report 的 summary 里说明，由协调者处理。'
+      }
+      if (saved?.outcome === 'unknown') return '未写入：本轮没能判断是否已存在（台账暂时不可用），请稍后重试。'
       log('memory.note', {
         agentId: callerId,
         detail: {
           projectKey: taskProjectKey, kind, route: 'memories', source: MEMORY_SOURCE_WORKER,
           taskId: workerTask.id, written: used + 1, cap: MAX_WORKER_MEMORIES_PER_TASK, callId: exec?.callId,
+          outcome: saved.outcome, state: saved.state === true,
+          superseded: saved.superseded?.length ?? 0, renewed: saved.renewed === true,
         },
       })
+      if (saved.outcome === 'revived') {
+        return `已恢复（项目：${taskProjectKey}｜本任务 ${used + 1}/${MAX_WORKER_MEMORIES_PER_TASK} 条）。${supersededNote(saved)}`
+      }
+      if (saved.renewed === true) {
+        return `已续期（项目：${taskProjectKey}）：原条已过期，按当前 TTL 重新生效。${supersededNote(saved)}`
+      }
       return `已记住（项目：${taskProjectKey}｜本任务 ${used + 1}/${MAX_WORKER_MEMORIES_PER_TASK} 条）。`
     }),
 

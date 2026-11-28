@@ -107,7 +107,7 @@ const call = (tools, name, args, exec) => {
   return tools[name].execute(args, resolved)
 }
 
-test('注册 11 个工具（P1-B 15 → 10，0.32.0 +capability_pack），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
+test('注册 12 个工具（P1-B 15 → 10，0.32.0 +capability_pack，遗忘并入 memory_note），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
   const { db, tools } = await setup()
   assert.equal(Object.keys(tools).length, 12)
   assert.deepEqual(Object.keys(tools).sort(),
@@ -2355,7 +2355,7 @@ test('P0 检索分块：task-log 单独成块、最多 2 条、排在事实层�
   assert.ok(found.includes('【记忆】'), found)
   assert.ok(found.includes('【任务日志】'), found)
   assert.ok(found.indexOf('【记忆】') < found.indexOf('【任务日志】'), '事实层必须排在日志层之前')
-  const logLines = found.split('\n').filter(line => line.startsWith('- [日志]'))
+  const logLines = found.split('\n').filter(line => line.includes('[日志]'))
   assert.equal(logLines.length, 2) // 最多 2 条，不占事实层槽位
   assert.match(found, /最多 2 条/)
   db.close()
@@ -2479,3 +2479,167 @@ test('多协调者：追问把任务协调者传给派发层；创建者离线�
   db.close()
 })
 
+// ── 记忆生命周期（2026-11-29，v2 计划 §4/§5/§11）：检索/注入过滤、审计视图、手工遗忘 ──
+
+test('memory_note 状态事实：回执带取代提示；context 默认隐藏旧说法、includeInvalid 可审计', async () => {
+  const { db, tools } = await setup({ stateDir: tempDir() })
+  const project = tempDir()
+  const first = await call(tools, 'memory_note', { text: '结论：0.35.1 已完整发布（七面全通，无缺口）', kind: 'lesson', project })
+  assert.match(first, /已记住/)
+  assert.equal(first.includes('取代'), false, '没有旧说法时不提取代')
+  const second = await call(tools, 'memory_note', { text: '结论：0.35.2 已完整发布（七面全通，无缺口）', kind: 'lesson', project })
+  assert.match(second, /同时取代 1 条旧说法/)
+  // 落库：两条都在，旧条 superseded（软失效不删行）。
+  assert.equal(db.prepare('SELECT count(*) AS n FROM memories').get().n, 2)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM memories WHERE status = 'superseded'").get().n, 1)
+  // 默认检索：只有新说法 + 一行隐藏计数。
+  const plain = await call(tools, 'context', { mode: 'history', query: '完整发布', project })
+  assert.match(plain, /0.35.2/)
+  assert.equal(plain.includes('0.35.1'), false)
+  assert.match(plain, /【隐藏】另有 1 条失效\/过期记忆未显示（1 条已被取代）/)
+  assert.match(plain, /includeInvalid: true/)
+  // 审计视图：旧说法可见并标「已失效·被取代」+ 状态事实标 [现状]。
+  const audit = await call(tools, 'context', { mode: 'history', query: '完整发布', project, includeInvalid: true })
+  assert.match(audit, /0\.35\.1/)
+  assert.match(audit, /已失效·被取代/)
+  assert.match(audit, /\[现状\]/)
+  db.close()
+})
+
+test('memory_note 过期同文：回执「已续期」、不新增行，日志带 renewed；空内容回执不再伪装成已记过', async () => {
+  const logs = []
+  const { db, tools } = await setup({
+    stateDir: tempDir(),
+    logger: { log: (event, fields) => logs.push({ event, fields }) },
+  })
+  const project = tempDir()
+  const text = '当前版本 0.37.2（npm latest，带 provenance）'
+  await call(tools, 'memory_note', { text, kind: 'note', project })
+  const row = db.prepare('SELECT id, expires_at FROM memories ORDER BY rowid DESC LIMIT 1').get()
+  assert.ok(row?.expires_at !== null, '状态事实写入时应带 TTL')
+  db.prepare('UPDATE memories SET expires_at = ? WHERE id = ?').run(Date.now() - 1, row.id)
+  const renewed = await call(tools, 'memory_note', { text, kind: 'note', project })
+  assert.match(renewed, /已续期/)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM memories WHERE text = ?').get(text).n, 1)
+  assert.ok(logs.some(item => item.event === 'memory.note' && item.fields.detail.renewed === true))
+  const empty = await call(tools, 'memory_note', { text: '```\nconst hidden = 1\n```', kind: 'note', project })
+  assert.match(empty, /要记的内容不能为空/, '空内容不得伪装成「已经记过」')
+  db.close()
+})
+
+test('context history 行带 id 与年龄：memory_note({action:"forget"}) 有可操作目标（默认软删，可审计可恢复）', async () => {
+  const { db, tools } = await setup({ stateDir: tempDir() })
+  const project = tempDir()
+  await call(tools, 'memory_note', { text: '登录模块统一走 session cookie 校验', kind: 'decision', project })
+  const listed = await call(tools, 'context', { mode: 'history', query: 'session cookie', project })
+  const line = listed.split('\n').find(item => item.includes('session cookie') && item.startsWith('- m-'))
+  assert.ok(line !== undefined, listed)
+  assert.match(line, /今天/)
+  const id = line.slice(2).split(' ')[0]
+  const forgotten = await call(tools, 'memory_note', { action: 'forget', id, reason: '写错了' })
+  assert.match(forgotten, /已遗忘（软删，可审计可恢复）/)
+  // 默认检索不再可见；审计视图标「已遗忘」。
+  const plain = await call(tools, 'context', { mode: 'history', query: 'session cookie', project })
+  assert.equal(plain.includes('session cookie'), false)
+  assert.match(plain, /1 条已归档\/遗忘/)
+  const audit = await call(tools, 'context', { mode: 'history', query: 'session cookie', project, includeInvalid: true })
+  assert.match(audit, /已遗忘/)
+  db.close()
+})
+
+test('memory_note 遗忘：硬删必须 hard+confirm；非法/未知 id 给可操作文案；worker 一律拒绝并留审计', async () => {
+  const logs = []
+  const target = tempDir()
+  const { db, tools } = await setup({
+    logger: { log: (event, fields) => logs.push({ event, fields }) },
+  })
+  await call(tools, 'memory_note', { text: '构建产物只写 dist 目录', kind: 'decision', project: target })
+  const id = db.prepare('SELECT id FROM memories ORDER BY rowid DESC LIMIT 1').get().id
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id: 'not-an-id' }), /id 不合法/)
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id: 'm-nothere' }), /找不到这条记忆/)
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id, hard: true }), /拒绝硬删除/)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM memories WHERE id = ?').get(id).n, 1, '没给 confirm 不得物理删')
+  // 软删后硬删（先软后硬是推荐路径）。
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id }), /已遗忘/)
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id }), /已经是失效\/已遗忘状态/)
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id, hard: true, confirm: true }), /已硬删除（不可恢复）/)
+  assert.equal(db.prepare('SELECT count(*) AS n FROM memories WHERE id = ?').get(id).n, 0)
+  assert.ok(logs.some(item => item.event === 'memory.forget' && item.fields.detail.hard === true))
+  // 子会话：拒绝 + memory.forget.rejected 审计（预设 keep-only 不含它，执行层再兜一次）。
+  const created = await call(tools, 'task_create', { ...sampleBrief({ title: '遗忘测试', goal: 'g' }), target })
+  assert.match(created, /已派发/)
+  const task = listTasks(db).find(item => item.title === '遗忘测试')
+  const denied = await call(tools, 'memory_note', { action: 'forget', id }, { agent: { id: task.session_id } })
+  assert.match(denied, /只对协调者开放/)
+  assert.ok(logs.some(item => item.event === 'memory.forget.rejected'
+    && item.fields.detail.reason === 'worker-denied'))
+  db.close()
+})
+
+test('worker 写状态事实：同一 TTL 口径落库（expires_at 有值），单任务 3 条上限不变', async () => {
+  const { db, tools } = await setup({ stateDir: tempDir() })
+  const target = tempDir()
+  await call(tools, 'task_create', { ...sampleBrief({ title: '状态事实', goal: 'g' }), target })
+  const task = listTasks(db).find(item => item.title === '状态事实')
+  const worker = { agent: { id: task.session_id } }
+  const saved = await call(tools, 'memory_note', { text: '当前版本 0.37.3（npm latest）', kind: 'note' }, worker)
+  assert.match(saved, /已记住（项目：/)
+  const row = db.prepare("SELECT expires_at FROM memories WHERE source = 'worker'").get()
+  assert.ok(Number.isFinite(Number(row.expires_at)))
+  // 护栏不变：第 4 条被拒。
+  await call(tools, 'memory_note', { text: '第二条项目记忆', kind: 'note' }, worker)
+  await call(tools, 'memory_note', { text: '第三条项目记忆', kind: 'note' }, worker)
+  const over = await call(tools, 'memory_note', { text: '第四条项目记忆', kind: 'note' }, worker)
+  assert.match(over, /单任务上限 3 条/)
+  db.close()
+})
+
+test('context history 审计视图：limit=5 也能看到失效块（独立窗口 + 不吃 decision 配额）——F1', async () => {
+  const { db, tools } = await setup({ stateDir: tempDir() })
+  const project = tempDir()
+  // 6 条 active（同关键词）压满 limit=5；2 条失效（一条被取代、一条被遗忘）也命中同关键词。
+  for (let index = 0; index < 6; index += 1) {
+    await call(tools, 'memory_note', { text: `发布流程经验 ${index}：先跑 check:docs 再打包`, kind: 'note', project })
+  }
+  await call(tools, 'memory_note', { text: '结论：0.35.1 已完整发布（七面全通，无缺口）', kind: 'lesson', project })
+  await call(tools, 'memory_note', { text: '结论：0.35.2 已完整发布（七面全通，无缺口）', kind: 'lesson', project })
+  await call(tools, 'memory_note', { text: '发布流程旧约定：先手工跑全量测试', kind: 'note', project })
+  const toForget = db.prepare("SELECT id FROM memories WHERE text LIKE '发布流程旧约定%'").get().id
+  await call(tools, 'memory_note', { action: 'forget', id: toForget })
+  const now = Date.now()
+  // 把这两条失效行改早，确保「最新 5 条失效」全部是 decision（见下）。
+  const supersededLesson = db.prepare("SELECT id FROM memories WHERE text LIKE '结论：0.35.1%'").get().id
+  db.prepare('UPDATE memories SET created_at = ? WHERE id IN (?, ?)').run(now - 10 * 86_400_000, toForget, supersededLesson)
+  // 5 条失效 decision（同关键词、最新）+ 2 条更旧的失效 note：失效池 9 条 > 窗口 5。
+  // 审计块若走 active 那套 decision 配额（最多 2 条），这 5 条里会被挤掉 3 条。
+  const insertInvalidDecision = (id, text, createdAt) => db.prepare(`INSERT INTO memories
+    (id, project_key, kind, text, hash, created_at, status, superseded_by, invalid_reason)
+    VALUES (?, ?, 'decision', ?, ?, ?, 'superseded', 'm-newdecision', 'superseded')`)
+    .run(id, projectKeyOf(project), text, `hash-fixture-${id}`, createdAt)
+  for (let index = 1; index <= 5; index += 1) {
+    insertInvalidDecision(`m-olddec00${index}`, `发布流程旧决策 ${index}：先手工发版再补测`, now - index * 3600_000)
+  }
+  for (let index = 1; index <= 2; index += 1) {
+    db.prepare(`INSERT INTO memories
+      (id, project_key, kind, text, hash, created_at, status, superseded_by, invalid_reason)
+      VALUES (?, ?, 'note', ?, ?, ?, 'superseded', 'm-newdecision', 'superseded')`)
+      .run(`m-oldnote00${index}`, projectKeyOf(project), `发布流程旧记录 ${index}：先手工跑全量测试`,
+        `hash-fixture-oldnote00${index}`, now - (index + 2) * 86_400_000)
+  }
+  const audit = await call(tools, 'context', { mode: 'history', query: '发布', project, limit: 5, includeInvalid: true })
+  const activeBlock = audit.split('【已失效/过期记忆】')[0].split('【记忆】')[1] ?? ''
+  const activeLines = activeBlock.split('\n').filter(line => line.startsWith('- m-'))
+  assert.equal(activeLines.length, 5, 'active 结果不应因失效行占位而减少（仍是 limit=5）')
+  const invalidBlock = audit.split('【已失效/过期记忆】')[1] ?? ''
+  const invalidLines = invalidBlock.split('\n').filter(line => line.startsWith('- m-'))
+  assert.equal(invalidLines.length, 5, 'limit=5 时失效块也要能看到（独立窗口）')
+  assert.equal(invalidBlock.split('\n').filter(line => line.includes('m-olddec')).length, 5,
+    '5 条最新失效 decision 一条都不能少（吃 decision 配额只剩 2 条）')
+  // 更旧的失效 lesson/遗忘 note 在窗口外（不是消失）：隐藏计数里仍算进去。
+  assert.match(invalidBlock, /审计提示/)
+  // 默认（不带 includeInvalid）只给 active + 隐藏计数。
+  const plain = await call(tools, 'context', { mode: 'history', query: '发布', project, limit: 5 })
+  assert.equal(plain.includes('0.35.1'), false)
+  assert.match(plain, /【隐藏】另有 9 条失效\/过期记忆未显示（8 条已被取代、1 条已归档\/遗忘）/)
+  db.close()
+})

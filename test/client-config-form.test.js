@@ -251,7 +251,7 @@ test('渲染四态：loading / unavailable / ready 可写 / ready 只读', () =>
   assert.ok(roText.includes('只读') && !roText.includes('放弃改动'), '只读态应标注且无编辑动作')
 })
 
-test('可写态渲染：22 行都在，压力提醒阈值可编辑、coordinatorSession 单行只读（带「只读」标记且控件禁用）', () => {
+test('可写态渲染：每个字段一行，压力提醒阈值可编辑、coordinatorSession 单行只读（带「只读」标记且控件禁用）', () => {
   const snapshot = {
     status: 'ready',
     value: { coordinatorSession: '', contextPressureThreshold: 0.4 },

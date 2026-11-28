@@ -231,7 +231,7 @@ test('缺 systemPrompt 时 warn，guard 仍然安装', withHome(async () => {
   assert.equal(guards.length, 1)
 }))
 
-test('apply 注册 11 个工具（P1-B 15 → 10，0.32.0 +capability_pack），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
+test('apply 注册 12 个工具（P1-B 15 → 10，0.32.0 +capability_pack，遗忘并入 memory_note），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
   const { ctx, registered } = fakeCtx()
   await apply(ctx, { coordinatorSession: 's-1' })
   assert.equal(registered.length, 12)
@@ -240,6 +240,38 @@ test('apply 注册 11 个工具（P1-B 15 → 10，0.32.0 +capability_pack），
   assert.deepEqual(readdirSync(home), ['state'])
   // 0.32.0：capability-packs 根在启动时建好（purgeUnregistered 需要 packs/tools/.trash 存在）。
   assert.deepEqual(readdirSync(join(home, 'state', 'orchestrator')).filter(file => !file.startsWith('tasks.sqlite')), ['capability-packs', 'logs', 'snapshots'])
+}))
+
+test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确定性整理（日志留计数）', withHome(async home => {
+  const stateDir = join(home, 'state', 'orchestrator')
+  // 预置「升级前」台账：一条旧状态事实（无 expires_at/last_confirmed_at）+ 一对同主题状态事实（该被取代）。
+  const seeded = await openLedger(stateDir)
+  const project = 'c:/work/startup-memory'
+  const createdAt = Date.now() - 10 * 86_400_000
+  const insert = (id, text, at) => seeded.prepare(`INSERT INTO memories
+    (id, project_key, kind, text, hash, created_at) VALUES (?, ?, 'lesson', ?, ?, ?)`)
+    .run(id, project, text, `hash-${id}`, at)
+  insert('m-startup01', '结论：0.35.1 已完整发布（七面全通，无缺口）', createdAt)
+  insert('m-startup02', '结论：0.35.2 已完整发布（七面全通，无缺口）', createdAt + 86_400_000)
+  seeded.close()
+
+  const { ctx } = fakeCtx()
+  await apply(ctx, { coordinatorSession: 's-1', memoryStateTtlDays: 30 })
+  const db = await openLedger(stateDir)
+  // 回填 + 重算：旧行补最后确认时间，并按配置的 30 天算过期时间（不是写死的 7 天）。
+  const legacy = db.prepare("SELECT expires_at, last_confirmed_at FROM memories WHERE id = 'm-startup01'").get()
+  assert.equal(Number(legacy.last_confirmed_at), createdAt)
+  assert.equal(Number(legacy.expires_at), createdAt + 30 * 86_400_000)
+  // 启动整理：同项目同主题两条状态事实，旧的被新条取代（只软失效，行还在）。
+  const older = db.prepare("SELECT status, superseded_by FROM memories WHERE id = 'm-startup01'").get()
+  assert.equal(older.status, 'superseded')
+  assert.equal(older.superseded_by, 'm-startup02')
+  assert.equal(db.prepare('SELECT count(*) AS n FROM memories').get().n, 2)
+  db.close()
+  const logs = logsOf(home)
+  assert.match(logs, /memory\.lifecycle\.reconciled/)
+  assert.match(logs, /memory\.maintenance/)
+  assert.match(logs, /"supersededTotal":1/)
 }))
 
 // 挂载链证据：task_detail 由 index 的 createTools(...).map(ctx.tools.register) 注册成 host plane 全局工具，
@@ -2260,5 +2292,3 @@ test('多协调者：创建者已不在名单 → 通知回落主协调者，并
   assert.ok(logs.some(line => line.includes('notify.route.fallback') && line.includes('not-coordinator')), '回落要有审计')
   await f.disposers.at(-1)?.()
 }))
-
-
