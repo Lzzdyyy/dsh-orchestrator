@@ -23,10 +23,19 @@ import {
 /** 码点计长（与 policyMaxChars 同口径）。 */
 const chars = text => [...text].length
 
-/** ① 默认配置下的总量上限（结构收敛后的新基线，留少量回涨余量）。 */
-const TOTAL_MAX = 5400
-/** ② minimal 档上限（2026-11-29 派发指引 +132 → 实测 2581，留少量余量）。 */
-const MINIMAL_MAX = 2600
+/**
+ * ① 默认配置下的总量上限（2026-11-29 第二批「结构重排」：4392 → 实测 2410）。
+ *
+ * 目标 ≈2,180（用户口径）；实测 2410 = +10.6%：其中 21 码点是复核要求补回的常驻必需句
+ * （「凭据不读不转述」安全条款 + 「均按推荐必须由用户点选」拍板闸门），复核给的上限是 ≤2450。
+ * 差额来自常驻保留清单里那些「不能下沉」的句子（身份+判级一句、技能加载许可、四类堵塞项一句、
+ * 拍板硬闸门、done 两段式、独立复核、工具边界、worktree/写域配置渲染、任务链/并行判据）——
+ * 再压就要删规则本身，不是压措辞了。细节量级：判级全表 1310→判级一句 452（gates 段）、
+ * 拍板 847→279、推进循环 438→179，腾出的 2,003 码点全部落在 skills/dispatch-gates 与 skills/approval-flow。
+ */
+const TOTAL_MAX = 2450
+/** ② minimal 档上限（结构重排后实测 1289，留少量余量）。 */
+const MINIMAL_MAX = 1350
 /** ⑤ W1 每次注入体量上限。 */
 const WORKER_MAX = 1350
 
@@ -37,16 +46,19 @@ const WORKER_MAX = 1350
  * 真正要守的是「每一段都别再长回去」。
  */
 const SEGMENT_CAPS = Object.freeze({
-  // 1600 → 1750（2026-11-29「派发前先判三件事」：group / dependsOn / worktree 三条触发条件进硬规则段，
-  // 实测 1732，余量只够这一句的措辞微调）。
-  hard: 1750,
-  gates: 1400,
-  decision: 950,
-  advance: 790,
+  // 1600 → 1750（派发三判据）→ 1320（去重第一批）→ 1050（结构重排：只留总原则 + 各能力一句判据 +
+  // 不可逆闸门 + 技能加载触发 + 凭据安全句，实测 995，余量只够措辞微调）。
+  hard: 1050,
+  // 1310（判级全表那一段）→ 452（判级一句 + 四类堵塞项一句 + 追加一句），余量只够换同义词。
+  gates: 520,
+  // 847（五条拍板规则）→ 292（拍板硬闸门一句 + 四选一指针 + 均按推荐必须用户点选）。
+  decision: 330,
+  // 438（五条推进规则）→ 179（三类动作一句）。
+  advance: 230,
   chain: 150,
   parallel: 150,
-  worktree: 250,
-  writeGuard: 230,
+  worktree: 130,
+  writeGuard: 150,
 })
 
 /** 八段逐段文本（顺序与 renderCoordinatorPolicy 的拼接顺序一致）。 */
@@ -78,6 +90,22 @@ test('①b 硬规则段只放工具边界与派发/交付，不再承载分级�
   assert.equal(COORDINATOR_POLICY.includes('renderDecisionSummary'), false)
 })
 
+test('①c 结构重排：下沉的细节不再回到常驻段（反回涨），两个技能目录是它们的落点', () => {
+  const policy = renderCoordinatorPolicy({})
+  // 判级全表 / 不算堵塞项清单 / 追加 R0–R2 细节 / 四选一选项 / 拍板仪式 / 推进会细节：都在技能里。
+  for (const detail of [
+    '| T0 直答 |', '不算堵塞项', 'R0 只补细节、不动验收与已交付结论', 'D1/D2', 'renderDecisionSummary',
+    '上述顺序不能换', '回到第 2 步', PLAN_APPROVAL_OPTIONS_TEXT, '软门禁', '不重复轰炸',
+  ]) {
+    assert.equal(policy.includes(detail), false, `L1 不该再摊开细节：${detail}`)
+  }
+  // 指针必须在：技能名写进常驻段，否则细节无处可取。
+  assert.match(policy, /dispatch-gates/)
+  assert.match(policy, /approval-flow/)
+  assert.match(policy, /skill\(\{ name: 'dispatch-gates' \}\)/)
+  assert.match(policy, /skill\(\{ name: 'approval-flow' \}\)/)
+})
+
 test('② minimal 档：只留硬规则 + 拍板流程，且体量显著更小', () => {
   resetPolicyDropWarnings()
   const minimal = renderCoordinatorPolicy({ promptProfile: 'minimal' })
@@ -91,18 +119,22 @@ test('② minimal 档：只留硬规则 + 拍板流程，且体量显著更小',
   }
 })
 
-test('③ 预算压到 3000：三个不可逆探针仍在（硬规则段与拍板流程段永不降级）', () => {
+test('③ 预算压到 1500：三个不可逆探针仍在（硬规则段与拍板流程段永不降级）', () => {
   resetPolicyDropWarnings()
-  const squeezed = renderCoordinatorPolicy({ policyMaxChars: 3000 })
+  // 结构重排后 full 只有 2410：预算取 1500 = 比「硬规则 + 拍板流程」多一点、比 full 小，
+  // 逼它把 gates/advance/chain/parallel/worktree/writeGuard 六段全丢，只剩两段不可逆闸门。
+  const squeezed = renderCoordinatorPolicy({ policyMaxChars: 1500 })
   // 探针 1：wait_agent 禁令（硬规则段）。
   assert.match(squeezed, /禁止使用 wait_agent/, 'wait_agent 禁用句被降级丢掉了')
-  // 探针 2：access:'full' 的边界说明（硬规则段）。
-  assert.match(squeezed, /access:'full'/, "access:'full' 说明被降级丢掉了")
-  // 探针 3：计划批准四选一的选项文本（拍板流程段）。
-  assert.ok(squeezed.includes(PLAN_APPROVAL_OPTIONS_TEXT), '四选一批准选项被降级丢掉了')
+  // 探针 2：硬规则段仍在——access:'full' 的边界说明已去重到 task_create.access 描述，
+  // 这里换成同一段里另一条不可逆禁令（直连子代理工具只允许子会话用）。
+  assert.match(squeezed, /不直接调用 subagent_codex \/ subagent_claude_code/, '硬规则段的直连子代理禁令被降级丢掉了')
+  // 探针 3：拍板硬闸门（拍板流程段）。四选一选项文本已下沉 skills/approval-flow（结构重排），
+  // 这里换成拍板段里真正不可降级的那句：计划必须用户拍板。
+  assert.match(squeezed, /计划批准必须由用户拍板/, '拍板硬闸门被降级丢掉了')
   // 预算再小也不许降到「两段不可逆闸门」以下——超预算是可接受的，丢闸门不是。
-  const floor = renderCoordinatorPolicy({ promptProfile: 'minimal', policyMaxChars: 3000 })
-  assert.equal(squeezed, floor, 'full 档压到 3000 后的结果应与 minimal 档一致（只剩两段不可逆闸门）')
+  const floor = renderCoordinatorPolicy({ promptProfile: 'minimal', policyMaxChars: 1500 })
+  assert.equal(squeezed, floor, 'full 档压到 1500 后的结果应与 minimal 档一致（只剩两段不可逆闸门）')
 })
 
 test('④ 八段逐段不超上限（防「总量没超但某段偷偷膨胀」）', () => {

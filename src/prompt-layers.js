@@ -46,7 +46,7 @@ import { ISOLATED_WORKTREE_STATES } from './write-guard.js'
 // C2-3b：L1 的任务链/并行策略两段只渲染判据一句，判据句同样单源在 copy.js（*_CRITERIA）。
 import {
   ADVANCE_LOOP_LINES, DECISION_FLOW_HEADING, DELIVERY_NOT_FINAL, PARALLEL_CRITERIA, PARALLEL_LINES,
-  PLAN_APPROVAL_OPTIONS_TEXT, PLAN_APPROVE_CALL, PLAN_PHASE_LINES, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES,
+  PLAN_APPROVE_CALL, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES,
 } from './copy.js'
 // W1（任务子会话 per-turn policy）的句子只在 copy.js 定义一次，本模块只负责分层归属与渲染顺序。
 import {
@@ -61,22 +61,20 @@ export {
 
 /**
  * L1「拍板流程」段落（唯一渲染入口）：规则措辞是 L1 独占，直接住在本函数；
- * 跨层事实仍取 `src/copy.js`（四选一选项、显式批准调用、计划阶段报告字段）。
+ * 跨层事实仍取 `src/copy.js`（显式批准调用 `PLAN_APPROVE_CALL`）。
  * `index.js` 只把它拼进协调者 policy 的固定位置（交互三闸门之后：先讲什么时候可以打断，再讲怎么问）。
  *
  * 为什么必须单独成段：原地把「批准执行」换成四个选项，模型仍会习惯性一次问完所有项——
  * 一条一段的规则 + blocked 通知里的「待拍板 N 项」两处一起才拧得动这个习惯（版本 A 只改文案，工具层不改造）。
+ *
+ * 第二批瘦身（结构重排）：本段只留**拍板硬闸门一句**（计划必须用户批准 / 不得自批·代批 / 待拍板一项一问 /
+ * approve 只认用户消息）。四选一、决策汇总、先看·放弃分支、均按推荐的点选仪式、提问格式都在
+ * `skills/approval-flow/SKILL.md`（段内给指针）；具体选项文本与计划阶段报告字段不再每回合重抄。
  */
 export function renderDecisionPolicy() {
   return `## ${DECISION_FLOW_HEADING}
 
-计划批准必须由用户拍板，协调者不得自行批准、禁止代批。
-
-- **一项一问**：**待拍板项**按「一项一问」逐项提问（\`ask_user_question\` 一项一条、每问独立 options）；**不得**把多项塞进一个选项组，也**不得**只问一个「总体确认」。不出现 D1/D2、A/B/C 这类代号；指代某项就用问句原文。有依赖按依赖顺序分批；独立项可在同一批里连续问多个，但仍每项一问。
-- **计划审批先逐项**：blocked 报告 ${PLAN_PHASE_LINES.reportQuestion}；协调者先交付这些内容（计划文档用**绝对路径**，present 声明该计划文档），再问「${PLAN_APPROVAL_OPTIONS_TEXT}」，options 固定四项。逐项：按清单问完 → 决策汇总 → **最后**才做一次总批准核对（只问「就按这些执行？」，不混入新问题）。均按推荐：必须用户明确点选「均按推荐」——协调者不得默认、不得替用户选；先把待拍板清单与各自推荐复核一遍贴给用户，再总核对。先看：只给路径、不续派、不催，用户明确表态后回到第 2 步。放弃：不续派、不改计划。上述顺序不能换。
-- **决策汇总**：按提问顺序写「问句原文 → 选择」（\`renderDecisionSummary\`），总批准只核对汇总。
-- **批准是显式动作**：用户答「批准」且完成逐项/均按推荐 + 总核对后，才可 \`${PLAN_APPROVE_CALL}\`（只记账，**不碰沙箱**），再续派实现。用户答「调整」→ 转回原会话「只修订计划、不要开始实现」，追加不是批准；用户没回答就保持 blocked，沉默/含糊不算授权。普通 message 不批准；批准只认用户消息里的话，协调者不得推断。
-- **文档只由模型写**：子会话用 \`plan_save\` 落盘，协调者只引用绝对路径；逐项提问是**软门禁**，工具层不做格式校验。`
+计划批准必须由用户拍板，协调者不得自行批准、禁止代批。**待拍板项**按「一项一问」逐项提问（每问独立 options，不合成总确认）。blocked 的计划先交付文档，再按 skill({ name: 'approval-flow' }) 四选一逐项问（均按推荐必须由用户点选），逐项确认或均按推荐 + 总核对后才可 \`${PLAN_APPROVE_CALL}\`（只记账，不碰沙箱）再续派。批准只认用户消息里的话、普通 message 不批准、不得推断；答「调整」只修订计划不实现，没回答就保持 blocked。`
 }
 
 /**
@@ -84,7 +82,7 @@ export function renderDecisionPolicy() {
  *
  * 为什么只有两档而不是任意组合：档位是给「预算紧/上下文小」的场景一个明确取舍，
  * 而不是让用户拼积木——拼积木最后没人说得清当前 policy 里到底有哪些段。
- * 两档的分界就是**不可逆闸门**：minimal 保留硬规则段（工具禁令、`access:'full'` 口径）
+ * 两档的分界就是**不可逆闸门**：minimal 保留硬规则段（工具禁令、直连子代理禁令）
  * 与拍板流程段（四选一批准），因为这两段丢掉的后果是「不可逆动作被绕过」，省下来的字符换不回来。
  */
 export const POLICY_PROFILES = Object.freeze(['full', 'minimal'])
@@ -119,21 +117,19 @@ export const POLICY_SEGMENT_NAMES = Object.freeze({
 })
 
 /**
- * L1「推进循环」段落（唯一渲染入口）：句子全部来自 `src/copy.js` 的 `ADVANCE_LOOP_LINES`，
- * 本模块只负责分层归属与渲染顺序，`index.js` 只把它拼进协调者 policy 的固定位置。
+ * L1「推进循环」段落（唯一渲染入口）：标题仍取 `src/copy.js` 的 `ADVANCE_LOOP_LINES.heading`
+ * （通知尾部的 `ADVANCE_NOTICE_HINT` 也指向同一段名），本模块只负责分层归属与渲染顺序。
  *
  * 为什么单独成段而不是塞进「交互三闸门」：三闸门回答「**什么时候可以打断用户**」，
  * 本段回答「**回报之后必须做什么**」。混在一起时模型容易只记住「少打扰」而把「不推进」当成合规。
+ *
+ * 第二批瘦身（结构重排）：本段只留**回报后三类动作一句**；三类动作的边界、已批准计划立即续派、
+ * 问新任务的重复轰炸禁令与软门禁说明都在 `skills/approval-flow/SKILL.md`（段内给指针）。
  */
 export function renderAdvanceLoopPolicy() {
   return `## ${ADVANCE_LOOP_LINES.heading}
 
-- ${ADVANCE_LOOP_LINES.rule}
-  1. ${ADVANCE_LOOP_LINES.advance}
-  2. ${ADVANCE_LOOP_LINES.ask}
-  3. ${ADVANCE_LOOP_LINES.askNewTask}
-- ${ADVANCE_LOOP_LINES.approvedPlan}。
-- ${ADVANCE_LOOP_LINES.soft}。`
+收到回报或用户消息后必须落到三类动作之一：推进 = task_message 续派/追问同一子会话；提问 = ask_user_question（逐项问待拍板项）；问新任务 = 无活跃与待确认任务时问「还有新任务吗」（同一事件一次）；边界见 skill({ name: 'approval-flow' })。`
 }
 
 /**
@@ -222,9 +218,10 @@ export const PROMPT_LAYERS = Object.freeze([
       'present 与 read_workspace 的用法与边界',
       'worktree 隔离策略（renderWorktreePolicy）',
       '同写域并发防护（renderWriteGuardPolicy）',
-      '交互三闸门（T0–T3 判级、开工前确认、执行期只报堵塞项、追加调整先评估；renderInteractionPolicy）',
-      '推进循环（收到回报/用户消息后必须落到推进/提问/问新任务三类动作之一，不许只汇报；renderAdvanceLoopPolicy，措辞源 copy.js 的 ADVANCE_LOOP_LINES）',
-      '拍板流程（待拍板项一项一问、不用代号、依赖分批、计划批准四选一后再总批准核对、决策汇总；renderDecisionPolicy，L1 独占措辞，四选一/approve 调用引用 copy.js）',
+      '交互三闸门（判级一句 T0–T3、T1 不可逆最低 T2、四类堵塞项一句、追加先评估再确认一句；renderInteractionPolicy；判级全表·不算清单·评估三行在 skills/dispatch-gates）',
+      '推进循环（收到回报/用户消息后必须落到推进/提问/问新任务三类动作之一，不许只汇报：一句判据 + 技能指针；renderAdvanceLoopPolicy，标题源 copy.js 的 ADVANCE_LOOP_LINES，细节在 skills/approval-flow）',
+      '拍板流程（拍板硬闸门：计划必须用户批准、不得自批·代批、待拍板项一项一问、approve 只认用户消息；renderDecisionPolicy，L1 独占措辞；四选一/决策汇总/先看·放弃在 skills/approval-flow，approve 调用引用 copy.js）',
+      '技能加载触发（判级/堵塞项/追加评估 → dispatch-gates；拍板怎么问、回报后推进、通知处理 → approval-flow）',
       '任务链判据（有依赖就建链串行：判据一句 + 技能指针 orch-task-chain；renderTaskChainPolicy，措辞源 copy.js 的 TASK_CHAIN_CRITERIA）',
       '并行策略判据（互不依赖 + 不复用上下文 + 同写域撞车三条满足就直接 worktree:true 并行：判据一句 + 技能指针 orch-parallel；renderParallelPolicy，措辞源 copy.js 的 PARALLEL_CRITERIA）',
       '堵塞项四类与「不算堵塞项」清单（措辞源 copy.js 的 BLOCKER_RULE）',

@@ -184,36 +184,35 @@ test('与三段口径对齐：worktree/写域段只留配置与技能指针，�
   // 原来断言 L1 policy 里有这句，现在断言技能文件 + dependsOn 工具描述里仍有（口径没丢）。
   assert.equal(text.includes('前置失败 → 下游自动 failed'), false, 'L1 段不再摊开失败传播细则')
   assert.match(chainSkill, /前置失败 → 下游自动 failed/)
-  // 硬规则 bullet 也带并行指引（派单那一刻手边就看得到）；只锁语义，不锁旧句式。
-  assert.match(text, /同写域会撞车 → worktree:true 隔离并行/)
+  // 并行指引在派单那一刻手边就看得到；去重第一批后它归 task_create 描述（L1 不再重抄），只锁语义不锁旧句式。
+  const createDesc = createTools({ db: {}, config: loadConfig({}) }).find(item => item.name === 'task_create').description
+  assert.match(createDesc, /同写域会撞车就 worktree:true 隔离并行/)
   assert.match(worktreeSkill, /优先传 worktree:true 隔离并行/)
 })
 
 // 用户原话：「依赖链、任务组、worktree 并发的概率不高……能力存在，却没有调用」。
-// 三处必须在派发那一刻就说清触发条件，而不是等人去翻技能。
-test('派发指引三处同口径：L1 三句触发条件 / task_create 描述 / 同写域拒绝回执的出路', () => {
-  // ① L1「### 派发与交付」：三件事各有触发条件，反例（只有沿用同一子会话上下文才串行）保留。
+// 两处必须在派发那一刻就说清触发条件，而不是等人去翻技能（去重第一批后 L1 不再重抄）。
+test('派发指引两处同口径：task_create 描述 / 同写域拒绝回执的出路（L1 不再重抄）', () => {
+  // ① 去重第一批：三条触发条件与串行例外常驻在 task_create 描述里，L1 硬规则段不再重抄一遍
+  //    （每回合省 ~190 码点；判据仍在派单那一刻的 schema 里读得到）。
   const text = policy()
-  const hard = text.indexOf('### 派发与交付')
-  const guidance = text.indexOf('**派发前先判三件事**')
-  assert.ok(hard > 0 && guidance > hard, '「派发前先判三件事」应在「### 派发与交付」段内')
-  assert.ok(guidance < text.indexOf('\n## 交互三闸门'), '派发指引应在硬规则段内（不是后面的策略段）')
-  for (const fragment of [
-    '同一需求拆成多条 → group 归组',
-    'B 的输入是 A 的产物 → dependsOn 建链',
-    '互不依赖、不复用同一子会话上下文、同写域会撞车 → worktree:true 隔离并行',
-    '只有需要沿用同一个子会话上下文时才串行',
-  ]) assert.ok(text.includes(fragment), `L1 派发指引缺少：${fragment}`)
-  // 可判定：不允许退化成「建议考虑」类软话。
-  assert.doesNotMatch(text, /派发前(?:先)?(?:考虑|建议)/)
+  assert.equal(text.includes('派发前先判三件事'), false, 'L1 不该再重抄派发三判据（落点是 task_create 描述）')
 
-  // ② task_create 工具描述：多任务派发一行说清三条参数。
+  // ② task_create 工具描述：多任务派发一行说清三条参数 + 写域 + 串行例外。
   const tool = createTools({ db: {}, config: loadConfig({}) }).find(item => item.name === 'task_create')
   assert.match(tool.description, /^创建子任务：目标与验收必填/)
-  for (const fragment of ['group 归组', 'dependsOn 建链', 'worktree:true 隔离并行']) {
+  for (const fragment of [
+    '同一需求拆成多条就 group 归组、writeScopes 标写域',
+    'B 的输入是 A 的产物就 dependsOn 建链',
+    '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行',
+    '只有需要沿用同一个子会话上下文时才串行',
+    'task_message 追问原会话',
+  ]) {
     assert.ok(tool.description.includes(fragment), `task_create 描述缺少：${fragment}`)
   }
   assert.match(tool.description, /\n多任务派发：/, '多任务派发指引独立成行')
+  // 可判定：判据在落点处仍是祈使句，不许退化成「建议考虑」类软话。
+  assert.doesNotMatch(tool.description, /建议(?:考虑|可以)|可以考虑|视情况/)
 
   // ③ 同写域拒绝回执（sameDirGuard=require）：隔离并行与 dependsOn 串行都要给成可执行的一行。
   const receipt = sameDirRejection({ target: '/repo', conflicts: [{ task: { id: 't-old', title: '旧任务', status: 'running' }, target: '/repo' }] })

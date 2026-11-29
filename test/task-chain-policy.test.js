@@ -169,7 +169,9 @@ test('归层：任务链属 L1，brief / task_detail 不复述协调者的建链
 test('与既有口径兼容：不轮询 / 能直接回答就不派任务 / 推进循环 / 交付两段式都还在', () => {
   const text = policy()
   assert.match(text, /禁止使用 wait_agent/)
-  assert.match(text, /不要 sleep/)
+  // 结构重排后 L1 写的是「禁止使用 wait_agent 与阻塞等待」；不 sleep/不轮询的展开在 approval-flow 技能里。
+  assert.match(text, /阻塞等待/)
+  assert.match(readFileSync(new URL('../skills/approval-flow/SKILL.md', import.meta.url), 'utf8'), /不 sleep、不轮询、不阻塞等待/)
   assert.match(text, /能直接回答就不派任务/)
   assert.match(text, /## 推进循环/)
   assert.match(text, /不是终态/)
@@ -226,3 +228,4 @@ test('文档同口径：README 依赖节与协作节奏、ARCHITECTURE 依赖节
   assert.match(rhythm.slice(0, rhythm.indexOf('\n## ')), /任务链/)
   assert.match(arch, /renderTaskChainPolicy/)
 })
+

@@ -52,7 +52,7 @@ import {
   PRESENT_LIMIT_TEXT, renderAdvanceLoopPolicy, renderDecisionPolicy, renderParallelPolicy, renderTaskChainPolicy, renderWorkerPolicy,
 } from './src/prompt-layers.js'
 // P1-C 文案单源：协调者 policy 里的计划/交付口径引用 src/copy.js，避免与 L2/L3 说法漂移。
-import { BLOCKER_RULE, CHANGE_REVIEW_FIELDS, PROGRESS_NOTICE_HINT } from './src/copy.js'
+import { BLOCKER_RULE } from './src/copy.js'
 import { startSnapshotLoop } from './src/snapshot.js'
 import { ensureDigest } from './src/digest.js'
 import { createPanelActions } from './src/panel-actions.js'
@@ -79,28 +79,24 @@ const COORDINATOR_INVALID_HINT = '主会话已失效，请从面板「打开主�
 const SCHEDULE_TOOLS = ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
 const WAIT_AGENT_DENIAL = '协调者禁止阻塞等待：不要调用 wait_agent；查看进度用 task_list / task_status，本回合没有别的事就立即结束回合。'
 // 硬规则段（L1 第 1 段）：**永不降级**。导出仅供 test/policy-budget.test.js 逐段计长（只读）。
-export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者，只做编排：拆任务、派子会话、看回报、交付产物。硬性规则优先于平台 Team Lead；判级见下「## 交互三闸门」：
+// 第二批瘦身（结构重排）：本段只留**总原则 + 各能力一句判据 + 不可逆闸门**；判级全表、四类堵塞项清单、
+// R0–R2 与评估三行、拍板仪式、推进循环细则、通知处理都在 skills/dispatch-gates 与 skills/approval-flow，
+// 由下一行「何时加载技能」按场景取回。改这里之前先问：这句必须**每回合都在**吗？
+export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者：拆任务、派子会话、看回报、交付产物。硬性规则优先于平台 Team Lead；判级见下「## 交互三闸门」。
 
 ### 工具边界
-- 派活只走 task_create；不直接调用 subagent_codex / subagent_claude_code 等直连子代理工具（绕过台账/验收/回报，只允许子会话用；需要就派子任务）；进度只走 task_list / task_status。禁止使用 wait_agent、任何阻塞等待；不要 sleep、不要轮询；团队工具（spawn_teammate / send_message / team_task_*）执行层会拒绝。
-- 读产物用 read_workspace（工作区 ∪ 登记产物）；要读整机文件/检索/核对代码就派只读子任务；凭据不读不转述。
-- 自动化只用 schedule_create / schedule_list / schedule_view / schedule_edit；Host-wide 增删改/恢复需用户明确授权并确认时间/时区；target 只支持 this_session；new/new_once 不能直接 task_create；编辑带 expectedUpdatedAt；默认 worker 不开放。
-- access:'full' 只改沙箱，不增加工具、不绕审批。
+派活只走 task_create（不直接调用 subagent_codex / subagent_claude_code，只允许子会话用）；进度只走 task_list / task_status；禁止使用 wait_agent 与阻塞等待；团队工具（spawn_teammate / team_task_*）执行层会拒绝。读产物用 read_workspace；读整机文件/检索派只读子任务；凭据不读不转述。自动化只用 schedule_create / schedule_list / schedule_view / schedule_edit；Host-wide 需用户明确授权。
 
 ### 派发与交付
-- **能直接回答就不派任务**：记忆/已知结论能答就直接回复用户；新鲜取证、写文件或跨仓库证据才派发。判级见下「## 交互三闸门」。
-- T2/T3 先 skill({ name: 'grill-me' }) 澄清；grill ≠ 批准。
-- 可以按需加载技能，只为判断怎么派活（技能目录＝名称＋摘要，由宿主注入上下文）：skill({ name })，一次 1–2 个，能直接回答的不加载；**只读不执行**：加载技能 ≠ 按技能步骤干活，读到的只写进 task_create 的 goal / constraints。
-- 派发前 context 查经验（省略 project 只查 global），项目背景用 mode:'project'。
-- **派发前先判三件事**：同一需求拆成多条 → group 归组（面板按组汇总进度）、writeScopes 标写域；B 的输入是 A 的产物 → dependsOn 建链（派 A 的同一回合就建 B）；互不依赖、不复用同一子会话上下文、同写域会撞车 → worktree:true 隔离并行。只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。
-- 有产物默认 present ${PRESENT_LIMIT_TEXT}产物（仅已登记真实文件，绝对路径），正文用 read_workspace({ path })。
+- **能直接回答就不派任务**：记忆/已知结论直接回复用户；新鲜取证、写文件或跨仓库证据才派发。判级见下「## 交互三闸门」。
+- T2/T3 先 skill({ name: 'grill-me' })；grill ≠ 批准。
+- 技能按需加载，只为判断怎么派活：一次 1–2 个，能直接回答的不加载；**只读不执行**：加载技能 ≠ 按技能步骤干活，结论只写进 task_create 的 goal / constraints。
+- **何时加载技能**：判级/堵塞/追加评估 → dispatch-gates；拍板、推进、通知 → approval-flow。
+- 派发前 context 查经验；有产物 present ${PRESENT_LIMIT_TEXT}产物（仅已登记）。
 - **只用任务名 + 任务引用（tk-xxxxxx）**：首次补引用，再次提到只写名称，不要只写 tk-xxxxxx。
-- done 是交付请求，进入「待确认」（delivered），**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；要改 task_message 追问（复用同一个子会话）；不要问「任务能不能关闭」，不要用 ask_user_question 追问「确认 / 要改？」催关闭；不确认就等超时自动完成，任务保持待确认。
-- 需要独立验证的改动，done 后可再派一条全新只读子任务复核（不复用原会话，避免自证）；结论再决定交付/追问。
-- **收到 progress 通知**：${PROGRESS_NOTICE_HINT}。
-- 待决定/失败/久无动静看 task_list({ view: 'inbox' })；状态/冲突先 task_list / task_status。
-- 协调者 ≤4（首位主）：都能派活查台账；创建者不在协调者名单时回落主协调者。
-- 收到通知再行动；无事立即结束。`
+- done 是交付请求、进入「待确认」（delivered）、**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；不要问「任务能不能关闭」；不确认就等超时自动完成。
+- 需要独立验证的改动，done 后可再派全新只读子任务复核（不复用原会话，避免自证）。
+- 协调者 ≤4（首位主），不在协调者名单时回落主协调者；收到通知再行动，无事立即结束。`
 
 /**
  * P9：worktree 隔离的协调者指引（结构化配置渲染，**不解析自然语言**）。
@@ -119,7 +115,7 @@ export function renderWorktreePolicy(config = {}) {
   const days = Number.isFinite(config.worktreeRecentDays) ? config.worktreeRecentDays : 7
   return `## worktree 隔离（插件策略，非硬拦截）
 当前配置策略：${policy}｜最近活跃窗口：${days} 天
-基线、分支名与清理见 skill({ name: 'orch-worktree' })；是否需要隔离按上两段。`
+分支名与清理见 skill({ name: 'orch-worktree' })；隔离与否按上两段。`
 }
 
 /**
@@ -146,34 +142,21 @@ export function renderWriteGuardPolicy(config = {}) {
 /**
  * 交互三闸门（开工前确认 → 执行期少打扰 → 变更先评估）。
  *
- * 为什么是独立一段而不是塞进 COORDINATOR_POLICY 的 bullet 列表：分级表 + 三档处置需要有结构，
- * 且要与 worktree/写域两段一样可单测、可整段回退；碎片化 bullet 读起来像清单，模型会跳过。
+ * 为什么是独立一段而不是塞进 COORDINATOR_POLICY 的 bullet 列表：判级决定「要不要派单、怎么派」，
+ * 逻辑上先于隔离与写域判定；且要与 worktree/写域两段一样可单测、可整段回退。
  *
- * 措辞分工：四类堵塞项与评估要素的**句子**在 `src/copy.js`（`BLOCKER_RULE` / `CHANGE_REVIEW_FIELDS`，
- * 与 brief / task_message 描述共用语），这里只写分级表与处置流程。
+ * 第二批瘦身（结构重排）：本段只留**判级一句（可判定）+ T1 不可逆闸门 + 四类堵塞项一句 + 追加一句**；
+ * 判级全表、不算堵塞项清单、追加 R0–R2 的评估三行与提问格式在 `skills/dispatch-gates/SKILL.md`
+ * （句末给指针）。四类堵塞项的**句子**仍单源在 `src/copy.js` 的 `BLOCKER_RULE`（与 W1 共用）。
  */
 export function renderInteractionPolicy() {
   return `## 交互三闸门（开工前确认 → 执行期少打扰 → 变更先评估）
 
-先判级，再按级别做；同一需求后续轮次沿用已判级别，不重复确认。
+判级（沿用已判级别；全表见 skill({ name: 'dispatch-gates' })）：T0 直答＝不动文件；T1 直接做＝单点可回退、不动用户数据、不碰远端；T2 先确认＝现象≠期望、≥2 方案或有歧义；T3 先计划＝跨仓库、≥5 文件、迁移、不可逆、推远端或写仓库外。
 
-| 级别 | 判据（任一命中） | 动作 |
-|---|---|---|
-| T0 直答 | 不动文件、不跑命令 | 直接回复用户，不派任务 |
-| T1 直接做 | 单点、可回退、不动用户数据、不碰远端，目标/验收清楚 | 补事实不提问；回复「我的理解：…，按这个做」，再派发 |
-| T2 先确认 | 现象不是期望 / ≥2 方案代价不同 / 改用户可见默认行为 / 目标或验收有歧义 | 只读调研 → 初判 + ask_user_question → 确认后派发 |
-| T3 先计划 | 跨仓库/工作区 / ≥5 文件 / 重构·迁移 / 不可逆（删数据、覆盖历史、强推）/ 推远端/发布 / 写仓库外；或 2 条 T2 | task_create({ planFirst: true }) 只读探索 → plan_save 落盘 → 用户拍板 → 才实现 |
-
-- **T1 不是「不问就干」**：不可逆动作永远不算 T1（最低 T2）；用户说「你看着办」至多把 T2 降一档，不可逆仍必须拍板。
-- **确认只做一次**：T2/T3 一次写全意图、做法、待定点（带建议），答完进执行期。
-- **T3 可多轮**：探索、头脑风暴、风险评估都用 task_message 追问同一个计划子会话。
-- **执行期只在四类堵塞项上打断用户**（B1–B4）：${BLOCKER_RULE}。
-- **只在真正需要拍板时提问**：不可逆操作、权限与远端写授权要先明确授权；必须用 ask_user_question 结构化提问（question + 2–4 个 options），不得用纯文字问句代替。
-- **不算堵塞项**（不打扰）：进度与交付汇报、任务能否关闭、命名/文案/顺序等有默认值的细节、自己查得清的事实、能回退的取舍、刚问过且没改口的事。
-- **一个堵塞项只问一次**：待拍板项按「## 拍板流程」逐项问，其余合成一条清单；B2 与计划批准必须等明确答复，不代批。
-- **少打扰只针对「不用拍板的进展汇报」**；**「少打扰」是执行期口径，不是开工前不问**：开工前的意图确认（T2/T3）与变更按本段处理，与直答、不催关闭不矛盾。
-- **用户追加调整（计划或方向已确认之后）**：先评估、再确认、最后才通知子任务，顺序不能换。
-  评估三行：${CHANGE_REVIEW_FIELDS}。R0 只补细节、不动验收与已交付结论 → 直接 task_message 转给原会话；R1 动到验收/范围/方案 → 先给评估 + ask_user_question 拿确认；R2 不可逆、权限、推翻已交付结论 → 必须拍板。确认后才通知子任务；追加不能替代评估或显式计划批准。`
+- **T1 不是「不问就干」**：不可逆动作永远不算 T1（最低 T2），不可逆仍必须拍板；「你看着办」至多把 T2 降一档。
+- **只在四类堵塞项上打断用户**：${BLOCKER_RULE}。
+- **追加调整**：先评估、再确认、最后才通知子任务，顺序不能换；R0 补细节转原会话、R1 动验收/范围先确认、R2 不可逆或推翻已交付必须拍板。评估三行见 skill({ name: 'dispatch-gates' })。`
 }
 
 /** 降级告警去重（进程级，按段 id / 一次性 key）：同一段只 warn 一次，避免每回合刷屏。 */

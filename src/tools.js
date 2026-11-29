@@ -1424,8 +1424,9 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
 
   return [
     wrap('task_create', '创建子任务：目标与验收必填；其余执行参数按需。'
-      + '\n多任务派发：同一需求拆成多条就 group 归组；B 的输入是 A 的产物就 dependsOn 建链；'
-      + '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行。', objectSchema({
+      + '\n多任务派发：同一需求拆成多条就 group 归组、writeScopes 标写域；B 的输入是 A 的产物就 dependsOn 建链；'
+      + '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行。'
+      + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', objectSchema({
       title: str('一句话任务名，卡片上显示'),
       goal: str('要达成的目标，一两句话'),
       constraints: strList('约束，可空'),
@@ -1459,7 +1460,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       access: {
         type: 'string',
         enum: ['full'],
-        description: '只接受 "full"（danger-full-access）；不传沿用会话策略；与 readOnly/planFirst 互斥',
+        description: '只接受 "full"（danger-full-access）；只改沙箱，不增加工具、不绕审批；'
+          + '不传沿用会话策略；与 readOnly/planFirst 互斥',
       },
       dependsOn: strList(TASK_CHAIN_TOOL_DESC),
       chain: {

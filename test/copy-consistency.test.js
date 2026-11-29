@@ -9,7 +9,9 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { renderCoordinatorPolicy } from '../index.js'
 import { renderBrief } from '../src/brief.js'
 import { renderTaskDetail } from '../src/task-detail.js'
-import { DELIVERED_HINT, PRESENT_HINT } from '../src/notify.js'
+import { DELIVERED_HINT, PRESENT_HINT, createNotifier } from '../src/notify.js'
+import { createTools } from '../src/tools.js'
+import { loadConfig } from '../src/config.js'
 import { DELIVERY_NOT_FINAL, renderWorkerPolicy } from '../src/prompt-layers.js'
 import {
   EXIT_PLAN_MODE_DENIAL, PLAN_FIRST_DETAIL, PLAN_PHASE_LINES, PLAN_STATE_LABEL, PLAN_STATUS_LINES,
@@ -21,6 +23,15 @@ import {
 } from '../src/copy.js'
 import { planSavedNote } from '../src/plan-doc.js'
 import { STATUS_LABEL } from '../src/state.js'
+
+/**
+ * 第二批瘦身（结构重排）后的两个细节落点：判级/堵塞项/追加评估在 `dispatch-gates`，
+ * 拍板仪式/推进循环/通知处理在 `approval-flow`。原锁 L1 正文的细节断言改锁这里，
+ * 并保留「反回涨」：细节不许再回到每回合都在的 L1。
+ */
+const skillBody = name => readFileSync(new URL(`../skills/${name}/SKILL.md`, import.meta.url), 'utf8')
+const gatesSkill = () => skillBody('dispatch-gates')
+const flowSkill = () => skillBody('approval-flow')
 
 /** 与两段式终态冲突的旧口径：命中任何一条都说明文案在「done 即结束 / 默认自动关闭」。 */
 const CONFLICTS = [
@@ -50,18 +61,28 @@ test('协调者 policy：done 后默认保持待确认，不主动 action:close'
   const policy = renderCoordinatorPolicy({})
   assert.match(policy, /不是终态/)
   assert.match(policy, /默认\*\*保持待确认、不要主动 task_message\(\{ action: 'close' \}\)\*\*/)
-  assert.match(policy, /task_message 追问（复用同一个子会话/)
+  // 追问细则（复用同一个子会话、不催关闭）下沉 skills/approval-flow；L1 只留「保持待确认」硬口径。
+  assert.match(flowSkill(), /要改就 task_message 追问（复用同一个子会话）/)
+  assert.equal(policy.includes('task_message 追问'), false, 'L1 不该再摊开追问细则（落点是 approval-flow）')
   assert.match(policy, /超时/)
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })
 
-test('协调者 policy：收到 progress 通知按「信号不是终态」处理，与通知提示同源', () => {
+test('协调者 policy：progress 只是信号——动作指令只在通知尾部，L1 不再重复', async () => {
   const policy = renderCoordinatorPolicy({})
-  // progress 送达后，协调者的动作只有一个：要结论就追问同一子会话（复用上下文），别重派。
-  assert.ok(policy.includes(PROGRESS_NOTICE_HINT), 'L1 与通知必须逐字引用同一句 PROGRESS_NOTICE_HINT')
-  assert.match(policy, /收到 progress 通知/)
-  assert.match(policy, /task_message 追问同一子会话/)
-  assert.match(policy, /别为此重派任务/)
+  // 去重第一批（2026-11-29）：progress 的动作指令随通知尾部逐条送达（notify.js 的 progressHint），
+  // L1 不再每回合重抄一遍；反过来盯住「不许回涨」。
+  assert.equal(policy.includes('收到 progress 通知'), false, 'L1 不该再重复 progress 通知指引（落点是通知尾部）')
+  assert.equal(policy.includes(PROGRESS_NOTICE_HINT), false, 'L1 不该再把 PROGRESS_NOTICE_HINT 抄一遍')
+  // 落点仍在：progress 送达时，通知尾部逐字带同一句（要结论就追问同一子会话，别重派）。
+  const delivered = []
+  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 5 })
+  notifier.push({ taskId: 't-p', title: '跑', status: 'progress', summary: '一半' })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(delivered.length, 1, 'progress 应作为通知送达')
+  assert.ok(delivered[0].includes(PROGRESS_NOTICE_HINT), '通知尾部必须逐字带 PROGRESS_NOTICE_HINT')
+  assert.match(delivered[0], /task_message 追问同一子会话/)
+  assert.match(delivered[0], /别为此重派任务/)
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })
 
@@ -70,15 +91,13 @@ test('协调者 policy：不主动问「任务能否关闭」，交付后保持�
   assert.match(policy, /ask_user_question/)
   // 0.22.1：从「必须主动问用户」改成「不主动问关闭」——催关闭比超时自动完成更打扰。
   assert.match(policy, /不要问「任务能不能关闭」/)
-  assert.match(policy, /不要用 ask_user_question 追问「确认 \/ 要改？」/)
+  assert.match(flowSkill(), /不要问「任务能不能关闭」、不要催关闭/)
   assert.match(policy, /等超时自动完成/)
   // 提问不是禁用，而是收窄到真需要拍板的场合。
-  assert.match(policy, /只在真正需要拍板时提问/)
-  assert.match(policy, /不可逆操作/)
-  assert.match(policy, /远端写授权/)
+  assert.match(gatesSkill(), /只在真正需要拍板时提问：不可逆操作、权限与远端写授权/)
   // 待拍板项逐项问（不合成总体确认）；其余待决才合并成一条清单。
   assert.match(policy, /待拍板项\*\*.*按「一项一问」逐项提问/)
-  assert.match(policy, /同一批里连续问多个/)
+  assert.match(flowSkill(), /同一批里连续问多个/)
   // 不再要求「收到交付通知的同一回合里就用 ask_user_question 问」。
   assert.doesNotMatch(policy, /待确认要主动问用户/)
   assert.doesNotMatch(policy, /同一回合里就用 ask_user_question 问/)
@@ -87,15 +106,14 @@ test('协调者 policy：不主动问「任务能否关闭」，交付后保持�
 test('协调者 policy：需要拍板必须用 ask_user_question 结构化提问，不得用纯文字问句', () => {
   const policy = renderCoordinatorPolicy({})
   // 「少打扰」只覆盖不用拍板的进展汇报：不能拿它当作跳过决策的借口。
-  assert.match(policy, /少打扰只针对「不用拍板的进展汇报」/)
+  assert.match(gatesSkill(), /「少打扰」只针对「不用拍板的进展汇报」/)
   // 决策走结构化提问：问题 + 选项，纯文字问句不算（容易被忽略、也没东西可点）。
-  assert.match(policy, /必须用 ask_user_question 结构化提问/)
-  assert.match(policy, /不得用纯文字问句代替/)
-  assert.match(policy, /question \+ 2–4 个 options/)
+  assert.match(gatesSkill(), /必须用 ask_user_question 结构化提问/)
+  assert.match(gatesSkill(), /不得用纯文字问句代替/)
+  assert.match(gatesSkill(), /question \+ 2–4 个 options/)
   // 与既有两原则并列，且写明不矛盾。
-  assert.match(policy, /不催关闭/)
+  assert.match(gatesSkill(), /与直答、不催关闭不矛盾/)
   assert.match(policy, /能直接回答就不派任务/)
-  assert.match(policy, /不矛盾/)
   // 反向口径：不允许「不问用户就直接执行不可逆操作」这类授权句式。
   for (const pattern of [/不问用户[^\n]{0,12}执行/, /无需(?:询问|确认)[^\n]{0,12}(?:执行|发布|推送)/, /自行决定[^\n]{0,8}不可逆/]) {
     assert.doesNotMatch(policy, pattern, `policy 出现「不问用户直接干」的授权口径：${pattern}`)
@@ -108,7 +126,8 @@ test('协调者 policy：交互三闸门与 W1 同源，T1 不免确认、追加
   assert.ok(policy.includes('## 交互三闸门'), 'L1 缺少交互三闸门段落')
   // 四类堵塞项与评估要素都只从 copy.js 取（W1 policy / task_message 描述共用同一句）。
   assert.ok(policy.includes(BLOCKER_RULE))
-  assert.ok(policy.includes(CHANGE_REVIEW_FIELDS))
+  assert.ok(gatesSkill().includes(CHANGE_REVIEW_FIELDS), '评估三行必须逐字落进 dispatch-gates 技能')
+  assert.equal(policy.includes(CHANGE_REVIEW_FIELDS), false, 'L1 不该再重抄评估三行（落点是 dispatch-gates）')
   assert.ok(renderWorkerPolicy().includes(BLOCKER_RULE), 'W1 的执行期上报与 L1 的堵塞项不同源')
   assert.equal(renderBrief({ taskRef: 'tk-1a2b3c' }).includes(BLOCKER_RULE), false, 'brief 不再内联堵塞项口径（归 W1）')
   // 判级不是免确认：T1 不提问，但不可逆最低 T2、必须拍板（正向断言保留，别被反向断言挤掉）。
@@ -116,9 +135,10 @@ test('协调者 policy：交互三闸门与 W1 同源，T1 不免确认、追加
   assert.match(policy, /不可逆仍必须拍板/)
   assert.match(policy, /你看着办/)
   // 追加调整：R0 直接转给原会话（不打扰），R1/R2 必须取得确认。
-  assert.match(policy, /R0 只补细节、不动验收与已交付结论/)
-  assert.match(policy, /R1 动到验收\/范围\/方案/)
-  assert.match(policy, /R2 不可逆、权限/)
+  assert.match(policy, /R0 补细节转原会话/)
+  assert.match(policy, /R1 动验收\/范围先确认/)
+  assert.match(policy, /R2 不可逆或推翻已交付必须拍板/)
+  assert.match(gatesSkill(), /R0 只补细节、不动验收与已交付结论/)
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })
 
@@ -126,26 +146,27 @@ test('协调者 policy：计划批准必须用户拍板，禁止协调者自行�
   const policy = renderCoordinatorPolicy({})
   // 硬规则：blocked 计划必须先转交摘要 + 路径，再必须结构化提问请用户批准。
   assert.match(policy, /计划批准必须由用户拍板/)
-  assert.match(policy, /必须用 ask_user_question 结构化提问/)
+  assert.match(gatesSkill(), /必须用 ask_user_question 结构化提问/)
   // 0.25.0：问用户之前要先回复摘要 + present 计划文档，且选项必须有「先看计划文档」这一项。
   // 拍板流程（版本 A）：批准四选一，最后才总批准核对；旧的「批准执行」一把批已删除。
-  assert.match(policy, /逐项确认 \/ 均按推荐 \/ 先看计划文档 \/ 放弃/)
-  assert.doesNotMatch(policy, /批准执行 \/ 先看计划文档 \/ 调整计划/)
-  assert.match(policy, /先交付/)
-  assert.match(policy, /绝对路径/)
-  assert.match(policy, /present 声明该计划文档/)
-  assert.match(policy, /不续派、不催/)
-  assert.match(policy, /回到第 2 步/)
+  const flow = flowSkill()
+  assert.match(flow, /逐项确认 \/ 均按推荐 \/ 先看计划文档 \/ 放弃/)
+  assert.doesNotMatch(policy + flow, /批准执行 \/ 先看计划文档 \/ 调整计划/)
+  assert.match(flow, /先交付/)
+  assert.match(flow, /绝对路径/)
+  assert.match(flow, /present 声明该计划文档/)
+  assert.match(flow, /只给路径、不续派、不催，用户明确表态后回到第 2 步/)
+  assert.equal(policy.includes('均按推荐 / 先看计划文档 / 放弃'), false, '四选一选项不该再每回合注入 L1')
   // 禁止代批：不得自行批准，也不得把沉默/含糊回应当默认批准。
   assert.match(policy, /协调者不得自行批准/)
   assert.match(policy, /禁止代批/)
   assert.match(policy, /不得推断/)
   // 三个分支都写清：批准才可续派 / 调整转回重出计划 / 未回答保持 blocked。
-  assert.match(policy, /用户答「批准」/)
-  assert.match(policy, /用户答「调整」/)
-  assert.match(policy, /用户没回答/)
+  assert.match(flow, /用户答「批准」/)
+  assert.match(policy, /答「调整」只修订计划不实现/)
+  assert.match(policy, /没回答就保持 blocked/)
   assert.match(policy, /保持 blocked/)
-  assert.match(policy, /只修订计划、不要开始实现/)
+  assert.match(flow, /只修订计划、不要开始实现/)
   // 反向口径：不允许「计划默认批准 / 不问用户就续派实现」这类授权句式。
   for (const pattern of [/默认视为批准/, /自动批准计划/, /计划无需(?:用户)?批准/]) {
     assert.doesNotMatch(policy, pattern, `policy 出现「协调者代批计划」的授权口径：${pattern}`)
@@ -180,7 +201,7 @@ test('协调者 policy：主动提问与「默认保持待确认、不主动关�
   const policy = renderCoordinatorPolicy({})
   // 提问不再是交付后的固定动作，但「不替用户默认确认、等超时」的口径必须还在。
   assert.match(policy, /不要替用户默认确认|等超时自动完成/)
-  assert.match(policy, /问完任务依旧是待确认|任务保持待确认/)
+  assert.match(flowSkill(), /默认保持待确认/)
   // 两段口径必须能同时读到：保持待确认那条还在。
   assert.match(policy, /默认\*\*保持待确认、不要主动 task_message\(\{ action: 'close' \}\)\*\*/)
   assertNoConflicts('COORDINATOR_POLICY', policy)
@@ -232,22 +253,56 @@ test('README 与预设同口径：默认保持待确认、工具数 11、升级�
 
 test('原生自动化 policy 与文档锁住真实工具、授权及会话边界', () => {
   // README 只留用户旅程，工具契约的正文在 docs/TOOLS.md「原生自动化工具」与 ARCHITECTURE/LIMITATIONS；
-  // 这里仍要求「policy + 三份文档」都写全，不能靠把细节从 README 删掉来让它变绿。
-  const texts = [renderCoordinatorPolicy({}), ...['docs/TOOLS.md', 'docs/ARCHITECTURE.md', 'docs/LIMITATIONS.md']
-    .map(file => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'))]
-  for (const text of texts) {
-    for (const name of ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']) assert.ok(text.includes(name))
-    assert.match(text, /Host-wide/)
-    assert.match(text, /明确授权/)
-    assert.match(text, /this_session/)
-    assert.match(text, /new.*new_once/)
-    // 0.36.0 多协调者：口径从「非唯一主会话」改成「不在协调者名单」——四份文本必须同口径。
-    assert.match(text, /协调者名单/)
-    assert.match(text, /不在协调者名单|不在名单里|非名单成员/)
-    assert.match(text, /(?:默认|default) worker 不(?:开放|新增)/)
-    assert.match(text, /full.*不增加工具/)
-    assert.match(text, /expectedUpdatedAt/)
+  // 去重第一批后 L1 只留「工具名 + Host-wide 需明确授权」，会话边界/编辑冲突/worker 份额的细节在文档里。
+  const policy = renderCoordinatorPolicy({})
+  for (const name of ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']) assert.ok(policy.includes(name))
+  assert.match(policy, /Host-wide/)
+  assert.match(policy, /明确授权/)
+  // 0.36.0 多协调者：口径从「非唯一主会话」改成「不在协调者名单」——policy 与三份文档必须同口径。
+  assert.match(policy, /协调者名单/)
+  // 反回涨：下沉的细节不再回到每回合都在的 L1。
+  for (const dropped of ['this_session', 'new/new_once', 'expectedUpdatedAt']) {
+    assert.equal(policy.includes(dropped), false, `L1 不该再重抄自动化细节：${dropped}`)
   }
+  // 细节的落点：三份文档仍要写全，不能靠把细节从 L1 删掉就让它变绿。
+  for (const file of ['docs/TOOLS.md', 'docs/ARCHITECTURE.md', 'docs/LIMITATIONS.md']) {
+    const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
+    assert.match(text, /this_session/, `${file} 没写 target 只支持 this_session`)
+    assert.match(text, /new.*new_once/, `${file} 没写 new/new_once 的会话边界`)
+    assert.match(text, /不在协调者名单|不在名单里|非名单成员/, `${file} 没写协调者名单边界`)
+    assert.match(text, /(?:默认|default) worker 不(?:开放|新增)/, `${file} 没写默认 worker 的自动化边界`)
+    assert.match(text, /full.*不增加工具/, `${file} 没写完整访问不增加工具`)
+    assert.match(text, /expectedUpdatedAt/, `${file} 没写编辑冲突保护`)
+    // 复核缺口 2（去重第一批的唯一阻断项）：工具名 / Host-wide / 授权这三条曾只锁 policy 侧，
+    // 文档侧断言被删掉 9 条。这里补回去——文档缺一条就红，不能靠删断言让测试变绿。
+    for (const name of ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']) {
+      assert.ok(text.includes(name), `${file} 没写自动化工具 ${name}`)
+    }
+    assert.match(text, /Host-wide/, `${file} 没写 Host-wide 边界`)
+    assert.match(text, /明确授权|确认时间/, `${file} 没写「需要用户明确授权」`)
+  }
+  // access:'full' 的边界说明：L1 不再重述，落点是 task_create.access 描述（工具面文档里也各有一份）。
+  const accessDesc = createTools({ db: {}, config: loadConfig({}) })
+    .find(tool => tool.name === 'task_create').parameters.properties.access.description
+  assert.match(accessDesc, /只改沙箱/, 'task_create.access 描述缺「只改沙箱」')
+  assert.match(accessDesc, /不增加工具/, 'task_create.access 描述缺「不增加工具」')
+  assert.match(accessDesc, /不绕审批/, 'task_create.access 描述缺「不绕审批」')
+  assert.equal(policy.includes('只改沙箱'), false, 'L1 不该再重复 access 的沙箱边界（落点是 schema）')
+})
+
+// 复核缺口 1：去重第一批把 L1 的「待决定/失败/久无动静看 task_list({ view: 'inbox' })」半句删了，
+// 但没有任何断言护栏——谁删掉 task_list 描述里那半句也不会红。这里把落点锁住，并反向锁 L1 不回涨。
+test('inbox 口径落在 task_list 描述与 approval-flow 技能：L1 不再重抄', () => {
+  const description = createTools({ db: {}, config: loadConfig({}) })
+    .find(tool => tool.name === 'task_list').description
+  assert.match(description, /收件箱/, 'task_list 描述必须写清 view:"inbox" 是收件箱')
+  for (const fragment of ['待你决定', '待确认', '失败丢失', '长时间没动静', '只读不写台账']) {
+    assert.ok(description.includes(fragment), `task_list 描述的收件箱口径缺少：${fragment}`)
+  }
+  // 技能侧：通知处理给出 inbox 入口（协调者遇到「待决定/失败/久无动静」时有可执行动作）。
+  assert.match(flowSkill(), /task_list\(\{ view: 'inbox' \}\)/, 'approval-flow 的通知处理缺少 inbox 入口')
+  // 反回涨：L1 不再在每回合重复这半句。
+  assert.equal(renderCoordinatorPolicy({}).includes('inbox'), false, 'L1 不该再重抄 inbox 指引（落点是 task_list 描述 + 技能）')
 })
 
 test('文档工具数一致：docs 与 README 都说 10 个（审计 §3.1/§3.2 的漏检）', () => {
@@ -347,10 +402,12 @@ test('计划文案只有一处真源：详情 / 创建回执 / 工具描述 / �
   assert.ok(EXIT_PLAN_MODE_DENIAL.includes(planDocPathText()))
   // 计划状态行与 plan_save 的落盘目录同一口径。
   assert.ok(PLAN_STATUS_LINES.planning.includes('docs/'))
-  // 协调者 policy（L1）仍要提到同一批事实（口径对齐，不重复定义句子）。
+  // 协调者 policy（L1）与 approval-flow 技能仍要提到同一批事实（口径对齐，不重复定义句子）。
+  // 结构重排后：L1 只留「blocked 的计划先交付文档」硬闸门，路径/待拍板清单/plan_save 细节在技能里。
   const policy = renderCoordinatorPolicy({})
-  assert.ok(policy.includes(PLAN_PHASE_LINES.reportQuestion))
-  assert.ok(policy.includes('plan_save'))
+  assert.ok(flowSkill().includes(PLAN_PHASE_LINES.reportQuestion), 'approval-flow 必须写全计划阶段报告字段')
+  assert.ok(flowSkill().includes('plan_save'))
+  assert.match(policy, /blocked 的计划先交付文档/)
 })
 
 test('交付文案只有一处真源：W1 / 通知 / 分层常量引用同一批原子句', () => {
@@ -412,3 +469,6 @@ test('面板文案与服务端同值：STATUS_LABEL / PLAN_STATE_LABEL 不在客
   }
   assert.equal(clientStatus.missing, '缺失')
 })
+
+
+

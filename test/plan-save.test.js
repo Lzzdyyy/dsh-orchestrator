@@ -268,7 +268,8 @@ test('P8 计划交付链路：详情/创建提示/协调者 policy 都写明落�
   // R2：再提到同一个任务只写名称、不要只写 tk-xxxxxx（用户认不出是哪条）。
   assert.match(policy, /\*\*只用任务名 \+ 任务引用（tk-xxxxxx）\*\*/)
   assert.match(policy, /再次提到只写名称/)
-  assert.match(policy, /plan_save/)
+  // 结构重排：plan_save 的落盘口径下沉 skills/approval-flow（L1 只留计划硬闸门）。
+  assert.match(readFileSync(new URL('../skills/approval-flow/SKILL.md', import.meta.url), 'utf8'), /plan_save/)
   // 0.26.0：角色专属工具改在预设层遮（执行层名单只留编排正确性项），工具表里仍然看不到 plan_save。
   assert.equal(COORDINATOR_DENY.includes('plan_save'), false, 'plan_save 不再进执行层名单')
   const preset = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
@@ -292,3 +293,4 @@ test('P8 计划文档渲染：头部 + 正文，空正文也有占位（纯函�
   assert.match(renderPlanDocument({ task: { id: 't-1', title: 'x' }, content: 'y' }), /- 任务引用：（未生成）/)
   assert.doesNotMatch(renderPlanDocument({ task: { id: 't-1', title: 'x' }, content: 'y' }), /t-1/)
 })
+

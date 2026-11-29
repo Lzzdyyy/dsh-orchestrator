@@ -53,7 +53,10 @@ test('L1 承担全部协调者规则（每回合重渲染的那一层）', () =>
   assert.match(policy, /skill\(\{ name: 'grill-me' \}\)/, 'L1 应给出加载 grill-me 的调用形状')
   // 0.39.x：协调者没有 read/glob/grep 的整机读取能力，唯一读取入口是 read_workspace。
   assert.match(policy, /读产物用 read_workspace/, 'L1 应把文件读取指向 read_workspace')
-  assert.match(policy, /要读整机文件\/检索\/核对代码就派只读子任务/, 'L1 应要求读整机文件/检索时派只读子任务')
+  assert.match(policy, /读整机文件\/检索派只读子任务/, 'L1 应要求读整机文件/检索时派只读子任务')
+  // 复核（tk-c6ksdn fail 窄口）：read_workspace 能读到工作区里的 .env / .npmrc，凭据守则必须常驻，
+  // 不许随「工具边界」压缩一起丢（README:176 与 docs/LIMITATIONS.md:139 仍对用户承诺）。
+  assert.match(policy, /凭据不读不转述/, 'L1 必须常驻「凭据不读不转述」安全条款')
   assert.doesNotMatch(policy, /原生 read|glob\/grep|grep 用随包 ripgrep/, 'L1 不应再声称能 read/glob/grep')
   // 直连子代理工具只允许子会话用：协调者不直接调用（执行层同时硬拦，见 COORDINATOR_DENY）。
   for (const name of ['subagent_codex', 'subagent_claude_code']) assert.ok(policy.includes(name), `L1 应点名 ${name}`)
@@ -70,7 +73,7 @@ test('L1 承担全部协调者规则（每回合重渲染的那一层）', () =>
   // 0.26.0：交互三闸门是 L1 的独立一段（判级 / 堵塞项 / 追加评估）。
   assert.match(policy, /## 交互三闸门/)
   assert.match(policy, /T0 直答/)
-  assert.match(policy, /R0 只补细节/)
+  assert.match(policy, /R0 补细节/)
   // owns 要登记这些条，否则「谁该说什么」的分层表与实现脱节。
   const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
   assert.ok(l1.owns.some(item => item.includes('交互三闸门')), 'L1 owns 应登记交互三闸门')
@@ -79,18 +82,29 @@ test('L1 承担全部协调者规则（每回合重渲染的那一层）', () =>
   assert.equal(layerViolations('L1', policy).length, 0)
 })
 
-test('推进循环归 L1：句子逐字来自 copy.js，通知尾部动作指令与它同源', () => {
+test('推进循环归 L1：标题逐字来自 copy.js，细则在 approval-flow、通知尾部动作指令与它同源', () => {
   const policy = renderCoordinatorPolicy({})
   const block = renderAdvanceLoopPolicy()
-  // 每一句都逐字来自 copy.js 的 ADVANCE_LOOP_LINES（改一处两处一起变，不许各写一套）。
+  // 结构重排（第二批瘦身）：L1 只留「回报后必须落到三类动作之一」的一句判据 + 技能指针；
+  // 五条展开细则（ADVANCE_LOOP_LINES 的 rule/advance/ask/askNewTask/approvedPlan/soft）落进
+  // skills/approval-flow/SKILL.md。标题仍单源在 copy.js（通知尾部也指向同一段名）。
+  assert.ok(block.includes(ADVANCE_LOOP_LINES.heading), '段落标题必须与 copy.js 同源')
+  assert.match(block, /推进 = task_message 续派\/追问同一子会话/)
+  assert.match(block, /边界见 skill\(\{ name: 'approval-flow' \}\)/)
+  for (const key of ['rule', 'advance', 'ask', 'askNewTask', 'approvedPlan', 'soft']) {
+    assert.equal(block.includes(ADVANCE_LOOP_LINES[key]), false, `L1 段不该再摊开细则 ${key}`)
+    assert.equal(policy.includes(ADVANCE_LOOP_LINES[key]), false, `L1 policy 不该再摊开细则 ${key}`)
+  }
+  // 细则的落点确实在技能正文里：改一处就红（技能缺条 = 协调者按需加载后拿不到细节）。
+  const skill = readFileSync(new URL('../skills/approval-flow/SKILL.md', import.meta.url), 'utf8')
   for (const [key, line] of Object.entries(ADVANCE_LOOP_LINES)) {
-    assert.ok(block.includes(line), `推进循环段落缺少 ${key}`)
-    assert.ok(policy.includes(line), `L1 policy 缺少 ${key}`)
+    if (key === 'heading') continue
+    assert.ok(skill.includes(line), `approval-flow 缺少推进循环细则 ${key}`)
   }
   // 归层：L1 独占；W1/L2/L3 不许出现（子会话只回报，不判断下一步该推进还是提问）。
   const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
   assert.ok(l1.owns.some(item => item.includes('推进循环')), 'L1 owns 应登记推进循环')
-  assert.ok(l1.owns.some(item => item.includes('ADVANCE_LOOP_LINES')), 'L1 owns 应写明措辞源')
+  assert.ok(l1.owns.some(item => item.includes('approval-flow')), 'L1 owns 应写明细节落点（skills/approval-flow）')
   assert.deepEqual(layerViolations('L1', policy), [])
   for (const leaked of ['推进循环：收到回报必须推进', '用 ask_user_question 问「还有新任务吗」']) {
     assert.notDeepEqual(layerViolations('W1', leaked), [], `W1 不该复述：${leaked}`)
@@ -277,8 +291,7 @@ test('通知只讲动作：交付指令与 present 上限不重复解释能力�
 // 不只 grill-me 那一条。边界同样是硬要求：只读不执行、按需少而准。
 test('L1 允许协调者按需加载技能来判断派活（只读不执行、一次 1–2 个）', () => {
   const policy = renderCoordinatorPolicy({})
-  assert.match(policy, /可以按需加载技能，只为判断怎么派活/)
-  assert.match(policy, /技能目录＝名称＋摘要，由宿主注入上下文/)
+  assert.match(policy, /技能按需加载，只为判断怎么派活/)
   assert.match(policy, /\*\*只读不执行\*\*：加载技能 ≠ 按技能步骤干活/)
   assert.match(policy, /一次 1–2 个/)
   assert.match(policy, /能直接回答的不加载/)
