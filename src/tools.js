@@ -2120,7 +2120,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
 
     // T1：brief 纯指引化后，创建详情由子会话自己读。只读 + owner-only：
     // 台账里 brief 是创建时快照，前置任务/产物按当前台账现读；不写库、不改状态。
-    wrap('task_detail', '子会话读任务创建详情（只读）：目标全文、验收标准、约束、项目/全局偏好（派发时快照）、背景资料、用户原话、工作目录与权限、前置任务、经验文件、已有产物。只对该任务自己的子会话开放，越权调用会被拒绝。', objectSchema({
+    wrap('task_detail', '子会话读任务创建详情（只读）：目标全文、验收标准、约束、项目偏好（派发时快照）、背景资料、用户原话、工作目录与权限、前置任务、经验文件、已有产物。只对该任务自己的子会话开放，越权调用会被拒绝。', objectSchema({
       task_id: str('任务编号（brief 的【任务编号】里给过，如 t-1a2b3c4d）'),
     }), async (args, exec) => {
       const found = findTaskInput(args.task_id)
@@ -2140,7 +2140,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         dependencies: upstreamBrief(db, task.depends_on),
         experience: task.brief?.experience,
         artifacts: task.artifacts,
-        // 偏好（派发时快照）：项目偏好按 target 目录现读 + 全局偏好快照；没命中时整段不出现。
+        // 偏好（派发时快照）：只注入项目偏好，按 target 目录现读；没命中时整段不出现（全局偏好只进 L1）。
         preferences: renderTaskPreferenceBlock(loadTaskPreferences(db, [task.target_dir, task.brief?.target])),
       })
     }),
@@ -2247,8 +2247,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     }),
 
     // 记忆写入的**单一路由**（审计 §5.3 待定项 2 的「不双写」）：
-    //   全局偏好 → 只写 settings.orchestrator_preferences（每回合注入 L1 协调者 policy，
-    //     并经 task_detail 给子会话一份派发时快照：≤8 条 / 800 码点）；
+    //   全局偏好 → 只写 settings.orchestrator_preferences（每回合注入 L1 协调者 policy，不进 task_detail）；
     //   项目偏好 → 只写 memories（按任务 target 目录匹配后随 task_detail 注入；两条路径都供 context 检索）；
     //   其它 kind → 只写 memories（经验文件指针随 task_detail 给、正文供 context 检索）。
     // 一条事实只落一处，不存在「两份真相」。

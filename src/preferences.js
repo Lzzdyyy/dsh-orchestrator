@@ -153,7 +153,7 @@ export function setPreferenceEnabled(db, id, enabled) {
   }
 }
 
-/** 可注入的条目：全局 + 启用 + 适用于协调者（项目级偏好属于项目约定，走 brief / context 的项目背景）。 */
+/** 可注入的条目：全局 + 启用 + 适用于协调者（项目级偏好属于项目约定，按任务 target 匹配后随 task_detail 注入）。 */
 const injectableOf = items => (Array.isArray(items) ? items : [])
   .filter(entry => entry.enabled !== false)
   .filter(entry => text(entry.scope) === 'global')
@@ -203,28 +203,29 @@ export function renderPreferenceBlock(items, { maxItems = DEFAULT_MAX_ITEMS, max
 //
 // 背景（2026-11-29）：偏好原来只进协调者 L1（每回合重渲染），子会话一条都看不到——派发之后的
 // 回合里没有「谁来遵守」的通道。这里在 task_detail 里直接给一份**派发时快照**：
-// 全局偏好（settings）+ 项目偏好（memories 里 target 目录的 `preference` 行）合并，
+// 只取**项目偏好**（memories 里 target 目录的 `preference` 行）；全局偏好是协调者的行为取向，
+// 只进 L1、不注入子会话（实测注入 worker 会误导子会话，2026-11-29 收窄）。
 // 预算比 L1 小一档（详情不是 policy），口径仍是「单条整条注入或整条跳过」。
 /** 子会话注入预算：条数安全阀（8）+ 码点为主约束（800）。 */
 export const WORKER_MAX_ITEMS = 8
 export const WORKER_MAX_CHARS = 800
-/** 项目偏好行只有 `created_at`：优先级取归一化默认值（50），与 settings 条目同一把尺子排序。 */
+/** 项目偏好行只有 `created_at`：优先级取归一化默认值（50），实际排序由 `addedAt`（新近优先）决定。 */
 const PROJECT_PREFERENCE_PRIORITY = 50
 
 /** 预算按**码点**算（不是 UTF-16 单元）：一条带 emoji 的规则不该按 2 字吃预算。 */
 const codePoints = value => [...String(value ?? '')].length
 
-/** 去重键：同一条偏好可能既有项目条目又有全局条目，按文字归一后只留先到的那条（项目优先）。 */
+/** 去重键：多个目录键 / 历史重复行可能给出同一条文字，按文字归一后只留先到的那条。 */
 const ruleKeyOf = rule => String(rule ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
- * 派发时的偏好候选：项目（memories 里这些目录的 live `preference` 行）+ 全局（settings 里启用的条目）。
+ * 派发时的偏好候选：**只有项目偏好**（memories 里这些目录的 live `preference` 行）。
  *
- * 为什么全局条目不再按 `appliesTo` 过滤：`memory_note` 存的全局偏好一律是 `coordinator`
- * （协调者的行为取向），按 worker 筛等于「全局偏好永远不进子会话」——正是这次要修的问题。
+ * 全局偏好（settings 里的条目）不进这里：它是协调者的行为取向，只注入 L1 提示词；
+ * 实测把它注入 worker 会让子会话按协调者的派发口径行动，反而不是它该看的。
  * @param {object} db 台账
  * @param {string[]} projectDirs 任务的工作目录（`target_dir` / `brief.target`，可多个）
- * @returns {Array<{ source: 'project'|'global', rule: string, priority: number, addedAt: number }>}
+ * @returns {Array<{ source: 'project', rule: string, priority: number, addedAt: number }>}
  */
 export function loadTaskPreferences(db, projectDirs = [], now = Date.now()) {
   const keys = [...new Set((Array.isArray(projectDirs) ? projectDirs : [projectDirs])
@@ -254,21 +255,11 @@ export function loadTaskPreferences(db, projectDirs = [], now = Date.now()) {
       }
     } catch { /* 台账暂时不可用：少一段偏好，不影响详情其它字段 */ }
   }
-  let stored = []
-  try {
-    stored = loadPreferences(db)
-  } catch {
-    stored = []
-  }
-  for (const entry of stored) {
-    if (entry.enabled === false || text(entry.scope) !== PREFERENCE_SCOPE_GLOBAL) continue
-    push({ source: 'global', rule: entry.rule, priority: entry.priority, addedAt: entry.addedAt })
-  }
   return items
 }
 
 /**
- * 渲染 task_detail 的「项目偏好/全局偏好」段（派发时快照）。
+ * 渲染 task_detail 的「项目偏好」段（派发时快照）。
  *
  * - 无候选 → `''`（整段消失，不留空标题/空行）；
  * - 按 priority 降序、同级 `addedAt` 新的优先；
@@ -285,7 +276,7 @@ export function renderTaskPreferenceBlock(items, { maxItems = WORKER_MAX_ITEMS, 
   const itemCap = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : WORKER_MAX_ITEMS))
   const charCap = Math.max(1, Math.floor(Number.isFinite(maxChars) ? maxChars : WORKER_MAX_CHARS))
   // 首行自带「整条注入」与「需要完整/最新偏好可用 context 读取项目记忆」两句：段在提示就在，不另起提示行。
-  const head = `【项目偏好/全局偏好】派发时快照（最多 ${itemCap} 条 / ${charCap} 码点，按 priority 高优先、同级新近优先）`
+  const head = `【项目偏好】派发时快照（最多 ${itemCap} 条 / ${charCap} 码点，按 priority 高优先、同级新近优先）`
     + '：单条整条注入、不截断；需要完整/最新偏好可用 context({ mode: \'project\' }) 读取项目记忆。'
   const footer = omitted => `（另有 ${omitted} 条未注入：超出 ${itemCap} 条 / ${charCap} 码点预算，整条跳过）`
   const render = (kept, omitted) => [head, ...kept, ...(omitted > 0 ? [footer(omitted)] : [])].join('\n')
@@ -293,7 +284,8 @@ export function renderTaskPreferenceBlock(items, { maxItems = WORKER_MAX_ITEMS, 
   let chars = codePoints(head)
   for (const entry of candidates) {
     if (kept.length >= itemCap) break
-    const line = `- [${entry.source === 'project' ? '项目' : '全局'}] ${text(entry.rule)}`
+    // 快照只含项目偏好（全局偏好只进 L1），标签固定写「项目」。
+    const line = `- [项目] ${text(entry.rule)}`
     // 第一条也不破预算：单条自己就超过预算时整条跳过（宁可不注入，也不截半句）。
     if (chars + 1 + codePoints(line) > charCap) break
     kept.push(line)
@@ -313,7 +305,7 @@ export function renderTaskPreferenceBlock(items, { maxItems = WORKER_MAX_ITEMS, 
  *
  * 一条事实只落**一处**，落哪儿由 scope 决定，不存在两份真相：
  *   - **全局偏好**（`project` 缺省 / `global`）= 协调者的行为取向 → 只写 `settings.orchestrator_preferences`，
- *     每回合注入 L1 提示词，并随 `task_detail` 给子会话一份派发时快照（≤8 条 / 800 码点）。
+ *     每回合注入 L1 提示词；它**不注入**子会话（`task_detail` 的快照只含项目偏好）。
  *     它**不写** memories（否则就是双写），所以 `context({ mode: 'history' })` 查不到它。
  *   - **项目偏好**（给了 `project`）= 项目约定 → 只写 memories，按任务的 target 目录匹配后随
  *     `task_detail` 注入子会话（`loadTaskPreferences`）；它不进协调者提示词
