@@ -39,7 +39,9 @@ import { compactMessage } from './message-body.js'
 import { HOST_LOG_MISSING, renderReportText } from './session-body.js'
 import { DEFAULT_LINES, MAX_LINES, readWorkspaceFile, renderWorkspaceRead } from './read-workspace.js'
 import { registeredArtifacts } from './artifact-location.js'
-import { preferenceSavedHint, projectPreferenceSavedHint, upsertPreference } from './preferences.js'
+import {
+  loadTaskPreferences, preferenceSavedHint, projectPreferenceSavedHint, renderTaskPreferenceBlock, upsertPreference,
+} from './preferences.js'
 import { artifactLines } from './notify.js'
 import {
   CHAIN_AUTO, CHAIN_AUTO_FIELD, CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered,
@@ -2118,7 +2120,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
 
     // T1：brief 纯指引化后，创建详情由子会话自己读。只读 + owner-only：
     // 台账里 brief 是创建时快照，前置任务/产物按当前台账现读；不写库、不改状态。
-    wrap('task_detail', '子会话读任务创建详情（只读）：目标全文、验收标准、约束、背景资料、用户原话、工作目录与权限、前置任务、经验文件、已有产物。只对该任务自己的子会话开放，越权调用会被拒绝。', objectSchema({
+    wrap('task_detail', '子会话读任务创建详情（只读）：目标全文、验收标准、约束、项目/全局偏好（派发时快照）、背景资料、用户原话、工作目录与权限、前置任务、经验文件、已有产物。只对该任务自己的子会话开放，越权调用会被拒绝。', objectSchema({
       task_id: str('任务编号（brief 的【任务编号】里给过，如 t-1a2b3c4d）'),
     }), async (args, exec) => {
       const found = findTaskInput(args.task_id)
@@ -2138,6 +2140,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         dependencies: upstreamBrief(db, task.depends_on),
         experience: task.brief?.experience,
         artifacts: task.artifacts,
+        // 偏好（派发时快照）：项目偏好按 target 目录现读 + 全局偏好快照；没命中时整段不出现。
+        preferences: renderTaskPreferenceBlock(loadTaskPreferences(db, [task.target_dir, task.brief?.target])),
       })
     }),
 
@@ -2243,8 +2247,10 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     }),
 
     // 记忆写入的**单一路由**（审计 §5.3 待定项 2 的「不双写」）：
-    //   全局偏好 → 只写 settings.orchestrator_preferences（每回合注入 L1 协调者 policy）；
-    //   项目偏好 / 其它 kind → 只写 memories（随 task_detail 注入子会话 / 供 context 检索）。
+    //   全局偏好 → 只写 settings.orchestrator_preferences（每回合注入 L1 协调者 policy，
+    //     并经 task_detail 给子会话一份派发时快照：≤8 条 / 800 码点）；
+    //   项目偏好 → 只写 memories（按任务 target 目录匹配后随 task_detail 注入；两条路径都供 context 检索）；
+    //   其它 kind → 只写 memories（经验文件指针随 task_detail 给、正文供 context 检索）。
     // 一条事实只落一处，不存在「两份真相」。
     // 写入权（2026-11-21）：协调者可写全局偏好与任意项目；任务子会话可写**自己任务目录**的项目记忆
     // （note/lesson/decision，单任务 ≤3 条、去重、来源留痕），preference 与全局/跨项目记忆仍只属协调者。

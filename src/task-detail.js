@@ -72,11 +72,14 @@ const experienceText = experience => {
  *   dependencies?: string,
  *   experience?: { path?: string, count?: number, inline?: string },
  *   artifacts?: Array<{ path?: string, label?: string }>,
+ *   preferences?: string,
  * }} [options]
  *   dependencies 直接传 `deps.upstreamBrief` 的渲染结果：前置状态/摘要按**当前**台账现读，
  *   而不是创建时快照（依赖可能在创建后才完成）。经验/产物用创建时台账里的快照。
+ *   preferences 传 `preferences.renderTaskPreferenceBlock(loadTaskPreferences(...))` 的整段：
+ *   无偏好时是空串——本层不拼标题，也不留空行（段的存在与否由上层决定）。
  */
-export function renderTaskDetail(task = {}, { dependencies = '', experience, artifacts = [] } = {}) {
+export function renderTaskDetail(task = {}, { dependencies = '', experience, artifacts = [], preferences = '' } = {}) {
   const brief = task.brief ?? {}
   // P9：隔离任务的「工作目录」是检出目录（派发时 target_dir 已换算成「检出 + 原 target 偏移」），
   // brief.target 仍是用户原始目录，所以这里优先用 target_dir，否则子会话会去写用户工作树。
@@ -158,6 +161,9 @@ export function renderTaskDetail(task = {}, { dependencies = '', experience, art
   if (checksBlock !== '') lines.push(checksBlock)
   const constraints = list(brief.constraints)
   if (constraints.length > 0) lines.push(`【约束】${constraints.map(item => `- ${single(item)}`).join('；')}`)
+  // 偏好（派发时快照，决策与预算在 src/preferences.js）：与约束同处一段，都是「怎么干」的行为口径。
+  const preferencesBlock = text(preferences)
+  if (preferencesBlock !== '') lines.push(preferencesBlock)
   const refs = list(brief.refs)
   if (refs.length > 0) lines.push(`【背景资料】${refs.map(item => `- ${single(item)}`).join('；')}`)
   const verbatim = text(brief.user_verbatim)

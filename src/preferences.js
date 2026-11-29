@@ -17,7 +17,7 @@
 // 不改 dispatch、不碰 sandboxPolicy；内置种子里不放任何「放宽安全边界」的条目（维护约束）。
 import { createHash } from 'node:crypto'
 import { getSetting, setSetting } from './ledger.js'
-import { GLOBAL_PROJECT } from './memory.js'
+import { GLOBAL_PROJECT, MEMORY_LIVE_SQL, projectKeyOf } from './memory.js'
 
 /** settings 键（单键 JSON，与 workspace_repo_index 同一种存法）。 */
 export const PREFERENCES_KEY = 'orchestrator_preferences'
@@ -199,14 +199,125 @@ export function renderPreferenceBlock(items, { maxItems = DEFAULT_MAX_ITEMS, max
   return lines.join('\n')
 }
 
+// ---- 子会话注入（task_detail）：派发时偏好快照 --------------------------------------------
+//
+// 背景（2026-11-29）：偏好原来只进协调者 L1（每回合重渲染），子会话一条都看不到——派发之后的
+// 回合里没有「谁来遵守」的通道。这里在 task_detail 里直接给一份**派发时快照**：
+// 全局偏好（settings）+ 项目偏好（memories 里 target 目录的 `preference` 行）合并，
+// 预算比 L1 小一档（详情不是 policy），口径仍是「单条整条注入或整条跳过」。
+/** 子会话注入预算：条数安全阀（8）+ 码点为主约束（800）。 */
+export const WORKER_MAX_ITEMS = 8
+export const WORKER_MAX_CHARS = 800
+/** 项目偏好行只有 `created_at`：优先级取归一化默认值（50），与 settings 条目同一把尺子排序。 */
+const PROJECT_PREFERENCE_PRIORITY = 50
+
+/** 预算按**码点**算（不是 UTF-16 单元）：一条带 emoji 的规则不该按 2 字吃预算。 */
+const codePoints = value => [...String(value ?? '')].length
+
+/** 去重键：同一条偏好可能既有项目条目又有全局条目，按文字归一后只留先到的那条（项目优先）。 */
+const ruleKeyOf = rule => String(rule ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+
+/**
+ * 派发时的偏好候选：项目（memories 里这些目录的 live `preference` 行）+ 全局（settings 里启用的条目）。
+ *
+ * 为什么全局条目不再按 `appliesTo` 过滤：`memory_note` 存的全局偏好一律是 `coordinator`
+ * （协调者的行为取向），按 worker 筛等于「全局偏好永远不进子会话」——正是这次要修的问题。
+ * @param {object} db 台账
+ * @param {string[]} projectDirs 任务的工作目录（`target_dir` / `brief.target`，可多个）
+ * @returns {Array<{ source: 'project'|'global', rule: string, priority: number, addedAt: number }>}
+ */
+export function loadTaskPreferences(db, projectDirs = [], now = Date.now()) {
+  const keys = [...new Set((Array.isArray(projectDirs) ? projectDirs : [projectDirs])
+    .map(text)
+    .filter(value => value !== '')
+    .map(value => projectKeyOf(value)))]
+  const items = []
+  const seen = new Set()
+  const push = entry => {
+    const key = ruleKeyOf(entry.rule)
+    if (key === '' || seen.has(key)) return
+    seen.add(key)
+    items.push(entry)
+  }
+  if (keys.length > 0) {
+    try {
+      const rows = db.prepare(`SELECT text, created_at FROM memories
+        WHERE project_key IN (${keys.map(() => '?').join(', ')}) AND kind = 'preference' AND ${MEMORY_LIVE_SQL}
+        ORDER BY created_at DESC, rowid DESC`).all(...keys, now)
+      for (const row of rows) {
+        push({
+          source: 'project',
+          rule: text(row.text),
+          priority: PROJECT_PREFERENCE_PRIORITY,
+          addedAt: Number(row.created_at) || 0,
+        })
+      }
+    } catch { /* 台账暂时不可用：少一段偏好，不影响详情其它字段 */ }
+  }
+  let stored = []
+  try {
+    stored = loadPreferences(db)
+  } catch {
+    stored = []
+  }
+  for (const entry of stored) {
+    if (entry.enabled === false || text(entry.scope) !== PREFERENCE_SCOPE_GLOBAL) continue
+    push({ source: 'global', rule: entry.rule, priority: entry.priority, addedAt: entry.addedAt })
+  }
+  return items
+}
+
+/**
+ * 渲染 task_detail 的「项目偏好/全局偏好」段（派发时快照）。
+ *
+ * - 无候选 → `''`（整段消失，不留空标题/空行）；
+ * - 按 priority 降序、同级 `addedAt` 新的优先；
+ * - 预算按条目累加：最多 `maxItems` 条且整段（含省略提示）≤ `maxChars` 码点；
+ * - **单条整条注入或整条跳过**，绝不截断单条文字；放不下的条数在段尾写清「另有 N 条未注入」。
+ * @param {Array<{source?: string, rule?: string, priority?: number, addedAt?: number}>} items `loadTaskPreferences` 的结果
+ */
+export function renderTaskPreferenceBlock(items, { maxItems = WORKER_MAX_ITEMS, maxChars = WORKER_MAX_CHARS } = {}) {
+  const candidates = (Array.isArray(items) ? items : [])
+    .filter(entry => entry !== null && typeof entry === 'object' && text(entry.rule) !== '')
+    .slice()
+    .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0) || (right.addedAt ?? 0) - (left.addedAt ?? 0))
+  if (candidates.length === 0) return ''
+  const itemCap = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : WORKER_MAX_ITEMS))
+  const charCap = Math.max(1, Math.floor(Number.isFinite(maxChars) ? maxChars : WORKER_MAX_CHARS))
+  // 首行自带「整条注入」与「需要完整/最新偏好可用 context 读取项目记忆」两句：段在提示就在，不另起提示行。
+  const head = `【项目偏好/全局偏好】派发时快照（最多 ${itemCap} 条 / ${charCap} 码点，按 priority 高优先、同级新近优先）`
+    + '：单条整条注入、不截断；需要完整/最新偏好可用 context({ mode: \'project\' }) 读取项目记忆。'
+  const footer = omitted => `（另有 ${omitted} 条未注入：超出 ${itemCap} 条 / ${charCap} 码点预算，整条跳过）`
+  const render = (kept, omitted) => [head, ...kept, ...(omitted > 0 ? [footer(omitted)] : [])].join('\n')
+  const kept = []
+  let chars = codePoints(head)
+  for (const entry of candidates) {
+    if (kept.length >= itemCap) break
+    const line = `- [${entry.source === 'project' ? '项目' : '全局'}] ${text(entry.rule)}`
+    // 第一条也不破预算：单条自己就超过预算时整条跳过（宁可不注入，也不截半句）。
+    if (chars + 1 + codePoints(line) > charCap) break
+    kept.push(line)
+    chars += 1 + codePoints(line)
+  }
+  let omitted = candidates.length - kept.length
+  // 省略提示也要在预算内：放不下就再整条丢最后一条（不放宽上限、不截断文字）。
+  while (omitted > 0 && codePoints(render(kept, omitted)) > charCap && kept.length > 0) {
+    kept.pop()
+    omitted = candidates.length - kept.length
+  }
+  return render(kept, omitted)
+}
+
 /**
  * 偏好写入的路由规则（审计 §5.3 待定项 2 的「不双写」落实方式）。
  *
  * 一条事实只落**一处**，落哪儿由 scope 决定，不存在两份真相：
  *   - **全局偏好**（`project` 缺省 / `global`）= 协调者的行为取向 → 只写 `settings.orchestrator_preferences`，
- *     每回合注入 L1 提示词。它**不写** memories（否则就是双写），所以 `context({ mode: 'history' })` 查不到它。
- *   - **项目偏好**（给了 `project`）= 项目约定 → 只写 memories，随 `task_detail` 注入子会话；
- *     它不进协调者提示词（协调者没有单一项目上下文，项目多了会撑爆 policy）。
+ *     每回合注入 L1 提示词，并随 `task_detail` 给子会话一份派发时快照（≤8 条 / 800 码点）。
+ *     它**不写** memories（否则就是双写），所以 `context({ mode: 'history' })` 查不到它。
+ *   - **项目偏好**（给了 `project`）= 项目约定 → 只写 memories，按任务的 target 目录匹配后随
+ *     `task_detail` 注入子会话（`loadTaskPreferences`）；它不进协调者提示词
+ *     （协调者没有单一项目上下文，项目多了会撑爆 policy）。
  *
  * 为什么不是「双写 + 渲染侧只读 settings」：那只是让两份数据不打架，不是单一事实源；
  * 用户改了一处、另一处还是旧值，排障时无法回答「偏好到底以哪份为准」。
@@ -219,9 +330,10 @@ export const preferenceSavedHint = title => `已保存为协调者偏好（${tit
   + `注入预算：最多 ${DEFAULT_MAX_ITEMS} 条 / ${DEFAULT_MAX_CHARS} 字（超出部分不注入，界面上仍保留）；`
   + '要停用请把对应条目 enabled 设为 false。'
 
-/** 项目偏好的返回文案：走 memories + task_detail，不进协调者提示词。 */
+/** 项目偏好的返回文案：走 memories，按任务 target 目录匹配后随 task_detail 注入，不进协调者提示词。 */
 export const projectPreferenceSavedHint = title => `已保存为项目偏好（${title ?? '本项目'}）：`
-  + '随 task_detail 注入子会话，不进协调者提示词（协调者没有单一项目上下文）。'
+  + `派发到该目录的任务会在 task_detail 里看到它（最多 ${WORKER_MAX_ITEMS} 条 / ${WORKER_MAX_CHARS} 码点快照）；`
+  + '不进协调者提示词（协调者没有单一项目上下文）。'
 
 /** 偏好条数/字数的生效预算摘要（返回给协调者，让「超限被截」可见）。 */
 export function preferenceBudgetLine(items, { maxItems = DEFAULT_MAX_ITEMS, maxChars = DEFAULT_MAX_CHARS } = {}) {

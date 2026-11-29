@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { addMessage, createTask, getTask, openLedger, setTaskArtifacts, setTaskLastFailure, transition } from '../src/ledger.js'
 import { renderTaskDetail } from '../src/task-detail.js'
 import { createTools } from '../src/tools.js'
+import { addMemory, projectKeyOf } from '../src/memory.js'
+import { upsertPreference } from '../src/preferences.js'
 import { tempDir, markDone } from './helpers.js'
 
 const WRITE_HINT = '所有产出只写到该目录内，不要写到父会话目录或其他绝对路径；完成后汇报时把文件路径落到该目录下。'
@@ -93,6 +95,15 @@ test('renderTaskDetail：编排字段只在非默认值时出现', () => {
     group_id: '发布', priority: 5, write_scopes: ['src/login.js'],
   })
   assert.match(rich, /编排：分组 发布｜优先级 5｜写域 src\/login\.js/)
+})
+
+test('renderTaskDetail：偏好段整块接入（紧跟约束）；没有偏好时不留空段', () => {
+  const base = { id: 't-1', status: 'running', brief: briefOf(), artifacts: [], depends_on: [] }
+  assert.equal(renderTaskDetail(base).includes('项目偏好/全局偏好'), false)
+  const text = renderTaskDetail(base, { preferences: '【项目偏好/全局偏好】派发时快照\n- [项目] 本项目用 vitest' })
+  assert.match(text, /【约束】- 只改 src\/login\.js\n【项目偏好\/全局偏好】派发时快照\n- \[项目\] 本项目用 vitest\n【背景资料】/)
+  // 空串 / 纯空白也按「没有偏好」处理。
+  assert.equal(renderTaskDetail(base, { preferences: '   \n' }).includes('项目偏好/全局偏好'), false)
 })
 
 test('renderTaskDetail：完整访问任务给「访问级别：完整」+ 任务边界纪律（不是禁写提示）', () => {
@@ -189,6 +200,34 @@ test('task_detail：任务自己的子会话能读到创建详情（含依赖与
   assert.match(text, new RegExp(`任务：登录修复（${task.ref}）`))
   assert.match(text, /【验收标准】/)
   assert.match(text, /【已有产物】/)
+  db.close()
+})
+
+test('task_detail：真实派发能读到项目偏好 + 全局偏好（派发时快照），带「主动读取」提示', async () => {
+  const { db, tools } = await setup()
+  const target = tempDir()
+  addMemory(db, { projectKey: projectKeyOf(target), kind: 'preference', text: '本项目测试用 vitest 不用 jest' })
+  upsertPreference(db, {
+    id: 'global-worktree', category: 'delegation', rule: '派任务优先 worktree 隔离',
+    scope: 'global', appliesTo: 'coordinator', priority: 80, source: 'user', addedAt: Date.now(),
+  })
+  const task = seed(db, { extra: { targetDir: target }, brief: briefOf({ target }) })
+  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id } })
+  assert.match(text, /【项目偏好\/全局偏好】/)
+  assert.match(text, /- \[项目\] 本项目测试用 vitest 不用 jest/)
+  assert.match(text, /- \[全局\] 派任务优先 worktree 隔离/)
+  assert.match(text, /需要完整\/最新偏好可用 context/)
+  // 紧接在约束之后（行为口径与约束同处一段）。
+  assert.match(text, /【约束】- 只改 src\/login\.js\n【项目偏好\/全局偏好】/)
+  db.close()
+})
+
+test('task_detail：没有项目偏好时快照里一条项目行都没有（不凭空造段）', async () => {
+  const { db, tools } = await setup()
+  const task = seed(db, { extra: { targetDir: tempDir() }, brief: briefOf({ target: tempDir() }) })
+  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id } })
+  // 出厂种子（全局偏好）会进快照，但该项目一条偏好都没有：不该出现项目行。
+  assert.equal(text.includes('- [项目]'), false)
   db.close()
 })
 

@@ -9,11 +9,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DEFAULT_MAX_CHARS, DEFAULT_MAX_ITEMS, MAX_RULE_CHARS, PREFERENCES_KEY, PREFERENCES_MIGRATED_KEY,
-  PRESET_PREFERENCES, loadPreferences, migrateLegacyPreferences, normalizePreferences, preferenceBudgetLine,
-  renderPreferenceBlock, savePreferences, setPreferenceEnabled, upsertPreference,
+  PRESET_PREFERENCES, WORKER_MAX_CHARS, WORKER_MAX_ITEMS, loadPreferences, loadTaskPreferences,
+  migrateLegacyPreferences, normalizePreferences, preferenceBudgetLine, renderPreferenceBlock,
+  renderTaskPreferenceBlock, savePreferences, setPreferenceEnabled, upsertPreference,
 } from '../src/preferences.js'
 import { getSetting, openLedger, setSetting } from '../src/ledger.js'
-import { addMemory, GLOBAL_PROJECT } from '../src/memory.js'
+import { addMemory, GLOBAL_PROJECT, projectKeyOf } from '../src/memory.js'
 import { loadConfig } from '../src/config.js'
 import { tempDir } from './helpers.js'
 
@@ -163,6 +164,86 @@ test('偏好预算默认值：字数为主（2400）+ 条数为安全阀（24）
   const line = preferenceBudgetLine(PRESET_PREFERENCES)
   assert.match(line, /当前 \d+ 条可注入偏好/)
   assert.match(line, /上限 24 条 \/ 2400 字/)
+})
+
+// ---- 子会话注入（task_detail 派发时快照）：8 条 / 800 码点 ---------------------------
+
+const taskPref = (overrides = {}) => ({ source: 'project', rule: '项目规则', priority: 50, addedAt: 1, ...overrides })
+
+test('loadTaskPreferences：项目偏好按 target 目录匹配 + 全局偏好合并，同一条文字只留一份', async () => {
+  const db = await openLedger(tempDir())
+  const project = tempDir()
+  const other = tempDir()
+  addMemory(db, { projectKey: projectKeyOf(project), kind: 'preference', text: '本项目测试用 vitest 不用 jest' })
+  addMemory(db, { projectKey: projectKeyOf(other), kind: 'preference', text: '这个项目用 node --test' })
+  savePreferences(db, [
+    item({ id: 'global-keep', rule: '派任务优先 worktree 隔离', priority: 80 }),
+    // 与项目偏好同文：合并后只留项目那条，不重复注入。
+    item({ id: 'global-dup', rule: '本项目测试用 vitest 不用 jest', priority: 10 }),
+    item({ id: 'global-off', rule: '这条已停用不该注入', enabled: false }),
+  ])
+  const items = loadTaskPreferences(db, [project])
+  const mine = items.filter(entry => entry.rule === '本项目测试用 vitest 不用 jest')
+  assert.equal(mine.length, 1)
+  assert.equal(mine[0].source, 'project')
+  assert.equal(items.some(entry => entry.rule === '派任务优先 worktree 隔离' && entry.source === 'global'), true)
+  // 别的项目的偏好 / 停用的条目都不进来。
+  assert.equal(items.some(entry => entry.rule === '这个项目用 node --test'), false)
+  assert.equal(items.some(entry => entry.rule === '这条已停用不该注入'), false)
+  // 没有 target 目录时只有全局部分（不抛、不误匹配）。
+  assert.equal(loadTaskPreferences(db, []).every(entry => entry.source === 'global'), true)
+  db.close()
+})
+
+test('renderTaskPreferenceBlock：无候选返回空串（不留空标题/空行）', () => {
+  assert.equal(renderTaskPreferenceBlock([]), '')
+  assert.equal(renderTaskPreferenceBlock(undefined), '')
+  assert.equal(renderTaskPreferenceBlock([taskPref({ rule: '   ' })]), '')
+})
+
+test('renderTaskPreferenceBlock：段含「项目偏好/全局偏好」与「主动读取」提示句；priority 高优先、同级新近优先', () => {
+  const block = renderTaskPreferenceBlock([
+    taskPref({ rule: '本项目用 vitest', addedAt: 10 }),
+    taskPref({ source: 'global', rule: '派任务优先 worktree', priority: 100, addedAt: 1 }),
+    taskPref({ rule: '后写的新项目规则', priority: 50, addedAt: 99 }),
+  ])
+  assert.match(block, /^【项目偏好\/全局偏好】/)
+  assert.match(block, /需要完整\/最新偏好可用 context/)
+  assert.match(block, /读取项目记忆/)
+  assert.match(block, /- \[项目\] 本项目用 vitest/)
+  assert.match(block, /- \[全局\] 派任务优先 worktree/)
+  // priority 高优先：全局 100 在最前；同级按 addedAt 新的优先。
+  assert.ok(block.indexOf('派任务优先 worktree') < block.indexOf('本项目用 vitest'))
+  assert.ok(block.indexOf('后写的新项目规则') < block.indexOf('本项目用 vitest'))
+})
+
+test('renderTaskPreferenceBlock：最多 8 条，超条数整条跳过并给「另有 N 条未注入」', () => {
+  const items = Array.from({ length: 10 }, (_, index) => taskPref({ rule: `规则${index}`, addedAt: index }))
+  const block = renderTaskPreferenceBlock(items)
+  assert.equal(block.split('\n').filter(line => line.startsWith('- ')).length, WORKER_MAX_ITEMS)
+  // 留的是最近写的前 8 条；被跳过的条数必须写出来，不能静默丢弃。
+  assert.match(block, /- \[项目\] 规则9/)
+  assert.match(block, /另有 2 条未注入/)
+})
+
+test('renderTaskPreferenceBlock：超 800 码点整条跳过，绝不截断单条文字', () => {
+  // 810 码点：单条自己就超预算，必须整条跳过（而不是截成「前半句 + 结尾标记」）。
+  const long = `这条规则${'长'.repeat(800)}结尾标记`
+  const block = renderTaskPreferenceBlock([
+    taskPref({ rule: '短规则', priority: 100 }),
+    taskPref({ rule: long, priority: 90 }),
+  ])
+  // 长条整条跳过（不是截成前半句），并写清还有几条没注入。
+  assert.equal(block.includes('结尾标记'), false)
+  assert.equal(block.includes('长'.repeat(50)), false)
+  assert.match(block, /短规则/)
+  assert.match(block, /另有 1 条未注入/)
+  assert.ok([...block].length <= WORKER_MAX_CHARS, `整段超预算：${[...block].length} 码点`)
+  // 单条自己就超预算：整段只剩提示，不注入半句。
+  const onlyLong = renderTaskPreferenceBlock([taskPref({ rule: long })])
+  assert.match(onlyLong, /另有 1 条未注入/)
+  assert.equal(onlyLong.includes('长'.repeat(10)), false)
+  assert.ok([...onlyLong].length <= WORKER_MAX_CHARS)
 })
 
 test('config：偏好只留 inject 开关与字数上限（条数上限 P2-2 固定成常量）', () => {
