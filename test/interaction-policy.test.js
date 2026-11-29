@@ -16,8 +16,7 @@ import { renderCoordinatorPolicy, renderInteractionPolicy } from '../index.js'
 import { renderBrief } from '../src/brief.js'
 import { BLOCKER_RULE, CHANGE_REVIEW_FIELDS, PLAN_APPROVAL_OPTIONS_TEXT } from '../src/copy.js'
 import { ADVANCE_LOOP_LINES, renderWorkerPolicy } from '../src/prompt-layers.js'
-import { GRILL_SKILL_NAME } from '../skill-grill-me.js'
-import { ORCH_SKILL_NAMES, apply as applyOrchSkills, readOrchSkill } from '../src/skill-orch-guides.js'
+import { BUNDLED_SKILL_NAMES, apply as applyBundledSkills, readBundledSkill } from '../src/skill-bundled.js'
 import { createTools } from '../src/tools.js'
 import { loadConfig } from '../src/config.js'
 
@@ -252,8 +251,8 @@ test('常驻 policy 的 skill 指针不悬空：技能目录存在 + 已登记�
   for (const name of new Set(names)) {
     assert.ok(dirs.includes(name), `L1 指向的技能目录 skills/${name} 不存在（指针悬空）`)
     assert.ok(
-      ORCH_SKILL_NAMES.includes(name) || name === GRILL_SKILL_NAME,
-      `${name} 没登记到 ORCH_SKILL_NAMES / GRILL_SKILL_NAME：注册失败只 warn，协调者看不到`,
+      BUNDLED_SKILL_NAMES.includes(name),
+      `${name} 没登记到 BUNDLED_SKILL_NAMES：注册失败只 warn，协调者看不到`,
     )
   }
   // 反向：两个新技能必须真的被常驻段引用（登记了却没人加载 = 细节永远取不回来）。
@@ -263,16 +262,17 @@ test('常驻 policy 的 skill 指针不悬空：技能目录存在 + 已登记�
 })
 
 // 第二批瘦身：两个新技能必须真的注册进协调者预设作用域，否则 L1 的指针是死链。
+// 0.44.0 起单技能/批量注册器已合并成 src/skill-bundled.js 的同一份清单。
 test('两个新技能已注册且能加载：目录 / frontmatter / 预设作用域注册表', () => {
   // ① 目录与注册清单：技能名 = `skills/<name>/SKILL.md` 的目录名。
   const dirs = readdirSync(new URL('../skills/', import.meta.url))
   for (const name of ['dispatch-gates', 'approval-flow']) {
     assert.ok(dirs.includes(name), `技能目录 skills/${name} 不存在`)
-    assert.ok(ORCH_SKILL_NAMES.includes(name), `src/skill-orch-guides.js 的 ORCH_SKILL_NAMES 没登记 ${name}`)
+    assert.ok(BUNDLED_SKILL_NAMES.includes(name), `src/skill-bundled.js 的 BUNDLED_SKILL_NAMES 没登记 ${name}`)
   }
   // ② frontmatter：name 与目录同名、description 能当路由摘要、whenToUse 写明触发时机。
   for (const name of ['dispatch-gates', 'approval-flow']) {
-    const skill = readOrchSkill(name)
+    const skill = readBundledSkill(name)
     assert.equal(skill.name, name)
     assert.ok(skill.description.length > 20, `${name} 的 description 太短，无法做路由`)
     assert.ok(typeof skill.whenToUse === 'string' && skill.whenToUse.length > 20, `${name} 缺 whenToUse`)
@@ -282,7 +282,7 @@ test('两个新技能已注册且能加载：目录 / frontmatter / 预设作用
   // ③ 注册：apply 后两者都进注册表，source=bundled，路径可定位（排障用）。
   const registered = []
   const warnings = []
-  const result = applyOrchSkills({
+  const result = applyBundledSkills({
     logger: { warn: message => warnings.push(message) },
     skills: { register(skill) { registered.push(skill); return () => {} } },
   })
@@ -299,6 +299,6 @@ test('两个新技能已注册且能加载：目录 / frontmatter / 预设作用
   const text = policy()
   assert.match(text, /判级\/堵塞\/追加评估 → dispatch-gates/)
   assert.match(text, /拍板、推进、通知 → approval-flow/)
-  assert.match(readOrchSkill('dispatch-gates').whenToUse, /T0 直答|T1 直接做/)
-  assert.match(readOrchSkill('approval-flow').whenToUse, /待拍板|计划批准/)
+  assert.match(readBundledSkill('dispatch-gates').whenToUse, /T0 直答|T1 直接做/)
+  assert.match(readBundledSkill('approval-flow').whenToUse, /待拍板|计划批准/)
 })

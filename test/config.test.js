@@ -301,16 +301,16 @@ test('协调者不挂整机读/搜工具：tool-fs / tool-fs-search 整行移除
   assert.doesNotMatch(personaLine, /glob|grep/, 'persona 不应再提 glob/grep')
 })
 
-test('协调者挂 grill-me + 本地技能发现：skill-filesystem / skill-grill-me / tool-skill 各一行，worker 看不到 grill-me', () => {
+test('协调者挂随包技能 + 本地技能发现：skill-filesystem / skill-bundled / tool-skill 各一行，worker 不挂随包技能', () => {
   const source = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
   const worker = presetPlugins(source, 'dsh-orchestrator-worker')
-  const register = coordinator.rows.filter(row => row.id === 'skill-grill-me')
-  assert.equal(register.length, 1, '协调者预设应恰好一行 skill-grill-me')
-  assert.match(register[0].lines.join('\n'), /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-grill-me'/)
+  const register = coordinator.rows.filter(row => row.id === 'skill-bundled')
+  assert.equal(register.length, 1, '协调者预设应恰好一行 skill-bundled')
+  assert.match(register[0].lines.join('\n'), /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-bundled'/)
   // 0.35.0（P0，用户拍板）：宿主把本地技能发现下放给预设（base 补丁里 skill-filesystem / tool-skill
   // 都 disabled，web-app 补丁注释是「presets own local discovery」），所以协调者预设不自己挂这一行，
-  // 主会话目录里就只有宿主内置技能 + 随包的 grill-me —— 用户本地全局技能（~/.agents/skills、
+  // 主会话目录里就只有宿主内置技能 + 随包技能 —— 用户本地全局技能（~/.agents/skills、
   // ~/.dsh/skills）进不了主会话目录，协调者也就判断不了「这项可以走 X 技能」。
   const filesystem = coordinator.rows.filter(row => row.id === 'skill-filesystem')
   assert.equal(filesystem.length, 1, '协调者预设应恰好一行 skill-filesystem（否则看不到用户本地全局技能）')
@@ -327,9 +327,9 @@ test('协调者挂 grill-me + 本地技能发现：skill-filesystem / skill-gril
     'skill-filesystem 应挂在 tool-skill 之前（与 worker 预设同序）')
   const workerIds = worker.rows.map(row => row.id)
   assert.ok(workerIds.indexOf('skill-filesystem') < workerIds.indexOf('tool-skill'), 'worker 预设两行同序（对照）')
-  // 技能只对协调者可见的部分：worker 预设不挂 grill-me 注册模块（它自己的 skill-filesystem / tool-skill 照旧）。
-  assert.equal(worker.rows.some(row => row.id === 'skill-grill-me'), false, 'worker 预设不得挂 grill-me 注册模块')
-  assert.equal((source.match(/id: skill-grill-me/g) ?? []).length, 1, '整份补丁只挂一行 skill-grill-me')
+  // 技能只对协调者可见的部分：worker 预设不挂随包技能注册模块（它自己的 skill-filesystem / tool-skill 照旧）。
+  assert.equal(worker.rows.some(row => row.id === 'skill-bundled'), false, 'worker 预设不得挂随包技能注册模块')
+  assert.equal((source.match(/id: skill-bundled/g) ?? []).length, 1, '整份补丁只挂一行 skill-bundled')
   // 两行 skill-filesystem：协调者 + worker 各一行（重复行会让 loader 报重复 id）。
   assert.equal((source.match(/id: skill-filesystem/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 skill-filesystem')
   // 只加技能**来源**、不加工具：协调者的写/执行工具面照旧是空的（技能发现不是工具面变更）。
@@ -403,12 +403,14 @@ test('package.json 导出 preset-tools', () => {
   assert.equal(pkg.publishConfig.access, 'public')
   assert.equal(pkg.exports['./preset-tools'], './preset-tools.js')
   assert.ok(pkg.files.includes('preset-tools.js'))
-  // A（0.26.0）：grill-me 技能随包发——注册模块有子路径导出，技能文件在 files 白名单里。
-  assert.equal(pkg.exports['./skill-grill-me'], './skill-grill-me.js')
-  assert.ok(pkg.files.includes('skill-grill-me.js'))
+  // 0.44.0：单技能/批量注册器合并——随包技能只有一个子路径导出，技能文件在 files 白名单里。
+  assert.equal(pkg.exports['./skill-bundled'], './src/skill-bundled.js')
+  assert.ok(pkg.files.includes('src/'), 'files 白名单要带 src/（注册模块在 src/ 下）')
   assert.ok(pkg.files.includes('skills/'), 'files 白名单要带 skills/，否则技能文件不发货')
+  assert.equal(pkg.exports['./skill-grill-me'], undefined, '旧单技能导出让位给 skill-bundled')
+  assert.equal(pkg.exports['./skill-orch-guides'], undefined, '旧批量导出让位给 skill-bundled')
   assert.equal(existsSync(new URL('../skills/grill-me/SKILL.md', import.meta.url)), true, 'skills/grill-me/SKILL.md 必须在')
-  assert.equal(existsSync(new URL('../skill-grill-me.js', import.meta.url)), true)
+  assert.equal(existsSync(new URL('../src/skill-bundled.js', import.meta.url)), true)
   // P1-E：调试预设生成器已外移到开发仓库 tools/debug-preset/，不随 npm 包发货。
   assert.ok(pkg.files.includes('scripts/'))
   assert.equal(pkg.files.includes('docs/DEBUG-PRESET.md'), false)

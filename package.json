@@ -9,8 +9,7 @@
     ".": "./index.js",
     "./client": "./dist/client.js",
     "./preset-tools": "./preset-tools.js",
-    "./skill-grill-me": "./skill-grill-me.js",
-    "./skill-orch-guides": "./src/skill-orch-guides.js",
+    "./skill-bundled": "./src/skill-bundled.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
@@ -19,7 +18,6 @@
     "dist/",
     "packs/",
     "preset-tools.js",
-    "skill-grill-me.js",
     "skills/",
     "src/",
     "scripts/",

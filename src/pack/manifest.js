@@ -13,7 +13,7 @@
 // 返回值统一 `{ ok, errors, manifest }`：`ok === false` 时 `manifest` 是 undefined，
 // 调用方只需把 `errors` 原样展示（中文、可操作），不要自行猜哪条能忽略。
 
-import { parseSkillMarkdown } from '../../skill-grill-me.js'
+import { parseSkillMarkdown } from '../skill-markdown.js'
 
 export const PACK_SCHEMA_VERSION = 2
 

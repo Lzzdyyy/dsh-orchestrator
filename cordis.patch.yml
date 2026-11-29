@@ -27,18 +27,15 @@
           # 工具表里没有 read / glob / grep；唯一文件读取入口是 read_workspace（工作区 ∪ 已登记产物），
           # 要读整机文件、检索或核对代码就派只读子任务（task_create({ readOnly: true })）。
           # 写仍由钉死的 read-only 权限预设（沙箱写全拒）兜底。
-          # A（0.26.0）：grill-me 技能。注册模块读包内 skills/grill-me/SKILL.md，注册进**本预设作用域**
-          # （只对协调者可见；worker 预设不挂这个模块，子会话看不到）。tool-skill 提供模型面 skill({name})
-          # 与技能目录（目录随会话注入、只含 name+description，正文按需加载）—— 它和下面的
+          # 0.44.0：随包技能统一由 skill-bundled 一个模块注册（原 skill-grill-me 单技能模块与
+          # skill-orch-guides 批量模块已合并）。模块读包内 skills/<name>/SKILL.md → 注册进**本预设作用域**
+          # （只对协调者可见；worker 预设只挂子集，见 worker 预设那一行）。tool-skill 提供模型面
+          # skill({name}) 与技能目录（目录随会话注入、只含 name+description，正文按需加载）—— 它和下面的
           # skill-filesystem 都挂在本预设里，目录才会把「随包技能 + 本地技能」一起注入。
-          - id: skill-grill-me
-            name: '@wjj865-code/dsh-orchestrator/skill-grill-me'
-          # C2（0.36.0）：三段编排指引技能（orch-worktree / orch-task-chain / orch-parallel）。同一个注册
-          # 模块批量读包内 skills/<name>/SKILL.md → 预设作用域 ctx.skills.register，所以只对协调者可见；
-          # worker 预设不挂这一行，子会话看不到。单文件缺失/坏格式只 warn 并跳过该技能，不阻断预设挂载。
-          # 正文（判据）全在 skills/ 下，本行只做注册——改判据不用动 cordis.patch.yml。
-          - id: skill-orch-guides
-            name: '@wjj865-code/dsh-orchestrator/skill-orch-guides'
+          # 单文件缺失/坏格式只 warn 并跳过该技能，不阻断预设挂载；正文（判据）全在 skills/ 下，
+          # 本行只做注册——加一个随包技能 = 模块清单加一行 + skills/<name>/SKILL.md，改判据不用动本文件。
+          - id: skill-bundled
+            name: '@wjj865-code/dsh-orchestrator/skill-bundled'
           # 0.35.0（P0，用户拍板「P0 协调者预设挂 skill-filesystem」）：**本地技能发现**。
           # 宿主 base 补丁把 skill-filesystem / tool-skill 都 disabled 了（web-app 补丁注释：
           # presets own local discovery），所以协调者预设不自己挂这一行，主会话技能目录里就只有
