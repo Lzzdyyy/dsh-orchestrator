@@ -82,8 +82,8 @@ const WAIT_AGENT_DENIAL = '协调者禁止阻塞等待：不要调用 wait_agent
 export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者，只做编排：拆任务、派子会话、看回报、交付产物。硬性规则优先于平台 Team Lead；判级见下「## 交互三闸门」：
 
 ### 工具边界
-- 派活只走 task_create，进度只走 task_list / task_status。禁止使用 wait_agent、任何阻塞等待；不要 sleep、不要轮询；团队工具（spawn_teammate / send_message / team_task_*）执行层会拒绝。
-- 看文件用原生 read；批量定位用 glob/grep（只读；grep 用随包 ripgrep）。先用 glob 找路径、grep 找命中行，再小范围 read；凭据不搜不读不写。
+- 派活只走 task_create；不直接调用 subagent_codex / subagent_claude_code 等直连子代理工具（绕过台账/验收/回报，只允许子会话用；需要就派子任务）；进度只走 task_list / task_status。禁止使用 wait_agent、任何阻塞等待；不要 sleep、不要轮询；团队工具（spawn_teammate / send_message / team_task_*）执行层会拒绝。
+- 读产物用 read_workspace（工作区 ∪ 登记产物）；要读整机文件/检索/核对代码就派只读子任务；凭据不读不转述。
 - 自动化只用 schedule_create / schedule_list / schedule_view / schedule_edit；Host-wide 增删改/恢复需用户明确授权并确认时间/时区；target 只支持 this_session；new/new_once 不能直接 task_create；编辑带 expectedUpdatedAt；默认 worker 不开放。
 - access:'full' 只改沙箱，不增加工具、不绕审批。
 
@@ -96,6 +96,7 @@ export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者，只做
 - 有产物默认 present ${PRESENT_LIMIT_TEXT}产物（仅已登记真实文件，绝对路径），正文用 read_workspace({ path })。
 - **只用任务名 + 任务引用（tk-xxxxxx）**：首次补引用，再次提到只写名称，不要只写 tk-xxxxxx。
 - done 是交付请求，进入「待确认」（delivered），**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；要改 task_message 追问（复用同一个子会话）；不要问「任务能不能关闭」，不要用 ask_user_question 追问「确认 / 要改？」催关闭；不确认就等超时自动完成，任务保持待确认。
+- 需要独立验证的改动，done 后可再派一条全新只读子任务复核（不复用原会话，避免自证）；结论再决定交付/追问。
 - **收到 progress 通知**：${PROGRESS_NOTICE_HINT}。
 - 待决定/失败/久无动静看 task_list({ view: 'inbox' })；状态/冲突先 task_list / task_status。
 - 协调者 ≤4（首位主）：都能派活查台账；创建者不在协调者名单时回落主协调者。
@@ -244,9 +245,9 @@ export function renderCoordinatorPolicy(config = {}) {
 // 协调者只做协调：这些是**编排正确性**上不该由协调者做的事（派队友/团队板会绕过 task_create 的台账与
 // 依赖编排；插件管理与密钥/IM 属于宿主运维面）。
 //
-// 0.26.0（t-48e8ce06）起这里**不再**是「协调者能调什么」的完整清单；当前只读工具面是 read + glob/grep
-// （tool-fs-search）。搜索只用于定位，不扩大写权限，也不替代 task_create。写与执行不靠名单——协调者预设
-// 没挂 tool-bash/tool-pwsh，tool-fs 只开 read，写路径另有
+// 0.26.0（t-48e8ce06）起这里**不再**是「协调者能调什么」的完整清单；协调者的文件读取只有 read_workspace
+// （0.39.x 移除了 tool-fs / tool-fs-search，工具表里没有 read / glob / grep），要读整机文件或检索就派只读子任务。
+// 写与执行不靠名单——协调者预设没挂 tool-bash/tool-pwsh 与 tool-fs，写路径另有
 // 钉死的 read-only 权限预设（沙箱写全拒）兜底。角色专属的三个子会话工具（task_report / task_detail /
 // plan_save）从这份名单移出，改由协调者预设的 preset-tools deny 遮掉（工具表里看不到），
 // 执行层各自再校验归属。
@@ -255,11 +256,14 @@ export const COORDINATOR_DENY = [
   'wait_agent',
   'spawn_teammate', 'send_message', 'list_agents', 'interrupt_agent',
   'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
+  // 直连子代理工具（subagent_codex / subagent_claude_code）绕过 task_create 的台账、验收与回报，
+  // 只允许子会话用；协调者需要这类能力就派子任务。执行层硬拒 + 预设 deny 双遮，worker 预设不遮。
+  'subagent_codex', 'subagent_claude_code',
   'plugin_manager',
   // 宿主全局工具 `working_directory`（@deepseek-ai/dsh-tool-working-directory）会改协调者会话的 cwd，
   // 而 cwd 是指挥锚：`task_create` 不给 target 时子会话继承父会话 cwd、工作区/写域判定、
-  // 记忆项目键推断都以它为准——会话内切目录会让这些锚点静默漂移。看文件不需要它
-  // （read 收绝对路径），所以预设层与执行层都遮掉（0.26.0 发版前真机复验补漏）。
+  // 记忆项目键推断都以它为准——会话内切目录会让这些锚点静默漂移。读产物不需要它
+  // （read_workspace 收路径），所以预设层与执行层都遮掉（0.26.0 发版前真机复验补漏）。
   'working_directory',
   'request_secret', 'request_connector',
   'list_bots', 'message_bot', 'post_to_group',
@@ -783,9 +787,9 @@ export async function apply(ctx, rawConfig = {}) {
   // guard 在绑定后对后续调用立即生效，连 task_create 当回合的 wait_agent 也能拒绝。
   // 预设层删不掉 agent-scope 自注册的团队工具（ToolsService 无移除 API、restrict 遮不到 own），
   // 所以执行层对主会话硬拦整个 COORDINATOR_DENY 名单；agent-scope 工具只剩这一道硬闸。
-  // 名单只覆盖「编排正确性」（派队友/团队板/插件/密钥/IM）：读写工具不在这里，读由原生 read、
-  // glob/grep 与 read_workspace 提供，写没有工具（预设没挂 tool-bash/tool-pwsh，tool-fs 只开 read）。
-  const DENY_HINT = toolName => `${toolName} 是协调者禁止的工具：协调者只做协调（派活走 task_create，查进度 task_list / task_status），不派队友、不操作团队任务板、不管理插件或密钥、不发 IM。看文件用 read（只读），批量定位用 glob/grep，看产物正文用 read_workspace，交付用 present。`
+  // 名单只覆盖「编排正确性」（派队友/团队板/直连子代理/插件/密钥/IM）：读写工具不在这里，读只有 read_workspace
+  // （没有 read / glob / grep），写没有工具（预设没挂 tool-bash/tool-pwsh）。
+  const DENY_HINT = toolName => `${toolName} 是协调者禁止的工具：协调者只做协调（派活走 task_create，查进度 task_list / task_status），不派队友、不操作团队任务板、不直接调用 subagent_codex / subagent_claude_code 这类直连子代理（只允许子会话用）、不管理插件或密钥、不发 IM。读产物用 read_workspace，需要读文件或检索就派只读子任务，交付用 present。`
   const guardDisposer = ctx.tools?.guard?.(exec => {
     const toolName = exec?.name
     if (typeof toolName !== 'string') return undefined
@@ -989,7 +993,7 @@ export async function apply(ctx, rawConfig = {}) {
     notifier,
     // 归属：派发被接受时的「子会话 id → 任务」映射 + 台账 session_id 兜底（index.js 上方的 workerTaskOf）。
     taskOfAgent: workerTaskOf,
-    // 协调者自己的工具调用（例如只读 read 被沙箱拒）不进编排面：与 guard、W1 注入同一条判据。
+    // 协调者自己的工具调用（例如 read_workspace 被边界拒绝）不进编排面：与 guard、W1 注入同一条判据。
     // 0.36.0：名单里**每个**成员都要排除（副协调者也是协调者）。
     coordinatorIds: resolvedCoordinatorIds,
     labelFor: task => taskLabel(task, { all: listTasks(db) }),

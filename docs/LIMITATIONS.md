@@ -75,7 +75,7 @@
 ## 主会话与工具面
 
 - `spawn_teammate`/`send_message`/`list_agents`/`interrupt_agent`/`wait_agent`/`team_task_*` 是 **agent scope 自注册**的团队工具，`restrict` 遮不到；执行层 `guard` 硬拦协调者，但工具表里仍可能看到残留。
-- **协调者的 deny 名单只剩「编排正确性」**（0.26.0）：`read`/`glob`/`grep`/`skill` 由预设行自己挂（搜索只用于定位，不替代派发），`write`/`edit`/`bash`/`pwsh` 不挂；`task_report`/`task_detail`/`plan_save` 改由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到），执行层仍按任务归属拒绝越权调用。只读工具的读取面风险见「协调者读文件」。
+- **协调者的 deny 名单只剩「编排正确性」**（0.26.0）：`skill` 与 `read_workspace` 照常可用，`read`/`glob`/`grep` 自 0.39.x 起随 `tool-fs` / `tool-fs-search` 整行移除（读文件/检索派只读子任务），`write`/`edit`/`bash`/`pwsh` 不挂；`subagent_codex`/`subagent_claude_code` 只允许子会话用，协调者硬拦（预设 `deny` + 执行层名单，worker 不遮）；`task_report`/`task_detail`/`plan_save` 改由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到），执行层仍按任务归属拒绝越权调用。读取面风险见「协调者不读整机文件」。
 - `config.coordinatorSession` 覆盖的会话没有预设保证，运行期 `restrict` 挂在回合边界：绑定当回合仍是全工具表，下一回合才收窄。同一回合并行发出、且在 guard 判定前就开始执行的 `wait_agent` 不承诺拦住。
 - `run_code` / PTC：平台禁止 `restrict` 指名 PTC 保留传输 `run_code`；profile 配了 PTC executor 时协调者可能经它间接调用被 deny 的工具（desktop 默认没有）。
 - **`workerPreset` 只在派发时生效**：续派/冷恢复沿用会话创建时的 `agentPreset`，改配置不切换已有子会话；值非法时静默回落 `dsh-orchestrator-worker`（日志一行 warn）。
@@ -134,14 +134,13 @@
 - **IM 外发风险**：profile 开了 IM 双向同步时，读进上下文的正文可能随「最终助手文字」同步到外部且**不可撤回**；涉密产物不要读进主会话——这是本能力最主要的残余风险，不是可配置项。
 - **不用于校验存在性**：存在性仍由插件（通知路径已 `lstat`）与子任务保证。
 
-## 协调者读文件（read）
+## 协调者不读整机文件（read/glob/grep 已移除）
 
-- **读取面是整台机器**：协调者预设挂 `tool-fs`（只开 `read`），它没有产物边界——`read_workspace` 的「工作区 ∪ 已登记产物」约束只属于 `read_workspace`。能读到 `~/.dsh/.credentials.yaml`、`.env`、SSH key、token 文件等；插件**只靠提示词**要求「不读凭据、不转述」，没有路径黑名单、没有执行层拦截。
-- **协调者搜索是只读定位，但没有产物/凭据边界**：`tool-fs-search` 同时注册 `glob`/`grep`（grep 走随包 ripgrep，不能只开一个），返回上限由插件配置收紧（60 路径 / 120 命中 / 单行 400 B）。它能看全盘、能匹配 `.env` 等凭据文件，所以提示词明确要求先定位再用 `read` 看局部，凭据不搜索、不读取、不转述；搜索不扩大写权限，也不替代 `task_create`。
-- **IM / 外发风险叠加**：读进上下文的正文可能随「最终助手文字」同步到外部且不可撤回（与 `read_workspace` 同一条风险）。涉密文件不要读进主会话。
-- **写仍然没有工具**：`tool-fs` 的 `write` / `edit` / `applyPatch` / `readImage` 全部关掉，`bash` / `pwsh` 也没挂；写路径只由钉死的 `read-only` 权限预设（沙箱写全拒）兜底，两处都**不是**「审批门禁」。
-- **`working_directory` 不给协调者**：这个宿主全局工具改的是会话 cwd，而协调者 cwd 是派活锚（它可能在任一已登记工作区；子会话未给 `target` 时继承它，工作区/写域判定与记忆项目键推断也都以它为准）。它被预设 `preset-tools` 的 `deny` 与 `COORDINATOR_DENY` 两处遮掉，工具表里看不到、硬调被拒。所以**协调者不能切目录**：相对路径读文件会落在它自己的 cwd（可能是用户仓库）下，跨目录一律写绝对路径；真要换目录属于用户/子任务侧的事（`task_create` 的 `target` 决定子会话 cwd）。
-- **工具面不随权限变**：用户手切 `full` 后沙箱不再挡写，但协调者工具表里仍然没有写工具/命令工具——插件不因权限变化增删工具，也不额外提示「现在可写了」。
+- **读取面只有 `read_workspace`**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭，无开关），工具表里没有 `read` / `glob` / `grep`。要读整机文件、检索或核对代码就派一条 `readOnly:true` 子任务（走 `task_create` 的台账与验收），协调者自己只读工作区 ∪ 已登记产物；凭据类文件（`~/.dsh/.credentials.yaml`、`.env`、SSH key、token）不读进主会话，也没有执行层拦截。
+- **直连子代理工具只允许子会话用**：`subagent_codex` / `subagent_claude_code` 会跳过台账、验收与回报，所以 L1 要求协调者只走 `task_create`，`COORDINATOR_DENY` 与预设 `deny` 同时硬拦；worker 预设不遮，子会话照常可用。需要这类能力就派子任务。
+- **IM / 外发风险**：读进上下文的正文可能随「最终助手文字」同步到外部且不可撤回（与 `read_workspace` 同一条风险）。涉密文件不要读进主会话。
+- **写仍然没有工具**：协调者预设没挂 `tool-fs` / `tool-bash` / `tool-pwsh`，写路径只由钉死的 `read-only` 权限预设（沙箱写全拒）兜底，**不是**「审批门禁」；用户手切 `full` 也不改工具面。
+- **`working_directory` 不给协调者**：这个宿主全局工具改的是会话 cwd，而协调者 cwd 是派活锚（它可能在任一已登记工作区；子会话未给 `target` 时继承它，工作区/写域判定与项目记忆键推断也都以它为准）。它被预设 `preset-tools` 的 `deny` 与 `COORDINATOR_DENY` 两处遮掉，工具表里看不到、硬调被拒；读产物走 `read_workspace`，不需要切目录。
 - **`grill-me` 是提示词技能**：澄清协议没有执行层校验，判错表现为「问少了」或「问多了」；它不改变任何工具/沙箱边界，也不构成批准。
 
 ## 状态与提示词的单一事实源

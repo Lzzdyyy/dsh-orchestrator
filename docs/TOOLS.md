@@ -30,7 +30,7 @@
 
 ### 角色差异（预设层遮挡）
 
-12 个工具**全局注册**（`index.js` 的 `createTools(...).map(ctx.tools.register)`），角色差异在**预设层**：协调者遮「编排正确性」项与四个执行者专属工具；worker 保留产物保存工具。`task_report.checkpoint:true` 请求阶段快照，`changedFiles` 补充工作文件；done 在回合结束保存后交付。非 Git 文件只保存捕获范围，缺失、拒绝和截断进入清单；不完整阶段不自动 chain。
+12 个工具**全局注册**（`index.js` 的 `createTools(...).map(ctx.tools.register)`），角色差异在**预设层**：协调者遮「编排正确性」项与四个执行者专属工具；worker 保留产物保存工具。直连子代理工具 `subagent_codex` / `subagent_claude_code` **只允许子会话用**：协调者预设 `deny` 与执行层 `COORDINATOR_DENY` 都遮，worker 预设不遮。`task_report.checkpoint:true` 请求阶段快照，`changedFiles` 补充工作文件；done 在回合结束保存后交付。非 Git 文件只保存捕获范围，缺失、拒绝和截断进入清单；不完整阶段不自动 chain。
 
 - `context` 与 `memory_note` 子会话都能调：`context` **只读**、与协调者同一条实现（同参数输出逐字一致）；`memory_note` 在子会话里只能写自己任务目录的项目记忆。
 - `task_report` / `task_detail` / `plan_save` 只对任务自己的子会话开放。
@@ -41,9 +41,9 @@
 
 ### 只读工具与技能
 
-- **`read` + `glob`/`grep`**（协调者预设挂 `tool-fs` 的 `read` 与 `tool-fs-search`）：核对子会话说的改动、看 target 里的某个文件、读插件安装目录里的技能与文档都可以，不必为此新派任务。`tool-fs` 只开 `read`（`write` / `edit` / `apply_patch` / `read_image` 全关），`tool-fs-search` 只注册只读的 `glob`/`grep`（grep 由随包 ripgrep 执行），所以协调者工具表里**没有任何写或命令工具**。先用 `glob` 找路径、`grep` 找命中行，再用 `read` 看命中附近的小范围；**搜索只用于定位，不替代 `task_create`**。`read`/`grep` **没有产物边界、能读到全盘**——凭据类文件一律不搜索、不读取、不转述，风险见 [LIMITATIONS](LIMITATIONS.md#协调者读文件read)。
+- **`read_workspace` + 只读子任务**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭），工具表里**没有 `read` / `glob` / `grep`**；文件读取的唯一入口是全局工具 `read_workspace`（工作区 ∪ 已登记产物）。核对子会话说的改动、看 target 里的某个文件、检索代码，都派一条 `readOnly:true` 子任务去取证，不必也不允许自己整机读。协调者工具表里**没有任何写或命令工具**；直连子代理工具（`subagent_codex` / `subagent_claude_code`）只允许子会话用，协调者不直调。风险与边界见 [LIMITATIONS](LIMITATIONS.md#协调者不读整机文件readglobgrep-已移除)。
 - **`skill` + grill-me 技能**：插件随包发 `skills/grill-me/SKILL.md`，注册模块 `@wjj865-code/dsh-orchestrator/skill-grill-me` 在**协调者预设作用域**里调 `ctx.skills.register`，所以只有协调者看得到。技能内容是多轮**前沿提问**的澄清协议：一次只问一个决定性问题、每问带推荐、事实自己查、决策归用户、最多 **2 轮 8 问**、最后给一张「决策点｜你定的｜影响」三栏决策记录。**grill ≠ 批准**：澄清完仍要按闸门确认，计划批准只能由用户拍板。目录里除了随包的 `grill-me`，还有**用户本地全局技能**与项目技能根——0.35.0 起协调者预设补挂 `skill-filesystem`（宿主把本地技能发现下放给预设），否则主会话只看得见宿主内置技能（详见 [ARCHITECTURE](ARCHITECTURE.md#协调者只读工具与-grill-me-技能0260t-48e8ce06)）。
-- **不挂 `working_directory`**：这个宿主全局工具会把**协调者会话的 cwd** 改掉，而 cwd 是指挥锚（`task_create` 不给 `target` 时子会话继承它、工作区/写域判定与项目记忆键推断都以它为准），会话内切目录会让锚点静默漂移。协调者看文件用 `read` 的绝对路径、检索用 `glob`/`grep`，不需要切目录。
+- **不挂 `working_directory`**：这个宿主全局工具会把**协调者会话的 cwd** 改掉，而 cwd 是指挥锚（`task_create` 不给 `target` 时子会话继承它、工作区/写域判定与项目记忆键推断都以它为准），会话内切目录会让锚点静默漂移。协调者读产物用 `read_workspace`，不需要切目录。
 - `present` 与 `schedule_*` 是协调者预设自带的宿主原生工具，不计入上面 11 个。
 
 ### 原生自动化工具

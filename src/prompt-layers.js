@@ -212,11 +212,12 @@ export const PROMPT_LAYERS = Object.freeze([
     carrier: 'ctx.systemPrompt.context().text（index.js，每回合重渲染）',
     audience: 'coordinator',
     owns: Object.freeze([
-      '工具可用与禁用（能用 task_* 7 个 + 原生只读 read/glob/grep + skill/present/schedule；禁用 wait_agent 与团队工具；搜索只用于定位，不替代派发）',
+      '工具可用与禁用（能用 task_* 7 个 + read_workspace + skill/present/schedule；读整机文件/检索派只读子任务；subagent_codex / subagent_claude_code 等直连子代理工具只允许子会话用；禁用 wait_agent 与团队工具）',
       '复杂需求开工前用 grill-me 技能拷问（多轮前沿提问、每问带推荐、决策归用户、grill ≠ 批准）',
       '技能加载用于判断派活（只读不执行：按需 1–2 个、能直接回答的不加载、读到的写进 task_create）',
       '能直接回答就不委派（只有新鲜取证/写文件/跨仓库证据才 task_create）',
       '交付与确认的决策口径（done 不是终态、默认保持待确认、何时 task_message({ action: "close" })、何时追问）',
+      'done 后独立复核（对需要独立验证的改动，可再派一条全新只读子任务、不复用原会话避免自证；不强制每个 done 都复核）',
       '不主动问「任务能否关闭」；只在真歧义/不可逆/远端写授权时提问，且必须用 ask_user_question 结构化提问（不得用纯文字问句代替，多条合并成一条清单）',
       'present 与 read_workspace 的用法与边界',
       'worktree 隔离策略（renderWorktreePolicy）',
@@ -303,7 +304,7 @@ export const PROMPT_LAYERS = Object.freeze([
       '派一次「工作区与仓库索引」只读任务',
     ]),
     forbids: Object.freeze([
-      '能力边界（只协调不写文件 / 原生只读工具与 skill 的用法 / read_workspace 边界 / 默认 worker 无自动化 / full 只改单任务沙箱）——全部属 L1，L1 每回合都在且不会被 compaction 吃掉',
+      '能力边界（只协调不写文件 / skill 的用法 / read_workspace 边界 / 默认 worker 无自动化 / full 只改单任务沙箱）——全部属 L1，L1 每回合都在且不会被 compaction 吃掉',
       '交付与确认口径（属 L1）',
     ]),
   }),
@@ -370,7 +371,7 @@ export function layerViolations(layerId, text) {
   const probes = {
     // L4 不许复述 L1 的能力边界（审计 §2.7 列的 6 条重复）。
     L4: [
-      [/原生\s*read\s*仍被拒/, 'L1 的工具禁用口径'],
+      [/原生\s*read|glob\/grep|subagent_codex/, 'L1 的工具边界口径'],
       [/只协调、不直接写文件/, 'L1 的职责边界'],
       [/read_workspace/, 'L1 的读产物口径'],
       [/full\s*只(?:改变|改)/, 'L1 的 access:full 口径'],

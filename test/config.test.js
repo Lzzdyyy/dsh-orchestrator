@@ -272,43 +272,33 @@ test('协调者预设挂 present 交付工具：主会话可交付子会话产�
   assert.equal((source.match(/id: present/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 present')
 })
 
-test('协调者只读工具面：read + tool-fs-search 的 glob/grep，写/执行工具不挂', () => {
+test('协调者不挂整机读/搜工具：tool-fs / tool-fs-search 整行移除，worker 原样保留', () => {
   const source = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
   const worker = presetPlugins(source, 'dsh-orchestrator-worker')
-  // tool-fs：只开 read，write/edit/apply_patch/read_image 全关 —— 协调者工具表里没有写工具。
-  const fsRows = coordinator.rows.filter(row => row.id === 'tool-fs')
-  assert.equal(fsRows.length, 1, '协调者预设应恰好一行 tool-fs')
-  const fsText = fsRows[0].lines.join('\n')
-  assert.match(fsText, /name:\s*'@deepseek-ai\/dsh-tool-fs'/)
-  for (const [key, value] of [['read', 'true'], ['write', 'false'], ['edit', 'false'], ['applyPatch', 'false'], ['readImage', 'false']]) {
-    assert.match(fsText, new RegExp(`^\\s+${key}: ${value}\\s*$`, 'm'), `tool-fs.${key} 应为 ${value}`)
-  }
-  // 协调者需要自己批量定位，避免用 read 整文件载入撑爆上下文；该包注册 glob + grep，不能只开一个。
-  const searchRows = coordinator.rows.filter(row => row.id === 'tool-fs-search')
-  assert.equal(searchRows.length, 1, '协调者预设应恰好一行 tool-fs-search')
-  const searchText = searchRows[0].lines.join('\n')
-  assert.match(searchText, /name:\s*'@deepseek-ai\/dsh-tool-fs-search'/)
-  for (const [key, value] of [
-    ['sampleOverCapGlobResults', 'false'],
-    ['globMaxResults', '60'],
-    ['grepMaxMatches', '120'],
-    ['grepMaxLineBytes', '400'],
-    ['searchMetaMaxBytes', '32768'],
-    ['timeoutMs', '30000'],
-  ]) {
-    assert.match(searchText, new RegExp(`^\\s+${key}: ${value}\\s*$`, 'm'), `tool-fs-search.${key} 应为 ${value}`)
-  }
+  // 0.39.x（用户拍板「直接关闭，开关也不需要了」）：协调者唯一的文件读取入口是 read_workspace（全局工具），
+  // 预设不再挂 tool-fs / tool-fs-search —— 工具表里没有 read / glob / grep。
+  assert.equal(coordinator.rows.some(row => row.id === 'tool-fs'), false, '协调者预设不应再挂 tool-fs')
+  assert.equal(coordinator.rows.some(row => row.id === 'tool-fs-search'), false, '协调者预设不应再挂 tool-fs-search')
+  assert.doesNotMatch(coordinator.text, /@deepseek-ai\/dsh-tool-fs/, '协调者预设不应出现 tool-fs 包名')
   // 写/执行类工具**不挂行**：bash/pwsh 只有 worker 挂，协调者只在只读层收口。
   for (const rowId of ['tool-bash', 'tool-pwsh']) {
     assert.equal(coordinator.rows.some(row => row.id === rowId), false, `协调者预设不应挂 ${rowId}`)
   }
-  assert.equal(worker.rows.some(row => row.id === 'tool-fs'), true, 'worker 仍挂 tool-fs（可写）')
-  assert.equal(worker.rows.some(row => row.id === 'tool-fs-search'), true, 'worker 仍挂 tool-fs-search（子会话要能检索）')
-  // 预设描述与 persona 必须明确只读检索面，别让模型以为「搜索等于派发」。
-  assert.match(coordinator.header, /^\s*description:.*glob\/grep/m, '预设 description 应说明 glob/grep')
+  // worker 的工具面不变：文件（可写）与检索都还在，子会话要能自己定位与改文件。
+  const workerFs = worker.rows.filter(row => row.id === 'tool-fs')
+  assert.equal(workerFs.length, 1, 'worker 仍挂 tool-fs（可写）')
+  assert.match(workerFs[0].lines.join('\n'), /applyPatch: true/, 'worker 的 tool-fs 仍可打补丁')
+  const workerSearch = worker.rows.filter(row => row.id === 'tool-fs-search')
+  assert.equal(workerSearch.length, 1, 'worker 仍挂 tool-fs-search（子会话要能检索）')
+  assert.match(workerSearch[0].lines.join('\n'), /name:\s*'@deepseek-ai\/dsh-tool-fs-search'/)
+  // 预设描述与 persona 指向 read_workspace + 派只读子任务，不再声称能 read/glob/grep。
+  assert.match(coordinator.header, /^\s*description:.*read_workspace/m, '预设 description 应说明 read_workspace')
+  assert.doesNotMatch(coordinator.header, /glob|grep/, '预设 description 不应再提 glob/grep')
   const personaLine = coordinator.text.split('\n').find(line => /^\s*prefix:/.test(line))
-  assert.match(personaLine, /glob|grep/, 'persona 应说明 glob/grep')
+  assert.match(personaLine, /read_workspace/, 'persona 应说明 read_workspace')
+  assert.match(personaLine, /只读子任务/, 'persona 应说明需要读文件时派只读子任务')
+  assert.doesNotMatch(personaLine, /glob|grep/, 'persona 不应再提 glob/grep')
 })
 
 test('协调者挂 grill-me + 本地技能发现：skill-filesystem / skill-grill-me / tool-skill 各一行，worker 看不到 grill-me', () => {
@@ -369,14 +359,16 @@ test('原生自动化只挂协调者预设，四工具显式保留', () => {
 test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专属工具，keep 声明 7 个任务工具', () => {
   const source = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
+  const worker = presetPlugins(source, 'dsh-orchestrator-worker')
   const rows = coordinator.rows.filter(row => row.id === 'preset-tools')
   assert.equal(rows.length, 1, '协调者预设应恰好一行 preset-tools')
   const text = rows[0].lines.join('\n')
   assert.doesNotMatch(text, /^\s+allow:/m, '协调者改用遮挡式 deny，不再用 allow 补集')
-  // 编排正确性：派队友 / 团队板 / 插件 / 密钥 / IM 一律遮掉（执行层 COORDINATOR_DENY 同一份口径）。
+  // 编排正确性：派队友 / 团队板 / 直连子代理 / 插件 / 密钥 / IM 一律遮掉（执行层 COORDINATOR_DENY 同一份口径）。
   for (const name of [
     'wait_agent', 'spawn_teammate', 'send_message', 'list_agents', 'interrupt_agent',
     'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
+    'subagent_codex', 'subagent_claude_code',
     'plugin_manager', 'request_secret', 'request_connector',
     'list_bots', 'message_bot', 'post_to_group', 'create_bot', 'create_group', 'delete_group', 'update_group', 'update_bot',
   ]) {
@@ -388,7 +380,11 @@ test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专�
   }
   // 宿主导航工具：0.26.0 发版前真机复验发现它漏在协调者工具表里（改 cwd = 改指挥锚）。
   assert.match(text, /^\s+- working_directory\s*$/m, '协调者 deny 应遮住宿主全局 working_directory（会改会话 cwd）')
-  // 只读工具与技能不靠名单：它们是预设自有行（own），restrict 指不到，也不该出现在名单里。
+  // 直连子代理只允许子会话用：协调者预设遮掉，worker 预设必须不遮（子会话仍可调用）。
+  const workerTools = worker.rows.find(row => row.id === 'preset-tools')
+  assert.doesNotMatch(workerTools.lines.join('\n'), /subagent_(?:codex|claude_code)/,
+    'worker 预设不得遮直连子代理（子会话保持可用）')
+  // 只读工具与技能不靠名单：own 工具不受 restrict 影响；read/glob/grep 已随预设行一起移除，更不该进名单。
   for (const name of ['read', 'glob', 'grep', 'skill', 'present', 'ask_user_question']) {
     assert.doesNotMatch(text, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `${name} 是预设自有工具，不应进 deny/keep 名单`)
   }

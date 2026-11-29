@@ -51,10 +51,19 @@ test('L1 承担全部协调者规则（每回合重渲染的那一层）', () =>
   }
   // 0.26.0：grill-me 的调用形状在 L1。
   assert.match(policy, /skill\(\{ name: 'grill-me' \}\)/, 'L1 应给出加载 grill-me 的调用形状')
-  // 协调者的原生只读工具面是 read + glob/grep：搜索只用于定位，不替代派发。
-  assert.match(policy, /看文件用原生 read；批量定位用 glob\/grep/, 'L1 应说明只读检索面')
-  assert.match(policy, /先用 glob 找路径、grep 找命中行/, 'L1 应说明先定位再看局部')
-  assert.doesNotMatch(policy, /不挂 glob\/grep/, 'L1 不该再声称没有搜索工具')
+  // 0.39.x：协调者没有 read/glob/grep 的整机读取能力，唯一读取入口是 read_workspace。
+  assert.match(policy, /读产物用 read_workspace/, 'L1 应把文件读取指向 read_workspace')
+  assert.match(policy, /要读整机文件\/检索\/核对代码就派只读子任务/, 'L1 应要求读整机文件/检索时派只读子任务')
+  assert.doesNotMatch(policy, /原生 read|glob\/grep|grep 用随包 ripgrep/, 'L1 不应再声称能 read/glob/grep')
+  // 直连子代理工具只允许子会话用：协调者不直接调用（执行层同时硬拦，见 COORDINATOR_DENY）。
+  for (const name of ['subagent_codex', 'subagent_claude_code']) assert.ok(policy.includes(name), `L1 应点名 ${name}`)
+  assert.match(policy, /不直接调用 subagent_codex \/ subagent_claude_code[^。]*只允许子会话用/, 'L1 应说明直连子代理工具只允许子会话用')
+  assert.doesNotMatch(policy, /只有用户明确指定时才用/, '硬拦后不应保留「用户指定可用」的例外措辞')
+  // done 后独立复核：可以再派全新只读子任务（提示词规则，不强制每个 done 都复核）。
+  assert.match(policy, /全新只读子任务复核/, 'L1 应给 done 后独立复核的触发口径')
+  assert.match(policy, /不复用原会话，避免自证/, 'L1 应说明复核不复用原会话（避免自证）')
+  assert.ok(PROMPT_LAYERS.find(layer => layer.id === 'L1').owns.some(item => item.includes('独立复核')),
+    'L1 owns 应登记 done 后独立复核口径')
   // 策略段也在 L1（结构化配置渲染）。
   assert.match(policy, /## worktree 隔离/)
   assert.match(policy, /## 同写域并发防护/)

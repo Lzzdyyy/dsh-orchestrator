@@ -6,13 +6,13 @@
       config:
         id: dsh-orchestrator-coordinator
         name: 协调者
-        description: 协调与原生自动化管理：拆任务、派子会话、看回报、交付产物；可只读看文件并用 glob/grep 批量检索，不写文件、不执行命令。
+        description: 协调与原生自动化管理：拆任务、派子会话、看回报、交付产物；读产物用 read_workspace，需要读文件或检索时派只读子任务，不写文件、不执行命令。
         order: 80
         plugins:
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: 你是 dsh-orchestrator 的协调者，只做协调：拆任务、派子会话、看回报，用 present 交付子会话产物；可以只读看文件（read），用 glob/grep 批量检索（grep 走随包 ripgrep），先定位再用 read 看命中上下文；不写文件、不执行命令。
+              prefix: 你是 dsh-orchestrator 的协调者，只做协调：拆任务、派子会话、看回报，用 present 交付子会话产物；读产物用 read_workspace（工作区 ∪ 已登记产物），需要读整机文件、检索或核对代码就派只读子任务；不写文件、不执行命令。
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -23,29 +23,10 @@
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-schedule
             name: '@deepseek-ai/dsh-tool-schedule'
-          # B（0.26.0）：协调者只读工具面。tool-fs 只开 read —— write / edit / apply_patch / read_image
-          # 全部关掉，协调者工具表里**没有写工具**；写仍由钉死的 read-only 权限预设（沙箱写全拒）兜底。
-          # 本次：协调者需要自己批量定位（避免用 read 整文件载入撑爆上下文），重新挂 tool-fs-search。
-          # 该包的 glob/grep 在 apply() 里一起注册，不能只开一个；这里接受两个工具，用保守上限控制返回量。
-          # 搜索是只读的：不扩大写权限，也不替代 task_create；先 glob 找路径、grep 找命中行，再用 read 看局部。
-          # 凭据类文件（.env / .credentials.yaml / SSH key / token）不要搜索、不要转述。
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              read: true
-              readImage: false
-              write: false
-              edit: false
-              applyPatch: false
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-              globMaxResults: 60
-              grepMaxMatches: 120
-              grepMaxLineBytes: 400
-              searchMetaMaxBytes: 32768
-              timeoutMs: 30000
+          # 0.39.x（用户拍板「直接关闭，开关也不需要了」）：协调者不挂 tool-fs / tool-fs-search，
+          # 工具表里没有 read / glob / grep；唯一文件读取入口是 read_workspace（工作区 ∪ 已登记产物），
+          # 要读整机文件、检索或核对代码就派只读子任务（task_create({ readOnly: true })）。
+          # 写仍由钉死的 read-only 权限预设（沙箱写全拒）兜底。
           # A（0.26.0）：grill-me 技能。注册模块读包内 skills/grill-me/SKILL.md，注册进**本预设作用域**
           # （只对协调者可见；worker 预设不挂这个模块，子会话看不到）。tool-skill 提供模型面 skill({name})
           # 与技能目录（目录随会话注入、只含 name+description，正文按需加载）—— 它和下面的
@@ -99,12 +80,12 @@
               # 遮挡式（0.26.0 起与 worker 同形）：工具面默认全开，只点名遮「编排正确性」项。
               # 只有这些项是**协调者不该有**的：派队友/团队板会绕过 task_create 的台账与依赖编排，
               # 插件管理与密钥/IM 属于宿主运维面。写与执行不靠名单：协调者预设没挂 tool-bash/tool-pwsh，
-              # tool-fs 也只开 read，写路径另有钉死的 read-only 权限预设（沙箱写全拒）兜底。
+              # 也没挂 tool-fs / tool-fs-search（读走 read_workspace），写路径另有钉死的 read-only 权限预设兜底。
               # 另外遮住三个**角色专属**的子会话工具（task_report / task_detail / plan_save）：
               # 它们是全局工具，不遮就会出现在协调者工具表里；执行层各自还会再校验归属。
               # `working_directory` 也在这里遮：宿主全局工具会改协调者会话的 cwd，而 cwd 是指挥锚
-              # （子会话继承目录、工作区/写域判定、记忆项目键推断都以它为准），看文件用 read/glob/grep
-              # 的绝对路径即可。执行层 `COORDINATOR_DENY` 是同一份口径（双保险，预设层遮出生即生效）。
+              # （子会话继承目录、工作区/写域判定、记忆项目键推断都以它为准），读产物用 read_workspace 即可。
+              # 执行层 `COORDINATOR_DENY` 是同一份口径（双保险，预设层遮出生即生效）。
               deny:
                 - wait_agent
                 - spawn_teammate
@@ -132,6 +113,10 @@
                 - artifact_save
                 # 宿主全局工具（dsh-tool-working-directory）：会改协调者会话 cwd，见上面的说明。
                 - working_directory
+                # 直连子代理（subagent_codex / subagent_claude_code）：绕过台账/验收/回报，
+                # 只允许子会话用（worker 预设不遮），协调者需要这类能力就派子任务。
+                - subagent_codex
+                - subagent_claude_code
               # 正向声明：这 7 个全局工具必须对协调者「出生即可用」；挂载后校验并写 preset.keep 审计。
               # （preset 自有工具如 present / ask_user_question / schedule_* 不受 deny 影响，不列在这里。）
               keep:

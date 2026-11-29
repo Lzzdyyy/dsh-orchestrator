@@ -27,7 +27,7 @@ async function readTaskRow(dbPath, sql, ...params) {
 // （个别用例要「窗口没到」时再自己临时改大，用完还原。）
 process.env.DSH_ORCH_NOTIFY_MERGE_MS = '5'
 
-// 0.26.0：协调者的 deny 名单只剩「编排正确性」项（read/glob/grep/skill 等只读工具都不在名单里），
+// 0.26.0：协调者的 deny 名单只剩「编排正确性」项（只读工具与 skill 都不在名单里），
 // 所以替身默认带上这些项，否则 restrict 会算成空集合（= 不装白名单），断言就失去意义。
 const DENY_FIXTURE = [...COORDINATOR_DENY, 'read', 'write', 'bash', 'skill', 'task_report', 'task_detail', 'plan_save', 'ask_user', 'show_view']
 
@@ -643,14 +643,14 @@ test('重启后从 settings.main_session_id 恢复主会话并补装白名单', 
   await second.disposers[0]()
 }))
 
-test('协调者工具面：只读工具与 skill 不再被遮，名单只剩编排正确性项', withHome(async () => {
+test('协调者工具面：deny 只剩编排正确性项（读工具已随预设行移除）', withHome(async () => {
   const agent = makeAgent('s-1')
   const { ctx } = fakeCtx({ agent })
   await apply(ctx, { coordinatorSession: 's-1' })
   assert.equal(agent.restrictions.length, 1)
   const deny = agent.restrictions[0].deny
-  // 0.26.0（t-48e8ce06）：read 已挂给协调者、skill 用来加载 grill-me，都不再遮。
-  // 协调者的只读检索面由 tool-fs-search 提供；搜索不在执行层 deny 名单里。
+  // 0.39.x：协调者不挂 tool-fs / tool-fs-search，工具表里没有 read/glob/grep，它们也不在执行层 deny 名单里。
+  // 直连子代理工具（subagent_codex / subagent_claude_code）相反：只允许子会话用，协调者执行层硬拦。
   for (const name of ['read', 'glob', 'grep', 'skill', 'write', 'bash']) {
     assert.equal(deny.includes(name), false, `${name} 不再进协调者 deny 名单`)
   }
@@ -1894,6 +1894,11 @@ test('guard 覆盖整个 COORDINATOR_DENY 名单：主会话全拒、子会话�
   }
   for (const allowed of ['task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace', 'present', 'ask_user_question', 'read', 'skill', 'task_report', 'task_detail', 'plan_save']) {
     assert.equal(guard({ name: allowed, agent: main }), undefined, `${allowed} 应放行`)
+  }
+  // 直连子代理：主会话硬拒、子会话照常可用（只有协调者不该自己调）。
+  for (const name of ['subagent_codex', 'subagent_claude_code']) {
+    assert.match(guard({ name, agent: main }), /协调者禁止的工具/, `${name} 应被主会话拒绝`)
+    assert.equal(guard({ name, agent: sub }), undefined, `${name} 不应影响子会话`)
   }
   // P1-B：旧工具名已删除，调用时执行层给「改成什么」，不是静默失败（映射表单源 src/tool-migrations.js）。
   for (const [legacy, hint] of [['task_stop', /action: 'stop'/], ['task_retry', /action: 'retry'/], ['task_close', /action: 'close'/], ['task_inbox', /view: 'inbox'/], ['history_search', /mode: 'history'/], ['project_context', /mode: 'project'/]]) {

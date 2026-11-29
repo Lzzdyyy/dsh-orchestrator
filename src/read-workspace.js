@@ -3,9 +3,8 @@
 // 为什么必须自建：平台的文件工具没有读路径白名单——`dsh-fs-sandbox` 只给写操作加栅栏
 // （"Reads pass through untouched: every mode permits reading."），`LocalFileSystem` 的 cwd
 // 只是相对路径基准、不是包含性边界（"a resolution default, NOT a containment boundary"），
-// `glob` 更是直接 spawn ripgrep 用 `--no-ignore --hidden` 全树枚举。所以即使协调者有 read/glob/grep，
-// 产物这一侧仍用本模块的受控读收窄边界。
-// 本模块把「读」收窄成一条：调用方只能给路径，边界由插件算。
+// 平台自带检索更是直接 spawn ripgrep 用 `--no-ignore --hidden` 全树枚举。所以协调者的文件读取只有
+// 本模块这一条受控入口（0.39.x 起预设不挂 tool-fs / tool-fs-search）：调用方只能给路径，边界由插件算。
 //
 // 为什么边界有第二个判据（审计 §2.1 方案 C）：子会话的产物**按契约写在 target 目录内**
 // （`task-detail.js` 的 WRITE_HINT），而 target 通常不在主会话工作区里——真实台账 78.7% 的产物

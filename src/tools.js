@@ -2171,8 +2171,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     }),
 
     // 受控读（协调者读产物）：平台的文件工具没有读路径白名单（沙箱只管写、cwd 不是边界、
-    // glob 直接 ripgrep 全树枚举），所以产物侧自建一条边界由插件算的入口；协调者预设的 read/glob/grep
-    // 仍是全盘可读、没有产物边界。
+    // 检索直接 ripgrep 全树枚举），而协调者预设不挂 tool-fs / tool-fs-search，所以这是唯一的文件读取入口，
+    // 边界由插件算。
     // 边界 = **插件工作区（`<state>/workspace`）包含性 OR 已登记产物**（审计 §2.1 方案 C）：子会话按契约
     // 把产物写在 target 目录内，而 target 通常不在工作区里；把台账 artifacts 当第二判据，读取面仍然只有
     // 「工作区 + 已登记集合」，不必为看一眼产物新派任务，也不把整个 target 仓库暴露出来。

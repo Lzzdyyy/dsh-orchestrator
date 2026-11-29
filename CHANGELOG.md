@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.40.0（2026-11-29）—— 协调者收回整机读/搜 + 直连子代理硬拦 + done 后独立复核口径
+
+**一句话**：协调者不再挂整机读/搜工具——`read`/`glob`/`grep` 随 `tool-fs` / `tool-fs-search` 两行**整行移除**（不留兼容开关），文件读取只剩 `read_workspace`（工作区 ∪ 已登记产物），要读整机文件、检索或核对代码就派一条 `readOnly:true` 子任务；同版把直连子代理 `subagent_codex` / `subagent_claude_code` 收进协调者硬拦（预设 `deny` + 执行层双遮，子会话照常可用），并给「交付之后」补一条「可再派全新只读子任务独立复核」的口径。
+
+**为什么**：0.26.0 给协调者挂只读 `read` 与 `glob`/`grep`，本意是省掉「为看一眼文件就新派一条任务」，实际很容易变成协调者自己检索、自己排查、自己核对代码——协调职责被拉回执行面，读到的整机文件（含凭据）也没有产物边界。用户 2026-11-29 拍板「直接关闭，开关也不需要了」：读产物用 `read_workspace` 已经够，越界的读取一律派只读子任务，走 `task_create` 的台账、验收与回报。同一类旁路还有直连子代理：它跳过台账/验收/回报，协调者一旦自己调用，任务就不在台账里、交付也无法确认。另外提示词里「子会话说做完了」只到「保持待确认」，没有定义「谁来验证」的动作。
+
+**改了什么**（14 个文件，三件事）
+
+- **读/搜移除**：`cordis.patch.yml` 删掉协调者预设的 `tool-fs`（只开 `read`）与 `tool-fs-search`（`glob`/`grep`）两行，预设 `description` 与 persona 改指 `read_workspace` + 派只读子任务；worker 预设的 `tool-fs`（`applyPatch: true`）/`tool-fs-search` 一字未动。`index.js` 的 L1「工具边界」段与 `DENY_HINT` 同步改口径（协调者工具表里没有 `read`/`glob`/`grep`，别再教模型用）；`src/prompt-layers.js` 的 L1 `owns` 与 L4 重复探针（`原生 read|glob/grep|subagent_codex`）跟着改；`src/read-workspace.js`、`src/tools.js` 的模块注释从「与原生 read 并存」改为「唯一受控入口」；`skills/grill-me/SKILL.md` 的「先只读调研」把 `read` 换成 `read_workspace`。
+- **直连子代理硬拦**：`index.js` 的 `COORDINATOR_DENY` 增加 `subagent_codex` / `subagent_claude_code`（执行层硬拒 + 预设 `preset-tools.deny` 双遮，worker 预设不遮所以子会话仍可用）；L1 硬规则段写明「不直接调用…只允许子会话用，需要就派子任务」。
+- **done 后独立复核口径**：L1 新增一条「需要独立验证的改动，done 后可再派一条全新只读子任务复核（不复用原会话，避免自证）；结论再决定交付/追问」，`src/prompt-layers.js` 的 L1 `owns` 登记同一口径。
+- **文档**：`README.md`（主会话能力、确认交付、安全与边界三处 + 版本点位）；`docs/ARCHITECTURE.md`（角色、权限=工具面、工具面、L1 职责表、受控读的必要性、B 片沿革「0.26.0 挂上、0.40.0 收回」）；`docs/TOOLS.md`（角色差异、只读工具段、`working_directory` 段）；`docs/LIMITATIONS.md`（「协调者读文件（read）」整节改写为「协调者不读整机文件」+ 直连子代理边界）；`docs/testing.md`（G8 工具面判据与回归表条目）。
+- **测试**：`test/config.test.js` 把「协调者只读工具面」改为「协调者不挂 `tool-fs`/`tool-fs-search`、worker 原样保留、description/persona 指向 `read_workspace` 且不再提 `glob`/`grep`」，`deny` 名单补两项直连子代理并锁 worker 不遮；`test/index.test.js` 锁协调者 `deny` 不含读工具、`guard` 对两个直连子代理「主会话拒 / 子会话放行」；`test/prompt-layers.test.js` 锁 L1 新口径（不再出现「原生 read|glob/grep」、点名两个直连子代理、复核文案与 L1 `owns` 登记）。
+
+**边界**：只改本插件自己的两个预设与本插件提示词，worker 工具面（`read`/`glob`/`grep`、`apply_patch`、`write`/`edit`、`bash`/`pwsh`）不受影响；直连子代理只对协调者硬拦，子会话仍可调用；done 后复核是**提示词软约束**，不强制每个 done 都复核，也没有执行层校验；写路径不变——协调者仍无写/命令工具，权限仍钉 `read-only`，用户手切 `full` 也不改工具面；去掉读/搜后「协调者自己要核对代码」的能力确实变弱，代价是必须派一条只读子任务（慢一点，但留痕、可验收）。已知压线项：L1 硬规则段实测 **1600/1600 码点**（`test/policy-budget.test.js` 的 `SEGMENT_CAPS.hard`），下次再往该段加一句就会让这条回归门变红——要么下沉到 L1 其它段/技能，要么抬上限并说明理由。
+
+**验证**：全量 `pnpm test` **1,615 项（1,610 pass / 5 skip / 0 fail）**；`pretest` 的 `vite build` + `check-client-size` **199.61 kB / 200 KiB**（gzip 57.12 kB）+ `check-docs` **1,799 / 1,800 行**（配置 27 键、工具 12 个）通过；`pnpm run check:client`、`pnpm run check:version` 通过。另做**隔离 Web 冒烟 24/24 PASS**（临时 `DSH_HOME` + `link:` 当前工作树 + 本地 Messages stub + 无头 Chrome，宿主 0.2.2-rc.5；证据见 `reports/read-tools-removed-verify/`，该目录不入库）：协调者工具表 15 个、**没有** `read`/`glob`/`grep` 与两个直连子代理，子会话工具表 34 个、两者都在；安装副本 `cordis.patch.yml` 与工作树 sha256 一致、协调者段无 `tool-fs`/`tool-fs-search` 行、`preset.deny` 27 项含两项直连子代理；L1 两条复核文案确实进了宿主真实请求体；派发→回报→`delivered` 正常；插件日志 warn/error 0 条；真实 `~/.dsh` 未被写入、临时 home 与进程全部清理。
+
 ## 0.39.0（2026-11-29）—— 跨工作区协调者 + 看门狗按协调者投递
 
 **一句话**：`adopt`（会话头「设为协调者」）不再只认「指挥舱」——任何**已登记工作区**里的会话都能设为协调者；同时把**产物根**与**受控读根**从「协调者 cwd」拆出来固定在 `<state>/workspace`，并把重建/代建的落点改成跟随原主协调者的 `header.cwd`，避免协调者搬进用户仓库后把 `artifacts/` 写进去。
