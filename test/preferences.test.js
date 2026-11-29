@@ -223,7 +223,7 @@ test('写入查重 L1：Jaccard ≥0.90 且数字一致 → near；数字不同�
   const near = findSimilarPreference(items, NEAR_RULE.replace('不要带', '不要传'))
   assert.equal(near.level, 'near')
   assert.equal(near.match.id, 'p-near')
-  // 数字守卫：主题词完全重合，但 0.43.3 / 0.43.4 不是同一条规则（标定值借用 src/memory.js）。
+  // 数字守卫：主题词完全重合，但 0.43.3 / 0.43.4 不是同一条规则（口径单源在 src/fact-text.js）。
   const versioned = normalizePreferences([item({ id: 'p-ver', rule: '当前版本 0.43.3 已发布到 npm' })])
   assert.equal(findSimilarPreference(versioned, '当前版本 0.43.4 已发布到 npm').level, null)
 })

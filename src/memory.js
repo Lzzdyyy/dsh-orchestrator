@@ -16,6 +16,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
+import { isNearDuplicate, overlapOfTokenSets, topicTokens } from './fact-text.js'
+
 export const GLOBAL_PROJECT = 'global'
 export const MAX_MEMORY_BLOCK = 1200
 export const MAX_FACT_CHARS = 160
@@ -70,13 +72,13 @@ export const MAX_STATE_TTL_DAYS = 365
  * - 状态取代：同项目 + 双方状态事实 + 共享主题词 ≥4 且 Jaccard ≥0.20；
  * - 更正取代：同项目 + 同 kind + 新条带更正标记 + 共享词 ≥4 且 Jaccard ≥0.25
  *   （降到 0.12 会把 16 对无关结论标成失效——那是「不同结论只是共用泛词」）；
- * - 近似重复：同 kind + Jaccard ≥0.90 且数字 token 完全一致（否则 0.35.1/0.35.2 会被并掉）。
+ * - 近似重复：同 kind + 数字 token 完全一致 + Jaccard ≥0.90（口径单源在 `src/fact-text.js` 的
+ *   `isNearDuplicate`；否则 0.35.1/0.35.2 会被并掉）。
  */
 export const STATE_SUPERSEDE_SHARED = 4
 export const STATE_SUPERSEDE_JACCARD = 0.2
 export const MARKER_SUPERSEDE_SHARED = 4
 export const MARKER_SUPERSEDE_JACCARD = 0.25
-export const NEAR_DUP_JACCARD = 0.9
 /** 写时对账候选窗：同项目最近 200 条 live 事实（每次写最多比较 200 行）。 */
 const SUPERSEDE_WINDOW = 200
 const DAY_MS = 86_400_000
@@ -104,30 +106,8 @@ export function isStateFact(text) {
   return !NOT_STATE_PATTERN.test(value)
 }
 
-/**
- * 主题词切分：CJK 二元组 + ASCII 词（长度 ≥2），**不截断**（检索用的 memoryTokens 只取前 12 个，
- * 长文本里真正有辨识度的词会被截在窗口外，主题相似度就算不出来）。
- */
-export function topicTokens(value) {
-  const raw = String(value ?? '').toLowerCase()
-  const tokens = []
-  for (const run of raw.match(/[\u4e00-\u9fff]+/g) ?? []) {
-    if (run.length <= 2) tokens.push(run)
-    else for (let index = 0; index < run.length - 1; index += 1) tokens.push(run.slice(index, index + 2))
-  }
-  for (const word of raw.match(/[a-z0-9][a-z0-9_-]*/g) ?? []) {
-    if (word.length >= 2) tokens.push(word)
-  }
-  return [...new Set(tokens)]
-}
-
-/** 两个 token 集合的共享词 + Jaccard（整理时预先 token 化，避免逐对重复分词）。 */
-export function overlapOfTokenSets(leftTokens, rightTokens) {
-  let shared = 0
-  for (const token of leftTokens) if (rightTokens.has(token)) shared += 1
-  const union = leftTokens.size + rightTokens.size - shared
-  return { shared, jaccard: union === 0 ? 0 : shared / union }
-}
+// 主题词切分 / 集合相似度 / 数字守卫 / 近重复判定：与偏好共用的纯判定底座在 `src/fact-text.js`
+// （判定共享、动作分支——记忆命中后自动软失效，偏好只拦截/提示）。
 
 const isStateRow = row => row?.state === true || isStateFact(row?.text ?? '')
 
@@ -143,16 +123,6 @@ export function supersedeRule(newer, older, { shared, jaccard }) {
   if (FACT_CORRECTION_MARKER.test(String(newer?.text ?? '')) && older?.kind === newer?.kind
     && shared >= MARKER_SUPERSEDE_SHARED && jaccard >= MARKER_SUPERSEDE_JACCARD) return 'marker'
   return undefined
-}
-
-/** 数字 token（版本号/计数/提交前缀里的数字段）：近似重复合并的守卫——数字不同就不是同一结论。 */
-const numericTokensOf = value => new Set(String(value ?? '').match(/\d+(?:\.\d+)*/g) ?? [])
-const sameNumericTokens = (left, right) => {
-  const a = numericTokensOf(left)
-  const b = numericTokensOf(right)
-  if (a.size !== b.size) return false
-  for (const token of a) if (!b.has(token)) return false
-  return true
 }
 
 /** 归一化 TTL：非法值回落默认，越界夹到 0–365（0 = 关闭过期）。 */
@@ -552,7 +522,8 @@ export function addMemory(db, {
  * 规则（顺序即优先级）：
  *   1) 状态取代：双方都是状态事实 + 共享词 ≥4 且 Jaccard ≥0.20 → 新状态快照取代更旧的同主题状态快照；
  *   2) 更正取代：新条带 FACT_CORRECTION_MARKER + 同 kind + 共享词 ≥4 且 Jaccard ≥0.25；
- *   3) 近似重复：同 kind + Jaccard ≥0.90 + 数字 token 完全一致（否则 0.35.1/0.35.2 会被并掉）。
+ *   3) 近似重复：同 kind + 数字 token 完全一致 + Jaccard ≥0.90（口径单源：`src/fact-text.js` 的
+ *      `isNearDuplicate`；否则 0.35.1/0.35.2 会被并掉）。
  * 只取代 `created_at` 不晚于新行的 live 行；命中多个就都取代（一次状态写入可以清掉整条发布链）。
  * @returns {string[]} 被取代的行 id
  */
@@ -568,12 +539,13 @@ function reconcileOnWrite(db, { id, projectKey, kind, text, state, createdAt }) 
   const decisions = []
   for (const row of candidates) {
     if (Number(row.created_at) > createdAt) continue
-    const { shared, jaccard } = overlapOfTokenSets(tokens, new Set(topicTokens(row.text)))
+    const rowTokens = new Set(topicTokens(row.text))
+    const { shared, jaccard } = overlapOfTokenSets(tokens, rowTokens)
     // 三组规则共用同一道共享词闸门（与计划 §3.2 一致）。
     if (shared < STATE_SUPERSEDE_SHARED) continue
     const reason = supersedeRule(newer, row, { shared, jaccard }) !== undefined
       ? 'superseded'
-      : (row.kind === kind && jaccard >= NEAR_DUP_JACCARD && sameNumericTokens(text, row.text) ? 'merged-dup' : undefined)
+      : (row.kind === kind && isNearDuplicate(text, row.text, { leftTokens: tokens, rightTokens: rowTokens }) ? 'merged-dup' : undefined)
     if (reason !== undefined) decisions.push({ id: row.id, reason })
   }
   if (decisions.length === 0) return []
@@ -1019,8 +991,7 @@ export function maintainMemories(db, { now = Date.now(), log = () => {}, onWarn 
           )
           const nearDup = rule === undefined
             && older.kind === newer.kind
-            && overlap.jaccard >= NEAR_DUP_JACCARD
-            && sameNumericTokens(newer.text, older.text)
+            && isNearDuplicate(newer.text, older.text, { leftTokens: tokensOf.get(newer.id), rightTokens: tokensOf.get(older.id) })
           if (rule === undefined && !nearDup) continue
           const changed = invalidateRow(db, older.id, {
             status: MEMORY_STATUS_SUPERSEDED,

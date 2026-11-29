@@ -16,8 +16,9 @@
 // 结构性保证：偏好**不是权限通道**。它只是提示词文本，落库在 settings，不进 config、
 // 不改 dispatch、不碰 sandboxPolicy；内置种子里不放任何「放宽安全边界」的条目（维护约束）。
 import { createHash } from 'node:crypto'
+import { assessDuplicate, exactDuplicateKey, overlapOfTokenSets, topicTokens } from './fact-text.js'
 import { getSetting, setSetting } from './ledger.js'
-import { FACT_CORRECTION_MARKER, GLOBAL_PROJECT, MEMORY_LIVE_SQL, NEAR_DUP_JACCARD, overlapOfTokenSets, projectKeyOf } from './memory.js'
+import { FACT_CORRECTION_MARKER, GLOBAL_PROJECT, MEMORY_LIVE_SQL, projectKeyOf } from './memory.js'
 
 /** settings 键（单键 JSON，与 workspace_repo_index 同一种存法）。 */
 export const PREFERENCES_KEY = 'orchestrator_preferences'
@@ -355,45 +356,19 @@ export const PREFERENCES_MIGRATED_KEY = 'orchestrator_preferences_migrated'
 /** 更正标记：出现这些词的那条视为对前面某条规则的修订。 */
 const CORRECTION_MARKER = /(更正|修正|纠正|推翻|不再用)/
 
-const normalizeRule = rule => String(rule ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-// 主题比较用的分词：与检索的 `memoryTokens` 不同——这里**不截断**（检索只取前 12 个词，
-// 长规则里真正有辨识度的词（present、产物、展示数量）会被截在窗口外，主题相似度就算不出来）。
-const topicTokens = value => {
-  const raw = String(value ?? '').toLowerCase()
-  const tokens = []
-  for (const run of raw.match(/[\u4e00-\u9fff]+/g) ?? []) {
-    if (run.length <= 2) tokens.push(run)
-    else for (let index = 0; index < run.length - 1; index += 1) tokens.push(run.slice(index, index + 2))
-  }
-  for (const word of raw.match(/[a-z0-9][a-z0-9_-]*/g) ?? []) {
-    if (word.length >= 2) tokens.push(word)
-  }
-  return [...new Set(tokens)]
-}
-const sharedTokenCount = (left, right) => {
-  const rightTokens = new Set(topicTokens(right))
-  return topicTokens(left).filter(token => rightTokens.has(token)).length
-}
+// 主题分词/相似度口径单源在 `src/fact-text.js`（与记忆共用）；这里只留偏好侧「共享词计数」：
+const sharedTokenCount = (left, right) => overlapOfTokenSets(new Set(topicTokens(left)), new Set(topicTokens(right))).shared
 
 // ---- 写入查重与冲突回执（B 方案 ②④，评估 §四） ---------------------------------------------
 //
 // 钩子只挂在 `memory_note` 的**唯一写入点**（`src/tools.js` 的全局偏好分支），不进读路径：
 // 存量重复不能因为一次读就静默消失（与 `renderPreferenceBlock` 的 omitted 提示同一取向）。
-/** L0 判重键：全半角归一（NFKC）+ 去标点/空白差异后再全等比较。 */
-const dedupeKeyOf = rule => normalizeRule(String(rule ?? '').normalize('NFKC'))
-/** 数字 token（版本号/计数）：近重复的守卫——数字不同就不是同一条规则（标定值借用 `src/memory.js`）。 */
-const numericTokensOf = value => new Set(String(value ?? '').match(/\d+(?:\.\d+)*/g) ?? [])
-const sameNumericTokens = (left, right) => {
-  const a = numericTokensOf(left)
-  const b = numericTokensOf(right)
-  if (a.size !== b.size) return false
-  for (const token of a) if (!b.has(token)) return false
-  return true
-}
 
 /**
  * 写入查重（②）：L0 归一化全等 / L1 高相似（Jaccard ≥ 0.90 且数字 token 全等）。
  *
+ * 判定口径单源在 `src/fact-text.js` 的 `assessDuplicate`（与记忆共用分词、数字守卫与近重复阈值）；
+ * 这里只绑定偏好条目的取文本方式，**动作**由调用方分支：
  * - L0 命中：调用方**覆盖原条目**（保留原 id，不新增）；
  * - L1 命中：调用方**拒绝新增**，回执候选（id + 首 30 字），要覆盖先 `memory_note({action:'forget', id})`。
  * @param {Array<object>} items 判重范围：`loadPreferences(db)` 全量（含出厂种子与已停用条）
@@ -403,26 +378,10 @@ const sameNumericTokens = (left, right) => {
 export function findSimilarPreference(items, rule) {
   const candidate = text(rule)
   if (candidate === '') return { level: null, match: null }
-  const list = Array.isArray(items) ? items : []
-  const key = dedupeKeyOf(candidate)
-  if (key !== '') {
-    for (const entry of list) {
-      if (text(entry?.rule) !== '' && dedupeKeyOf(entry.rule) === key) return { level: 'exact', match: entry }
-    }
-  }
-  const tokens = new Set(topicTokens(candidate))
-  let best = null
-  let bestJaccard = 0
-  for (const entry of list) {
-    const entryRule = text(entry?.rule)
-    if (entryRule === '' || !sameNumericTokens(candidate, entryRule)) continue
-    const { jaccard } = overlapOfTokenSets(tokens, new Set(topicTokens(entryRule)))
-    if (jaccard >= NEAR_DUP_JACCARD && jaccard > bestJaccard) {
-      best = entry
-      bestJaccard = jaccard
-    }
-  }
-  return best === null ? { level: null, match: null } : { level: 'near', match: best }
+  return assessDuplicate(candidate, Array.isArray(items) ? items : [], {
+    getText: entry => text(entry?.rule),
+    exactKeyOf: exactDuplicateKey,
+  })
 }
 
 /**
@@ -497,7 +456,7 @@ export function migrateLegacyPreferences({ db, log = () => {}, now = Date.now() 
       const target = bestCorrectionTarget(kept, item.rule)
       if (target >= 0) superseded.push(kept.splice(target, 1)[0])
     }
-    const duplicate = kept.findIndex(entry => entry.rule === item.rule || normalizeRule(entry.rule) === normalizeRule(item.rule))
+    const duplicate = kept.findIndex(entry => entry.rule === item.rule || exactDuplicateKey(entry.rule) === exactDuplicateKey(item.rule))
     if (duplicate >= 0) {
       if (item.createdAt >= kept[duplicate].createdAt) kept[duplicate] = item
       continue
