@@ -24,13 +24,24 @@ name: release
 # 发布后镜像同步：先等 npm 版本端点可下载，再 PUT npmmirror；同步空跑时自动重触发，最多等 10 分钟。
 #   超时只出 warning；手动补做：pnpm run mirror:sync（查状态：pnpm run mirror:check）。
 #   国内用户默认走 registry.npmmirror.com，镜像没刷出来时 npm i @latest 还拿旧版。
+#
+# GitHub Release（本工作流自动建，不用再手工补）：
+#   publish job 成功后，release job 从 registry `npm pack` 已发布版 + 生成核对报告，创建/更新同 tag 的
+#   Release：标题 `v<ver> — <CHANGELOG 版本段首句>`，notes = README 链接 + CHANGELOG 对应版本段原文 +
+#   「发布产物」段；随后上传 2 个资产并用 gh 回读 digest 校验：
+#     wjj865-code-dsh-orchestrator-<ver>.tgz（registry 上的官方 tarball）
+#     v<ver>-release-report.md（版本 / 提交 / registry shasum / npmmirror / 资产 sha256）
+#   标题、notes 与报告都由 scripts/release-assets.mjs 生成（模板取自 v0.43.0 手工补齐的那一版）。
+#   幂等：已存在同 tag Release 时更新标题与 notes、覆盖同名资产，不重复报错。
+#   若 publish 已把版本发上 npm 而 Release 这一步失败，重跑整条工作流会卡在「该版本不能已经在 npm 上」，
+#   此时在 Actions 页面单独 Re-run `release` job 即可（它只读 tag 与 registry，不依赖 publish 的产物）。
 on:
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write # release job 建 Release、传资产、回读 digest 需要；其余步骤只读
   id-token: write # npm publish --provenance 用 GitHub OIDC 签发行来源证明
 
 concurrency:
@@ -104,3 +115,63 @@ jobs:
             echo "::warning::镜像同步未在 10 分钟内完成，npmmirror 会继续后台回源；稍后用 pnpm run mirror:check 复查"
             exit 0
           }
+
+  release:
+    # 单独一个 job 的理由：版本已经在 npm 上之后，Release 侧的失败（gh 限流、notes 生成报错）不该逼人
+    # 重跑整条工作流——publish job 会卡在「该版本不能已经在 npm 上」。独立 job 可以单独 Re-run。
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 取 registry 上的官方 tarball 并生成 notes / 标题 / 核对报告
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          # 资产要用 registry 上那个官方 tarball，不在本地重新打包；npm pack 的产物名
+          # （wjj865-code-dsh-orchestrator-<ver>.tgz）与 dist.shasum / dist.integrity 由脚本逐项校验。
+          # npm pack 不会自己建目录（ENOENT），先 mkdir。
+          mkdir -p release-dist
+          npm pack "${name}@${version}" --pack-destination release-dist
+          node scripts/release-assets.mjs --dist release-dist
+
+      - name: 创建或更新 GitHub Release（标题 + notes）
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p "require('./package.json').version")"
+          title="$(cat release-dist/release-title.txt)"
+          # 幂等：同 tag 的 Release 已存在就更新标题与 notes，不存在才创建（--verify-tag 要求远端已有该 tag）。
+          if gh release view "${tag}" --json tagName >/dev/null 2>&1; then
+            echo "Release ${tag} 已存在：更新标题与 notes"
+            gh release edit "${tag}" --title "${title}" --notes-file release-dist/release-notes.md
+          else
+            gh release create "${tag}" --verify-tag --title "${title}" --notes-file release-dist/release-notes.md
+          fi
+
+      - name: 上传双资产（已存在则覆盖，即补传）
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(node -p "require('./package.json').version")"
+          gh release upload "${tag}" release-dist/*.tgz "release-dist/${tag}-release-report.md" --clobber
+
+      - name: 回读校验（GitHub digest 与本地 sha256 一致）
+        # 上传成功不等于存对了：用 gh release view 读 GitHub 自己记录的 digest / size 与本地逐项比对，
+        # 资产缺失、大小不一致、哈希不一致分别报不同原因，便于区分资产问题与 Release 不存在。
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-assets.mjs --verify --dist release-dist
