@@ -301,13 +301,16 @@ test('协调者不挂整机读/搜工具：tool-fs / tool-fs-search 整行移除
   assert.doesNotMatch(personaLine, /glob|grep/, 'persona 不应再提 glob/grep')
 })
 
-test('协调者挂随包技能 + 本地技能发现：skill-filesystem / skill-bundled / tool-skill 各一行，worker 不挂随包技能', () => {
+test('协调者挂随包技能全量 + 本地技能发现：skill-filesystem / skill-bundled / tool-skill 各一行，worker 只取 karpathy 子集', () => {
   const source = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
   const worker = presetPlugins(source, 'dsh-orchestrator-worker')
   const register = coordinator.rows.filter(row => row.id === 'skill-bundled')
   assert.equal(register.length, 1, '协调者预设应恰好一行 skill-bundled')
-  assert.match(register[0].lines.join('\n'), /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-bundled'/)
+  const registerText = register[0].lines.join('\n')
+  assert.match(registerText, /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-bundled'/)
+  // 协调者不带 config → 注册 BUNDLED_SKILL_NAMES 全量（含 grill-me 与编排指引）。
+  assert.doesNotMatch(registerText, /^\s+config:/m, '协调者用默认全量清单，不写 config.skills')
   // 0.35.0（P0，用户拍板）：宿主把本地技能发现下放给预设（base 补丁里 skill-filesystem / tool-skill
   // 都 disabled，web-app 补丁注释是「presets own local discovery」），所以协调者预设不自己挂这一行，
   // 主会话目录里就只有宿主内置技能 + 随包技能 —— 用户本地全局技能（~/.agents/skills、
@@ -327,9 +330,15 @@ test('协调者挂随包技能 + 本地技能发现：skill-filesystem / skill-b
     'skill-filesystem 应挂在 tool-skill 之前（与 worker 预设同序）')
   const workerIds = worker.rows.map(row => row.id)
   assert.ok(workerIds.indexOf('skill-filesystem') < workerIds.indexOf('tool-skill'), 'worker 预设两行同序（对照）')
-  // 技能只对协调者可见的部分：worker 预设不挂随包技能注册模块（它自己的 skill-filesystem / tool-skill 照旧）。
-  assert.equal(worker.rows.some(row => row.id === 'skill-bundled'), false, 'worker 预设不得挂随包技能注册模块')
-  assert.equal((source.match(/id: skill-bundled/g) ?? []).length, 1, '整份补丁只挂一行 skill-bundled')
+  // 随包技能下放给 worker 的只有通用子集：编排指引（grill-me / orch-* / dispatch-gates / approval-flow）
+  // 是协调者专属，子会话拿到会以为自己也该拆任务、派子会话。
+  const workerRegister = worker.rows.filter(row => row.id === 'skill-bundled')
+  assert.equal(workerRegister.length, 1, 'worker 预设应恰好一行 skill-bundled（只注册子集）')
+  const workerRegisterText = workerRegister[0].lines.join('\n')
+  assert.match(workerRegisterText, /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-bundled'/)
+  assert.match(workerRegisterText, /skills:\s*\n\s+- karpathy-guidelines/, 'worker 只注册 karpathy-guidelines')
+  assert.doesNotMatch(workerRegisterText, /grill-me|orch-|dispatch-gates|approval-flow/, '编排指引不得下放给子会话')
+  assert.equal((source.match(/id: skill-bundled/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 skill-bundled')
   // 两行 skill-filesystem：协调者 + worker 各一行（重复行会让 loader 报重复 id）。
   assert.equal((source.match(/id: skill-filesystem/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 skill-filesystem')
   // 只加技能**来源**、不加工具：协调者的写/执行工具面照旧是空的（技能发现不是工具面变更）。

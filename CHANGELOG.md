@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.44.0（2026-11-29）—— 随包技能注册器合并 + 内置 karpathy-guidelines：协调者与 worker 都能用
+
+**一句话**：两个技能注册模块（根 `skill-grill-me.js` 单技能、`src/skill-orch-guides.js` 批量）合并成 `src/skill-bundled.js` 一份清单 `BUNDLED_SKILL_NAMES`，解析器搬到 `src/skill-markdown.js`；新增随包技能 `skills/karpathy-guidelines/SKILL.md`（四条写码行为准则：先想后写 / 最小方案 / 外科手术式改动 / 目标可验证），协调者预设挂全量、worker 预设用 `config.skills` 只挂它一个。
+
+**为什么**：（1）两个注册器的 read/apply 逻辑重复，加一个随包技能要新增模块 + 补丁行 + 子路径导出；合并后是「清单加一行 + `skills/<name>/SKILL.md`」，失效隔离仍由逐项 try/catch 保证。（2）karpathy 准则此前只存在于用户本机 `~/.agents/skills`，随包内置后任何安装都有、版本随插件锁定（内置 runtime 注册 rank 250 压过用户级本地副本，项目技能根 rank 100/200 仍可覆盖）。
+
+**改了什么**（`refactor(skills)` 提交 `ba029ad` + 本提交，随包技能与注册器相关文件）
+
+- `src/skill-bundled.js`（新）：唯一清单 + `readBundledSkill` + `apply(ctx, { skills?, skillPaths? })`——`skills` 是预设可见性子集，单文件缺失/坏格式只 warn 并跳过该项。
+- `src/skill-markdown.js`（新）：`parseSkillMarkdown` 从根模块搬来，技能注册与能力包清单（`src/pack/manifest.js`）共用同一份解析规则。
+- 删除 `skill-grill-me.js`、`src/skill-orch-guides.js`；`package.json` 导出去掉 `./skill-grill-me` / `./skill-orch-guides`、新增 `./skill-bundled`，`files` 去掉 `skill-grill-me.js`。
+- `cordis.patch.yml`：协调者两行合并为一行 `skill-bundled`（不带 config = 默认全量）；worker 新增一行 `skill-bundled` + `config.skills: [karpathy-guidelines]`（编排指引是协调者专属，不下放子会话）。
+- `skills/karpathy-guidelines/SKILL.md`（新）：正文沿用 `karpathy-guidelines` 技能原文（MIT，Karpathy 推文链接保留），frontmatter 补中文 `description` / `whenToUse` 供路由。
+- 测试：`test/skill-grill-me.test.js` → `test/skill-bundled.test.js`（解析器用例 + 清单↔`skills/` 目录一一对应 + `config.skills` 子集 + karpathy 要点）；`test/config.test.js` / `test/interaction-policy.test.js` 锁新模块名与两预设可见性。
+- 文档：`docs/TOOLS.md` / `docs/ARCHITECTURE.md` / `docs/testing.md` 等量改写（总行数预算 1800 保持不变）。
+- `package.json` / `README.md` / `CHANGELOG.md`：`version` 由 `0.43.3` 改为 `0.44.0`，README 4 处版本点位同步。
+
+**边界**：只改随包技能的注册方式与清单，5 个编排指引与 grill-me 的 SKILL.md 判据一字未改；不动工具面、权限、沙箱与 `files` 里的 `skills/` / `src/`；不改 L1 与 W1 提示词（协调者 L1 只剩 40 码点预算、worker 侧触发仍靠用户级 `AGENTS.md`，本版没有新增 policy 指针）。`./skill-grill-me` 与 `./skill-orch-guides` 两个子路径导出被移除（0.x 内视为重构；仓库内消费方已全部迁到新路径）。
+
+**验证**：`node scripts/check-version.mjs`（0.44.0 三处一致）、`node scripts/check-docs.mjs`（1800/1800、内链与锚点可达）、`node --test ... "test/*.test.js"`（1633 条：1605 通过、15 skip、13 失败——这 13 条与改动前 HEAD 的 baseline 同名同因，是 Windows 沙箱下 git spawn EPERM / 符号链接类既有环境失败，与本次改动无关）；注册冒烟：`apply()` 注册 7 个技能、无 warn，`karpathy-guidelines` 正文 2,224 码点可解析。真机看两个预设会话的技能目录都出现 `karpathy-guidelines`（协调者另有 grill-me 与 5 个编排指引），`skill({ name: 'karpathy-guidelines' })` 能加载正文。
+
 ## 0.43.3（2026-11-29）—— 子会话偏好快照只注入项目偏好：全局偏好留在协调者 L1，不再进 worker
 
 **一句话**：`task_detail` 的偏好段不再合并全局偏好——只取按任务 target 目录匹配的**项目偏好**（memories 里该目录的 live `preference` 行）；全局偏好只注入协调者 L1 提示词。段头由「【项目偏好/全局偏好】派发时快照」改为「【项目偏好】派发时快照」，条目标签固定写 `[项目]`。预算（8 条 / 800 码点）、单条整条注入或整条跳过、priority 降序 + 同级新近优先、按归一化文字去重这些口径一个没变；命中不到项目偏好时整段不出现。

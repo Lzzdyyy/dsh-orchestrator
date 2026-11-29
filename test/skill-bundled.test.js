@@ -60,6 +60,22 @@ test('SKILL.md 协议要点齐全：前沿提问 / 每问带推荐 / 事实自�
   assert.match(content, /MIT/)
 })
 
+test('karpathy-guidelines 随包：四条准则要点齐全（先想后写 / 最小方案 / 外科手术式改动 / 目标可验证）', () => {
+  const skill = readBundledSkill('karpathy-guidelines')
+  assert.equal(skill.name, 'karpathy-guidelines')
+  assert.ok(skill.description.length > 20, 'description 要能当路由摘要')
+  assert.ok(typeof skill.whenToUse === 'string' && skill.whenToUse.length > 20, 'whenToUse 必填（写码/评审/重构前触发）')
+  for (const pattern of [
+    /## 1\. Think Before Coding/,
+    /## 2\. Simplicity First/,
+    /## 3\. Surgical Changes/,
+    /## 4\. Goal-Driven Execution/,
+    /Karpathy/,
+  ]) {
+    assert.match(skill.content, pattern)
+  }
+})
+
 test('apply 注册全部随包技能：预设作用域、source=bundled、正文不带 frontmatter', () => {
   assert.deepEqual(inject, ['skills'], '要声明 skills 服务依赖，否则预设里拿不到注册表')
   const { ctx, registered, warnings } = fakeSkillCtx()

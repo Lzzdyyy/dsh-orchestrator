@@ -222,6 +222,14 @@
                 - task_detail
                 - task_report
                 - memory_note
+          # 0.44.0：随包技能统一注册器（与协调者同一个模块）。worker 只取「通用编码行为」这一项——
+          # 编排指引（grill-me / orch-* / dispatch-gates / approval-flow）是协调者专属，子会话拿到
+          # 会以为自己也该拆任务、派子会话。config.skills 是子集清单，不在清单里的技能这里不注册。
+          - id: skill-bundled
+            name: '@wjj865-code/dsh-orchestrator/skill-bundled'
+            config:
+              skills:
+                - karpathy-guidelines
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
           - id: tool-skill
