@@ -16,6 +16,9 @@ import { PARALLEL_CRITERIA, PARALLEL_LINES } from '../src/copy.js'
 import { PROMPT_LAYERS, layerViolations, renderParallelPolicy } from '../src/prompt-layers.js'
 import { renderBrief } from '../src/brief.js'
 import { renderTaskDetail } from '../src/task-detail.js'
+import { sameDirRejection } from '../src/write-guard.js'
+import { createTools } from '../src/tools.js'
+import { loadConfig } from '../src/config.js'
 
 const policy = () => renderCoordinatorPolicy({})
 const section = () => renderParallelPolicy()
@@ -138,7 +141,7 @@ test('与三段口径对齐：worktree/写域段只留配置与技能指针，�
   // 反回涨：展开句不许再回到 L1。
   assert.equal(worktree.includes('同一写域要和另一个活跃任务并行'), false, 'L1 worktree 段不该再摊开细则')
 
-  // ② 同写域并发防护：L1 只留档位行为 + 技能指针；判定对象与出路顺序在技能里锁。
+  // ② 同写域并发防护：L1 只留档位行为 + 技能指针；判定对象与四条出路顺序在技能里锁。
   const guard = renderWriteGuardPolicy({})
   assert.match(guard, /sameDirGuard=require/)
   assert.match(guard, /同写域冲突直接拒绝/)
@@ -150,12 +153,19 @@ test('与三段口径对齐：worktree/写域段只留配置与技能指针，�
   assert.ok(blocked > 0, '技能文件缺少「被拒时按顺序选一条」')
   const parallelStep = guardSkill.indexOf('两个任务互不依赖、也不需要复用同一子会话上下文', blocked)
   const serialStep = guardSkill.indexOf('这个目录确实只该有一个任务在写', blocked)
+  const dependsStep = guardSkill.indexOf('有先后关系', blocked)
   const forceStep = guardSkill.indexOf('用户明确要求并发写同一目录', blocked)
   assert.ok(parallelStep > blocked, '写域出路缺少「优先隔离并行」一条')
   assert.ok(parallelStep < serialStep, '隔离并行必须排在「关旧任务重派」之前')
-  assert.ok(serialStep < forceStep, 'allowConcurrent 仍是最后一条出路')
+  assert.ok(serialStep < dependsStep, '技能清单缺少 dependsOn 串行这一条')
+  assert.ok(dependsStep < forceStep, 'allowConcurrent 仍是最后一条出路')
   assert.match(guardSkill.slice(parallelStep, serialStep), /首选/)
-  // 反回涨：三条出路清单不许再回到 L1。
+  // 2026-11-29：技能清单补齐「dependsOn 串行」（与 README:83、write-guard 回执同口径），
+  // 只锁 README 锁不住技能——这里补一条断言，技能缺条 CI 就红。
+  assert.match(guardSkill.slice(dependsStep, forceStep), /dependsOn: \[旧任务\] 串行/)
+  assert.match(guardSkill.slice(dependsStep, forceStep), /等它 done 才派发/)
+  assert.match(guardSkill.slice(dependsStep, forceStep), /不并发写/)
+  // 反回涨：四条出路清单不许再回到 L1。
   assert.equal(guard.includes('被拒时按顺序选一条'), false, 'L1 写域段不该再摊开出路清单')
 
   // ③ 任务链段：L1 已压成判据一句，同检出不并发/各建检出并行的细则下沉到 orch-task-chain 技能，
@@ -175,8 +185,44 @@ test('与三段口径对齐：worktree/写域段只留配置与技能指针，�
   assert.equal(text.includes('前置失败 → 下游自动 failed'), false, 'L1 段不再摊开失败传播细则')
   assert.match(chainSkill, /前置失败 → 下游自动 failed/)
   // 硬规则 bullet 也带并行指引（派单那一刻手边就看得到）；只锁语义，不锁旧句式。
-  assert.match(text, /无依赖 worktree 并行/)
+  assert.match(text, /同写域会撞车 → worktree:true 隔离并行/)
   assert.match(worktreeSkill, /优先传 worktree:true 隔离并行/)
+})
+
+// 用户原话：「依赖链、任务组、worktree 并发的概率不高……能力存在，却没有调用」。
+// 三处必须在派发那一刻就说清触发条件，而不是等人去翻技能。
+test('派发指引三处同口径：L1 三句触发条件 / task_create 描述 / 同写域拒绝回执的出路', () => {
+  // ① L1「### 派发与交付」：三件事各有触发条件，反例（只有沿用同一子会话上下文才串行）保留。
+  const text = policy()
+  const hard = text.indexOf('### 派发与交付')
+  const guidance = text.indexOf('**派发前先判三件事**')
+  assert.ok(hard > 0 && guidance > hard, '「派发前先判三件事」应在「### 派发与交付」段内')
+  assert.ok(guidance < text.indexOf('\n## 交互三闸门'), '派发指引应在硬规则段内（不是后面的策略段）')
+  for (const fragment of [
+    '同一需求拆成多条 → group 归组',
+    'B 的输入是 A 的产物 → dependsOn 建链',
+    '互不依赖、不复用同一子会话上下文、同写域会撞车 → worktree:true 隔离并行',
+    '只有需要沿用同一个子会话上下文时才串行',
+  ]) assert.ok(text.includes(fragment), `L1 派发指引缺少：${fragment}`)
+  // 可判定：不允许退化成「建议考虑」类软话。
+  assert.doesNotMatch(text, /派发前(?:先)?(?:考虑|建议)/)
+
+  // ② task_create 工具描述：多任务派发一行说清三条参数。
+  const tool = createTools({ db: {}, config: loadConfig({}) }).find(item => item.name === 'task_create')
+  assert.match(tool.description, /^创建子任务：目标与验收必填/)
+  for (const fragment of ['group 归组', 'dependsOn 建链', 'worktree:true 隔离并行']) {
+    assert.ok(tool.description.includes(fragment), `task_create 描述缺少：${fragment}`)
+  }
+  assert.match(tool.description, /\n多任务派发：/, '多任务派发指引独立成行')
+
+  // ③ 同写域拒绝回执（sameDirGuard=require）：隔离并行与 dependsOn 串行都要给成可执行的一行。
+  const receipt = sameDirRejection({ target: '/repo', conflicts: [{ task: { id: 't-old', title: '旧任务', status: 'running' }, target: '/repo' }] })
+  assert.match(receipt, /四种做法（任选其一）/)
+  assert.match(receipt, /dependsOn:\[旧任务\] 串行/)
+  assert.match(receipt, /worktree:true 隔离并行/)
+  // worktree:true 这条路本身的可执行条件：分支名必传（否则 BRANCH_REQUIRED）、非 git 仓库会降级仍占目录。
+  assert.match(receipt, /worktreeBranch 缺了报 BRANCH_REQUIRED/)
+  assert.match(receipt, /非 git 仓库降级仍占目录/)
 })
 
 test('归层：并行策略属 L1，brief / task_detail 不复述', () => {

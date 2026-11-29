@@ -29,6 +29,7 @@ whenToUse: 准备 task_create 派发写文件的子任务；目标仓库是 git 
 - 被拒时按顺序选一条，不要原样重试同一个调用：
   1. 两个任务互不依赖、也不需要复用同一子会话上下文 → 传 worktree:true 让新任务在独立检出里**并行**跑（首选，产物合并由你/用户决定，见 orch-parallel 技能）；
   2. 这个目录确实只该有一个任务在写 → 先 task_message({ action: 'close' })（待确认）或 task_message({ action: 'stop' })（还在跑），再重派；
-  3. 用户明确要求并发写同一目录 → 显式传 allowConcurrent:true，并把返回里的「并发风险」原话转告用户。
+  3. 有先后关系（新任务要用旧任务的产物）→ 传 dependsOn: [旧任务] 串行：等它 done 才派发、不并发写（见 orch-task-chain 技能）；
+  4. 用户明确要求并发写同一目录 → 显式传 allowConcurrent:true，并把返回里的「并发风险」原话转告用户。
 - 不要为了绕过这条把任务改成 readOnly/planFirst（那会让子会话写不了文件），也不要自己改配置。
-- 已交付待确认（delivered）**不占目录**：交付那一刻就释放写根，同目录可以正常新派。要继续改就追问原会话——追问回 running 前会复判写域，被占用时按上面两条出路处理（等占用任务确认/关闭，或 worktree:true 新派；追问没有 allowConcurrent 这条放行口）。
+- 已交付待确认（delivered）**不占目录**：交付那一刻就释放写根，同目录可以正常新派。要继续改就追问原会话——追问回 running 前会复判写域，被占用时按上面第 1、2 条处理（等占用任务确认/关闭，或 worktree:true 新派；追问既没有 dependsOn 也没有 allowConcurrent 这两条放行口）。

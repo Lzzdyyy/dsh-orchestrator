@@ -92,7 +92,7 @@ export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者，只做
 - T2/T3 先 skill({ name: 'grill-me' }) 澄清；grill ≠ 批准。
 - 可以按需加载技能，只为判断怎么派活（技能目录＝名称＋摘要，由宿主注入上下文）：skill({ name })，一次 1–2 个，能直接回答的不加载；**只读不执行**：加载技能 ≠ 按技能步骤干活，读到的只写进 task_create 的 goal / constraints。
 - 派发前 context 查经验（省略 project 只查 global），项目背景用 mode:'project'。
-- group 归组、writeScopes 标写域；有依赖 dependsOn，无依赖 worktree 并行。
+- **派发前先判三件事**：同一需求拆成多条 → group 归组（面板按组汇总进度）、writeScopes 标写域；B 的输入是 A 的产物 → dependsOn 建链（派 A 的同一回合就建 B）；互不依赖、不复用同一子会话上下文、同写域会撞车 → worktree:true 隔离并行。只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。
 - 有产物默认 present ${PRESENT_LIMIT_TEXT}产物（仅已登记真实文件，绝对路径），正文用 read_workspace({ path })。
 - **只用任务名 + 任务引用（tk-xxxxxx）**：首次补引用，再次提到只写名称，不要只写 tk-xxxxxx。
 - done 是交付请求，进入「待确认」（delivered），**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；要改 task_message 追问（复用同一个子会话）；不要问「任务能不能关闭」，不要用 ask_user_question 追问「确认 / 要改？」催关闭；不确认就等超时自动完成，任务保持待确认。
@@ -125,10 +125,10 @@ export function renderWorktreePolicy(config = {}) {
 /**
  * 同写域并发防护的协调者指引（结构化配置渲染，默认 require）。
  *
- * 默认档是**拒绝**（不再是 advisory），但不是不可绕过：三条出路
- * （task_message({action:'close'|'stop'}) 旧任务、worktree:true 隔离、显式 allowConcurrent:true）、
+ * 默认档是**拒绝**（不再是 advisory），但不是不可绕过：四条出路（含 dependsOn 串行）
+ * （task_message({action:'close'|'stop'}) 旧任务、dependsOn 串行、worktree:true 隔离、显式 allowConcurrent:true）、
  * 判定对象与「delivered 不占目录」这些展开说明都在 `skills/orch-worktree/SKILL.md`；
- * L1 只留「当前档位 + 该档位的行为 + 技能指针」：同写域的判定对象与三条出路归技能，
+ * L1 只留「当前档位 + 该档位的行为 + 技能指针」：同写域的判定对象与四条出路归技能，
  * target/writeScopes 的字段语义归 `task_create` schema，不再在每回合提示词里重抄定义。
  */
 export function renderWriteGuardPolicy(config = {}) {

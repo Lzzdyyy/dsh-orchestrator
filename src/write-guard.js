@@ -10,10 +10,12 @@
 //   同目录可以正常创建新任务；要接着改就追问原会话——追问回 running 前会按 target / 写域复判
 //   （`decideFollowupGuard`），被占用就拒绝投递并给「等确认/关占用任务」与「worktree:true 新派」两条路。
 // - 三个档位 `config.sameDirGuard`：
-//   - `require`（默认）：拒绝创建，返回可操作错误（先 task_message({ action: 'close' }) / 改 worktree 隔离 / 传 allowConcurrent:true）；
+//   - `require`（默认）：拒绝创建，返回可操作错误（先 task_message({ action: 'close' }) / dependsOn 串行 /
+//     改 worktree 隔离并行 / 传 allowConcurrent:true）；
 //   - `warn`：只给强警告，照常创建（返回文本 + 日志都留痕）；
 //   - `off`：完全关闭（writeScopes 退回旧的 advisory 一行提示）。
-// - 三条显式出路（都不是「硬拒」）：`allowConcurrent:true`、`worktree:true` 隔离、先 `task_message({ action: 'close' })` 旧任务。
+// - 四条显式出路（都不是「硬拒」）：`allowConcurrent:true`、`worktree:true` 隔离并行、`dependsOn` 串行、
+//   先 `task_message({ action: 'close' })` 旧任务。
 // - 只读任务（readOnly）永远不写文件，不参与判定（既不算冲突方，也不被拦）；
 //   `planFirst` 计划阶段虽然当下只读，但批准后会转可写，所以照常参与判定（否则批准那刻就撞了）。
 // - 隔离任务（`requested`/`created`/`reused`）在各自检出目录里跑，不算冲突方；
@@ -330,16 +332,17 @@ export function checkoutRejection({ path, conflicts = [] } = {}) {
   ].join('\n')
 }
 
-/** 同 target 拒绝文案：说清「为什么被拒 + 三条出路」。（delivered 交付即释放，不会出现在冲突方里。） */
+/** 同 target 拒绝文案：说清「为什么被拒 + 四条出路」。（delivered 交付即释放，不会出现在冲突方里。） */
 export function sameDirRejection({ target, conflicts = [] } = {}) {
   return [
     `未创建任务：目标目录 ${trim(target) || '(未指定)'} 与活跃任务相同或互相包含，且新任务没有 worktree 隔离——两个子会话会同时写同一份工作树。`,
     '冲突任务（已在独立检出里跑的任务不在此列，它们不写这个目录）：',
     ...conflicts.map(conflictLine),
-    '三种做法（任选其一）：',
+    '四种做法（任选其一）：',
     '1. 先 task_message({ action: \'close\' }) 关闭旧任务（或 task_message({ action: \'stop\' }) 取消），再重派；',
-    '2. 传 worktree:true 让新任务在独立检出里跑（推荐：两个任务可并行，合并由你决定）；',
-    '3. 确认确实要并发写同一目录时，显式传 allowConcurrent:true 放行（冲突风险自负）。',
+    '2. 有先后关系就传 dependsOn:[旧任务] 串行（等它 done 才派发，不并发写）；',
+    '3. 互不依赖就传 worktree:true 隔离并行（独立检出跑，合并由你决定；worktreeBranch 缺了报 BRANCH_REQUIRED，非 git 仓库降级仍占目录、回执再来，只能 dependsOn 串行或 allowConcurrent）；',
+    '4. 确认确实要并发写同一目录时，显式传 allowConcurrent:true 放行（冲突风险自负）。',
   ].join('\n')
 }
 

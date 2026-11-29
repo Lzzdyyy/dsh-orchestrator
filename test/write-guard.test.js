@@ -1,7 +1,7 @@
 // 同写域并发防护（0.16）：纯函数 + task_create 集成回归。
 //
 // 事故：协调者在同一个 target 目录并发派了两个未隔离任务，两个子会话同时写同一份工作树。
-// 这里锁住四件事：默认拒绝、三条出路（task_message action:close / worktree / allowConcurrent）、
+// 这里锁住四件事：默认拒绝、四条出路（task_message action:close / dependsOn 串行 / worktree / allowConcurrent）、
 // 降级配置（warn / off）、以及既有合法场景不受影响。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -373,7 +373,7 @@ async function setup({ config: overrides = {}, worktree } = {}) {
   return { db, dispatcher, queue, tools, call }
 }
 
-test('同 target 且无 worktree：默认拒绝，不建任务、不派发，错误给出三条出路', async () => {
+test('同 target 且无 worktree：默认拒绝，不建任务、不派发，错误给出四条出路', async () => {
   const { db, dispatcher, call } = await setup()
   const target = tempDir()
   const first = await call('task_create', { ...sampleBrief({ title: '旧任务', goal: 'g1' }), target })
@@ -796,7 +796,7 @@ test('协调者 policy 渲染同写域防护：当前档位 + 档位行为 + 技
   assert.match(renderCoordinatorPolicy({ sameDirGuard: 'warn' }), /sameDirGuard=warn/)
   assert.match(renderCoordinatorPolicy({ sameDirGuard: 'warn' }), /只警告/)
   assert.match(renderCoordinatorPolicy({ sameDirGuard: 'off' }), /已关闭/)
-  // 改判据版（C2-3c）：三条出路（close/stop、worktree、allowConcurrent）、判定对象、delivered 不占目录
+  // 改判据版（C2-3c）：四条出路（close/stop、dependsOn 串行、worktree、allowConcurrent）、判定对象、delivered 不占目录
   // 都下沉 skills/orch-worktree/SKILL.md——原断言锁 L1 正文，现在逐条锁技能文件（口径没丢）。
   const skill = readFileSync(new URL('../skills/orch-worktree/SKILL.md', import.meta.url), 'utf8')
   for (const fragment of [
@@ -812,7 +812,7 @@ test('协调者 policy 渲染同写域防护：当前档位 + 档位行为 + 技
   }
 })
 
-test('README / docs 写明行为变更、配置字段与默认值、三条出路', () => {
+test('README / docs 写明行为变更、配置字段与默认值、四条出路', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(readme, /### 同写域并发防护/)
   assert.match(readme, /行为变更/)
@@ -820,6 +820,9 @@ test('README / docs 写明行为变更、配置字段与默认值、三条出路
   assert.match(readme, /`require`/)
   assert.match(readme, /allowConcurrent/)
   assert.match(readme, /task_message\(\{ action: 'close'/)  
+  // 2026-11-29：拒绝回执新增「dependsOn 串行」这条路，README 的出路清单同步到四条。
+  assert.match(readme, /四条出路/)
+  assert.match(readme, /dependsOn: \[旧任务\]/)
   // 迁移表里要能查到旧名与对应新调用（README「工具迁移映射」）。
   assert.match(readme, /task_close/) 
   assert.match(readme, /worktree:true/)
@@ -827,6 +830,9 @@ test('README / docs 写明行为变更、配置字段与默认值、三条出路
     const text = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     assert.match(text, /sameDirGuard|同写域/, `${file} 缺防护说明`)
   }
+  // 2026-11-29：LIMITATIONS 的放行路清单原本漏了 dependsOn（旧缺口），补上后一并锁住。
+  const limitations = readFileSync(new URL('../docs/LIMITATIONS.md', import.meta.url), 'utf8')
+  assert.match(limitations, /`dependsOn` 串行/, 'docs/LIMITATIONS.md 的放行路清单缺 dependsOn 串行')
   const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
   assert.match(changelog, /同写域并发防护/)
   assert.match(changelog, /行为变更/)

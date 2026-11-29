@@ -25,8 +25,8 @@ const chars = text => [...text].length
 
 /** ① 默认配置下的总量上限（结构收敛后的新基线，留少量回涨余量）。 */
 const TOTAL_MAX = 5400
-/** ② minimal 档上限。 */
-const MINIMAL_MAX = 2520
+/** ② minimal 档上限（2026-11-29 派发指引 +132 → 实测 2581，留少量余量）。 */
+const MINIMAL_MAX = 2600
 /** ⑤ W1 每次注入体量上限。 */
 const WORKER_MAX = 1350
 
@@ -37,7 +37,9 @@ const WORKER_MAX = 1350
  * 真正要守的是「每一段都别再长回去」。
  */
 const SEGMENT_CAPS = Object.freeze({
-  hard: 1600,
+  // 1600 → 1750（2026-11-29「派发前先判三件事」：group / dependsOn / worktree 三条触发条件进硬规则段，
+  // 实测 1732，余量只够这一句的措辞微调）。
+  hard: 1750,
   gates: 1400,
   decision: 950,
   advance: 790,

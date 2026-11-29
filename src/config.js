@@ -131,7 +131,7 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
   // 回合间续跑（P2-2）：不再有 keepAlive* 配置——续跑交给宿主 goal 轮次驱动，
   // 按任务用 task_create({ goalRounds }) 声明（默认 0 = 不续跑，与旧默认完全一致）。
   // 同写域并发防护：同一 target 目录 / 同一写域上再派一个**未隔离**的可写任务时怎么处理。
-  // require（默认）= 拒绝并给可操作错误（三条出路：task_message({action:'close'}) / worktree:true / allowConcurrent:true）；
+  // require（默认）= 拒绝并给可操作错误（四条出路（含 dependsOn 串行）：task_message({action:'close'}) / dependsOn / worktree:true / allowConcurrent:true）；
   // warn = 只给强警告照常创建；off = 关闭（writeScopes 退回旧的 advisory 提示）。
   // 非法值（含拼错）一律回落 require —— 默认必须安全，不能因为配置写错就放开。
   config.sameDirGuard = guardModeOf(raw?.sameDirGuard)

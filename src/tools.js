@@ -1423,7 +1423,9 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
   }
 
   return [
-    wrap('task_create', '创建子任务：目标与验收必填；其余执行参数按需。', objectSchema({
+    wrap('task_create', '创建子任务：目标与验收必填；其余执行参数按需。'
+      + '\n多任务派发：同一需求拆成多条就 group 归组；B 的输入是 A 的产物就 dependsOn 建链；'
+      + '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行。', objectSchema({
       title: str('一句话任务名，卡片上显示'),
       goal: str('要达成的目标，一两句话'),
       constraints: strList('约束，可空'),
