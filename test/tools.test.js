@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import{ join } from 'node:path'
 import { openLedger, createTask, getTask, listTasks, recentMessages, transition, setTaskLastMessage, setTaskWorktree } from '../src/ledger.js'
-import { loadPreferences } from '../src/preferences.js'
+import { loadPreferences, renderPreferenceBlock } from '../src/preferences.js'
 import { GLOBAL_PROJECT, searchMemories, projectKeyOf } from '../src/memory.js'
 import { createTools } from '../src/tools.js'
 import { createSettlementReporter } from '../src/settlement.js'
@@ -1408,6 +1408,86 @@ test('memory_note 全局偏好走 settings（不进 memories）：单一事实�
   const countBefore = loadPreferences(db).length
   await call(tools, 'memory_note', { text: '派任务时优先用 worktree 隔离', kind: 'preference' })
   assert.equal(loadPreferences(db).length, countBefore)
+  db.close()
+})
+
+test('memory_note 偏好写入查重：归一化全等覆盖同 id 不新增；近重复拒绝并回执候选 id + 首 30 字', async () => {
+  const { db, tools } = await setup()
+  const rule = '派发任务时优先用 worktree 隔离。'
+  const first = await call(tools, 'memory_note', { text: rule, kind: 'preference' })
+  assert.match(first, /已保存为协调者偏好/)
+  const countBefore = loadPreferences(db).length
+  const id = loadPreferences(db).find(entry => entry.rule.startsWith('派发任务时优先用 worktree 隔离')).id
+  // L0：空白/标点差异视为同一句 → 覆盖同 id，条数不变。
+  const same = await call(tools, 'memory_note', { text: '派发任务时优先用　worktree 隔离', kind: 'preference' })
+  assert.match(same, /已更新同义条目/)
+  assert.match(same, new RegExp(id))
+  assert.equal(loadPreferences(db).length, countBefore)
+  assert.equal(loadPreferences(db).filter(entry => entry.rule.startsWith('派发任务时优先用 worktree 隔离')).length, 1)
+
+  // L1：近重复 → 拒绝新增，回执候选 id + 首 30 字 + 「先 forget 再写」的可执行路径。
+  const nearRule = '派发子任务时如果验收包含装依赖或跑构建或跑 pnpm 脚本，必须带 access full，'
+    + '因为检出目录没有 node_modules 而装依赖要写用户级 HOME 缓存，纯改代码或只读分析不要带'
+  await call(tools, 'memory_note', { text: nearRule, kind: 'preference' })
+  const countAfterNear = loadPreferences(db).length
+  const near = await call(tools, 'memory_note', { text: nearRule.replace('不要带', '不要传'), kind: 'preference' })
+  assert.match(near, /未写入（近重复）/)
+  assert.ok(near.includes(nearRule.slice(0, 30)), near)
+  assert.match(near, /action: 'forget'/)
+  assert.equal(loadPreferences(db).length, countAfterNear)
+  db.close()
+})
+
+test('memory_note 冲突回执：带更正词 + 主题重合 → 仍然写入并提示疑似被改写的 id（不阻断）', async () => {
+  const { db, tools } = await setup()
+  await call(tools, 'memory_note', { text: '汇报时先给结论再给细节，不要先列过程', kind: 'preference' })
+  const oldId = loadPreferences(db).find(entry => entry.rule.startsWith('汇报时先给结论')).id
+  const corrected = await call(tools, 'memory_note', { text: '更正上一条：汇报时先给细节再给结论，不要先列过程', kind: 'preference' })
+  // 纯提示：这一条照样写进去（不阻断、不自动取代旧条）。
+  assert.match(corrected, /已保存为协调者偏好/)
+  assert.match(corrected, /疑似改写\/推翻/)
+  assert.match(corrected, new RegExp(oldId))
+  assert.ok(loadPreferences(db).some(entry => entry.rule.startsWith('更正上一条')))
+  assert.equal(loadPreferences(db).find(entry => entry.id === oldId).enabled, true, '旧条不被自动停用')
+  db.close()
+})
+
+test('memory_note forget 命中偏好 id → 软停用（enabled:false + disabledAt）回执；重写同一句恢复注入', async () => {
+  const logs = []
+  const { db, tools } = await setup({ logger: { log: (event, fields) => logs.push({ event, fields }) } })
+  const rule = '交付前先跑 pnpm test 再报 done'
+  await call(tools, 'memory_note', { text: rule, kind: 'preference' })
+  const id = loadPreferences(db).find(entry => entry.rule === rule).id
+  assert.match(renderPreferenceBlock(loadPreferences(db)), new RegExp(rule))
+
+  const disabled = await call(tools, 'memory_note', { action: 'forget', id, reason: '这条不再适用' })
+  assert.match(disabled, /已停用偏好/)
+  assert.match(disabled, /软失效/)
+  // 停用的是偏好不是记忆：不能回「已遗忘」。
+  assert.equal(disabled.includes('已遗忘'), false)
+  const off = loadPreferences(db).find(entry => entry.id === id)
+  assert.equal(off.enabled, false)
+  assert.ok(off.disabledAt > 0)
+  assert.equal(renderPreferenceBlock(loadPreferences(db)).includes(rule), false)
+  assert.ok(logs.some(row => row.event === 'memory.preferences.disabled'
+    && row.fields.detail.id === id && row.fields.detail.reason === '这条不再适用'))
+  // 重复停用是幂等的；偏好不提供物理删除。
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id }), /已经是停用状态/)
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id, hard: true, confirm: true }), /拒绝硬删除偏好/)
+  assert.equal(db.prepare("SELECT count(*) AS n FROM memories WHERE kind = 'preference'").get().n, 0, '偏好只落 settings')
+
+  // 重写同一句 = 同 id 覆盖 = 恢复注入（enabled 回落 true、disabledAt 清空）。
+  await call(tools, 'memory_note', { text: rule, kind: 'preference' })
+  const on = loadPreferences(db).find(entry => entry.id === id)
+  assert.equal(on.enabled, true)
+  assert.equal(on.disabledAt, null)
+  assert.match(renderPreferenceBlock(loadPreferences(db)), new RegExp(rule))
+
+  // 子会话 forget 偏好仍被拒（沿用协调者专属护栏）。
+  await call(tools, 'task_create', { ...sampleBrief({ title: '偏好停用护栏', goal: 'g' }), target: tempDir() })
+  const task = listTasks(db).find(item => item.title === '偏好停用护栏')
+  assert.match(await call(tools, 'memory_note', { action: 'forget', id }, { agent: { id: task.session_id } }), /只对协调者开放/)
+  assert.equal(loadPreferences(db).find(entry => entry.id === id).enabled, true)
   db.close()
 })
 

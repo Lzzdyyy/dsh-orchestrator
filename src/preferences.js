@@ -17,7 +17,7 @@
 // 不改 dispatch、不碰 sandboxPolicy；内置种子里不放任何「放宽安全边界」的条目（维护约束）。
 import { createHash } from 'node:crypto'
 import { getSetting, setSetting } from './ledger.js'
-import { GLOBAL_PROJECT, MEMORY_LIVE_SQL, projectKeyOf } from './memory.js'
+import { FACT_CORRECTION_MARKER, GLOBAL_PROJECT, MEMORY_LIVE_SQL, NEAR_DUP_JACCARD, overlapOfTokenSets, projectKeyOf } from './memory.js'
 
 /** settings 键（单键 JSON，与 workspace_repo_index 同一种存法）。 */
 export const PREFERENCES_KEY = 'orchestrator_preferences'
@@ -103,6 +103,10 @@ export function normalizePreferences(input) {
       enabled: raw.enabled !== false,
       source,
       addedAt,
+      // B 方案（评估 §三）：两个时间戳只做「有就解析、没有就 null」，解析失败回落缺省、
+      // 绝不因为新字段丢掉整条。`enabled` 仍是唯一的注入开关（过期逻辑不在本批）。
+      expiresAt: Number.isFinite(raw.expiresAt) && raw.expiresAt > 0 ? Math.round(raw.expiresAt) : null,
+      disabledAt: Number.isFinite(raw.disabledAt) && raw.disabledAt > 0 ? Math.round(raw.disabledAt) : null,
     }
     if (!byId.has(id)) order.push(id)
     byId.set(id, entry)
@@ -141,15 +145,18 @@ export function upsertPreference(db, item) {
   return savePreferences(db, [...current, item])
 }
 
-/** 开关单条内置偏好（用户条目也可以，语义一致）。 */
+/** 开关单条内置偏好（用户条目也可以，语义一致）；停用/恢复同时维护 `disabledAt`（只做审计，不参与注入判定）。 */
 export function setPreferenceEnabled(db, id, enabled) {
   const target = text(id)
   const current = loadPreferences(db)
   const found = current.find(entry => entry.id === target)
   if (found === undefined) return { ok: false, reason: 'not_found', items: current }
+  const on = enabled === true
   return {
     ok: true,
-    items: savePreferences(db, current.map(entry => (entry.id === target ? { ...entry, enabled: enabled === true } : entry))),
+    items: savePreferences(db, current.map(entry => (entry.id === target
+      ? { ...entry, enabled: on, disabledAt: on ? null : Date.now() }
+      : entry))),
   }
 }
 
@@ -320,7 +327,7 @@ export const PREFERENCE_SCOPE_GLOBAL = 'global'
 export const preferenceSavedHint = title => `已保存为协调者偏好（${title ?? '全局'}）：`
   + '每回合注入协调者提示词，改完下一回合生效；它不进 memories（context 检索查不到，避免两份真相）。'
   + `注入预算：最多 ${DEFAULT_MAX_ITEMS} 条 / ${DEFAULT_MAX_CHARS} 字（超出部分不注入，界面上仍保留）；`
-  + '要停用请把对应条目 enabled 设为 false。'
+  + '要停用请 memory_note({ action: \'forget\', id: \'<偏好 id>\' })（软停用、可恢复；重写同一句即恢复注入）。'
 
 /** 项目偏好的返回文案：走 memories，按任务 target 目录匹配后随 task_detail 注入，不进协调者提示词。 */
 export const projectPreferenceSavedHint = title => `已保存为项目偏好（${title ?? '本项目'}）：`
@@ -366,6 +373,73 @@ const topicTokens = value => {
 const sharedTokenCount = (left, right) => {
   const rightTokens = new Set(topicTokens(right))
   return topicTokens(left).filter(token => rightTokens.has(token)).length
+}
+
+// ---- 写入查重与冲突回执（B 方案 ②④，评估 §四） ---------------------------------------------
+//
+// 钩子只挂在 `memory_note` 的**唯一写入点**（`src/tools.js` 的全局偏好分支），不进读路径：
+// 存量重复不能因为一次读就静默消失（与 `renderPreferenceBlock` 的 omitted 提示同一取向）。
+/** L0 判重键：全半角归一（NFKC）+ 去标点/空白差异后再全等比较。 */
+const dedupeKeyOf = rule => normalizeRule(String(rule ?? '').normalize('NFKC'))
+/** 数字 token（版本号/计数）：近重复的守卫——数字不同就不是同一条规则（标定值借用 `src/memory.js`）。 */
+const numericTokensOf = value => new Set(String(value ?? '').match(/\d+(?:\.\d+)*/g) ?? [])
+const sameNumericTokens = (left, right) => {
+  const a = numericTokensOf(left)
+  const b = numericTokensOf(right)
+  if (a.size !== b.size) return false
+  for (const token of a) if (!b.has(token)) return false
+  return true
+}
+
+/**
+ * 写入查重（②）：L0 归一化全等 / L1 高相似（Jaccard ≥ 0.90 且数字 token 全等）。
+ *
+ * - L0 命中：调用方**覆盖原条目**（保留原 id，不新增）；
+ * - L1 命中：调用方**拒绝新增**，回执候选（id + 首 30 字），要覆盖先 `memory_note({action:'forget', id})`。
+ * @param {Array<object>} items 判重范围：`loadPreferences(db)` 全量（含出厂种子与已停用条）
+ * @param {string} rule 待写入的规则
+ * @returns {{level: 'exact'|'near'|null, match: object|null}}
+ */
+export function findSimilarPreference(items, rule) {
+  const candidate = text(rule)
+  if (candidate === '') return { level: null, match: null }
+  const list = Array.isArray(items) ? items : []
+  const key = dedupeKeyOf(candidate)
+  if (key !== '') {
+    for (const entry of list) {
+      if (text(entry?.rule) !== '' && dedupeKeyOf(entry.rule) === key) return { level: 'exact', match: entry }
+    }
+  }
+  const tokens = new Set(topicTokens(candidate))
+  let best = null
+  let bestJaccard = 0
+  for (const entry of list) {
+    const entryRule = text(entry?.rule)
+    if (entryRule === '' || !sameNumericTokens(candidate, entryRule)) continue
+    const { jaccard } = overlapOfTokenSets(tokens, new Set(topicTokens(entryRule)))
+    if (jaccard >= NEAR_DUP_JACCARD && jaccard > bestJaccard) {
+      best = entry
+      bestJaccard = jaccard
+    }
+  }
+  return best === null ? { level: null, match: null } : { level: 'near', match: best }
+}
+
+/**
+ * 冲突回执（④）：新条带更正词、且与某条既有偏好共享主题词 ≥3 → 返回该条（**只提示、不阻断、不自动取代**）。
+ *
+ * 不建 L1 硬规则指纹库：维护成本高且漂移无门禁；自动取代在分词误判时不可逆。
+ * @param {Array<object>} items 既有偏好（`loadPreferences(db)` 全量，调用方负责排除自身）
+ * @param {string} rule 待写入的规则
+ * @returns {object|null} 疑似被改写/推翻的条目
+ */
+export function findCorrectionTarget(items, rule) {
+  const candidate = text(rule)
+  if (candidate === '') return null
+  if (!CORRECTION_MARKER.test(candidate) && !FACT_CORRECTION_MARKER.test(candidate)) return null
+  const list = Array.isArray(items) ? items : []
+  const index = bestCorrectionTarget(list, candidate)
+  return index >= 0 ? list[index] : null
 }
 
 /** 在已保留条目里找「最像被更正」的那条：共享关键词 ≥3 才认。 */

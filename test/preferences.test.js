@@ -9,9 +9,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DEFAULT_MAX_CHARS, DEFAULT_MAX_ITEMS, MAX_RULE_CHARS, PREFERENCES_KEY, PREFERENCES_MIGRATED_KEY,
-  PRESET_PREFERENCES, WORKER_MAX_CHARS, WORKER_MAX_ITEMS, loadPreferences, loadTaskPreferences,
-  migrateLegacyPreferences, normalizePreferences, preferenceBudgetLine, renderPreferenceBlock,
-  renderTaskPreferenceBlock, savePreferences, setPreferenceEnabled, upsertPreference,
+  PRESET_PREFERENCES, WORKER_MAX_CHARS, WORKER_MAX_ITEMS, findCorrectionTarget, findSimilarPreference,
+  loadPreferences, loadTaskPreferences, migrateLegacyPreferences, normalizePreferences, preferenceBudgetLine,
+  renderPreferenceBlock, renderTaskPreferenceBlock, savePreferences, setPreferenceEnabled, upsertPreference,
 } from '../src/preferences.js'
 import { getSetting, openLedger, setSetting } from '../src/ledger.js'
 import { addMemory, GLOBAL_PROJECT, projectKeyOf } from '../src/memory.js'
@@ -66,6 +66,30 @@ test('normalizePreferences：同 id 后者整体覆盖前者（不是字段级�
   assert.equal(normalized[0].priority, 99)
 })
 
+test('normalizePreferences：旧条目缺 expiresAt/disabledAt → 缺省 null，其余字段逐字不变', () => {
+  // 兼容旧库：B 方案之前存下来的条目没有这两个字段，读出来必须是 null（永不过期 / 未停用）。
+  const [legacy] = normalizePreferences([{
+    id: 'legacy', category: 'workflow', rule: '派发前先核对 HEAD', priority: 70, enabled: false, source: 'user', addedAt: 123,
+  }])
+  assert.equal(legacy.expiresAt, null)
+  assert.equal(legacy.disabledAt, null)
+  assert.deepEqual(
+    { id: legacy.id, category: legacy.category, rule: legacy.rule, scope: legacy.scope, appliesTo: legacy.appliesTo,
+      priority: legacy.priority, enabled: legacy.enabled, source: legacy.source, addedAt: legacy.addedAt },
+    { id: 'legacy', category: 'workflow', rule: '派发前先核对 HEAD', scope: 'global', appliesTo: 'coordinator',
+      priority: 70, enabled: false, source: 'user', addedAt: 123 },
+  )
+  // 非法值回落缺省，不因为新字段丢掉整条。
+  const [bad, good] = normalizePreferences([
+    item({ id: 'bad-timestamps', expiresAt: 'soon', disabledAt: -1 }),
+    item({ id: 'good-timestamps', expiresAt: 1_800_000_000_000.4, disabledAt: 1_700_000_000_000 }),
+  ])
+  assert.equal(bad.expiresAt, null)
+  assert.equal(bad.disabledAt, null)
+  assert.equal(good.expiresAt, 1_800_000_000_000)
+  assert.equal(good.disabledAt, 1_700_000_000_000)
+})
+
 test('loadPreferences：出厂种子 + 用户条目，同 id 用户覆盖种子', async () => {
   const db = await openLedger(tempDir())
   // 空库：只有出厂种子。
@@ -97,8 +121,17 @@ test('savePreferences 覆盖式；setPreferenceEnabled 可停用内置种子', a
 
   const disabled = setPreferenceEnabled(db, 'cli-access-full', false)
   assert.equal(disabled.ok, true)
-  assert.equal(loadPreferences(db).find(entry => entry.id === 'cli-access-full').enabled, false)
+  const off = loadPreferences(db).find(entry => entry.id === 'cli-access-full')
+  assert.equal(off.enabled, false)
+  // 停用写 disabledAt（审计用），恢复时清空。
+  assert.ok(off.disabledAt > 0, '停用后 disabledAt 应落库')
+  const enabledAgain = setPreferenceEnabled(db, 'cli-access-full', true)
+  assert.equal(enabledAgain.ok, true)
+  const on = loadPreferences(db).find(entry => entry.id === 'cli-access-full')
+  assert.equal(on.enabled, true)
+  assert.equal(on.disabledAt, null)
   // 停用后不注入。
+  setPreferenceEnabled(db, 'cli-access-full', false)
   assert.equal(renderPreferenceBlock(loadPreferences(db)).includes('包管理器'), false)
   // 不存在的 id 给可读结果，不抛。
   assert.equal(setPreferenceEnabled(db, 'nope', true).ok, false)
@@ -164,6 +197,46 @@ test('偏好预算默认值：字数为主（2400）+ 条数为安全阀（24）
   const line = preferenceBudgetLine(PRESET_PREFERENCES)
   assert.match(line, /当前 \d+ 条可注入偏好/)
   assert.match(line, /上限 24 条 \/ 2400 字/)
+})
+
+// ---- B 方案 ②④：写入查重与冲突回执（评估 §四） -------------------------------------
+
+const NEAR_RULE = '派发子任务时如果验收包含装依赖或跑构建或跑 pnpm 脚本，必须带 access full，'
+  + '因为检出目录没有 node_modules 而装依赖要写用户级 HOME 缓存，纯改代码或只读分析不要带'
+
+test('写入查重 L0：空白/全半角/标点差异视为同一句（覆盖原条，不新增）', () => {
+  const items = normalizePreferences([item({ id: 'p-l0', rule: '派发任务时优先用 worktree 隔离。' })])
+  for (const variant of ['派发任务时优先用　worktree 隔离', '派发任务时优先用worktree隔离', '派发任务时优先用 worktree 隔离！']) {
+    const result = findSimilarPreference(items, variant)
+    assert.equal(result.level, 'exact', variant)
+    assert.equal(result.match.id, 'p-l0')
+  }
+  // 全半角字母数字同样归一。
+  const ascii = normalizePreferences([item({ id: 'p-fw', rule: 'PREFER worktree full' })])
+  assert.equal(findSimilarPreference(ascii, 'ｐｒｅｆｅｒ　ｗｏｒｋｔｒｅｅ　ｆｕｌｌ！').level, 'exact')
+  // 不相干的句子不命中。
+  assert.equal(findSimilarPreference(items, '汇报时先给结论再给细节').level, null)
+})
+
+test('写入查重 L1：Jaccard ≥0.90 且数字一致 → near；数字不同不判近重复', () => {
+  const items = normalizePreferences([item({ id: 'p-near', rule: NEAR_RULE })])
+  const near = findSimilarPreference(items, NEAR_RULE.replace('不要带', '不要传'))
+  assert.equal(near.level, 'near')
+  assert.equal(near.match.id, 'p-near')
+  // 数字守卫：主题词完全重合，但 0.43.3 / 0.43.4 不是同一条规则（标定值借用 src/memory.js）。
+  const versioned = normalizePreferences([item({ id: 'p-ver', rule: '当前版本 0.43.3 已发布到 npm' })])
+  assert.equal(findSimilarPreference(versioned, '当前版本 0.43.4 已发布到 npm').level, null)
+})
+
+test('冲突回执：更正词 + 主题词重合 ≥3 → 返回疑似被改写的条目（纯提示，不阻断）', () => {
+  const items = normalizePreferences([item({ id: 'p-old', rule: '汇报时先给结论再给细节，不要先列过程' })])
+  assert.equal(findCorrectionTarget(items, '更正上一条：汇报时先给细节再给结论，不要先列过程')?.id, 'p-old')
+  // 没有更正词 → 不提示（避免把每次补充都当成推翻）。
+  assert.equal(findCorrectionTarget(items, '汇报时先给结论再给细节，补充：只发给用户'), null)
+  // 主题词重合不足 → 不提示。
+  assert.equal(findCorrectionTarget(items, '更正：以后都先跑测试'), null)
+  // 空规则不抛。
+  assert.equal(findCorrectionTarget(items, ''), null)
 })
 
 // ---- 子会话注入（task_detail 派发时快照）：8 条 / 800 码点 ---------------------------

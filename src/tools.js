@@ -40,7 +40,8 @@ import { HOST_LOG_MISSING, renderReportText } from './session-body.js'
 import { DEFAULT_LINES, MAX_LINES, readWorkspaceFile, renderWorkspaceRead } from './read-workspace.js'
 import { registeredArtifacts } from './artifact-location.js'
 import {
-  loadTaskPreferences, preferenceSavedHint, projectPreferenceSavedHint, renderTaskPreferenceBlock, upsertPreference,
+  findCorrectionTarget, findSimilarPreference, loadPreferences, loadTaskPreferences, preferenceSavedHint,
+  projectPreferenceSavedHint, renderTaskPreferenceBlock, setPreferenceEnabled, upsertPreference,
 } from './preferences.js'
 import { artifactLines } from './notify.js'
 import {
@@ -1392,6 +1393,30 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       return '拒绝：遗忘只对协调者开放（子会话只能写自己任务的项目记忆，不能遗忘/删除记忆）。'
         + '如果这条是任务里写错的，请在 task_report 的 summary 里说明，由协调者处理。'
     }
+    // ① 软删可用化（B 方案，评估 §四 ①）：id 命中偏好条目时停用偏好，而不是遗忘记忆。
+    // 偏好没有物理删除（可审计性），所以 hard 直接拒绝；恢复靠「重写同一句」（同 id 覆盖 = enabled 回落 true）。
+    const preference = loadPreferences(db).find(entry => entry.id === args.id)
+    if (preference !== undefined) {
+      if (args.hard === true) {
+        return '拒绝硬删除偏好：偏好只做软停用（停用后不注入、条目保留、重写同一句即恢复），不提供物理删除。'
+      }
+      if (preference.enabled === false) {
+        return `这条偏好已经是停用状态，无需重复停用：${preference.id}（重写同一句即恢复注入）`
+      }
+      const disabled = setPreferenceEnabled(db, preference.id, false)
+      if (disabled.ok !== true) return `没能停用偏好（${disabled.reason ?? '未知原因'}）：台账暂时不可用，稍后重试。`
+      log('memory.preferences.disabled', {
+        agentId: callerId,
+        detail: {
+          id: preference.id,
+          source: preference.source,
+          reason: args.reason ?? null,
+          callId: exec?.callId,
+        },
+      })
+      return `已停用偏好（软失效，条目保留；下一回合起不再注入）：${preference.id} ${short(preference.rule, 60)}`
+        + '——这是偏好不是记忆，重写同一句即恢复注入。'
+    }
     const result = forgetMemory(db, {
       id: args.id,
       reason: args.reason,
@@ -2258,7 +2283,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       text: str('要记住的内容，一两句话'),
       project: str('可选：项目绝对路径或工作区名；不传记为全局'),
       kind: { type: 'string', enum: ['note', 'decision', 'preference', 'lesson'], description: '类型，默认 note' },
-      id: str('forget：记忆 id（形如 m-xxxxxxxx；在 context({ mode: "history" }) 的每行开头）'),
+      id: str('forget：记忆 id（形如 m-xxxxxxxx；在 context({ mode: "history" }) 的每行开头）'
+        + '或偏好 id（p-xxxxxxxx / 出厂种子 id）；偏好是软停用、可恢复，重写同一句即恢复注入'),
       reason: str('forget：可选，遗忘原因（简短，写进审计日志）'),
       hard: { type: 'boolean', description: 'forget：硬删除（物理删除行）；默认 false = 软删，必须同时给 confirm:true' },
       confirm: { type: 'boolean', description: 'forget：硬删除的二次确认' },
@@ -2281,20 +2307,53 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         const kind = ['note', 'decision', 'preference', LESSON_KIND].includes(args.kind) ? args.kind : 'note'
         // 全局偏好走 settings（协调者取向），不进 memories；项目偏好仍是项目约定，走 memories。
         if (kind === 'preference' && hint.key === GLOBAL_PROJECT) {
+          // ② 写入查重 + ④ 冲突回执（B 方案，评估 §四）：判重范围是 loadPreferences 全量（含种子与停用条）。
+          // 只拦写入、不碰读路径——存量重复不会在读侧静默消失。
+          const current = loadPreferences(db)
+          const similar = findSimilarPreference(current, text)
+          if (similar.level === 'near') {
+            const candidate = similar.match
+            log('memory.note', {
+              agentId: exec?.agent?.id,
+              detail: {
+                projectKey: hint.key, kind, route: 'preferences', outcome: 'duplicate-candidate',
+                matched: candidate.id, callId: exec?.callId,
+              },
+            })
+            return `未写入（近重复）：已存在 ${candidate.id}「${short(candidate.rule, 30)}」，与这条几乎相同`
+              + '（主题词重合 ≥90% 且数字一致）。'
+              + `要覆盖它请先 memory_note({ action: 'forget', id: '${candidate.id}' }) 停用旧条，再写新条。`
+          }
+          // L0 命中时保留原条的 id/category/priority/source，只更新规则字面与时间；L1 未命中才新建。
+          const base = similar.level === 'exact' ? similar.match : { category: 'general', priority: 50, source: 'user' }
           const saved = upsertPreference(db, {
-            id: `p-${createHash('sha256').update(text).digest('hex').slice(0, 8)}`,
-            category: 'general',
+            ...base,
+            id: similar.level === 'exact' ? similar.match.id : `p-${createHash('sha256').update(text).digest('hex').slice(0, 8)}`,
             rule: text,
             scope: 'global',
             appliesTo: 'coordinator',
-            priority: 50,
-            source: 'user',
+            // 重写已有条目 = 重新确认：停用过的条目因此恢复注入（与「重写同一句即恢复」同一口径）。
+            enabled: true,
+            disabledAt: null,
             addedAt: Date.now(),
           })
           log('memory.note', {
             agentId: exec?.agent?.id,
-            detail: { projectKey: hint.key, kind, route: 'preferences', count: saved.length, callId: exec?.callId },
+            detail: {
+              projectKey: hint.key, kind, route: 'preferences', count: saved.length,
+              outcome: similar.level === 'exact' ? 'updated' : 'written', callId: exec?.callId,
+            },
           })
+          // ④ 只提示不阻断：带更正词、且与另一条既有偏好共享主题词 ≥3。
+          const correction = findCorrectionTarget(current.filter(entry => entry.id !== base.id), text)
+          const correctionNote = correction === null ? ''
+            : `另：这条带更正词且与 ${correction.id}「${short(correction.rule, 30)}」主题重合，疑似改写/推翻它`
+              + `——确认后可 memory_note({ action: 'forget', id: '${correction.id}' }) 停用旧条（本条已写入，不自动取代）。`
+          if (similar.level === 'exact') {
+            return `已更新同义条目 ${similar.match.id}（归一化后与原条相同，不新增条目）：每回合注入协调者提示词，改完下一回合生效。`
+              + (correctionNote === '' ? '' : `\n${correctionNote}`)
+          }
+          if (correctionNote !== '') return `${preferenceSavedHint(hint.title)}\n${correctionNote}`
           return preferenceSavedHint(hint.title)
         }
         const saved = remember(db, {

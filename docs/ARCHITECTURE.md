@@ -271,7 +271,7 @@
 
 - **W1 是 t-4f7ce108 新增的层**（用户原话：「协调者预设有 policy，但任务执行者却没有……将静态提示词内容都统一移入任务执行者的 policy」）：brief 与 persona 只在出生那一刻到达子会话，续派/多轮之后容易被上下文挤掉；per-turn policy 每回合重渲染。注入判定：`subagent.spawn.accepted` 事件先记「子会话 id → 任务 id」，台账 `tasks.session_id`（`transition(..., 'running', { sessionId })` 写入）是唯一真相，两者都查；协调者、无关会话、孙会话一律拿到空串。两条 context 用不同 `order`（130 / 131）分开注册，互不覆盖。
 - **L1 结构收敛**：硬规则段不再复述 T0–T3 判级、计划批准五步、交付后推进三类动作；这些分别归交互三闸门、拍板流程、推进循环。工具数量 / 旧工具迁移等工具面文档也从每回合 policy 移出。`test/policy-budget.test.js` 同时锁总量、minimal 档与逐段上限，防止规则重新摊回硬规则段。**第二批（结构重排）**：判级全表、不算堵塞项清单、R0–R2 与评估三行下沉 `skills/dispatch-gates`，拍板仪式、推进循环细则与通知处理下沉 `skills/approval-flow`；L1 只留判据句 + 「何时加载哪个技能」（4,392 → 2,410 码点，逐段上限随之重定）。
-- **偏好归 L1 末尾**（`src/preferences.js`）：存 `settings.orchestrator_preferences` 单键 JSON，每回合现渲染；字数 1200 为主约束、条数 12 为安全阀；超限**显式告知**被截条数；全局偏好只写 settings（不双写 memories），项目偏好只写 memories。偏好只是提示词文本，不进 config、不改 dispatch、不碰沙箱。
+- **偏好归 L1 末尾**（`src/preferences.js`）：存 `settings.orchestrator_preferences` 单键 JSON，每回合现渲染；字数 2400 为主约束、条数 24 为安全阀；超限**显式告知**被截条数；停用走 `memory_note({action:'forget', id})`（`enabled:false` + `disabledAt` 审计，重写同一句即恢复注入）；写入侧查重（归一化全等覆盖同 id / 近重复拒绝并回执候选）；全局偏好只写 settings（不双写 memories），项目偏好只写 memories。偏好只是提示词文本，不进 config、不改 dispatch、不碰沙箱。
 
 ## 交互三闸门（T0–T3 / 堵塞项 / 调整评估）
 
