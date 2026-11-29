@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.41.0（2026-11-29）—— 派发提示词可发现性：三件事就地讲清触发条件，同写域回执给到四条出路
+
+**一句话**：`group` / `dependsOn` / `worktree:true` 三件派发参数原来只在技能里，协调者派单那一刻手边看不到——本版把它们收进 L1「派发与交付」段的**派发前先判三件事**（各带触发条件 + 「只有沿用同一个子会话上下文才串行」的反例），`task_create` 的描述补一行多任务派发指引，同写域拒绝回执从三条出路改成**四条**（补 `dependsOn: [旧任务]` 串行；`worktree:true` 那条写全 `worktreeBranch` 必传与非 git 仓库降级仍占目录）。
+
+**为什么**：能力都在，却没人调用——用户原话「依赖链、任务组、worktree 并发的概率不高……能力存在，却没有调用」。旧硬规则只有一行「group 归组、writeScopes 标写域；有依赖 dependsOn，无依赖 worktree 并行」，既没说**什么情况**该用哪一条，也没说反例（只有需要沿用同一子会话上下文时才该串行）；按需加载技能的前提是「人已经知道要加载哪一个」，派单当场不会为了一个参数去翻技能。同写域拒绝回执同样只给三条路（关旧任务 / worktree 隔离 / allowConcurrent），最常用的「有先后关系就串行」反而不在清单里，协调者被拒后容易直接放弃或误用 `allowConcurrent`。这一版把这个缺口补在**派发那一刻看得到的三处**：L1 硬规则段、工具描述、拒绝回执；技能文件同步补齐顺序与措辞。
+
+**改了什么**（11 个文件，两件事）
+
+- **派发指引三处同口径**：`index.js` 的 L1「### 派发与交付」把 `group` / `dependsOn` / `worktree:true` 压成「**派发前先判三件事**」——同一需求拆成多条 → `group` 归组（面板按组汇总进度）、`writeScopes` 标写域；B 的输入是 A 的产物 → `dependsOn` 建链（派 A 的同一回合就建 B）；互不依赖、不复用同一子会话上下文、同写域会撞车 → `worktree:true` 隔离并行；并保留反例「只有需要沿用同一个子会话上下文时才串行（`task_message` 追问原会话）」。`src/tools.js` 给 `task_create` 的描述补一行「多任务派发：同一需求拆成多条就 `group` 归组；B 的输入是 A 的产物就 `dependsOn` 建链；互不依赖、不复用同一子会话上下文、同写域会撞车就 `worktree:true` 隔离并行」。`src/write-guard.js` 的 `sameDirRejection` 回执由「三种做法」改「四种做法」，第 2 条为 `dependsOn:[旧任务]` 串行、第 3 条 `worktree:true` 隔离并行并补「`worktreeBranch` 缺了报 `BRANCH_REQUIRED`，非 git 仓库降级仍占目录、回执再来，只能 `dependsOn` 串行或 `allowConcurrent`」；同文件的档位注释与「四条显式出路」清单同步。
+- **文档与技能同步**：`skills/orch-worktree/SKILL.md` 的「被拒时按顺序选一条」补第 3 条 `dependsOn: [旧任务]` 串行（`allowConcurrent` 退到最后），并把「追问回 `running` 前复判写域」一段改成按第 1、2 条处理（追问既没有 `dependsOn` 也没有 `allowConcurrent` 两个放行口）；`README.md`（同写域防护「四条出路」+ 版本点位）、`docs/LIMITATIONS.md`（放行路清单补 `dependsOn` 串行，原缺口）、`docs/testing.md`（回归表第 9 条改「四条出路（含 `dependsOn` 串行）」）、`src/config.js`（`sameDirGuard` 注释四条出路）与「三条 → 四条」字样全部对齐。
+- **测试**：`test/parallel-policy.test.js` 新增「派发指引三处同口径」用例（L1 三个触发条件 + 反例 + 不许退化成「建议考虑」类软话、`task_create` 描述独立成行含三条参数、`sameDirRejection` 回执含四条做法与 `BRANCH_REQUIRED` / 非 git 降级两句），并锁技能清单里 `dependsOn` 串行排在「关旧任务」之后、`allowConcurrent` 仍最后；`test/write-guard.test.js` 把「三条出路」改口为四条、补 `README` / `LIMITATIONS` 的 `dependsOn` 断言；`test/policy-budget.test.js` 随文案上抬上限（minimal `2520 → 2600`，硬规则段 `1600 → 1750`，实测 minimal 2581 / hard 1732）。
+
+**边界**：只改提示词、工具描述、拒绝回执文案与文档，不动派发逻辑、队列、状态机、权限与配置 schema；`dependsOn` 的语义仍是「等前置 done 才派发、不并发写」，没有新增「依赖编辑」或「跨目标放行」；`worktree:true` 的分支名必传（`BRANCH_REQUIRED`）与非 git 仓库降级行为是既有实现，本版只是把它写回执里让人看得见；软约束照旧——L1 与工具描述是提醒，真正的拦截仍在 `write-gate` 一处判定。
+
+**验证**：全量 `pnpm test` **1,616 项（1,611 pass / 5 skip / 0 fail）**；`pretest` 的 `vite build` + `check-client-size` **199.61 kB / 200 KiB**（gzip 57.12 kB）+ `check-docs` **1,799 / 1,800 行**（配置 27 键、工具 12 个）通过；`pnpm run check:client`、`pnpm run check:version` 通过。另做**隔离 Web 冒烟 23/23 PASS**（临时 `DSH_HOME` + 临时 web profile + 当前工作树 `npm pack` 装成物理副本 + 本地 Messages stub + 无头 Chrome，宿主 0.2.2-rc.5；证据见 `reports/dispatch-policy-smoke/`，该目录不入库）：宿主真实请求体里 `### 派发与交付` 段含三句触发条件（3 分句 + 串行反例，旧单行版已不在渲染串里），`task_create.description` 含新增整行且安装副本与工作树 sha256 一致，同 target 再派未隔离任务被拒且回执含「四种做法（任选其一）：」（第 2 条 `dependsOn` 串行、第 3 条 `worktree:true` 隔离并行）、台账没建出第二条任务、插件日志留 `task.create.rejected`；隔离项全绿（`~/.dsh/profiles/desktop` 未动、未占 52108、真实 `~/.dsh` 未被写入、`git status` 前后一致）。
+
 ## 0.40.0（2026-11-29）—— 协调者收回整机读/搜 + 直连子代理硬拦 + done 后独立复核口径
 
 **一句话**：协调者不再挂整机读/搜工具——`read`/`glob`/`grep` 随 `tool-fs` / `tool-fs-search` 两行**整行移除**（不留兼容开关），文件读取只剩 `read_workspace`（工作区 ∪ 已登记产物），要读整机文件、检索或核对代码就派一条 `readOnly:true` 子任务；同版把直连子代理 `subagent_codex` / `subagent_claude_code` 收进协调者硬拦（预设 `deny` + 执行层双遮，子会话照常可用），并给「交付之后」补一条「可再派全新只读子任务独立复核」的口径。
