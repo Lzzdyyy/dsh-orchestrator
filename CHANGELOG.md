@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.43.1（2026-11-29）—— 发版自动化：tag push 后自动建 GitHub Release 并上传双资产，不用再手工补
+
+**一句话**：`release.yml` 在 `publish` job（npm publish + npmmirror 同步）之后新增 `release` job——从 registry `npm pack` 已发布版，用 `scripts/release-assets.mjs` 生成标题 / notes / 核对报告，`gh release create --verify-tag` 建 Release（同 tag 已存在则 `gh release edit` 更新标题与 notes），上传 `wjj865-code-dsh-orchestrator-<ver>.tgz` 与 `v<ver>-release-report.md`，最后用 `gh release view --json assets` 回读 GitHub digest 与本地 sha256 逐项比对；打 tag 到资产可下载全程无人介入。
+
+**为什么**：此前的 `release.yml` 只做 npm publish + 镜像同步，**不建 GitHub Release**——每版发完都要等人守着 run 成功，再手工 `gh release create` 补两个资产，标题与 notes 从 CHANGELOG 手抄（v0.43.0 是最后一版这么补的，本版模板就取自它）。漏做一次就留一个只有源码、没有官方 tarball 的 Release，而「资产是不是 registry 上那个官方包」也没有任何自动核对。
+
+**改了什么**（功能提交 `2f56080`，2 个文件）
+
+- `.github/workflows/release.yml`：新增 `release` job（`needs: publish`），与 `publish` 分开是为了让 Release 侧的失败（gh 限流、notes 生成报错）能单独 Re-run——此时版本已在 npm 上，重跑整条工作流只会卡在「该版本不能已经在 npm 上」；`publish` 成功后依次：checkout / setup-node → `npm pack <name>@<version>` 取 registry 官方 tarball + 生成三份文件 → `gh release create --verify-tag`（已存在则 `gh release edit`）→ `gh release upload --clobber` 传双资产 → `--verify` 回读 digest。`permissions.contents` 改 `write`（建 Release / 传资产 / 回读需要）；文件头注释补「GitHub Release 本工作流自动建」与单独 Re-run `release` job 的补救口径。
+- `scripts/release-assets.mjs`（新增，330 行）：标题取 CHANGELOG 版本段首句（`v<ver> — …`）；notes = README 链接 + CHANGELOG 对应版本段原文 + 「发布产物」段（registry `dist.shasum` / `dist.integrity` / `fileCount`、npmmirror 镜像核对、工作流 run 链接）；资产 `v<ver>-release-report.md` 记版本与提交、registry `gitHead` / shasum / integrity、镜像状态、两个资产 sha256。生成阶段先校验 tarball 的 sha1 / sha512 与 registry 记录逐项一致（不一致直接失败，不走到上传），`--verify` 回读时把资产缺失、大小不一致、哈希不一致、state 未 uploaded 分成不同原因报。
+
+**边界**：只动发版流水线（workflow + 发版脚本）与其文档说明，不改业务代码、不新增配置项、不改 `package.json` 的 `files`（`release-assets.mjs` 是 CI 侧脚本，不进发布包）；GitHub Release 的标题 / notes 形状沿用 v0.43.0 手工版，字面差异只在「本 Release 由工作流自动创建」那句说明。
+
+**验证**：按发版口径不在本地重复跑整套测试（`pnpm test` / `check:client` / `check:version` 由 release workflow 的 Test 步骤在 CI 上执行），本机只跑 `node scripts/check-version.mjs` 核对 package.json / README 四个版本点位 / CHANGELOG 首条一致。本版发版本身就是新 `release` job 的端到端验证：run 的 `release` job 需自动建出 v0.43.1 的 Release、上传双资产并通过 digest 回读——结果见该 tag 的 Release 页与 workflow run（若失败会在 run 日志里给出失败步骤）。
+
 ## 0.43.0（2026-11-29）—— 项目/全局偏好随 task_detail 注入子会话：8 条 / 800 码点、单条整条注入
 
 **一句话**：偏好原来只进协调者 L1（每回合重渲染），子会话一条都看不到；本版在 `task_detail` 里加一段**派发时快照**——项目偏好（memories 里按任务 `target` 目录匹配的 live `preference` 行）+ 全局偏好（`settings` 里的启用条目）合并去重，priority 高优先、同级新近优先，预算 **≤8 条 / 800 码点**，单条**整条注入或整条跳过、绝不截断**；段首自带一句主动读取提示：需要完整/最新偏好可用 `context({ mode: 'project' })` 读取项目记忆。
