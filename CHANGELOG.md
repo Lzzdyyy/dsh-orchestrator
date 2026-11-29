@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.43.2（2026-11-29）—— 修正 0.43.1 段一句错话：`scripts/` 本来就在 `files` 白名单里，发版脚本随包发布
+
+**一句话**：0.43.1 的「边界」段把 `scripts/release-assets.mjs` 写成「CI 侧脚本，不进发布包」——这句是错的：`package.json` 的 `files` 白名单里本来就有 `scripts/`，所以它与其余发版脚本一起**随包发布**（从 registry 取 0.43.1 的 tarball 解包，`package/scripts/` 下 8 个脚本都在，`release-assets.mjs` 在内）。本版只把这句改成准确表述并补记，功能与发布包内容没有其它变化。
+
+**为什么**：留着一句与事实相反的描述，读者会据此以为「发版脚本不该进包」，进而照这句话去改 `files` 白名单——那反而会把包内已有的 `scripts/check-version.mjs` 等脚本抽掉，让 `package.json` 里 `check:*` / `prepublishOnly` 这些命令在装好的包里断掉。所以修正只改文档，白名单一个字没动。
+
+**改了什么**（3 个文件，纯文档 + 版本号）
+
+- `CHANGELOG.md`：0.43.1 段「边界」里那半句改为「`files` 白名单本来就含 `scripts/`，`release-assets.mjs` 随包发布」，并注明原文误记为「CI 侧脚本，不进发布包」、本版已改正；文件头新增本段。
+- `package.json`：`version` 由 `0.43.1` 改为 `0.43.2`。
+- `README.md`：4 处版本点位（定位行「当前 0.43.2」+ 安装 / 加插件 / 故障排查里的 `@0.43.2`）同步。
+
+**边界**：只改文档与版本文件，不动业务代码、`scripts/`、workflow 与 `files` 白名单；除版本号与 CHANGELOG 文本外，0.43.2 的发布包与 0.43.1 内容一致。0.43.1 的功能说明（`release` job、双资产上传、digest 回读）不受影响，仍以该 tag 的 Release 与 workflow run 为准。
+
+**验证**：本机只跑 `node scripts/check-version.mjs`（package.json / README 四个点位 / CHANGELOG 首条一致），其余按发版口径交给 release workflow 的 Test 步骤在 CI 上执行；发版后回读 `gh release view v0.43.2`（作者 `github-actions[bot]`、双资产 sha256 与 registry tarball 一致）、`npm view @wjj865-code/dsh-orchestrator version`、`git ls-remote` 里 `main` 与 `v0.43.2` 同指发布提交。
+
 ## 0.43.1（2026-11-29）—— 发版自动化：tag push 后自动建 GitHub Release 并上传双资产，不用再手工补
 
 **一句话**：`release.yml` 在 `publish` job（npm publish + npmmirror 同步）之后新增 `release` job——从 registry `npm pack` 已发布版，用 `scripts/release-assets.mjs` 生成标题 / notes / 核对报告，`gh release create --verify-tag` 建 Release（同 tag 已存在则 `gh release edit` 更新标题与 notes），上传 `wjj865-code-dsh-orchestrator-<ver>.tgz` 与 `v<ver>-release-report.md`，最后用 `gh release view --json assets` 回读 GitHub digest 与本地 sha256 逐项比对；打 tag 到资产可下载全程无人介入。
@@ -11,7 +27,7 @@
 - `.github/workflows/release.yml`：新增 `release` job（`needs: publish`），与 `publish` 分开是为了让 Release 侧的失败（gh 限流、notes 生成报错）能单独 Re-run——此时版本已在 npm 上，重跑整条工作流只会卡在「该版本不能已经在 npm 上」；`publish` 成功后依次：checkout / setup-node → `npm pack <name>@<version>` 取 registry 官方 tarball + 生成三份文件 → `gh release create --verify-tag`（已存在则 `gh release edit`）→ `gh release upload --clobber` 传双资产 → `--verify` 回读 digest。`permissions.contents` 改 `write`（建 Release / 传资产 / 回读需要）；文件头注释补「GitHub Release 本工作流自动建」与单独 Re-run `release` job 的补救口径。
 - `scripts/release-assets.mjs`（新增，330 行）：标题取 CHANGELOG 版本段首句（`v<ver> — …`）；notes = README 链接 + CHANGELOG 对应版本段原文 + 「发布产物」段（registry `dist.shasum` / `dist.integrity` / `fileCount`、npmmirror 镜像核对、工作流 run 链接）；资产 `v<ver>-release-report.md` 记版本与提交、registry `gitHead` / shasum / integrity、镜像状态、两个资产 sha256。生成阶段先校验 tarball 的 sha1 / sha512 与 registry 记录逐项一致（不一致直接失败，不走到上传），`--verify` 回读时把资产缺失、大小不一致、哈希不一致、state 未 uploaded 分成不同原因报。
 
-**边界**：只动发版流水线（workflow + 发版脚本）与其文档说明，不改业务代码、不新增配置项、不改 `package.json` 的 `files`（`release-assets.mjs` 是 CI 侧脚本，不进发布包）；GitHub Release 的标题 / notes 形状沿用 v0.43.0 手工版，字面差异只在「本 Release 由工作流自动创建」那句说明。
+**边界**：只动发版流水线（workflow + 发版脚本）与其文档说明，不改业务代码、不新增配置项、不改 `package.json` 的 `files`（`files` 白名单本来就含 `scripts/`，所以新增的 `scripts/release-assets.mjs` 与其余发版脚本一样**随包发布**——这半句原文误写成「CI 侧脚本，不进发布包」，已在 0.43.2 改正；从 registry 解包 0.43.1 的 tarball 可见 `package/scripts/release-assets.mjs`）；GitHub Release 的标题 / notes 形状沿用 v0.43.0 手工版，字面差异只在「本 Release 由工作流自动创建」那句说明。
 
 **验证**：按发版口径不在本地重复跑整套测试（`pnpm test` / `check:client` / `check:version` 由 release workflow 的 Test 步骤在 CI 上执行），本机只跑 `node scripts/check-version.mjs` 核对 package.json / README 四个版本点位 / CHANGELOG 首条一致。本版发版本身就是新 `release` job 的端到端验证：run 的 `release` job 需自动建出 v0.43.1 的 Release、上传双资产并通过 digest 回读——结果见该 tag 的 Release 页与 workflow run（若失败会在 run 日志里给出失败步骤）。
 
