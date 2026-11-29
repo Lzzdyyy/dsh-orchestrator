@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.43.0（2026-11-29）—— 项目/全局偏好随 task_detail 注入子会话：8 条 / 800 码点、单条整条注入
+
+**一句话**：偏好原来只进协调者 L1（每回合重渲染），子会话一条都看不到；本版在 `task_detail` 里加一段**派发时快照**——项目偏好（memories 里按任务 `target` 目录匹配的 live `preference` 行）+ 全局偏好（`settings` 里的启用条目）合并去重，priority 高优先、同级新近优先，预算 **≤8 条 / 800 码点**，单条**整条注入或整条跳过、绝不截断**；段首自带一句主动读取提示：需要完整/最新偏好可用 `context({ mode: 'project' })` 读取项目记忆。
+
+**为什么**：分工一直是「全局偏好 = 协调者的行为取向（进 L1）、项目偏好 = 项目约定（进子会话）」，但项目偏好的承诺只写在注释里（「随 `task_detail` 注入子会话」）而**没有实现**，全局偏好又只落 `settings` 不进 memories——两条路径合起来，子会话拿到 brief 时一条偏好都看不到（审计结论：全局偏好结构性不注入、项目偏好注入概率接近 0）。结果是子会话只能靠自觉，跑偏了协调者再追问一轮；写进 `memory_note` 的偏好等于只对协调者那一侧生效。
+
+**改了什么**（功能提交 `c9a9629`，5 个文件）
+
+- `src/preferences.js`：新增 `loadTaskPreferences`——项目侧读 memories 里这些目录的 live `preference` 行（优先级取归一化默认 50），全局侧读 `settings` 里 `enabled !== false` 且 `scope: 'global'` 的条目；合并后按归一化文字去重（同一条既有项目条目又有全局条目时，**项目先到者胜**）；全局条目**不再按 `appliesTo` 过滤**——`memory_note` 存的全局偏好一律是 `coordinator`，按 worker 筛等于「全局偏好永远不进子会话」，正是这次要修的问题；台账暂时不可用只少一段偏好，不影响详情其它字段。新增 `renderTaskPreferenceBlock`——priority 降序、同级 `addedAt` 新近优先；预算按**码点**累加（不是 UTF-16 单元），单条整条注入或整条跳过，省略提示本身也算进预算，段尾写「（另有 N 条未注入：超出 8 条 / 800 码点预算，整条跳过）」；无候选返回空串。预算常量 `WORKER_MAX_ITEMS = 8`、`WORKER_MAX_CHARS = 800`，比 L1 侧（24 条 / 2,400 码点）小一档——详情不是 policy。
+- `src/task-detail.js`：`renderTaskDetail` 新增 `preferences` 选项，接在【约束】之后（两者都是「怎么干」的行为口径）；空串不留空标题、不占空行（段的存在与否由上层决定）。
+- `src/tools.js`：`task_detail` 传偏好快照（`task.target_dir` + `task.brief.target` 两处目录都参与匹配）；工具描述字段清单补「项目/全局偏好（派发时快照）」；`memory_note` 的路由注释改回实现口径（全局偏好除进 L1 外还经 `task_detail` 给子会话快照，项目偏好按 target 匹配后注入）。
+- `src/preferences.js` 两处注释（`loadPreferences` 附近与 `projectPreferenceSavedHint` 文案）：从「将随 task_detail 注入」的愿望口径改成实现口径，`projectPreferenceSavedHint` 的回执直接写出「最多 8 条 / 800 码点快照」。
+- `test/preferences.test.js`、`test/task-detail.test.js`：新增用例锁住注入存在、全局 + 项目合并去重、priority/新近排序、超预算整条跳过与「另有 N 条未注入」提示、空偏好不留空段、8 条 / 800 码点上限与「不截断单条文字」。
+
+**边界**：只改偏好渲染与 `task_detail` 拼接、其测试与描述/注释；不动 L1 policy 正文、派发/队列/状态机/权限与配置 schema。偏好仍是**提醒而非闸门**——子会话不遵守没有执行层拦截。全局偏好的存储没变（仍在 `settings`、不双写 memories），所以 `context({ mode: 'history' })` 依然查不到全局偏好，要查只能读产物侧的设置。快照是**派发时**的：派发之后再改偏好不会追进已派发的任务，要最新就用段首那句 `context` 主动读取。800 码点只约束**详情注入**，L1 侧预算（24 条 / 2,400 码点）不受影响；详情里放不下的条目整条跳过并报出省略条数，不做截断。
+
+**验证**：按发版口径不在本地重跑全套，`pnpm test`（含 `pretest` 的 `vite build` + `check-client-size` + `check-docs`）、`pnpm run check:client`、`pnpm run check:version` 由 release workflow 的 Test 步骤在 CI 上执行（run 与结论见 GitHub Release v0.43.0 的「发布产物」段）；本机只跑 `node scripts/check-version.mjs` 核对 package.json / README 四个点位 / CHANGELOG 首条三处版本口径一致。
+
 ## 0.42.1（2026-11-29）—— 出厂预制补一条「默认不派独立复核」克制条：复核只在三种情况下派
 
 **一句话**：出厂预制偏好（装好即带，`PRESET_PREFERENCES`）从 2 条补到 **3 条**，新增 `review-on-evidence`（`review` / priority 80 / 规则 96 字，单条上限 120）：交付报告自证充分（有命令输出 / CI run id / 哈希 / 断言原文）时**默认不派独立复核、直接采信**，只有「报告自证不足」「改动涉及安全/权限/审批/迁移」「同处上轮复核发现过真问题」三种情况才派只读复核。
