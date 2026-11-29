@@ -61,6 +61,13 @@ export const PRESET_PREFERENCES = Object.freeze([
     source: 'preset',
     rule: 'worktree 隔离任务的验收含「装依赖/跑测试/跑构建」时，派发就带 access:\'full\'：检出目录没有 node_modules，装依赖必须写 HOME 缓存。',
   }),
+  Object.freeze({
+    id: 'review-on-evidence',
+    category: 'review',
+    priority: 80,
+    source: 'preset',
+    rule: '交付报告自证充分（有命令输出/CI run id/哈希/断言原文）时，默认不派独立复核、直接采信；只有报告自证不足、改动涉及安全/权限/审批/迁移、或同处上轮复核发现过真问题时，才派只读复核。',
+  }),
 ])
 
 const text = value => typeof value === 'string' ? value.trim() : ''

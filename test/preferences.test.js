@@ -205,6 +205,23 @@ test('出厂种子只放「触发条件明确、不放宽安全边界」的规�
   }
 })
 
+test('出厂预制含「默认不派独立复核」克制条：只三种情况才派', () => {
+  const seed = PRESET_PREFERENCES.find(entry => entry.id === 'review-on-evidence')
+  assert.ok(seed !== undefined, '出厂预制缺 review-on-evidence（默认不派独立复核）')
+  assert.equal(seed.category, 'review')
+  assert.equal(seed.source, 'preset')
+  // 单条 ≤120 字：超了会被写入侧截断，规则就残了。
+  assert.ok(seed.rule.length <= MAX_RULE_CHARS, `${seed.rule.length} 字超过单条上限 ${MAX_RULE_CHARS}`)
+  // 克制口径 + 三种例外都在。
+  assert.match(seed.rule, /默认不派独立复核/)
+  assert.match(seed.rule, /自证不足/)
+  assert.match(seed.rule, /安全\/权限\/审批\/迁移/)
+  assert.match(seed.rule, /上轮复核发现过真问题/)
+  // 渲染进 L1 偏好段（新用户装上就带着这条护栏）。
+  const block = renderPreferenceBlock(PRESET_PREFERENCES)
+  assert.match(block, /- \[评审\] .*默认不派独立复核/)
+})
+
 // ---- P0 旧偏好迁移（t-3e27f4b4）：memories 的 global preference 搬进 settings ----
 
 test('P0 旧偏好迁移：global preference 进 settings、取更正版、不双写、幂等', async () => {

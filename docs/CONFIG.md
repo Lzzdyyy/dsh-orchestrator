@@ -3,7 +3,6 @@
 插件全部配置键与默认值。日常其实只需要改几个（常用项与改法见 [README「配置」](../README.md#配置)）；**两种改法，等价**：① 在**插件页**（侧栏「插件」→ dsh-orchestrator 页面里的「配置」卡片）改；② 直接编辑当前 profile 的 `cordis.patch.yml`（`id: orchestrator` 那一行的 `config`）。
 
 ## 配置
-
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `coordinatorSession` | — | 显式覆盖协调者名单（覆盖成单个会话）；不配则读 `settings.main_session_ids`（名单，首位是主协调者；缺失时回落 `settings.main_session_id`）。**页面只读**：运维兜底通道，仅手改 profile YAML；填错会让协调者指向不存在的会话 |
@@ -35,6 +34,8 @@
 | `capabilityPacksAllowOnWeb` | `false` | Desktop-only 默认：Web 下不注册预设、工具返回 `PLATFORM_UNSUPPORTED`；打开后按 Desktop 处理（自担风险） |
 
 字段规格的单一事实源是 [`src/config-fields.js`](../src/config-fields.js)，schema 投影在 [`src/config-schema.js`](../src/config-schema.js)，页面在 [`client/src/config-form.js`](../client/src/config-form.js)——三处都只投影 `loadConfig()` 真实存在的键。
+
+**出厂预制偏好清单**（`PRESET_PREFERENCES`，[`src/preferences.js`](../src/preferences.js)；不是配置项——装好即带，同 id 的用户条目整体覆盖，单条 ≤120 字）：`cli-access-full`（要跑包管理器/写仓库外用户级缓存/`--global` 安装才传 `access:'full'`）、`worktree-build-access-full`（worktree 验收含装依赖/跑测试/跑构建时带 `access:'full'`）、`review-on-evidence`（交付报告自证充分时**默认不派独立复核**，只有自证不足、安全·权限·审批·迁移、同处上轮复核发现过真问题才派）。
 
 ## 保存与生效
 
