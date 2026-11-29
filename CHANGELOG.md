@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.43.3（2026-11-29）—— 子会话偏好快照只注入项目偏好：全局偏好留在协调者 L1，不再进 worker
+
+**一句话**：`task_detail` 的偏好段不再合并全局偏好——只取按任务 target 目录匹配的**项目偏好**（memories 里该目录的 live `preference` 行）；全局偏好只注入协调者 L1 提示词。段头由「【项目偏好/全局偏好】派发时快照」改为「【项目偏好】派发时快照」，条目标签固定写 `[项目]`。预算（8 条 / 800 码点）、单条整条注入或整条跳过、priority 降序 + 同级新近优先、按归一化文字去重这些口径一个没变；命中不到项目偏好时整段不出现。
+
+**为什么**：实测把全局偏好注入 worker 会误导子会话——全局偏好是协调者的行为取向（怎么拆活、怎么派、怎么确认），子会话照着派发口径行动，反而偏离它自己那条活。项目偏好是「这个项目里怎么干」的约定，才是子会话该看的。两者各落一处：全局偏好只写 `settings.orchestrator_preferences`、每回合重渲染进 L1；项目偏好只写 memories、按 target 目录匹配后随 `task_detail` 注入。
+
+**改了什么**（功能提交 `c534234`，4 个文件）
+
+- `src/preferences.js`：`loadTaskPreferences` 去掉 settings 里全局条目的合并，只读 memories 里这些目录的项目 `preference` 行；`renderTaskPreferenceBlock` 段头改「【项目偏好】」、条目标签固定 `[项目]`；`memory_note` 的路由说明与各处注释改成「全局偏好不进 `task_detail`」。
+- `src/tools.js`：`task_detail` 的工具描述由「项目/全局偏好（派发时快照）」改为「项目偏好（派发时快照）」，偏好段取数与注释同步。
+- `test/preferences.test.js` / `test/task-detail.test.js`：断言改为「全局偏好不出现在偏好段、项目偏好照常注入」，段头与标签按新文案校验。
+- `package.json` / `README.md` / `CHANGELOG.md`：`version` 由 `0.43.2` 改为 `0.43.3`，README 4 处版本点位同步，文件头新增本段。
+
+**边界**：只收窄 `task_detail` 的偏好来源。L1 提示词里的全局偏好段、`memory_note` 的写入路由、`context` 的项目记忆检索都没动；项目偏好的预算 / 排序 / 去重语义也没动。不改 workflow、不改 `files` 白名单、不动业务其它代码。
+
+**验证**：按发版口径本机只跑 `node scripts/check-version.mjs`，`pnpm test` / `check:client` / `check:version` 交给 release workflow 的 Test 步骤在 CI 上跑；发版后回读 run conclusion、`gh release view v0.43.3` 的双资产与 tag 指向的提交。
+
 ## 0.43.2（2026-11-29）—— 修正 0.43.1 段一句错话：`scripts/` 本来就在 `files` 白名单里，发版脚本随包发布
 
 **一句话**：0.43.1 的「边界」段把 `scripts/release-assets.mjs` 写成「CI 侧脚本，不进发布包」——这句是错的：`package.json` 的 `files` 白名单里本来就有 `scripts/`，所以它与其余发版脚本一起**随包发布**（从 registry 取 0.43.1 的 tarball 解包，`package/scripts/` 下 8 个脚本都在，`release-assets.mjs` 在内）。本版只把这句改成准确表述并补记，功能与发布包内容没有其它变化。
