@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.45.0（2026-11-29）—— 偏好层补上写入查重/软停用 + 记忆与偏好共用判定底座
+
+**一句话**：偏好层从「只增不减」补齐生命周期——写入查重（归一化全等覆盖同 id / 近重复拒写并回执）、冲突回执（带更正词只提示不阻断）、`memory_note({action:'forget', id})` 命中偏好 id 时软停用（`enabled:false` + `disabledAt` 审计，重写同句恢复注入，`hard:true` 直拒）；同时把记忆/偏好共用的分词、数字守卫与近重复判定抽成 `src/fact-text.js` 单一来源（**判定共享、动作分支**）。
+
+**为什么**：（1）偏好此前只能写，不能停用或去重，重复条目会一直占 L1 预算，`forget` 又只认记忆 id，用户没有可用的停用入口。（2）偏好与记忆在写入侧各写一份 `topicTokens`、各写一份数字守卫、近重复表达式在仓里出现三遍——同一条口径写三遍，调阈值要改多处，容易漂移。
+
+**改了什么**（提交 `f63ca89` 偏好层 + `0cb8a7b` 判定复用）
+
+- `src/preferences.js`：`normalizePreferences` 兼容 `expiresAt` / `disabledAt`（有就解析、没有或非法落 null，绝不因新字段丢整条）；`setPreferenceEnabled` 维护 `disabledAt`（只做审计，`enabled` 仍是唯一注入开关）；新增 `findSimilarPreference`（L0 归一化全等 → 覆盖同 id；L1 Jaccard ≥0.90 且数字全等 → `near`）与 `findCorrectionTarget`（更正词 + 共享主题词 ≥3 → 只回执提示）。
+- `src/tools.js`：`memory_note` 的全局偏好唯一写入点接上查重（near 拒写并回执候选 id + 首 30 字；exact 覆盖同 id，保留原 category/priority/source，`enabled` 回落 true 即恢复注入）；`forget` 先查偏好 id → 软停用（`hard:true` 直拒并说明偏好无物理删除）；工具 `id` 描述补偏好 id 形态。
+- `src/fact-text.js`（新）：`topicTokens` / `overlapOfTokenSets` / `numericTokensOf` / `sameNumericTokens` / `NEAR_DUP_JACCARD` 单源 + `exactDuplicateKey`（NFKC 归一化全等键，只用于比较、不参与持久化）+ `isNearDuplicate`（数字全等 + Jaccard ≥0.90，支持传入缓存 token 集合）+ `assessDuplicate`（返回 exact/near 最佳命中，只判定不动作）。
+- `src/memory.js`（−53 行）/ `src/preferences.js`（净减约 40 行）：删掉本地重复的分词、数字守卫、近重复表达式与归一化键；记忆的 `reconcileOnWrite` / `maintainMemories` 改调 `isNearDuplicate`——阈值、同 kind 前提、多命中全部取代、token 缓存均不变。
+- 测试：新增 `test/fact-text.test.js`（纯函数直测：分词 / 相似度 / 数字守卫 / 近重复 / 归一化键 / `assessDuplicate`）；`test/preferences.test.js` / `test/tools.test.js` 补查重、冲突回执、软停用用例。
+- 文档：`docs/ARCHITECTURE.md` / `docs/LIMITATIONS.md` / `docs/testing.md` 等量改写（总行数预算 1800 不变），修正陈旧预算数字（偏好 12 条 / 1200 字 → 24 条 / 2400 字）。
+- `package.json` / `README.md` / `CHANGELOG.md`：`version` 由 `0.44.0` 改为 `0.45.0`，README 4 处版本点位同步。
+
+**边界**：偏好仍只写 `settings.orchestrator_preferences`（不双写 memories），项目偏好仍只写 memories 并随 `task_detail` 注入；不新增/收窄工具面、不动权限与沙箱；不改 L1 提示词预算与 W1。**刻意不合并**的领域差异：存储（settings JSON vs memories 表）、注入面（L1 vs task_detail）、生命周期状态机（`enabled/disabledAt` vs `status/expires_at`）、更正取代阈值（记忆自动软失效 vs 偏好只拦截/提示）。`expiresAt` 目前只解析、不参与注入判定（过期逻辑不在本版）。旧偏好迁移的去重改用同一 NFKC 归一化键（迁移有幂等标记，已跑过迁移的机器无影响）。
+
+**验证**：`node scripts/check-version.mjs`（0.45.0 三处一致）、`node scripts/check-docs.mjs`（1800/1800、内链锚点可达）、`node --test ... "test/*.test.js"`（1646 条：1641 通过 / 5 skip / 0 失败；本机 danger-full-access 环境下，之前 Windows 沙箱 EPERM 类 13 条失败不再出现，属环境差异）。行为等价性由既有 `memory` / `preferences` / `tools` 测试原样通过锁定。
+
 ## 0.44.0（2026-11-29）—— 随包技能注册器合并 + 内置 karpathy-guidelines：协调者与 worker 都能用
 
 **一句话**：两个技能注册模块（根 `skill-grill-me.js` 单技能、`src/skill-orch-guides.js` 批量）合并成 `src/skill-bundled.js` 一份清单 `BUNDLED_SKILL_NAMES`，解析器搬到 `src/skill-markdown.js`；新增随包技能 `skills/karpathy-guidelines/SKILL.md`（四条写码行为准则：先想后写 / 最小方案 / 外科手术式改动 / 目标可验证），协调者预设挂全量、worker 预设用 `config.skills` 只挂它一个。
