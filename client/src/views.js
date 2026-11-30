@@ -332,7 +332,11 @@ export function createViews({
       setError(null)
       try {
         const body = await openMain()
-        openSession(body.sessionId)
+        // open-main 首次会现建会话，它的目录行经 WebSocket 到达、与 HTTP 结果没有顺序保证：
+        // 宿主 retain 会同步抛 unknown session。与开包/自动化同一条等待重试（open-session.js），
+        // 否则「点主会话」第一下只会看到失败提示。
+        const opened = await openSessionWhenReady(openSession, body.sessionId)
+        if (opened.ok !== true) throw new Error(opened.reason === '' ? '宿主不接受这个会话' : opened.reason)
         clearPanel()
       } catch (failure) {
         setError(`打开主会话失败：${String((failure && failure.message) || failure)}`)
@@ -702,8 +706,13 @@ export function createViews({
       setOpenedMain(false)
       try {
         const body = await openMainOnce()
+        // 刚建出来的会话可能还没进客户端会话目录 → retain 抛 unknown session；与启动器同一套等待重试。
+        const opened = await openSessionWhenReady(openSession, body.sessionId)
+        if (opened.ok !== true) {
+          setActionError(`打开主会话失败：${opened.reason === '' ? '宿主不接受这个会话' : opened.reason}`)
+          return
+        }
         setActionError(null)
-        open(body.sessionId)
         // 静态提示（不做 mainView 检测）：Bot 模式下主视图其实已切，错位的是 ds-bot 的皮肤/输入框。
         setOpenedMain(true)
       } catch (failure) {

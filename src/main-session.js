@@ -14,6 +14,11 @@
 //   - `open()` 只开/重建**主协调者**；首位失效重建时**原位替换**首位，名单长度不增长；
 //   - 名单上限 4（`MAX_COORDINATORS` 常量，不进配置面）；满员再 adopt / 压力代建都淘汰最早成员腾位。
 //
+// 回归修复（点「主会话」变成新建会话）：`open()` 以前只看「首位会话的 agent 在不在当前进程里」——
+// 宿主重启后所有 agent 都不在，于是每次点「主会话」都新建一个空会话并把台账首位换过去。现在改问持久层
+// （`sessionPersistence.stat`）：台账标记过协调者、会话还在存储里，就把同一个 id 原样交回客户端去打开；
+// 只有存储里确认没了才重建。见 `sessionStored` / `openOnce` 的 reuse-cold 分支。
+//
 // C（2026-11-21，权限徽标一致性）：见 `MAIN_PERMISSION_PRESET`。协调者会话在三条路上钉只读——
 // 新建（`open` 与 `createCoordinatorSession`）、adopt、以及每次「打开主会话」复用已有会话时把
 // 用户手动切走的预设拉回。**每个名单成员都钉**（index.js 的 agent/created 也会对成员补钉）。
@@ -52,7 +57,8 @@ const sameDir = (left, right) => {
 }
 
 export function createMainSession({
-  db, config, agents, sessionController, workspaces, sessions, presetFor, selectPreset, permissionPresets,
+  db, config, agents, sessionController, workspaces, sessions, persistence,
+  presetFor, selectPreset, permissionPresets,
   workspacePath, workspaceName = '指挥舱', onOpened, now = () => Date.now(), log = () => {},
 }) {
   // 服务既可以直接传对象（测试/同步场景），也可以传 getter（index 惰性取，等 cordis 服务就绪）。
@@ -60,6 +66,8 @@ export function createMainSession({
   const resolveSessionController = () => typeof sessionController === 'function' ? sessionController() : sessionController
   const resolveWorkspaces = () => typeof workspaces === 'function' ? workspaces() : workspaces
   const resolveSessions = () => typeof sessions === 'function' ? sessions() : sessions
+  // 宿主 `ctx.sessionPersistence`（会话持久层）：只用来回答「这个 id 还在不在存储里」（stat，不读事件、不占写锁）。
+  const resolvePersistence = () => typeof persistence === 'function' ? persistence() : persistence
   // 宿主 `ctx.permissionPresets`（权限预设服务）。老宿主/裁剪过的 profile 可能没有 → 整段降级为「不动权限」。
   const resolvePermissionPresets = () => typeof permissionPresets === 'function' ? permissionPresets() : permissionPresets
   // 刚创建/刚轮换出来的新会话在平台异步起 agent 之前不 live；这段时间里再点「打开主会话」不能再建一个
@@ -181,6 +189,27 @@ export function createMainSession({
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     const cwd = sessionOf(sessionId, liveAgent(sessionId))?.header?.cwd
     return typeof cwd === 'string' && cwd.trim() !== '' ? cwd : undefined
+  }
+
+  /**
+   * 台账首位那个会话**还在不在宿主持久层里**（openOnce 决定「打开」还是「重建」的唯一依据）。
+   *
+   * `sessions.get` 只认**进程内已加载**的会话：宿主重启后、或用户当前视图不是它时，它照样是 undefined，
+   * 但那不等于会话没了。早先按 agent 在不在判断，一次重启就会把主协调者换成新建的空会话
+   * （用户视角＝「点『主会话』就新建一个会话」）。这里改问持久层，只读 `stat`。
+   * @returns {'existing'|'missing'|'unknown'} `unknown` = 宿主没有持久层服务（老宿主/裁剪 profile）：
+   *   此时**不重建**，把台账里的 id 原样交回客户端（宁可让客户端报「打不开这个会话」，也不制造第二个协调者）。
+   */
+  const sessionStored = async sessionId => {
+    const store = resolvePersistence()
+    if (typeof store?.stat !== 'function') return 'unknown'
+    try {
+      const snapshot = await store.stat(sessionId)
+      return snapshot === undefined ? 'missing' : 'existing'
+    } catch (error) {
+      log('main.session.stat-failed', { sessionId, error: `${error?.message ?? error}` })
+      return 'unknown'
+    }
   }
 
   /**
@@ -448,6 +477,17 @@ export function createMainSession({
     if (live === undefined && id !== undefined && freshMain !== undefined
       && freshMain.sessionId === id && now() - freshMain.at < FRESH_MAIN_LOAD_GRACE_MS) {
       return { ok: true, sessionId: id, created: true, loading: true, agentPreset: getMainSessionPreset(db) }
+    }
+    // 台账已标明「这个 id 就是协调者会话」，只是宿主进程里还没加载它（重启后 / 用户当前视图不是它）：
+    // 把同一个 id 交回客户端去打开，**不新建**。只有持久层确认这条会话已经没了才走下面的重建。
+    if (live === undefined && id !== undefined && getMainSessionPreset(db) === PRESET_ID) {
+      const stored = await sessionStored(id)
+      if (stored !== 'missing') {
+        log('main.session.reuse-cold', { sessionId: id, stored })
+        notifyOpened({ sessionId: id, created: false }, undefined)
+        return { ok: true, sessionId: id, created: false, agentPreset: PRESET_ID, cold: true }
+      }
+      log('main.session.recreate', { sessionId: id, reason: 'session-missing', marker: PRESET_ID, preset: null })
     }
     if (live !== undefined) {
       const marker = getMainSessionPreset(db)

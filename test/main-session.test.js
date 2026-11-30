@@ -88,6 +88,72 @@ test('主会话 live 时直接返回，不重复创建', async () => {
   db.close()
 })
 
+test('重启后（agent 没加载）点「打开主会话」：会话还在存储里就复用同一 id，不新建', async () => {
+  const db = await ledger()
+  const f = fake()
+  const asked = []
+  setCoordinatorIds(db, ['session-main-old', 'session-b'])
+  setMainSessionPreset(db, PRESET_ID)
+  const logs = []
+  const main = createMainSession({
+    db, config: {}, agents: f.agents, sessionController: f.sessionController, workspaces: f.workspaces,
+    persistence: { stat: async id => { asked.push(id); return { header: { id } } } },
+    workspacePath: 'C:/ws',
+    log: (event, detail) => logs.push([event, detail]),
+  })
+  const result = await main.open()
+  assert.equal(result.ok, true)
+  assert.equal(result.created, false, '不能让一次重启把主协调者换成新建的空会话')
+  assert.equal(result.sessionId, 'session-main-old')
+  assert.equal(result.cold, true)
+  assert.equal(f.created.length, 0, '一个会话都不能建')
+  assert.deepEqual(asked, ['session-main-old'], '只问台账首位那一条')
+  assert.deepEqual(getCoordinatorIds(db), ['session-main-old', 'session-b'], '名单原样不动')
+  assert.ok(logs.some(([event, detail]) => event === 'main.session.reuse-cold' && detail.stored === 'existing'))
+  db.close()
+})
+
+test('台账首位的会话在存储里真的没了：原位重建（不把死 id 交给客户端）', async () => {
+  const db = await ledger()
+  const f = fake()
+  setCoordinatorIds(db, ['session-gone', 'session-b'])
+  setMainSessionPreset(db, PRESET_ID)
+  const logs = []
+  const main = createMainSession({
+    db, config: {}, agents: f.agents, sessionController: f.sessionController, workspaces: f.workspaces,
+    persistence: { stat: async () => undefined },
+    workspacePath: 'C:/ws',
+    log: (event, detail) => logs.push([event, detail]),
+  })
+  const result = await main.open()
+  assert.equal(result.ok, true)
+  assert.equal(result.created, true)
+  assert.equal(result.sessionId, 'session-main-new')
+  assert.deepEqual(getCoordinatorIds(db), ['session-main-new', 'session-b'], '原位替换首位，名单不增长')
+  assert.ok(logs.some(([event, detail]) => event === 'main.session.recreate' && detail.reason === 'session-missing'))
+  db.close()
+})
+
+test('宿主没有 sessionPersistence（老宿主）：拿不准就复用台账 id，绝不新建第二个协调者', async () => {
+  const db = await ledger()
+  const f = fake()
+  setCoordinatorIds(db, ['session-main-old'])
+  setMainSessionPreset(db, PRESET_ID)
+  const logs = []
+  const main = createMainSession({
+    db, config: {}, agents: f.agents, sessionController: f.sessionController, workspaces: f.workspaces,
+    workspacePath: 'C:/ws',
+    log: (event, detail) => logs.push([event, detail]),
+  })
+  const result = await main.open()
+  assert.equal(result.ok, true)
+  assert.equal(result.created, false)
+  assert.equal(result.sessionId, 'session-main-old')
+  assert.equal(f.created.length, 0)
+  assert.ok(logs.some(([event, detail]) => event === 'main.session.reuse-cold' && detail.stored === 'unknown'))
+  db.close()
+})
+
 test('主会话失效时重建；创建失败不写台账', async () => {
   const db = await ledger()
   const f = fake()

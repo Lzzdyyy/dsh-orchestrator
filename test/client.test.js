@@ -366,6 +366,13 @@ test('面板提供「打开主会话」并调用 open-main', () => {
   assert.match(source, /snapshotError/)
   assert.match(source, /actionError/)
   assert.match(source, /打开主会话失败：/)
+  // 点「主会话」的两条路（侧栏启动器 + 面板「打开主会话」）都要经 openSessionWhenReady 等会话目录：
+  // open-main 首次会现建会话，它的目录行走 WebSocket、与 HTTP 结果没有顺序保证，宿主 retain 会同步抛
+  // unknown session——不等重试就只能看到「打开主会话失败」，用户再点一次才进去（t-8a81264c 同一根因）。
+  assert.ok(
+    (source.match(/openSessionWhenReady\(openSession, /g) ?? []).length >= 3,
+    '启动器 / 面板「打开主会话」/ 自动化创建三处都要走 openSessionWhenReady',
+  )
   assert.match(source, /台账暂不可用：\$\{snapshotError\}/)
   // 任务面板不用通用 setError：快照/动作分开记（启动器面板有自己的 setError，这里只约束面板路径）。
   assert.match(source, /setSnapshotError/)

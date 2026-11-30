@@ -680,6 +680,9 @@ export async function apply(ctx, rawConfig = {}) {
     sessionController: () => service('sessionController'),
     workspaces: () => service('workspaceRegistry'),
     sessions: () => service('sessions'),
+    // 打开主会话时回答「台账首位那条会话还在不在存储里」：宿主重启后它没被加载（sessions.get 拿不到），
+    // 但会话本身还在——不能据此重建，否则一次重启就把主协调者换成新建的空会话。
+    persistence: () => service('sessionPersistence'),
     // C：主会话权限徽标一致性——协调者会话的 permission preset 钉成宿主出厂预设 read-only
     // （沙箱只读 + 审批 ask）。普通任务子会话由 dispatch 显式钉 workspace-write，不受影响。
     permissionPresets: () => service('permissionPresets'),
