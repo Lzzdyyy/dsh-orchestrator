@@ -176,7 +176,7 @@ ${PARALLEL_CRITERIA}。`
  * 为什么从 brief/persona 迁过来：brief 与 persona 只在**出生那一刻**到达子会话，续派或多轮之后
  * 容易被上下文挤掉；per-turn policy 每回合重渲染，口径不会丢。句子本体全部来自 `src/copy.js`
  * （`WORKER_POLICY_LINES`），本模块只决定哪一句在什么条件下出现：
- *   - 固定七句：先读详情 / 改动范围 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
+ *   - 固定八句：先读详情 / 动手前加载写码准则 / 改动范围 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
  *   - 条件一句：worktree 装依赖，仅当台账 `worktree_state` 属于真隔离（requested/created/reused）。
  *
  * @param {{ worktreeState?: string }} [task]  台账任务的 `worktree_state`（可空）
@@ -186,6 +186,7 @@ export function renderWorkerPolicy({ worktreeState } = {}) {
     `## ${WORKER_POLICY_HEADING}`,
     '',
     `- ${WORKER_POLICY_LINES.detail}`,
+    `- ${WORKER_POLICY_LINES.skill}`,
     `- ${WORKER_POLICY_LINES.scope}`,
     `- ${WORKER_POLICY_LINES.blocked}`,
     `- ${WORKER_POLICY_LINES.permission}`,

@@ -391,6 +391,15 @@ export const WORKER_DETAIL_HINT = '开工前先调 task_detail（参数 task_id 
   + '详情以台账为准，brief 只是指针。'
 
 /**
+ * 动手前先加载写码准则（W1 唯一措辞，2026-12-01 用户原话：「补一句最小强制：在 WORKER_POLICY_LINES 里加
+ * 动手写代码或设计方案前先 skill({name:'karpathy-guidelines'})」）。
+ *
+ * 为什么要写死：这条原先只靠模型自觉，persona / brief 都没有强制口径，续派多轮后更容易丢。
+ */
+export const WORKER_SKILL_HINT = '动手写代码或设计方案前必须先调 skill({ name: \'karpathy-guidelines\' }) 加载该技能，'
+  + '再按它的准则做最小改动。'
+
+/**
  * 执行期上报（W1 唯一措辞）。
  *
  * 关键事实（平台约束，别写错）：`ask_user_question` 对 subagent 来源的会话直接拒绝——
@@ -471,6 +480,7 @@ export const WORKER_POLICY_HEADING = '回报与确认（任务子会话每回合
 /** W1 的固定句子：一句一件事，渲染顺序也在这里定。 */
 export const WORKER_POLICY_LINES = Object.freeze({
   detail: WORKER_DETAIL_HINT,
+  skill: WORKER_SKILL_HINT,
   scope: WORKER_SCOPE_HINT,
   blocked: BLOCKED_HINT,
   permission: WORKER_PERMISSION_HINT,

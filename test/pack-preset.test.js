@@ -97,7 +97,7 @@ test('P2 persona：只给解析规则，不写死「已安装/已设置」', () 
     manifest, installStatePath: 'C:/state/packs/demo/.state/install.json', stateDir: 'C:/state', workspaceDir: 'D:/work',
   })
   assert.match(persona, /install\.json/)
-  assert.match(persona, /APPDATA/)
+  assert.doesNotMatch(persona, /APPDATA|wenyan|公众号|草稿箱|out\/article\.md|draft\.json/)
   assert.match(persona, /不写台账/)
   assert.match(persona, /capability_pack/)
   assert.doesNotMatch(persona, /已安装/, 'persona 不能声称已安装（必须现场读 install.json）')

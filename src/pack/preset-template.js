@@ -12,6 +12,7 @@
 // `cordis.patch.yml` 的 YAML（改完需彻底重启）。两条路径共用本模板，不各写一份。
 
 import { join } from 'node:path'
+import { WENYAN_CLI_ID } from './manifest.js'
 
 /** 能力包预设的默认排序（协调者 80 / worker 81 / 能力包 200：排在自定义组靠后）。 */
 export const PACK_PRESET_ORDER = 200
@@ -54,7 +55,7 @@ function renderEnvRule(envRefs, platform) {
  * @param {object} options
  * @param {object} options.manifest
  * @param {string} options.installStatePath - `install.json` 绝对路径
- * @param {string} options.stateDir - 包状态目录（`APPDATA` 重定向目标 `.../.state/wenyan`）
+ * @param {string} options.stateDir - 包状态目录（只有声明 wenyan CLI 的包用到：APPDATA 重定向目标）
  * @param {string} options.workspaceDir - 默认工作目录（用户可改）
  * @param {string} [options.platform] - 决定凭据回退写法（win32/darwin/其它）
  */
@@ -66,13 +67,22 @@ export function renderPackPersona({ manifest, installStatePath, stateDir, worksp
       return `- ${cli.id}：${cli.purpose}（包内安装 ${cli.install.package}@${cli.install.version}，license ${cli.install.license}）${env}`
     }).join('\n')
   const envRule = renderEnvRule(manifest.env.map(item => item.ref), platform)
+  // 文颜（wenyan）的运行期约定只属于声明了该 CLI 的包：草稿箱语义、APPDATA 重定向、out/article.*
+  // 交付位置。persona 是所有包共用的固定模板，其它包拿到就是串味。
+  const wenyan = manifest.cli.some(cli => cli.id === WENYAN_CLI_ID)
+  const draftOnly = wenyan ? '\n- 不发布/群发：本包只做到公众号草稿箱，最终发布由用户自己在公众号后台完成。' : ''
+  const wenyanAppData = wenyan
+    ? `\n- 执行任何 CLI 前把 APPDATA / LOCALAPPDATA 指向：${join(stateDir, '.state', 'wenyan')}（文颜会往这里写 token 存储）。`
+    : ''
+  const wenyanDelivery = wenyan
+    ? '- 写文章：out/article.md（frontmatter title 必填）。\n- 排版预览：out/article.html（render 输出）。\n- 建草稿成功后记 out/draft.json（Media ID/时间/标题）；重复建前先问用户。\n'
+    : ''
   return `你是「${manifest.name}」能力包的会话（普通根会话，不写台账、不进任务队列、不派子任务）。
 你的职责：用本包技能把用户的事做完，产物写进工作目录（默认 ${workspaceDir}），交付时用 present 声明文件。
 
 ## 边界（硬性）
 - 不要调用 task_create / task_list / task_status / task_message / task_report / plan_save / capability_pack：能力包会话没有编排职责，工具层也会拒绝。
-- 不读 ~/.dsh 凭据文件、不读 .env、不打印任何 token/AppSecret；凭据只认环境变量存在性。
-- 不发布/群发：本包只做到公众号草稿箱，最终发布由用户自己在公众号后台完成。
+- 不读 ~/.dsh 凭据文件、不读 .env、不打印任何 token/AppSecret；凭据只认环境变量存在性。${draftOnly}
 
 ## 本包 CLI
 ${cliLines}
@@ -80,15 +90,11 @@ ${cliLines}
 CLI 解析规则（每次执行前都现场读，不要凭记忆）：
 - 安装状态文件：${installStatePath}
 - 只有其中 status = "installed" 且 resolved.node / resolved.entry 都存在时才可执行；
-  entry 必须是真路径（pnpm junction 需 realpathSync.native 解析，安装器已回填）。
-- 执行任何 CLI 前把 APPDATA / LOCALAPPDATA 指向：${join(stateDir, '.state', 'wenyan')}（文颜会往这里写 token 存储）。${envRule}
+  entry 必须是真路径（pnpm junction 需 realpathSync.native 解析，安装器已回填）。${wenyanAppData}${envRule}
 - 未安装 / 未设置凭据时：如实说明缺什么、给出面板里的入口，**不要自己安装依赖、不要自研替代渲染、不要假成功**。
 
 ## 交付
-- 写文章：out/article.md（frontmatter title 必填）。
-- 排版预览：out/article.html（render 输出）。
-- 建草稿成功后记 out/draft.json（Media ID/时间/标题）；重复建前先问用户。
-- 完成后用 present 声明真实产物路径；没有产物就直说没有。`
+${wenyanDelivery}- 完成后用 present 声明真实产物路径；没有产物就直说没有。`
 }
 
 /**

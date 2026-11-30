@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.48.0（2026-12-01）—— 包 persona 去串味：文颜口径只随声明该 CLI 的包渲染；worker policy 补「动手前先加载写码准则」
+
+**一句话**：能力包 persona 是所有包共用的固定模板，此前把「本包只做到公众号草稿箱 / `APPDATA` 重定向到 `.state/wenyan` / `out/article.md`、`out/article.html`、`out/draft.json`」这套文颜专属约定写死在模板里——只声明 `mmx` 的 `style-film-forge` 包会话也会拿到「不发布/群发：本包只做到公众号草稿箱」这种完全不对的边界。本版改成按 manifest 的 `cli` 声明派生这三段，只有声明 `wenyan` CLI 的包才渲染；同时把「动手写代码或设计方案前先调 `skill({ name: 'karpathy-guidelines' })`」写进 worker policy 的固定句（每回合重渲染），不再只靠模型自觉。
+
+**改了什么**（代码改动与版本 bump 同一条发版提交）：
+- `src/pack/preset-template.js`：`import { WENYAN_CLI_ID } from './manifest.js'`（用既有常量，manifest 只 import skill-markdown，无循环依赖）；`renderPackPersona()` 按 `manifest.cli.some(cli => cli.id === WENYAN_CLI_ID)` 派生 `draftOnly`（草稿箱边界）/ `wenyanAppData`（`APPDATA`、`LOCALAPPDATA` → `<state>/.state/wenyan`）/ `wenyanDelivery`（`out/article.md`、`out/article.html`、`out/draft.json`）三段条件拼接；JSDoc 的 `stateDir` 说明同步写明「只有声明 wenyan CLI 的包用到」。逐包渲染核对：`wechat-mp-article`（声明 wenyan）与改前 **byte-identical**（2457 B）；`style-film-forge`（只声明 mmx）少 5 行文颜文案，其余逐字不变。
+- `src/copy.js`：新增 `WORKER_SKILL_HINT`（W1 唯一措辞：动手前必须加载写码准则再按它做最小改动），并入 `WORKER_POLICY_LINES.skill`。
+- `src/prompt-layers.js`：`renderWorkerPolicy()` 在 `detail` 之后固定输出 `skill` 一句（固定七句 → 八句），续派多轮也不会被上下文挤掉。
+- `test/pack-preset.test.js`：persona 用例由「必须含 `APPDATA`」翻转为「不得含 `APPDATA`/`wenyan`/`公众号`/`草稿箱`/`out/article.md`/`draft.json`」（该用例的 manifest 只声明 mmx，用例数不变）。
+
+**验证**：`pnpm test` 本地全绿——1660 tests / 1655 pass / 0 fail / 5 skipped（含 `pretest` 的 `vite build` + `check-client-size`（195.2 KB / 预算 200.0 KB）+ `check:docs`（1800/1800））；`node scripts/check-version.mjs` 核对 0.48.0 三处一致。`npm publish` 交给 release workflow（推 `v0.48.0` tag 触发），发版后回读 run 结论与 npm `latest`。
+
 ## 0.47.0（2026-12-01）—— 能力包 env 双平台解析：进程缺失时回退平台用户环境，包会话免重启继承
 
 **一句话**：`pack.json` 声明的 env 变量在宿主进程里缺失时，插件按平台回退读用户级持久环境（Windows `HKCU\Environment` / macOS `launchctl getenv`），开会话前只填空位地补进本进程 env，包会话里起的 CLI 子进程直接继承——用户不必为一个变量重启 DSH；面板的「复制命令 / 直接设置」也按平台给（`setx` / `launchctl setenv`），其它平台给手动说明。
