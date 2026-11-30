@@ -2,7 +2,7 @@
 
 ## 0.46.1（2026-11-30）—— 能力包补「干净机器 mmx 登录」说明与环境变量声明修正
 
-**一句话**：`packs/style-film-forge` 按 `mmx` 1.0.29 实测纠正凭据口径——`MINIMAX_API_KEY` 环境变量不是认证来源，`film-generate` §0 补「`MMX_CONFIG_DIR` + `auth login --region` 登录一次」步骤，`pitfalls` 补 env/`--region` 事实，`pack.json` 的 env 改为 `required: false` 并写明只作传参来源。
+**一句话**：`packs/style-film-forge` 按 `mmx` 1.0.29 实测纠正凭据口径——`MINIMAX_API_KEY` 环境变量不是认证来源，`film-generate` §0 补「先 `mmx auth status`，已登录直接用；否则 `auth login --region` 登录一次」步骤，`pitfalls` 补 env/`--region` 事实，`pack.json` 的 env 改为 `required: false` 并写明只作传参来源。
 **改了什么**：`skills/film-generate/SKILL.md` §0 三行、`references/pitfalls.md` 两条、`pack.json` env 的 `required` 与 `purpose`（仓库版与已装内置包内容一致）。
 **验证**：`node scripts/check-docs.mjs`（1800/1800）、`node scripts/check-version.mjs`（0.46.1）；发版后回读 npm 与 tarball 内 `SKILL.md` 含 `--region`。
 
