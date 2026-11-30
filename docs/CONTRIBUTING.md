@@ -7,7 +7,7 @@
 
 - Node `>= 22.15`（`package.json` 的 `engines`），包管理器是 **pnpm**（`packageManager` 固定版本，锁文件 `pnpm-lock.yaml` 入库）。
 - 唯一 devDependency 是 `vite`（构建 `client/src/**` → `dist/client.js`）。
-- 仓库约定：`*.js` 一律 LF（`.gitattributes`）；`dist/` **入库**，由 `pnpm run build` 重建，不手改。
+- 仓库约定：`*.js` 一律 LF（`.gitattributes`）；`dist/` **不入库**（`.gitignore` 忽略，单个 500 KB sourcemap 会拖慢本地 diff），由 `pnpm run build` 现建、不手改，发布时 `prepack` 自动重建。
 
 ## 仓库结构
 
@@ -44,7 +44,7 @@ docs/                ARCHITECTURE / LIMITATIONS / testing / compat / api-notes /
 ```bash
 pnpm install             # 装依赖（按 pnpm-lock.yaml；CI 用 pnpm install --frozen-lockfile）
 pnpm test                # pretest = build + check:client-size + check:docs，再跑 node --test
-pnpm run build           # client/src/** --vite--> dist/client.js（+ .map，默认 esbuild minify）
+pnpm run build           # client/src/** --vite--> dist/client.js（+ .map，不入库；默认 esbuild minify）
 pnpm run check:client    # node --check dist/client.js
 pnpm run check:client-size  # dist/client.js ≤ 200 KiB 闸门
 pnpm run check:docs      # 文档行数预算（1,800）+ docs/CONFIG.md 配置表与 docs/TOOLS.md 工具表同源 + README 入口 + 内链
@@ -60,7 +60,7 @@ node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 
   本地 / CI / 文档只有这一个版本真源。
 - **worktree 或新克隆里第一步先 `pnpm install`**：`node_modules/` 不入库，不装就直接 `pnpm test` 会 `vite: not found`，
   或读到别处留下的旧产物；pnpm 全局 store 跨目录共享，暖过的 store 下第二个 worktree 装依赖通常 1–2 秒。
-- 改面板/详情 = 改 `client/src/**` 再 `pnpm run build`；`dist/` 的改动要一起提交。
+- 改面板/详情 = 改 `client/src/**` 再 `pnpm run build`；`dist/` 不入库，不用提交（`pretest` / `prepack` 会现建）。
 - **沙箱里跑不了完整构建**：`vite build` 要写 `dist/` 并 spawn 子进程，在 DSH 子会话的默认沙箱里可能被拒。
   用 `access:'full'` 的子任务跑构建，或交给 CI / 本地终端。
 - 装依赖报 `ERR_PNPM_IGNORED_BUILDS` 时：有包想跑构建脚本而没被审过。在 `pnpm-workspace.yaml` 的
@@ -93,7 +93,7 @@ node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 
 
 1. 更新 `CHANGELOG.md`（新版本一节）与 `package.json` 的 `version`。
 2. 发版前清仓库：任务产物（`reports/`、`workspace/`、`.agents/`）不进提交；只提交代码/测试/文档/版本文件。
-   `dist/client.js` 由 `pnpm run build` 重建后一起提交。
+   `dist/client.js` 不入库（`prepack` 发版时现建），不该出现在发版提交里。
 3. 本地全绿后打 tag：
 
    ```powershell

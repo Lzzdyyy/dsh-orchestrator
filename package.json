@@ -60,6 +60,7 @@
     "check:docs": "node scripts/check-docs.mjs",
     "mirror:sync": "node scripts/mirror-sync.mjs",
     "mirror:check": "node scripts/mirror-sync.mjs --check",
+    "prepack": "pnpm run build",
     "prepublishOnly": "pnpm test && pnpm run check:client && pnpm run check:client-size && pnpm run check:version && pnpm run check:docs"
   },
   "dsh": {

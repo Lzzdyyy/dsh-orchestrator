@@ -31,7 +31,7 @@
 4. 升级 = 装新版 + 彻底重启。旧包名 `dsh-orchestrator` 与新版不兼容，先卸载。
 5. 装到旧版、插件页还是旧文档 = registry 镜像还没同步（几十分钟到几小时）：过一会儿重装，或直接用上面的显式版本号。
 
-从源码开发/自建见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)（仓库用 pnpm；检出后、尤其 worktree 里第一步先 `pnpm install`）。
+从源码开发/自建见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)（仓库用 pnpm；检出后、尤其 worktree 里第一步先 `pnpm install`，再 `pnpm run build` —— `dist/` 不入库，所以 GitHub 直装不带客户端产物，请用 npm 包或 `link:` 本地构建）。
 
 ## 三分钟上手
 

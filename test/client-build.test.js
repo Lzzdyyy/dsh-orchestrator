@@ -51,6 +51,11 @@ test('构建脚本：vite 是 pin 住的 devDependency，build/pretest/check:cli
   assert.equal(pkg.scripts['check:client-size'], 'node scripts/check-client-size.mjs')
   // 发布前把四个闸门都跑一遍（体积闸门也在其中，不能只靠 pretest）。
   assert.match(pkg.scripts.prepublishOnly, /check:client-size/)
+  // dist/ 不入库：构建产物只活在本地/CI 工作区，避免 500 KB 的 sourcemap 进每次 diff 与评审。
+  // 因此「需要产物」的场景必须现建——测试靠 pretest，npm pack / npm publish 靠 prepack。
+  assert.match(readFileSync(new URL('../.gitignore', import.meta.url), 'utf8'), /^\/dist\/$/m,
+    'dist/ 必须被 .gitignore 忽略（构建产物不入库）')
+  assert.equal(pkg.scripts.prepack, 'pnpm run build', 'npm pack / publish 前必须现建产物（仓库里没有 dist/）')
 })
 
 test('P2-5 体积预算：dist/client.js ≤ 200 KiB（工作台 v1 148 KiB，0.32.0 能力包 160 KiB，0.35.0 引用 chip 164 KiB，关系图两轮 168 → 172 → 176 KiB，0.37.0 界面系统重做 200 KiB），闸门脚本可单独执行且给可读结论', () => {
@@ -188,7 +193,8 @@ test('生效路径不悬空：exports["./client"] 指向的文件必须真实存
   assert.equal(typeof entry, 'string')
   const relative = entry.replace(/^\.\//, '')
   assert.ok(existsSync(new URL(relative, root)), `package.json exports["./client"] = ${entry}，但该文件不存在`)
-  // 产物必须随包发布（产物入库的意义就在这里）：条目切到 dist 后 files 必须包含它。
+  // 产物必须随包发布（dist/ 不入库，所以要靠 files 白名单 + prepack 现建把产物打进 tarball）：
+  // 条目切到 dist 后 files 必须包含它。
   if (relative.startsWith('dist/')) {
     assert.ok(pkg.files.includes('dist/'), 'exports 指向 dist 后，files 必须包含 "dist/"')
   }
