@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.45.1（2026-11-30）—— 点「主会话」不再新建会话（重启用台账首位）+ 构建产物 dist/ 不入库
+
+**一句话**：`open()` 判断「主协调者还在不在」的依据从「进程里有没有这个 agent」改成「宿主持久层里有没有这条会话」——宿主重启后再点「主会话」打开的是原来那条（`main.session.reuse-cold`），不再新建空会话并把台账首位换过去；同时客户端构建产物 `dist/` 移出仓库（`.gitignore`），需要它的场景（`pnpm test` / `npm pack` / `npm publish`）现建。
+
+**为什么**：（1）`agents.get(id)` 只认**进程内已加载**的会话，宿主一重启就全是 undefined，`openOnce()` 于是每次都走重建：用户点一次「主会话」就多一个空会话、台账首位还被换走（隔离环境实测：首次 open-main 建 s1 → 重启 → 再 open-main 得 s2，日志 `created:true` / `replaced:s1`）。（2）`dist/client.js.map` 是 522 KB 的单行文件，每次改源码都带一份整文件 diff，本地 diff/评审被拖慢；产物只有 200 KB、构建不到 1 秒，没有入库的必要。
+
+**改了什么**（提交 `6b8e585` 修复 + `3c196e1` 仓库工具）
+
+- `src/main-session.js`：新增 `sessionStored()`（只读 `sessionPersistence.stat`，不读事件、不占写锁）。台账标记过协调者时——会话还在 → 原样交回同一个 id（`reuse-cold`，`created:false`）；`stat` 说没了 → 才原位重建（`recreate` 记 `session-missing`）；宿主没有持久层服务 → 不重建、原样交回（宁可让客户端报「打不开这个会话」，也不制造第二个协调者）。
+- `index.js`：注入 `sessionPersistence`。
+- `client/src/views.js`：侧栏启动器与面板「打开主会话」改走 `openSessionWhenReady`（与开包/自动化同一条 `unknown session` 等待重试），首次现建的会话不会第一下跳不过去。
+- `.gitignore` / `package.json`：`/dist/` 忽略 + 新增 `prepack: pnpm run build`（`npm pack` / `npm publish` 永远现建产物；测试侧沿用 `pretest`；CI 两个 workflow 都走 `pnpm test`，无需改动）；未加 `prepare`——它会让每次 `pnpm install`（含 worktree / 子会话）都跑 `vite build`，而默认沙箱里 build 可能被拒。
+- 文档：`docs/CONTRIBUTING.md`（4 处口径）、`docs/ARCHITECTURE.md`（构建链 + 主会话「失效」定义）、`README.md`（源码开发需先 build、GitHub 直装不带产物），均行内改写，文档预算仍 1800 行。
+- 测试：`test/main-session.test.js` 新增 3 条（重启后复用 / 真的没了才重建 / 无持久层不新建）；`test/client.test.js` 新增「两处主会话入口必经 `openSessionWhenReady`」；`test/client-build.test.js` 新增「`.gitignore` 必须忽略 `/dist/`」「`prepack` 必须是 `pnpm run build`」。
+
+**边界**：只改「打开主会话」的复用判据与产物入库方式，不动协调者名单语义、权限钉只读、通知路由与台账结构。台账首位如果已经被历史操作指到一条空会话上，本版仍会如实打开那条（那是数据不是代码）——要纠正就在目标会话里点会话头「设为协调者」。GitHub 直装（`npm i github:…`）不带客户端产物，安装请走 npm 包或 `link:` 前先本地构建设。`dist/` 的历史版本仍在 git 历史里，只是不再跟踪。
+
+**验证**：`node scripts/check-version.mjs`（0.45.1 三处一致）、`node scripts/check-docs.mjs`（1800/1800）、`pnpm test` **1649 项：1644 通过 / 5 skip / 0 失败**（含从零 `dist/` 冷启动的 pretest 构建）；浏览器级点击验收 5/5 PASS（重启后再点「主会话」打开同一会话、全程只有一条 `main.session.created`、台账首位不变）；`npm pack --dry-run` 在删空 `dist/` 后仍带 `dist/client.js` + `.map`。
+
 ## 0.45.0（2026-11-29）—— 偏好层补上写入查重/软停用 + 记忆与偏好共用判定底座
 
 **一句话**：偏好层从「只增不减」补齐生命周期——写入查重（归一化全等覆盖同 id / 近重复拒写并回执）、冲突回执（带更正词只提示不阻断）、`memory_note({action:'forget', id})` 命中偏好 id 时软停用（`enabled:false` + `disabledAt` 审计，重写同句恢复注入，`hard:true` 直拒）；同时把记忆/偏好共用的分词、数字守卫与近重复判定抽成 `src/fact-text.js` 单一来源（**判定共享、动作分支**）。
