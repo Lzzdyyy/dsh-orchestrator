@@ -15,6 +15,8 @@
 - 参考图前 5 张免费，超出 $0.04/张
 - mmx quota show 只给整数百分比；测单价用前后差值 + 保守上界
 - mmx 1.0.29 无 music 子命令；音乐接口对新客户已下线（CN 410/2153）——BGM 不要依赖它，用本地合成或免版权素材
+- `MINIMAX_API_KEY` 环境变量不是 mmx 的认证来源（1.0.29 实测）：只有 env 时 `quota show` exit 3 `No credentials found`——要可用就登录落盘，或每条命令显式 `--api-key`
+- 不带 `--region` 时 mmx 先做 global/cn 双区域探测，探测不通过 exit 1 且一个字节都不写；只给 `--api-key` 不给 `--region` 同样 exit 1 `Could not determine the API key region`——`auth login` 与逐次传 key 都要写 `--region=global|cn`
 
 ## 音频
 - H3 原生音轨 mean 常在 −44…−52dB（各段差 20dB+），归一到 −28dB 等于抬 20–24dB，抬完听感偏薄

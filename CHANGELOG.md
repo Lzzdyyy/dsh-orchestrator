@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.46.1（2026-11-30）—— 能力包补「干净机器 mmx 登录」说明与环境变量声明修正
+
+**一句话**：`packs/style-film-forge` 按 `mmx` 1.0.29 实测纠正凭据口径——`MINIMAX_API_KEY` 环境变量不是认证来源，`film-generate` §0 补「`MMX_CONFIG_DIR` + `auth login --region` 登录一次」步骤，`pitfalls` 补 env/`--region` 事实，`pack.json` 的 env 改为 `required: false` 并写明只作传参来源。
+**改了什么**：`skills/film-generate/SKILL.md` §0 三行、`references/pitfalls.md` 两条、`pack.json` env 的 `required` 与 `purpose`（仓库版与已装内置包内容一致）。
+**验证**：`node scripts/check-docs.mjs`（1800/1800）、`node scripts/check-version.mjs`（0.46.1）；发版后回读 npm 与 tarball 内 `SKILL.md` 含 `--region`。
+
 ## 0.46.0（2026-11-30）—— 新增内置能力包 style-film-forge（风格短片工坊）：4 技能 + 3 参考文档随包分发
 
 **一句话**：`packs/style-film-forge/` 成为第二个内置能力包（`publisher: builtin`，包版本 1.1.0）——面板「能力包」里多一张「风格短片工坊」包卡，用它开会话就带 4 个技能（定妆锁形 → 分镜过审 → H3 原生音画生成 → 拼接混音质检）与 3 份项目参考文档，随 npm 包和 Release 一起分发，装插件即得。

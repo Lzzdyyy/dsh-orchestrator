@@ -41,8 +41,8 @@
     {
       "ref": "MINIMAX_API_KEY",
       "kind": "secret",
-      "required": true,
-      "purpose": "MiniMax 平台 API Key（填在包会话里或提前设成同名环境变量）；mmx CLI 用它认证，只需填一次",
+      "required": false,
+      "purpose": "MiniMax 平台 API Key，只作 `mmx auth login --api-key` / 逐次 `--api-key` 的取值来源（mmx 1.0.29 不把环境变量当认证来源；未设时按 film-generate §0 登录落盘一次）",
       "consumers": ["cli:mmx"]
     }
   ],
