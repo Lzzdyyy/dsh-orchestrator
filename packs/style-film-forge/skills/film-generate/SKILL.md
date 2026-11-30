@@ -8,7 +8,8 @@ description: 用 MiniMax 出关键帧与原生音画视频段（H3 reference-to-
 ## 0. 环境自检
 - 先读 `references/pitfalls.md`（真机踩过的坑索引），再开始花钱
 - **先看现成登录**：`mmx auth status --output json` 出现 `authenticated: true` 就直接用（`~/.mmx/config.json` 已登录）；别为了"隔离"先设 `MMX_CONFIG_DIR`，那会绕开已有登录
-- `false` 才登录一次：`mmx auth login --api-key <SK_KEY> --region=cn --non-interactive`（`--region` 跟 key 归属一致：cn 或 global；要按包隔离就先设 `MMX_CONFIG_DIR`），再 `auth status` 复核；`MINIMAX_API_KEY` 环境变量不是 mmx 的认证来源，认证失败回 HTTP 200 + 错误体（code 3 = 认证），别按 HTTP 状态判断
+- 未登录（`false`）时按序回退：① `$env:MINIMAX_API_KEY` 有值 → `mmx auth login --api-key $env:MINIMAX_API_KEY --region=cn --non-interactive`（`--region` 跟 key 归属一致：cn 或 global；要按包隔离就先设 `MMX_CONFIG_DIR`）；② env 为空 → 向用户要一次 Key，再跑同一条 `--api-key <SK_KEY>`
+- 包声明里的 env **不会**被注入包会话：用户在面板填 `MINIMAX_API_KEY` 后要**彻底退出 DSH 再启动**，新宿主进程才继承得到，否则包会话里仍是空值。`auth login` 后 `auth status` 复核 `authenticated: true`；认证失败回 HTTP 200 + 错误体（code 3 = 认证），别按 HTTP 状态判断
 - `mmx quota show --output json` 记基线；发真单前先 `--dry-run` 核对 payload（零成本，缺参/互斥也在 dry-run 返回 code 2）
 - **mmx 对未知 flag 静默忽略**（实测 `--bogus-flag 1` exit 0），参数拼写别靠退出码判断，只能看 `--dry-run` 打出的请求体
 - mmx 来源优先级：① 包内 CLI（`capability-packs/tools/style-film-forge` 下）② 用户已装的全局 mmx ③ 按 `pack.json` 的 `cli.mmx` 用能力包安装器装（包内，不写全局、不改 PATH）
