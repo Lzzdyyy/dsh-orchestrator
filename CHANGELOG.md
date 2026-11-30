@@ -1,8 +1,23 @@
 # Changelog
 
-## 未发布
+## 0.46.0（2026-11-30）—— 新增内置能力包 style-film-forge（风格短片工坊）：4 技能 + 3 参考文档随包分发
 
-- **新内置能力包 `packs/style-film-forge/`**（4 技能 + 3 参考文档，`publisher: builtin`，包版本 1.1.0）：按 `style-film-forge` 体检报告修正 P0/P1/P2——`video generate --prompt` / `video task get --task-id --model MiniMax-H3` / `vision describe --image --prompt` 三条命令补全、时间码改「Σ实测段长 − i×xfade」、H3 768P 实出 1344×768 与 scale+crop、关键帧黑边裁切、VO 缓存带语速并核时长、字幕 `fontsdir`、原生音轨电平归一、H3 规格/超时/双参考图/负例；三份项目参考文档改成技能正文可达（`anchors-template.md` 改通用占位模板）。发版时并入下个版本号。
+**一句话**：`packs/style-film-forge/` 成为第二个内置能力包（`publisher: builtin`，包版本 1.1.0）——面板「能力包」里多一张「风格短片工坊」包卡，用它开会话就带 4 个技能（定妆锁形 → 分镜过审 → H3 原生音画生成 → 拼接混音质检）与 3 份项目参考文档，随 npm 包和 Release 一起分发，装插件即得。
+
+**为什么**：这套流程此前只以用户包形式存在于本机 `capability-packs/`，换机、换用户就没有；内置包只读随插件走，任何安装都自带同一份技能与口径，也不会被面板误改。
+
+**改了什么**（提交 `0c0bd7b`）：
+- `packs/style-film-forge/pack.json`（新）：schemaVersion 2 manifest，4 个技能、包版本 1.1.0、预设 `dsh-orchestrator-pack-style-film-forge`（Desktop-only）；`cli` 只声明可选的 `mmx`（`mmx-cli@1.0.29` 包内 pnpm 装、不写 PATH），凭据只走 `MINIMAX_API_KEY`（不落盘、不回显）。
+- 技能（`skills/`）：`film-brief` / `film-consistency` / `film-generate` / `film-assemble-qc`，四个都从正文引用 `references/`。
+- 参考文档（`references/`）：`pitfalls.md` / `qa-checklist.md` / `anchors-template.md`；`anchors-template.md` 改通用占位模板（不带本机路径），三份都对技能正文可达。
+- CLI 口径按体检报告修 P0/P1/P2：`mmx video generate --prompt`、`mmx video task get --task-id --model MiniMax-H3`、`mmx vision describe --image --prompt` 三条命令补全；时间码改「Σ实测段长 − i×xfade」；H3 768P 实出 1344×768 与 scale+crop；关键帧黑边裁切；VO 缓存带语速并核时长；字幕 `fontsdir`；原生音轨电平归一；H3 规格/超时/双参考图/负例。
+- `test/pack-preset.test.js`：新增一条内置包用例（manifest 合法、四个技能都在、每个技能都引用了 `references/`）。
+- `docs/ARCHITECTURE.md`：内置包清单补 `packs/style-film-forge`（行内改写，不增行）。
+- `package.json` / `README.md` / `CHANGELOG.md`：`version` 由 `0.45.1` 改为 `0.46.0`（新增内置能力包属功能项，按 minor 递增），README 4 处版本点位与「能力包」一段同步。
+
+**边界**：内置包只读（面板里不可改、不可删），不进用户包目录 `capability-packs/`；`mmx` 只在包会话里懒装，不写 PATH、不装全局；ffmpeg 不进包（安装强制 `--ignore-scripts`），按 `film-generate` 在任务目录自装。用户包若与本包同 id（`style-film-forge`），面板各显示一张卡，本版不动那个用户目录。
+
+**验证**：按发版口径本机只跑 `node scripts/check-version.mjs`（三处一致）与 `node scripts/check-docs.mjs`（1800 行预算内、内链可达）；`pnpm test` 与 `npm publish` 交给 release workflow 的 Test / Publish 步骤（push tag 触发），发版后回读 run 结论与 Release 资产。
 
 ## 0.45.1（2026-11-30）—— 点「主会话」不再新建会话（重启用台账首位）+ 构建产物 dist/ 不入库
 
