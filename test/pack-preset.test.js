@@ -104,6 +104,33 @@ test('P2 persona：只给解析规则，不写死「已安装/已设置」', () 
   assert.doesNotMatch(persona, /WECHAT_APP_SECRET=/)
 })
 
+test('tk-bkk48h：persona 给出通用凭据解析规则（按 manifest 声明 + 按平台写法，只给变量名不给值）', () => {
+  const manifest = validateManifest(validManifest({
+    env: [{ ref: 'DEMO_TOKEN', kind: 'secret', required: true, purpose: '演示凭据' }],
+  })).manifest
+  const personaOf = platform => renderPackPersona({
+    manifest, installStatePath: 'C:/state/packs/demo/.state/install.json', stateDir: 'C:/state', workspaceDir: 'D:/work', platform,
+  })
+  // Windows：HKCU 回退；macOS：launchctl getenv；都写明「env 只是便利入口，兜底是登录落盘」。
+  const windows = personaOf('win32')
+  assert.match(windows, /DEMO_TOKEN/)
+  assert.match(windows, /GetEnvironmentVariable/)
+  assert.match(windows, /只有本包声明过的才会被读取/)
+  assert.doesNotMatch(windows, /mmx|w?echat|auth login/i, '插件层文案不写任何 CLI 用法')
+  const mac = personaOf('darwin')
+  assert.match(mac, /launchctl getenv DEMO_TOKEN|launchctl getenv <变量名>/)
+  assert.doesNotMatch(mac, /GetEnvironmentVariable/, 'mac 不能拿到 PowerShell 写法')
+  assert.doesNotMatch(mac, /mmx|w?echat|auth login/i)
+  const linux = personaOf('linux')
+  assert.doesNotMatch(linux, /GetEnvironmentVariable|launchctl/)
+  assert.match(linux, /不做持久化读取/)
+  // 没声明 env 的包不给这条规则（不写无关说明）。
+  const empty = renderPackPersona({
+    manifest: validateManifest(validManifest()).manifest, installStatePath: 'C:/i.json', stateDir: 'C:/state', workspaceDir: 'D:/work', platform: 'win32',
+  })
+  assert.doesNotMatch(empty, /GetEnvironmentVariable/)
+})
+
 test('P2 静态兜底：导出的 YAML 含 insert 行、预设 id 与全部插件行', () => {
   const manifest = validateManifest(validManifest()).manifest
   const definition = buildPresetDefinition({

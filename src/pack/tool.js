@@ -137,7 +137,7 @@ const renderEnv = result => {
   for (const item of result.env) {
     lines.push(`- ${item.ref}（${item.kind}${item.required ? '，必填' : ''}）：${item.set ? '已设置' : '未设置'}｜${item.purpose}`)
   }
-  lines.push('', '设置方式：面板「环境变量」段可复制 setx 命令（默认），或二次确认后由插件执行；设置后必须彻底重启 DSH。')
+  lines.push('', '设置方式：面板「环境变量」段可复制设置命令（Windows: setx / macOS: launchctl setenv），或二次确认后由插件执行；设置后必须彻底退出并重启 DSH。')
   return lines.join('\n')
 }
 

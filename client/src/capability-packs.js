@@ -163,7 +163,7 @@ export function createCapabilityPacksPanel({
             </div>
             {editing !== item.ref ? null : (
               <div className="orch-pack-env-edit">
-                <div className="orch-pack-err">{'确认后会把值写进 HKCU\\Environment；密钥会短暂出现在 setx 命令行；值不落盘、不记日志。'}</div>
+                <div className="orch-pack-err">{'确认后会把值写进系统用户环境变量（Windows: HKCU\\Environment；macOS: launchctl）；值会短暂出现在进程命令行，不落盘、不记日志。'}</div>
                 <input
                   className="orch-input orch-pack-mono" type="password" autoComplete="off" value={value}
                   placeholder="粘贴值（不会显示、不会回传）" onChange={event => setValue(event.target.value)}

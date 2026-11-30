@@ -8,8 +8,8 @@ description: 用 MiniMax 出关键帧与原生音画视频段（H3 reference-to-
 ## 0. 环境自检
 - 先读 `references/pitfalls.md`（真机踩过的坑索引），再开始花钱
 - **先看现成登录**：`mmx auth status --output json` 出现 `authenticated: true` 就直接用（`~/.mmx/config.json` 已登录）；别为了"隔离"先设 `MMX_CONFIG_DIR`，那会绕开已有登录
-- 未登录（`false`）时按序回退三级，每级都接同一条 `mmx auth login --api-key <key> --region cn --non-interactive`（`--region` 跟 key 归属一致：cn 或 global；要按包隔离就先设 `MMX_CONFIG_DIR`）：① `$env:MINIMAX_API_KEY` 有值 → 直接用；② env 为空 → 从用户环境变量作用域读 `(Get-ItemProperty 'HKCU:\Environment' -Name MINIMAX_API_KEY -ErrorAction SilentlyContinue).MINIMAX_API_KEY` 当 key；③ 仍为空 → 向用户要一次 Key
-- 包声明里的 env **不会**被注入包会话：DSH 宿主进程的环境快照是启动时固定的，面板 `setx` 写入的值在**已运行宿主**里读不到（只有彻底退出 DSH 再启动，新宿主进程才继承得到）；因此子会话读 `$env:MINIMAX_API_KEY` 为空时按上一行②回退读 HKCU，不必要求用户注销重登。`auth login` 后 `auth status` 复核 `authenticated: true`；认证失败回 HTTP 200 + 错误体（code 3 = 认证），别按 HTTP 状态判断
+- 未登录（`false`）时按序回退三级，每级都接同一条 `mmx auth login --api-key <key> --region cn --non-interactive`（`--region` 跟 key 归属一致：cn 或 global；要按包隔离就先设 `MMX_CONFIG_DIR`）：① `$env:MINIMAX_API_KEY` 有值 → 直接用；② env 为空 → 读平台用户环境（**仅 Windows**：`(Get-ItemProperty 'HKCU:\Environment' -Name MINIMAX_API_KEY -ErrorAction SilentlyContinue).MINIMAX_API_KEY`；**仅 macOS**：`launchctl getenv MINIMAX_API_KEY`；其它平台跳过这一步）；③ 仍为空 → 向用户要一次 Key
+- 包声明里的 env 不保证注入包会话：DSH 宿主进程的环境快照是启动时固定的，面板 `setx`（Windows）/ `launchctl setenv`（macOS）写入的值在**已运行宿主**里读不到（要彻底退出并重启 DSH 才继承）。子会话读 `$env:MINIMAX_API_KEY` 为空时按上一行②回退（Windows HKCU / macOS launchctl，其它平台无此项），不必要求用户注销重登。**真正跨平台稳的做法是登录一次把 key 落到 `~/.mmx/config.json`（`mmx auth login --api-key`），env 只当便利入口**——env 取不到时不要卡住，直接走 auth login。`auth login` 后 `auth status` 复核 `authenticated: true`；认证失败回 HTTP 200 + 错误体（code 3 = 认证），别按 HTTP 状态判断
 - `mmx quota show --output json` 记基线；发真单前先 `--dry-run` 核对 payload（零成本，缺参/互斥也在 dry-run 返回 code 2）
 - **mmx 对未知 flag 静默忽略**（实测 `--bogus-flag 1` exit 0），参数拼写别靠退出码判断，只能看 `--dry-run` 打出的请求体
 - mmx 来源优先级：① 包内 CLI（`capability-packs/tools/style-film-forge` 下）② 用户已装的全局 mmx ③ 按 `pack.json` 的 `cli.mmx` 用能力包安装器装（包内，不写全局、不改 PATH）

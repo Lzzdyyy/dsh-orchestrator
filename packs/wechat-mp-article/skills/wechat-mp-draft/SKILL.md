@@ -16,7 +16,7 @@ description: 用文颜把 Markdown 建到公众号草稿箱（需 env 凭据与 
    ```powershell
    node -e "console.log(!!process.env.WECHAT_APP_ID, !!process.env.WECHAT_APP_SECRET)"
    ```
-   任一为 false → 让用户去面板「环境变量」段复制 `setx` 命令或由插件设置，然后**彻底重启 DSH**。
+   任一为 false → 让用户去面板「环境变量」段复制设置命令（Windows `setx` / macOS `launchctl setenv`）或由插件执行，然后**彻底退出并重启 DSH**。
 3. **文章合格**：`out/article.md` 有 frontmatter `title`；图片路径存在（本地相对/绝对或网络 URL）。
 
 ## 命令

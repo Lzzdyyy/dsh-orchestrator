@@ -41,7 +41,7 @@ const builtinFixture = () => {
   return { kind: 'builtin', id: 'builtin-pack', packRoot, manifest, mode: 'runtime' }
 }
 
-const setup = ({ builtin = [], config = {}, workspaces } = {}) => {
+const setup = ({ builtin = [], config = {}, workspaces, env, hydrateEnv } = {}) => {
   const stateDir = tempDir()
   const store = createPackStore({ stateDir, now: () => 1700000000000 })
   const registered = new Map()
@@ -67,7 +67,8 @@ const setup = ({ builtin = [], config = {}, workspaces } = {}) => {
     sessionController: () => controller,
     ...(workspaces === undefined ? {} : { workspaces }),
     workspaceDir: () => 'C:/work',
-    env: {},
+    env: env ?? {},
+    ...(hydrateEnv === undefined ? {} : { hydrateEnv }),
     now: () => 1700000000000,
     log: (event, fields) => logs.push({ event, fields }),
     setx: async input => {
@@ -209,6 +210,28 @@ test('t-8a81264c：目录不是工作区（或工作区服务报错/缺失）时
   assert.deepEqual(broken.sessions[0], { cwd: 'C:/work', agentPreset: 'dsh-orchestrator-pack-demo-pack' })
 })
 
+test('tk-bkk48h：开包会话前把声明过、进程缺失的凭据从 HKCU 补进进程 env（值不进返回值/日志）', async () => {
+  const env = {}
+  const calls = []
+  const { service, logs } = setup({
+    env,
+    hydrateEnv: (manifest, options) => {
+      calls.push({ id: manifest.id, sameEnv: options.env === env })
+      options.env.DEMO_TOKEN = 'fake-token'
+      return { filled: ['DEMO_TOKEN'] }
+    },
+  })
+  await service.create(draftOf(), { confirm: true })
+  const opened = await service.open('demo-pack')
+  assert.equal(opened.ok, true, opened.error)
+  assert.deepEqual(calls, [{ id: 'demo-pack', sameEnv: true }], '开会话前解析，且补的是注入的进程 env')
+  assert.deepEqual(opened.envHydrated, ['DEMO_TOKEN'])
+  assert.equal(env.DEMO_TOKEN, 'fake-token', '补进进程 env，包会话里的 CLI 子进程才能继承')
+  assert.equal(JSON.stringify(opened).includes('fake-token'), false, '值不进工具/面板返回值')
+  const openLog = logs.find(item => item.event === 'pack.open')
+  assert.equal(JSON.stringify(openLog).includes('fake-token'), false, '值不进日志')
+})
+
 test('P3 service：健康检查 files 硬、env soft；未设变量不判包失败', async () => {
   const { service } = setup()
   await service.create(draftOf(), { confirm: true })
@@ -228,11 +251,13 @@ test('P3 service：env 只给复制命令 + 未声明拒绝 + 执行只回 ok �
   await service.create(draftOf(), { confirm: true })
   const copy = await service.envCopy('demo-pack', 'DEMO_TOKEN')
   assert.equal(copy.ok, true)
-  // 复制命令按**宿主**平台给（src/pack/env.js）：Windows=setx、POSIX=export。
+  // 复制命令按**宿主**平台给（src/pack/env.js）：Windows=setx、macOS=launchctl setenv、其它=export。
   // 断言各平台的确切文案（不放宽成「包含任意命令」），这样跨平台 CI 与本地都能守住「只给占位符」。
   const expectedCopy = process.platform === 'win32'
     ? 'setx DEMO_TOKEN "<你的值>"'
-    : 'export DEMO_TOKEN="<你的值>"'
+    : process.platform === 'darwin'
+      ? 'launchctl setenv DEMO_TOKEN "<你的值>"'
+      : 'export DEMO_TOKEN="<你的值>"'
   assert.equal(copy.command, expectedCopy)
   assert.doesNotMatch(copy.command, /secret-value/)
 

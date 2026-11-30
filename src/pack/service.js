@@ -8,7 +8,7 @@
 //
 // 边界（计划 §6.6）：
 //   - 只改 `$DSH_HOME/state/orchestrator/capability-packs` 与运行时预设；不碰 profile、不写 PATH；
-//   - 不读凭据值（env 只查布尔存在性）；setx 执行只回 `{ok, code}`；
+//   - 不读凭据值（env 只查布尔存在性）；写入环境变量（win: setx / mac: launchctl setenv）只回 `{ok, code}`；
 //   - 内置包只读：update/delete 一律拒绝；
 //   - 能力包会话是普通根会话：open 只调 `sessionController.create`，不写台账、不进队列。
 
@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { buildPackFromDraft, renderDryRun } from './generate.js'
 import { buildPresetDefinition } from './preset-template.js'
 import { capabilityPacksUsable } from './platform.js'
-import { envCommand, envSummary, executeSetx } from './env.js'
+import { envCommand, envSummary, executeSetx, hydrateDeclaredEnv } from './env.js'
 import { checkPackHealth, healthLine } from './health.js'
 import { MEASURED_INSTALL } from './install.js'
 import { renderSmoke as renderSmokeCli } from './wenyan.js'
@@ -61,6 +61,7 @@ export function createPackService({
   workspaceDir = () => undefined,
   env = process.env,
   persistedEnv,
+  hydrateEnv = hydrateDeclaredEnv,
   now = Date.now,
   log = () => {},
   onWarn = () => {},
@@ -415,6 +416,13 @@ export function createPackService({
         staticYaml: presets.staticFallback(definition),
       }
     }
+    // 宿主进程的环境快照是启动时固定的：用户之后用面板 setx 写入的变量，本进程读不到（要重启 DSH 才继承）。
+    // 开会话前把 manifest 声明过、进程里还缺的凭据从 HKCU\Environment 补进本进程 env（只填空位、只在内存），
+    // 包会话里起的 CLI 子进程就能继承到——对所有包通用，不必让用户为一个变量重启。
+    let envHydrated = []
+    try {
+      envHydrated = hydrateEnv(entry.manifest, { env })?.filled ?? []
+    } catch { /* 解析失败只影响「能否免重启」，不影响开会话 */ }
     const controller = sessionController()
     if (controller === undefined || typeof controller.create !== 'function') {
       return { ok: false, code: 'SESSION_UNAVAILABLE', error: '宿主未提供 sessionController，无法开包会话' }
@@ -432,13 +440,14 @@ export function createPackService({
         return { ok: false, code: 'SESSION_CREATE_FAILED', error: 'sessionController.create 未返回 sessionId' }
       }
       try { store.touchPack(entry.id) } catch { /* 打开时间写失败不影响会话 */ }
-      log('pack.open', { detail: { id, sessionId, workspaceId: workspaceId ?? null } })
+      log('pack.open', { detail: { id, sessionId, workspaceId: workspaceId ?? null, envHydrated } })
       return {
         ok: true,
         sessionId,
         presetId: definition.id,
         cwd: target,
         ...(workspaceId === undefined ? {} : { workspaceId }),
+        ...(envHydrated.length === 0 ? {} : { envHydrated }),
       }
     } catch (error) {
       return { ok: false, code: 'SESSION_CREATE_FAILED', error: `开包会话失败：${error?.message ?? error}` }
@@ -485,7 +494,8 @@ export function createPackService({
     const allowed = (entry.manifest?.env ?? []).map(item => item.ref)
     const result = await setx({ ref, value, confirm, allowedRefs: allowed })
     // 审计只记 ref/mode/result——**绝不**记 value。
-    log('pack.env.set', { detail: { id, ref, mode: 'setx', result: result.ok === true ? 'ok' : result.code } })
+    const mode = process.platform === 'win32' ? 'setx' : process.platform === 'darwin' ? 'launchctl' : 'manual'
+    log('pack.env.set', { detail: { id, ref, mode, result: result.ok === true ? 'ok' : result.code } })
     return { ...result, id, ref, restartRequired: result.ok === true }
   }
 

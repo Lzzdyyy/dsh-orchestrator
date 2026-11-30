@@ -33,6 +33,22 @@ export const PACK_DENY_TOOLS = Object.freeze([
 export const PACK_KEEP_TOOLS = Object.freeze(['context'])
 
 /**
+ * 凭据回退规则（平台相关）：插件只管「声明的 ref 在会话里拿得到」，怎么用由包技能决定。
+ * Windows=`HKCU\Environment`，macOS=`launchctl getenv`，其它平台不做持久化读取——不写死某平台命令。
+ */
+function renderEnvRule(envRefs, platform) {
+  if (envRefs.length === 0) return ''
+  const head = `\n- 凭据变量（${envRefs.join('、')}）只有本包声明过的才会被读取（其它变量一律不读）；它可能晚于 DSH 启动才写入（面板设置后宿主进程仍是旧快照，要彻底退出并重启 DSH 才继承）：`
+  const tail = 'env 只是便利入口：仍取不到就按包技能的说明处理，不要自己实现凭据持久化。'
+  const read = platform === 'win32'
+    ? '先用 [Environment]::GetEnvironmentVariable(\'<变量名>\',\'User\') 读进当前进程（仅 Windows，只放内存，不要打印、不要写文件）'
+    : platform === 'darwin'
+      ? '先用 launchctl getenv <变量名> 读进当前进程（仅 macOS，只放内存，不要打印、不要写文件）'
+      : ''
+  return read === '' ? `${head}本平台不做持久化读取，${tail}` : `${head}CLI 报缺凭据但面板显示已设置时，${read}，再重跑；${tail}`
+}
+
+/**
  * 包会话的 persona：身份 + 边界 + CLI 解析规则。
  * 这里**不写**「CLI 已安装」「凭据已设置」这类会过期的话，只给现场读的位置。
  * @param {object} options
@@ -40,14 +56,16 @@ export const PACK_KEEP_TOOLS = Object.freeze(['context'])
  * @param {string} options.installStatePath - `install.json` 绝对路径
  * @param {string} options.stateDir - 包状态目录（`APPDATA` 重定向目标 `.../.state/wenyan`）
  * @param {string} options.workspaceDir - 默认工作目录（用户可改）
+ * @param {string} [options.platform] - 决定凭据回退写法（win32/darwin/其它）
  */
-export function renderPackPersona({ manifest, installStatePath, stateDir, workspaceDir }) {
+export function renderPackPersona({ manifest, installStatePath, stateDir, workspaceDir, platform = process.platform }) {
   const cliLines = manifest.cli.length === 0
     ? '本包没有声明外部 CLI。'
     : manifest.cli.map(cli => {
       const env = cli.env.length === 0 ? '' : `｜凭据变量：${cli.env.join('、')}（只认环境变量，不要落盘/回显）`
       return `- ${cli.id}：${cli.purpose}（包内安装 ${cli.install.package}@${cli.install.version}，license ${cli.install.license}）${env}`
     }).join('\n')
+  const envRule = renderEnvRule(manifest.env.map(item => item.ref), platform)
   return `你是「${manifest.name}」能力包的会话（普通根会话，不写台账、不进任务队列、不派子任务）。
 你的职责：用本包技能把用户的事做完，产物写进工作目录（默认 ${workspaceDir}），交付时用 present 声明文件。
 
@@ -63,7 +81,7 @@ CLI 解析规则（每次执行前都现场读，不要凭记忆）：
 - 安装状态文件：${installStatePath}
 - 只有其中 status = "installed" 且 resolved.node / resolved.entry 都存在时才可执行；
   entry 必须是真路径（pnpm junction 需 realpathSync.native 解析，安装器已回填）。
-- 执行任何 CLI 前把 APPDATA / LOCALAPPDATA 指向：${join(stateDir, '.state', 'wenyan')}（文颜会往这里写 token 存储）。
+- 执行任何 CLI 前把 APPDATA / LOCALAPPDATA 指向：${join(stateDir, '.state', 'wenyan')}（文颜会往这里写 token 存储）。${envRule}
 - 未安装 / 未设置凭据时：如实说明缺什么、给出面板里的入口，**不要自己安装依赖、不要自研替代渲染、不要假成功**。
 
 ## 交付
@@ -91,7 +109,7 @@ export function buildPresetDefinition({ manifest, packRoot, installStatePath, st
       id: 'persona',
       name: '@deepseek-ai/dsh-persona',
       config: {
-        prefix: renderPackPersona({ manifest, installStatePath, stateDir, workspaceDir: workspaceDir === '' ? '当前工作目录' : workspaceDir }),
+        prefix: renderPackPersona({ manifest, installStatePath, stateDir, workspaceDir: workspaceDir === '' ? '当前工作目录' : workspaceDir, platform }),
       },
     },
     { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
