@@ -13,6 +13,7 @@
 //   - 能力包会话是普通根会话：open 只调 `sessionController.create`，不写台账、不进队列。
 
 import { join } from 'node:path'
+import { injectNotification } from '../inject.js'
 import { buildPackFromDraft, renderDryRun } from './generate.js'
 import { buildPresetDefinition } from './preset-template.js'
 import { capabilityPacksUsable } from './platform.js'
@@ -42,6 +43,8 @@ const stableStringify = value => {
  * @param {{ desktop: boolean, profileName?: string }} [options.hostInfo]
  * @param {Array<{id: string, packRoot: string, manifest: object, definition?: object, mode?: string}>} [options.builtin]
  * @param {() => any} [options.sessionController]
+ * @param {(sessionId: string) => any} [options.resolveAgent] - 按会话 id 取活 agent（开场提示词补投用）
+ * @param {(handler: (agent: any) => void) => void} [options.onAgentCreated] - 监听 agent/created（开场提示词补投用）
  * @param {() => any} [options.workspaces] - 宿主 workspaceRegistry（可空）：开包会话优先挂到目标目录所属工作区
  * @param {() => (string | undefined)} [options.workspaceDir]
  * @param {Record<string, string | undefined>} [options.env]
@@ -57,6 +60,8 @@ export function createPackService({
   hostInfo = { desktop: false },
   builtin = [],
   sessionController = () => undefined,
+  resolveAgent = () => undefined,
+  onAgentCreated,
   workspaces = () => undefined,
   workspaceDir = () => undefined,
   env = process.env,
@@ -400,6 +405,42 @@ export function createPackService({
     }
   }
 
+  // ── 开场提示词（pack.json.opening） ─────────────────────────
+  // 包会话是普通根会话、不在协调者名单：`sessionController.create` 只回 sessionId，agent 可能还没建好。
+  // 所以按 sessionId 记一份 pending，`agent/created` 到达（或同一次 open 里 agent 已就绪）时补投；
+  // 投递失败只 warn，**不让 open 失败**——开场白丢一条也胜过开不了会话。
+  const pendingOpenings = new Map()
+  const agentOf = sessionId => {
+    try {
+      return typeof resolveAgent === 'function' ? resolveAgent(sessionId) : undefined
+    } catch {
+      return undefined
+    }
+  }
+  /** 返回 'none'（包没写 opening）/ 'sent' / 'pending'（agent 未就绪，等补投）/ 'failed'。 */
+  const deliverOpening = (sessionId, agent = agentOf(sessionId)) => {
+    const opening = pendingOpenings.get(sessionId)
+    if (opening === undefined) return 'none'
+    if (typeof agent?.steer !== 'function') return 'pending'
+    try {
+      injectNotification(agent, { text: opening })
+    } catch (error) {
+      // 不保留 pending：steer 抛错后重试可能给会话重复塞开场白，宁可少一条。
+      pendingOpenings.delete(sessionId)
+      onWarn(`dsh-orchestrator: 能力包开场提示词投递失败：${error?.message ?? error}`)
+      return 'failed'
+    }
+    pendingOpenings.delete(sessionId)
+    return 'sent'
+  }
+  const flushOpenings = agent => {
+    const sessionId = typeof agent?.id === 'string' ? agent.id : ''
+    if (sessionId === '' || !pendingOpenings.has(sessionId)) return
+    const status = deliverOpening(sessionId, agent)
+    if (status !== 'none') log('pack.opening', { detail: { sessionId, status } })
+  }
+  if (typeof onAgentCreated === 'function') onAgentCreated(agent => flushOpenings(agent))
+
   const open = async (id, { cwd } = {}) => {
     const denied = requireUsable()
     if (denied !== undefined) return denied
@@ -439,8 +480,16 @@ export function createPackService({
       if (typeof sessionId !== 'string' || sessionId === '') {
         return { ok: false, code: 'SESSION_CREATE_FAILED', error: 'sessionController.create 未返回 sessionId' }
       }
+      // 开包开场白：先登记再尝试投递（agent/created 可能已在 create 期间触发，直接试一次就不靠补投）。
+      // 上限只是防「反复开包又永远等不到 agent」把 Map 撑大。
+      let openingStatus = 'none'
+      if (text(entry.manifest.opening) !== '') {
+        if (pendingOpenings.size >= 50) pendingOpenings.delete(pendingOpenings.keys().next().value)
+        pendingOpenings.set(sessionId, entry.manifest.opening)
+        openingStatus = deliverOpening(sessionId)
+      }
       try { store.touchPack(entry.id) } catch { /* 打开时间写失败不影响会话 */ }
-      log('pack.open', { detail: { id, sessionId, workspaceId: workspaceId ?? null, envHydrated } })
+      log('pack.open', { detail: { id, sessionId, workspaceId: workspaceId ?? null, envHydrated, opening: openingStatus } })
       return {
         ok: true,
         sessionId,
@@ -448,6 +497,7 @@ export function createPackService({
         cwd: target,
         ...(workspaceId === undefined ? {} : { workspaceId }),
         ...(envHydrated.length === 0 ? {} : { envHydrated }),
+        ...(openingStatus === 'none' ? {} : { opening: openingStatus }),
       }
     } catch (error) {
       return { ok: false, code: 'SESSION_CREATE_FAILED', error: `开包会话失败：${error?.message ?? error}` }

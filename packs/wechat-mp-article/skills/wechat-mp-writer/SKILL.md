@@ -15,8 +15,30 @@ description: 公众号选题/结构/标题/摘要与平台语气：产出带 fro
 ```
 out/
   article.md      # 正文 + frontmatter（title 必填）
+  brief.md        # 开工前问出来的主题与配图结论（排版/建草稿都读它）
   assets/         # 图片（可选；相对路径从 article.md 所在目录算）
 ```
+
+## 开工前（必做）：先问主题和配图
+
+**动笔之前**先用一句话问用户这两件事，没得到回答不要写正文：
+
+1. **用哪个排版主题**（8 选 1，带编号方便用户回「3」）：
+   1 `default`｜2 `orangeheart`｜3 `rainbow`｜4 `lapis`｜5 `pie`｜6 `maize`｜7 `purple`｜8 `phycat`
+   这是文颜 CLI 的**全部**内置主题（`-t` 直接用这些 id；现场核对用 `wenyan theme -l`）。
+   不要自己编 `juejin_default` / `medium_default` / `toutiao_default` / `zhihu_default` 这类不在列表里的名字。
+2. **要不要配图**：要 → 按下面「配图」章节画封面/正文图；不要 → 纯文字，别加图。
+
+用户说「你定 / 随便」时：主题用 `default`、不配图。结论落 `out/brief.md`，后续格式/建草稿都按它执行：
+
+```markdown
+# 写作 brief
+- theme: lapis
+- images: yes
+- cover: assets/cover.png
+```
+
+`images` 只写 `yes` / `no`；不配图时删掉 `cover` 行。
 
 ## frontmatter（必读）
 
@@ -47,8 +69,17 @@ source_url: https://…（可选，原文链接）
 ## 自检（交付前）
 
 - [ ] `out/article.md` 首行是 `---`，frontmatter 有 `title`
+- [ ] `out/brief.md` 里有 `theme` 与 `images`（用户确实选过，不是自己编的）
 - [ ] 没有绝对路径的图片引用（除有意使用网络图片 URL）
 - [ ] 标题/摘要都是最终版，不是占位符
 - [ ] 正文里没有残留的 TODO、示例假数据、真实凭据
+
+## 配图（`images: yes` 时才做）
+
+需要配图时，直接用 DSH 宿主自带的 Python + Pillow 画（解释器用 `load_workspace_dependencies` 返回的 `python.exe`；系统 `python` / `python3` 是 Store 占位别名，会报 not found）。
+
+- 图存 `assets/`，正文用相对路径 `![](assets/x.png)` 引用；封面写进 frontmatter 的 `cover`。
+- 画什么、几张、尺寸、配色与画法都由你按文章需要决定；中文记得显式加载字体（系统 `msyh` 可用），否则出方块。
+- 公众号封面按 2.35:1 裁切，封面图按这个比例准备即可。
 
 写完告诉用户：下一步可以用 `wechat-mp-format` 看排版，或直接 `wechat-mp-draft` 建草稿（需要先装 CLI + 设置环境变量）。

@@ -31,10 +31,13 @@ LOCALAPPDATA=<stateDir>/wenyan
 ```powershell
 $node = <install.json 的 resolved.node>
 $entry = <install.json 的 resolved.entry>
-& $node $entry render -f out/article.md -t default > out/article.html
+$theme = <out/brief.md 里的 theme>       # 例：lapis
+& $node $entry render -f out/article.md -t $theme > out/article.html
 ```
 
-- `-t/--theme`：主题（`default` 起；可选主题用 `& $node $entry theme -l` 列出，让用户挑）。
+- `-t/--theme`：**按 `out/brief.md` 里定下的主题渲染**（写作阶段已问过用户 8 选 1，不要自己换）。
+  内置主题就是这 8 个：`default`｜`orangeheart`｜`rainbow`｜`lapis`｜`pie`｜`maize`｜`purple`｜`phycat`；
+  现场核对列表用 `& $node $entry theme -l`。`brief.md` 缺失时问一次主题（8 选 1）再渲染，别默认猜。
 - `-h/--highlight`：代码高亮（默认 `solarized-light`）。
 - `--no-mac-style`：关掉代码块 Mac 三色点。
 - `--no-footnote`：关掉脚注。

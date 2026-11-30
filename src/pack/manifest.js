@@ -250,6 +250,10 @@ export function validateManifest(raw) {
     health.push({ id: healthId, kind, spec: { ...spec }, soft: item.soft !== false })
   }
 
+  // ── opening（可选）：开包会话时自动发给新会话的第一句话 ─────────
+  const opening = text(raw.opening)
+  if (opening.length > 1000) fail(`opening 太长（≤1000 字）：${opening.length}`)
+
   // ── research / 时间戳（可选，原样保留可追溯信息） ─────────────
   const research = (Array.isArray(raw.research) ? raw.research : [])
     .filter(item => isObject(item) && text(item.url) !== '')
@@ -279,6 +283,7 @@ export function validateManifest(raw) {
       cli,
       env,
       health,
+      ...(opening === '' ? {} : { opening }),
       research,
       ...(text(raw.createdAt) === '' ? {} : { createdAt: text(raw.createdAt) }),
       ...(text(raw.updatedAt) === '' ? {} : { updatedAt: text(raw.updatedAt) }),

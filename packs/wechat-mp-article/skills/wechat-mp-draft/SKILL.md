@@ -17,7 +17,20 @@ description: 用文颜把 Markdown 建到公众号草稿箱（需 env 凭据与 
    node -e "console.log(!!process.env.WECHAT_APP_ID, !!process.env.WECHAT_APP_SECRET)"
    ```
    任一为 false → 让用户去面板「环境变量」段复制设置命令（Windows `setx` / macOS `launchctl setenv`）或由插件执行，然后**彻底退出并重启 DSH**。
-3. **文章合格**：`out/article.md` 有 frontmatter `title`；图片路径存在（本地相对/绝对或网络 URL）。
+3. **文章合格**：`out/article.md` 有 frontmatter `title`；配图预检通过（见下一节）。
+
+## 建稿前预检图片（封面 + 正文图）
+
+文颜 `publish` 会边渲染边上传图片，缺一张就整次失败（还会留下半条草稿），所以先自己查一遍：
+
+1. 读 `out/brief.md` 的 `images`：`no` 时确认 frontmatter 没有 `cover` 行、正文没有 `![](assets/…)`，有就让用户删掉或回写作阶段补图。
+2. `images: yes` 时列出 `out/article.md` 里**所有图片引用**：frontmatter 的 `cover:` 与正文的 `![](…)`（相对路径按 `article.md` 所在目录解析）。
+3. 逐个 `Test-Path` 本地路径（网络 URL 跳过）：
+   ```powershell
+   Test-Path out/assets/cover.png   # 每张跑一次；期望 True
+   ```
+   任一为 `False` → **停下**，把缺失路径列给用户，回 `wechat-mp-writer` 的「配图」章节用 Python + Pillow 补齐；不要自己拿占位图顶替。
+4. 封面建议 ≥ 1080px 宽（公众号封面是 2.35:1 裁切，太小的图会糊）。
 
 ## 命令
 
@@ -26,10 +39,12 @@ $node = <install.json 的 resolved.node>
 $entry = <install.json 的 resolved.entry>
 $env:APPDATA = '<stateDir>\wenyan'
 $env:LOCALAPPDATA = '<stateDir>\wenyan'
-& $node $entry publish -f out/article.md -t default
+$theme = <out/brief.md 里的 theme>       # 例：lapis
+& $node $entry publish -f out/article.md -t $theme
 ```
 
 - 凭据只走环境变量；**不要**用 `--app-id`、`--env-file` 或 `wenyan credential`（会落盘第三方凭据库）。
+- `-t` 用 `out/brief.md` 里定下的主题（`default`｜`orangeheart`｜`rainbow`｜`lapis`｜`pie`｜`maize`｜`purple`｜`phycat`），与本地预览保持一致。
 - 成功输出形如 `发布成功，Media ID: <id>`。解析出 Media ID 后写入 `out/draft.json`：
 
 ```json

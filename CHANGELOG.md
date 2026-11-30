@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.49.0（2026-12-01）—— 能力包开场自动自我介绍 + 公众号包写作前先问主题/配图
+
+**一句话**：能力包会话一打开就自动收到一条开场提示词（`pack.json` 新增 `opening`，`open` 后投递；agent 没就绪就等 `agent/created` 补投，投递失败只 warn 不阻塞开会话）；公众号包把「先问清楚再写」写进技能：写作前必问 8 选 1 排版主题 + 要不要配图（Python + Pillow 代码画图），结论落 `out/brief.md`，排版与建草稿按选定主题走、建草稿前预检封面与正文图。本机要看到效果需彻底退出 DSH 再启动（内置包与技能在加载时读）。
+
+**改了什么**（代码 + 文档改动与版本 bump 同一条发版提交）：
+- `src/pack/manifest.js`：schema v2 新增可选 `opening`（trim 后 ≤1000 字，超长拒绝），非空时原样进归一化 manifest。
+- `src/pack/service.js`：`open()` 建会话成功后按 sessionId 记 pending 并立刻试投（`injectNotification` → `agent.steer`，与 onboarding 同一出口）；agent 未就绪时保持 pending，由新增 `onAgentCreated` 钩子补投（`flushOpenings` 也对外暴露）；`steer` 抛错只 `onWarn` 并丢弃 pending（避免重试塞重复开场白），**open 仍返回 ok**；返回值与 `pack.open` 日志多一个 `opening: sent|pending|failed`，pending 上限 50 条防泄漏。
+- `index.js`：给 pack service 注入 `resolveAgent`（`agents.get`）与 `onAgentCreated`（`ctx.on('agent/created')`）——包会话不在协调者名单，只能按 sessionId 匹配；工具入口与面板入口都走同一个 `service.open`，改一处两处生效。
+- `packs/wechat-mp-article/pack.json`：包版本 0.2.0 → 0.3.0，新增 `opening`（一句自我介绍 + 写作 → 文颜 8 主题排版 → 公众号草稿箱、不群发 + 结尾问「想写什么主题、要不要配图」），不引用 `task_*` 等被禁工具。
+- `wechat-mp-writer`：新增「开工前必做：先问排版主题（8 选 1）与要不要配图」，结论落 `out/brief.md`（`theme` / `images` / `cover`）；新增「配图」章节——只给方法不给死规格：需要配图时用 DSH 宿主自带的 Python + Pillow 现画（解释器取 `load_workspace_dependencies` 返回的 `python.exe`，系统 `python` 是 Store 占位别名），图存 `assets/`、正文用相对路径引用、封面写 frontmatter `cover`；画什么、几张、尺寸、配色与画法由写作时按文章需要定，中文需显式加载字体，封面按 2.35:1 准备。
+- `wechat-mp-format`：`-t` 改为按 `out/brief.md` 里定下的主题渲染，列出 8 个合法 id（`default`/`orangeheart`/`rainbow`/`lapis`/`pie`/`maize`/`purple`/`phycat`），`brief.md` 缺失时先问一次，不默认猜。
+- `wechat-mp-draft`：新增「建稿前预检图片」——按 `brief.md` 的 `images` 列出 `cover` 与正文图引用逐个 `Test-Path`，缺图就停并回写作阶段补图；`publish` 同样用 brief 的主题。
+- 版本：root 0.48.0 → 0.49.0（`README.md` 四处版本点位同步）。
+
+**验证**：`pnpm test` 全绿；`node scripts/check-version.mjs`（0.49.0 三处一致）、`node scripts/check-docs.mjs`（1800/1800）、`node --check` 三个改动文件通过。
+
 ## 0.48.0（2026-12-01）—— 包 persona 去串味：文颜口径只随声明该 CLI 的包渲染；worker policy 补「动手前先加载写码准则」
 
 **一句话**：能力包 persona 是所有包共用的固定模板，此前把「本包只做到公众号草稿箱 / `APPDATA` 重定向到 `.state/wenyan` / `out/article.md`、`out/article.html`、`out/draft.json`」这套文颜专属约定写死在模板里——只声明 `mmx` 的 `style-film-forge` 包会话也会拿到「不发布/群发：本包只做到公众号草稿箱」这种完全不对的边界。本版改成按 manifest 的 `cli` 声明派生这三段，只有声明 `wenyan` CLI 的包才渲染；同时把「动手写代码或设计方案前先调 `skill({ name: 'karpathy-guidelines' })`」写进 worker policy 的固定句（每回合重渲染），不再只靠模型自觉。

@@ -1118,6 +1118,10 @@ export async function apply(ctx, rawConfig = {}) {
     hostInfo: { desktop: capabilityPacksDesktop },
     builtin: builtinPackState,
     sessionController: () => service('sessionController'),
+    // 包会话不在协调者名单里：开场提示词（pack.json.opening）按 sessionId 匹配，
+    // open 时 agent 还没建好就先挂着，agent/created 一到再补投。
+    resolveAgent: id => service('agents')?.get?.(id),
+    onAgentCreated: handler => ctx.on?.('agent/created', ({ agent } = {}) => handler(agent)),
     // 开包会话：目标目录已是宿主工作区时就挂进去（宿主只在 workspaceId 分支 attachSession；
     // 只给 cwd 的会话会落在「未分组」，UI 打不开正常会话视图）。
     workspaces: () => service('workspaceRegistry'),
