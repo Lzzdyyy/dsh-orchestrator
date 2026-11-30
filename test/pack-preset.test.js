@@ -31,6 +31,20 @@ test('P2 内置公众号包：manifest 合法、三个技能文件都在', () =>
   assert.deepEqual(wechat.manifest.env.map(item => item.ref), ['WECHAT_APP_ID', 'WECHAT_APP_SECRET'])
 })
 
+test('P2 内置风格短片包：manifest 合法、四个技能都在、都引用了 references/', () => {
+  const packs = loadBuiltinPacks()
+  const film = packs.find(item => item.id === 'style-film-forge')
+  assert.ok(film, `内置包未加载：${packs.map(item => item.id).join('、')}`)
+  assert.deepEqual(film.errors, [], film.errors.join('；'))
+  assert.equal(film.manifest.publisher, 'builtin')
+  assert.deepEqual(film.manifest.skills.map(item => item.name), ['film-brief', 'film-consistency', 'film-generate', 'film-assemble-qc'])
+  // 参考文档不进 customSkillDirs，没人引用就默认读不到（审计 S2）。
+  for (const skill of film.manifest.skills) {
+    const text = readFileSync(join(film.packRoot, film.manifest.skillsDir, skill.name, 'SKILL.md'), 'utf8')
+    assert.match(text, /references\//, `${skill.name} 没有引用 references/`)
+  }
+})
+
 test('P2 预设行：包名与 cordis.patch.yml 的 worker 预设同源（不引不存在的插件包）', () => {
   const yml = readFileSync(join(ROOT, 'cordis.patch.yml'), 'utf8')
   const manifest = validateManifest(validManifest()).manifest

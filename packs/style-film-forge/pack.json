@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 2,
+  "id": "style-film-forge",
+  "name": "风格短片工坊",
+  "description": "输入风格 + 时长（必选）+ 剧情/人物/主题，自动产出人物、场景、道具一致的短片：定妆锁形、分镜过审、H3 原生音画生成、拼接混音与质检。",
+  "publisher": "builtin",
+  "version": "1.1.0",
+  "platforms": ["desktop"],
+  "hostBaseline": ">=0.2.2-rc.2 <0.3.0-0",
+  "preset": {
+    "id": "dsh-orchestrator-pack-style-film-forge",
+    "name": "风格短片工坊",
+    "description": "输入风格 + 时长（必选）+ 剧情/人物/主题，自动产出人物、场景、道具一致的短片：定妆锁形、分镜过审、H3 原生音画生成、拼接混音与质检。（能力包会话）",
+    "order": 210
+  },
+  "skillsDir": "skills",
+  "skills": [
+    { "name": "film-brief", "description": "把用户的风格/时长/剧情/人物/主题变成可执行分镜与定妆单（第一步）" },
+    { "name": "film-consistency", "description": "锁人物、锁道具、锁画风：三视图定妆 + 双参考图 + 风格审核闸门" },
+    { "name": "film-generate", "description": "用 MiniMax 出关键帧与原生音画视频段（H3 reference-to-video），含成本与限流经验" },
+    { "name": "film-assemble-qc", "description": "拼接、跨段音频淡化、电平归一、字幕与自检（交付前必跑）" }
+  ],
+  "cli": [{
+    "id": "mmx",
+    "purpose": "MiniMax 官方 CLI：image/video(H3 原生音画)/speech/vision/quota，本包主工具",
+    "optional": true,
+    "install": {
+      "manager": "pnpm",
+      "package": "mmx-cli",
+      "version": "1.0.29",
+      "scope": "pack-local",
+      "registry": "https://registry.npmjs.org",
+      "integrity": "sha512-XVENx8BUyvhSaTNi8nKBCxLFUOMWhEIfXf+5jz6lksxFsvDVyaegOtjrfc1GcjtTAhn+Cen/a2XxY6HOtSyvCg==",
+      "license": "MIT",
+      "sourceUrl": "https://registry.npmjs.org/mmx-cli"
+    },
+    "env": ["MINIMAX_API_KEY"],
+    "notes": "只装包内、不写全局、不改 PATH；ffmpeg 不进包（capability_pack 安装强制 --ignore-scripts，带 postinstall 下载二进制的包装成空壳），按 film-generate §0 在任务目录 npm i ffmpeg-static ffprobe-static --prefix tools"
+  }],
+  "env": [
+    {
+      "ref": "MINIMAX_API_KEY",
+      "kind": "secret",
+      "required": true,
+      "purpose": "MiniMax 平台 API Key（填在包会话里或提前设成同名环境变量）；mmx CLI 用它认证，只需填一次",
+      "consumers": ["cli:mmx"]
+    }
+  ],
+  "health": [
+    { "id": "skills", "kind": "files", "spec": { "paths": [
+      "skills/film-brief/SKILL.md",
+      "skills/film-consistency/SKILL.md",
+      "skills/film-generate/SKILL.md",
+      "skills/film-assemble-qc/SKILL.md"
+    ] } },
+    { "id": "cli", "kind": "command", "soft": true },
+    { "id": "env", "kind": "env", "soft": true, "spec": { "refs": ["MINIMAX_API_KEY"] } }
+  ],
+  "research": [],
+  "createdAt": "2026-11-30T14:50:00.000Z",
+  "updatedAt": "2026-11-30T14:50:00.000Z"
+}

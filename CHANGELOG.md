@@ -1,5 +1,9 @@
 # Changelog
 
+## 未发布
+
+- **新内置能力包 `packs/style-film-forge/`**（4 技能 + 3 参考文档，`publisher: builtin`，包版本 1.1.0）：按 `style-film-forge` 体检报告修正 P0/P1/P2——`video generate --prompt` / `video task get --task-id --model MiniMax-H3` / `vision describe --image --prompt` 三条命令补全、时间码改「Σ实测段长 − i×xfade」、H3 768P 实出 1344×768 与 scale+crop、关键帧黑边裁切、VO 缓存带语速并核时长、字幕 `fontsdir`、原生音轨电平归一、H3 规格/超时/双参考图/负例；三份项目参考文档改成技能正文可达（`anchors-template.md` 改通用占位模板）。发版时并入下个版本号。
+
 ## 0.45.1（2026-11-30）—— 点「主会话」不再新建会话（重启用台账首位）+ 构建产物 dist/ 不入库
 
 **一句话**：`open()` 判断「主协调者还在不在」的依据从「进程里有没有这个 agent」改成「宿主持久层里有没有这条会话」——宿主重启后再点「主会话」打开的是原来那条（`main.session.reuse-cold`），不再新建空会话并把台账首位换过去；同时客户端构建产物 `dist/` 移出仓库（`.gitignore`），需要它的场景（`pnpm test` / `npm pack` / `npm publish`）现建。
