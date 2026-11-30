@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.46.2（2026-11-30）—— 内置包 env 登录文案随 npm 分发：面板填 Key → 重启宿主 → 包会话自动 auth login
+
+**一句话**：`0.46.1` 的 tarball 里 `film-generate` / `pitfalls` 还是旧文案；本版把「面板填 `MINIMAX_API_KEY` → 重启宿主 → 包会话自动 `auth login`」这条说明随 npm 一起发出去。
+
+**改了什么**（文案提交 `491e462` / `0497658`，本版只 bump 版本与补 CHANGELOG）：
+- `skills/film-generate/SKILL.md` §0：未登录时 ① `$env:MINIMAX_API_KEY` 有值就直接 `mmx auth login --api-key $env:MINIMAX_API_KEY --region=… --non-interactive`，② env 为空才向用户要一次 Key；同时写明包声明里的 env 不会注入包会话，面板填完要**彻底退出 DSH 再启动**。
+- `references/pitfalls.md`：澄清 `MINIMAX_API_KEY` 可作 `auth login --api-key` 的 key 来源；只有 env 时 `quota show` 仍 exit 3 `No credentials found`。
+- `pack.json`：env 声明为非必填（`required: false`），`purpose` 写明只作传参来源；健康检查不新增机制，env 仍是一条 soft 存在性检查。
+
+**验证**：`node scripts/check-version.mjs`、`node scripts/check-docs.mjs`（1800/1800）；`pnpm test` 与 `npm publish` 交给 release workflow，发版后回读 npm `latest` 与 tarball 内 `SKILL.md` 含 `$env:MINIMAX_API_KEY`。
+
 ## 0.46.1（2026-11-30）—— 能力包补「干净机器 mmx 登录」说明与环境变量声明修正
 
 **一句话**：`packs/style-film-forge` 按 `mmx` 1.0.29 实测纠正凭据口径——`MINIMAX_API_KEY` 环境变量不是认证来源，`film-generate` §0 补「先 `mmx auth status`，已登录直接用；否则 `auth login --region` 登录一次」步骤，`pitfalls` 补 env/`--region` 事实，`pack.json` 的 env 改为 `required: false` 并写明只作传参来源。
