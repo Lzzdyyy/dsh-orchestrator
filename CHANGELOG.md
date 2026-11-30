@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.47.0（2026-12-01）—— 能力包 env 双平台解析：进程缺失时回退平台用户环境，包会话免重启继承
+
+**一句话**：`pack.json` 声明的 env 变量在宿主进程里缺失时，插件按平台回退读用户级持久环境（Windows `HKCU\Environment` / macOS `launchctl getenv`），开会话前只填空位地补进本进程 env，包会话里起的 CLI 子进程直接继承——用户不必为一个变量重启 DSH；面板的「复制命令 / 直接设置」也按平台给（`setx` / `launchctl setenv`），其它平台给手动说明。
+
+**改了什么**（功能提交 `0df4071`、包级回退文案 `1724224`；本版另修正一处调用顺序）：
+- `src/pack/env.js`：新增 `persistedEnvPresence`（只答布尔）、`persistedEnvValue`（读值，仅进程内）、`resolveEnvValue`（**只认 manifest 声明的 ref**，进程值优先 → 平台用户环境）、`hydrateDeclaredEnv`（补进进程 env，返回只含 ref 名、不含值）；`executeSetx` 支持 macOS `launchctl setenv`，其它平台不执行、回手动说明。
+- `src/pack/service.js`：`open()` 开会话前 hydrate；**R3b 修正**——hydrate 移到「预设已注册 / sessionController 可用 / cwd 齐备」校验之后，校验失败不再往宿主进程 env 写任何值。
+- 内置包文案同步包级 HKCU 回退：`packs/style-film-forge` 的 `film-generate` §0 与 `references/pitfalls.md` 写明「`$env:MINIMAX_API_KEY` 为空时再读 `HKCU\Environment`」；`wechat-mp-draft` 补 macOS `launchctl getenv` 等价写法。
+- `test/pack-env-presence.test.js` / `test/pack-preset.test.js` / `test/pack-service.test.js`：新增双平台解析、只认声明 ref、hydrate 只填空位、值不进返回值/日志等用例。
+
+**已知限制**（本版只记录，不修代码）：
+- **R1**：多行值回读会被截断到首行（`reg query` / `launchctl getenv` 都按单行取）。
+- **R2**：Windows `reg query` 输出按 UTF-8 解码，非 ASCII 值可能出现乱码（API Key 为 ASCII，暂不影响）。
+- **R3**：hydration 后值常驻宿主进程 env，供后续子进程继承——这是设计取舍（值本身对同用户可读）。
+
+**验证**：`node scripts/check-version.mjs`（0.47.0）、`node scripts/check-docs.mjs`（1800/1800）、`node test/pack-env-presence.test.js`、`node test/pack-preset.test.js`、`node test/pack-service.test.js` 本地通过；另用一个临时脚本验证 R3b：预设未注册 / 缺 cwd 两条失败分支都不调用 `hydrateEnv`、不写进程 env，正路仍补 env。`pnpm test` 与 `npm publish` 交给 release workflow，发版后回读 npm `latest`、tarball 内 `src/pack/env.js` 含 `launchctl getenv` 与 Release 资产。
+
 ## 0.46.2（2026-11-30）—— 内置包 env 登录文案随 npm 分发：面板填 Key → 重启宿主 → 包会话自动 auth login
 
 **一句话**：`0.46.1` 的 tarball 里 `film-generate` / `pitfalls` 还是旧文案；本版把「面板填 `MINIMAX_API_KEY` → 重启宿主 → 包会话自动 `auth login`」这条说明随 npm 一起发出去。

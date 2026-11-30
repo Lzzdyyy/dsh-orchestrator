@@ -416,19 +416,19 @@ export function createPackService({
         staticYaml: presets.staticFallback(definition),
       }
     }
-    // 宿主进程的环境快照是启动时固定的：用户之后用面板 setx 写入的变量，本进程读不到（要重启 DSH 才继承）。
-    // 开会话前把 manifest 声明过、进程里还缺的凭据从 HKCU\Environment 补进本进程 env（只填空位、只在内存），
-    // 包会话里起的 CLI 子进程就能继承到——对所有包通用，不必让用户为一个变量重启。
-    let envHydrated = []
-    try {
-      envHydrated = hydrateEnv(entry.manifest, { env })?.filled ?? []
-    } catch { /* 解析失败只影响「能否免重启」，不影响开会话 */ }
     const controller = sessionController()
     if (controller === undefined || typeof controller.create !== 'function') {
       return { ok: false, code: 'SESSION_UNAVAILABLE', error: '宿主未提供 sessionController，无法开包会话' }
     }
     const target = text(cwd) !== '' ? cwd : workspaceDir()
     if (text(target) === '') return { ok: false, code: 'CWD_REQUIRED', error: '缺少 cwd：请给包会话工作目录（默认取主会话目录）' }
+    // 宿主进程的环境快照是启动时固定的：用户之后用面板 setx 写入的变量，本进程读不到（要重启 DSH 才继承）。
+    // 校验都通过后才把 manifest 声明过、进程里还缺的凭据从平台用户环境补进本进程 env（只填空位、只在内存）：
+    // 开会话失败（预设未注册 / 缺 cwd）不留副作用，成功时包会话里的 CLI 子进程才能继承到。
+    let envHydrated = []
+    try {
+      envHydrated = hydrateEnv(entry.manifest, { env })?.filled ?? []
+    } catch { /* 解析失败只影响「能否免重启」，不影响开会话 */ }
     try {
       const workspaceId = await workspaceIdFor(target)
       // workspaceId 与 cwd 不能同时传（宿主 create 会拒）；工作区分支的 cwd 就是工作区路径。
