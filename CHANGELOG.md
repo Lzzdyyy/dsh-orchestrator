@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.50.0（2026-12-01）—— 内置 `refactor` 技能 + 按任务类型路由 policy（重构走 refactor，其余走 karpathy-guidelines）
+
+**一句话**：把「重构」单列成一条随包技能——`skills/refactor/SKILL.md`（645 行正文原样，frontmatter 补 `whenToUse` 判据）进 `BUNDLED_SKILL_NAMES`，协调者预设挂全量、worker 预设 `config.skills` 补一项，两份预设都能 `skill({ name: 'refactor' })`；同时给两份 policy 写同一条路由判据：**重构类任务**（只改结构不改行为：提取/合并函数、改名、拆 god function、删死代码、消除重复）加载 `refactor`，**其余任务**仍走 `karpathy-guidelines`，混入行为变更的按非重构处理。**对用户无可见行为变化**（工具面、配置项、面板都不动），但技能与 policy 是插件加载时读的——已装用户要看到效果需**彻底退出 DSH 再启动**。
+
+**改了什么**（与版本 bump 同一条发版提交，由前置任务 `16e2ce9` 落地）：
+- `skills/refactor/SKILL.md`：新增随包技能（正文原样 645 行，frontmatter 补 `whenToUse`：重构开工前 / 用户说「重构一下」「清理这段代码」时用；混入行为变更的不按重构处理）。
+- `src/skill-bundled.js`：`BUNDLED_SKILL_NAMES` 加 `refactor`——唯一清单，注册进协调者预设作用域全量、worker 预设按 `config.skills` 子集过滤。
+- `cordis.patch.yml`：worker 预设 `skill-bundled` 的 `config.skills` 加 `refactor`（协调者仍默认全量），注释同步为「按任务类型路由」；补丁仍恰好协调者 + worker 两处。
+- `src/copy.js` / `index.js` / `src/prompt-layers.js`：`WORKER_SKILL_HINT`（W1 唯一措辞）由「必须先加载 karpathy-guidelines」改为按类型路由的一句、判据写进句子；协调者 L1 硬规则段加一行同口径路由；W1 固定八句与 L1 分层 `owns` 的注释同步（不新增句子）。
+- `src/tools.js`：`task_create.group` 描述补任务组判据——同一需求拆出的多条、有 `dependsOn` 链的放同一 group，跨需求分开，组名取需求语义。
+- `docs/ARCHITECTURE.md` / `docs/TOOLS.md` / `docs/testing.md`：技能清单与测试清单等量替换（总行数仍 1800/1800）。
+- 测试：`test/skill-bundled.test.js` / `test/config.test.js` / `test/copy-consistency.test.js` 新增「refactor 已注册、两份预设都能加载、两份 policy 同口径」断言；`test/policy-budget.test.js` 上限随硬规则段 +140 码点同步（TOTAL 2450→2600、hard 1050→1170、minimal 1350→1480、W1 1350→1380）。
+- 版本：root 0.49.1 → 0.50.0（`README.md` 四处版本点位同步）；`engines.dsh` 基线未动。
+
+**验证**：`pnpm test` 全绿——1663 tests / 1658 pass / 0 fail / 5 skipped（含 `pretest` 的 `vite build` + `check-client-size`（195.2 KB / 199872 B，预算 204800 B）+ `check-docs`（1800/1800））；`node scripts/check-version.mjs` 核对 0.50.0 三处一致。`npm publish` 交给 release workflow（推 `v0.50.0` tag 触发），本地不发布。
+
 ## 0.49.1（2026-12-01）—— 公众号包开场提示词改成「直接说欢迎词」
 
 **一句话**：把用户在 `packs/wechat-mp-article/pack.json` 上改过的 `opening` 回灌仓库——原来那段是「一段自我介绍稿」，agent 容易照抄或解释；改成「【开场任务】」指令：直接用轻松自然的中文说 2–3 句欢迎词，不解释这条提示、不调用工具，讲清「选题 → 写稿 → 文颜排版（8 个内置主题）→ 建公众号草稿箱（只建草稿，不群发）→ 按需配封面/正文图」，最后问这次想写什么主题、要不要配图。安装副本要重启 DSH 才读到新包（内置包在加载时读）。
