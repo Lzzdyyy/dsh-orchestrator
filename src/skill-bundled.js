@@ -34,7 +34,7 @@ export const inject = ['skills']
  */
 export const BUNDLED_SKILL_NAMES = Object.freeze([
   'grill-me', 'orch-worktree', 'orch-task-chain', 'orch-parallel', 'dispatch-gates', 'approval-flow',
-  'karpathy-guidelines',
+  'karpathy-guidelines', 'refactor',
 ])
 
 /** 技能文件位置（`files` 白名单里有 `skills/`，安装后与 index.js 同目录）。 */

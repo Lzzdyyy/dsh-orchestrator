@@ -1496,7 +1496,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         enum: [CHAIN_AUTO],
         description: CHAIN_AUTO_TOOL_DESC,
       },
-      group: str('可选分组名，如“登录改造”；面板按组汇总进度'),
+      group: str('可选分组名，如“登录改造”。判据：同一需求拆出的多条子任务、或彼此有 dependsOn 链的，放同一个 group；'
+        + '跨需求、互不相关的不同 group；组名取需求语义。理由：便于管理与观察——面板按组汇总进度、task_list({ group }) 可按组过滤。'),
       goalRounds: {
         type: 'number',
         description: '续跑轮次预算 0–50（默认 0 = 不续跑）。>0 时平台 goal 以 maxGoalRounds=N 保持 armed，由宿主轮次驱动；'

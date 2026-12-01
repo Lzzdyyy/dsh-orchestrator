@@ -76,6 +76,32 @@ test('karpathy-guidelines 随包：四条准则要点齐全（先想后写 / 最
   }
 })
 
+test('refactor 随包：正文要点齐全（行为不变 / 小步 / 代码坏味道 / 常用操作），两份预设各自可见', () => {
+  const skill = readBundledSkill('refactor')
+  assert.equal(skill.name, 'refactor')
+  assert.ok(skill.description.length > 20, 'description 要能当路由摘要')
+  assert.ok(typeof skill.whenToUse === 'string' && skill.whenToUse.length > 20, 'whenToUse 必填（重构类任务开工前触发）')
+  for (const pattern of [
+    /## Overview/,
+    /## Refactoring Principles/,
+    /Behavior is preserved/,
+    /## Common Code Smells & Fixes/,
+    /## Common Refactoring Operations/,
+    /Extract Method/,
+  ]) {
+    assert.match(skill.content, pattern)
+  }
+  // 协调者预设（不带 config = 全量）与 worker 预设子集都要能注册到 refactor。
+  const coordinator = fakeSkillCtx()
+  apply(coordinator.ctx)
+  assert.ok(coordinator.registered.some(item => item.name === 'refactor'), '协调者全量注册缺 refactor')
+  const worker = fakeSkillCtx()
+  apply(worker.ctx, { skills: ['karpathy-guidelines', 'refactor'] })
+  assert.deepEqual(worker.registered.map(item => item.name), ['karpathy-guidelines', 'refactor'])
+  // karpathy-guidelines 仍在：路由的另一半，不许在半路被删掉。
+  assert.ok(BUNDLED_SKILL_NAMES.includes('karpathy-guidelines'))
+})
+
 test('apply 注册全部随包技能：预设作用域、source=bundled、正文不带 frontmatter', () => {
   assert.deepEqual(inject, ['skills'], '要声明 skills 服务依赖，否则预设里拿不到注册表')
   const { ctx, registered, warnings } = fakeSkillCtx()

@@ -68,6 +68,47 @@ test('协调者 policy：done 后默认保持待确认，不主动 action:close'
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })
 
+// 2026-12-01 用户拍板：重构类任务用 refactor 技能，非重构任务继续 karpathy-guidelines。
+// 两份 policy 都必须带路由规则与判据（只改结构不改行为 = 重构；混入行为变更按非重构），
+// 否则执行者要么按 karpathy 做重构（缺「行为不变 / 小步 / 测试先行」），要么把混合改动当纯重构。
+test('policy 技能路由：重构 → refactor，其余 → karpathy-guidelines（L1 与 W1 同口径）', () => {
+  for (const [label, text] of [
+    ['L1 协调者 policy', renderCoordinatorPolicy({})],
+    ['W1 任务执行者 policy', renderWorkerPolicy()],
+  ]) {
+    assert.match(text, /refactor/, `${label} 缺 refactor 技能路由`)
+    assert.match(text, /karpathy-guidelines/, `${label} 缺 karpathy-guidelines 兜底路由`)
+    assert.match(text, /只改结构不改行为/, `${label} 缺「重构 = 只改结构不改行为」判据`)
+    assert.match(text, /非重构/, `${label} 缺「混入行为变更按非重构」判据`)
+  }
+})
+
+// 任务组判据（2026-12-01 用户方向「相关任务应尽量放在同一个任务组里，便于管理与观察」）。
+// 落点选 `task_create.group` 的字段描述：工具 schema 每回合随工具目录进协调者上下文，
+// 位置就在「派发那一刻 + group 参数旁」，既不用占 L1 硬规则段（实测 1135/1170 已无余量），
+// 也不会出现 policy 与工具描述两套说法。三条新增规则（技能路由 ×2 + 任务组）各占各的落点、互不覆盖。
+test('任务组判据：task_create.group 描述给可执行判据（同需求/依赖链同组，跨需求不同组）', () => {
+  const tool = createTools({ db: {}, config: loadConfig({}) }).find(item => item.name === 'task_create')
+  const group = tool.parameters.properties.group.description
+  for (const fragment of [
+    '同一需求拆出的多条子任务',
+    '有 dependsOn 链的',
+    '放同一个 group',
+    '跨需求、互不相关的不同 group',
+    '组名取需求语义',
+    '便于管理与观察',
+    '面板按组汇总进度',
+    'task_list({ group })',
+  ]) {
+    assert.ok(group.includes(fragment), `task_create.group 判据缺：${fragment}`)
+  }
+  assert.doesNotMatch(group, /尽量|建议/, '判据不许退化成「尽量」类软话')
+  // 与技能路由三条规则同层：各自落点都在、措辞互不覆盖。
+  assert.match(renderCoordinatorPolicy({}), /重构类任务.*refactor.*karpathy-guidelines/s)
+  assert.match(renderWorkerPolicy(), /重构类任务.*refactor.*karpathy-guidelines/s)
+  assert.equal(group.includes('refactor') || group.includes('karpathy-guidelines'), false, '任务组描述不该混入技能路由')
+})
+
 test('协调者 policy：progress 只是信号——动作指令只在通知尾部，L1 不再重复', async () => {
   const policy = renderCoordinatorPolicy({})
   // 去重第一批（2026-11-29）：progress 的动作指令随通知尾部逐条送达（notify.js 的 progressHint），
@@ -469,6 +510,4 @@ test('面板文案与服务端同值：STATUS_LABEL / PLAN_STATE_LABEL 不在客
   }
   assert.equal(clientStatus.missing, '缺失')
 })
-
-
 

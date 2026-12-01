@@ -176,7 +176,7 @@ ${PARALLEL_CRITERIA}。`
  * 为什么从 brief/persona 迁过来：brief 与 persona 只在**出生那一刻**到达子会话，续派或多轮之后
  * 容易被上下文挤掉；per-turn policy 每回合重渲染，口径不会丢。句子本体全部来自 `src/copy.js`
  * （`WORKER_POLICY_LINES`），本模块只决定哪一句在什么条件下出现：
- *   - 固定八句：先读详情 / 动手前加载写码准则 / 改动范围 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
+ *   - 固定八句：先读详情 / 动手前按任务类型加载技能（重构 → refactor，其余 → karpathy-guidelines）/ 改动范围 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
  *   - 条件一句：worktree 装依赖，仅当台账 `worktree_state` 属于真隔离（requested/created/reused）。
  *
  * @param {{ worktreeState?: string }} [task]  台账任务的 `worktree_state`（可空）
@@ -211,7 +211,7 @@ export const PROMPT_LAYERS = Object.freeze([
     owns: Object.freeze([
       '工具可用与禁用（能用 task_* 7 个 + read_workspace + skill/present/schedule；读整机文件/检索派只读子任务；subagent_codex / subagent_claude_code 等直连子代理工具只允许子会话用；禁用 wait_agent 与团队工具）',
       '复杂需求开工前用 grill-me 技能拷问（多轮前沿提问、每问带推荐、决策归用户、grill ≠ 批准）',
-      '技能加载用于判断派活（只读不执行：按需 1–2 个、能直接回答的不加载、读到的写进 task_create）',
+      '技能加载用于判断派活（只读不执行：按需 1–2 个、能直接回答的不加载、读到的写进 task_create）；按任务类型路由：重构 → refactor，其余 → karpathy-guidelines',
       '能直接回答就不委派（只有新鲜取证/写文件/跨仓库证据才 task_create）',
       '交付与确认的决策口径（done 不是终态、默认保持待确认、何时 task_message({ action: "close" })、何时追问）',
       'done 后独立复核（对需要独立验证的改动，可再派一条全新只读子任务、不复用原会话避免自证；不强制每个 done 都复核）',

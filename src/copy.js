@@ -391,13 +391,17 @@ export const WORKER_DETAIL_HINT = '开工前先调 task_detail（参数 task_id 
   + '详情以台账为准，brief 只是指针。'
 
 /**
- * 动手前先加载写码准则（W1 唯一措辞，2026-12-01 用户原话：「补一句最小强制：在 WORKER_POLICY_LINES 里加
- * 动手写代码或设计方案前先 skill({name:'karpathy-guidelines'})」）。
+ * 动手前按任务类型加载技能（W1 唯一措辞，2026-12-01 用户原话「补一句最小强制：在 WORKER_POLICY_LINES 里加
+ * 动手写代码或设计方案前先 skill({name:'karpathy-guidelines'})」，同日再拍板「重构任务采用 refactor 技能，
+ * 除重构外的任务还是使用 karpathy-guidelines」）。
  *
  * 为什么要写死：这条原先只靠模型自觉，persona / brief 都没有强制口径，续派多轮后更容易丢。
+ * 判据写进句子里（只改结构不改行为 = 重构；混入行为变更按非重构），避免「重构」被当成「随便改改」。
  */
-export const WORKER_SKILL_HINT = '动手写代码或设计方案前必须先调 skill({ name: \'karpathy-guidelines\' }) 加载该技能，'
-  + '再按它的准则做最小改动。'
+export const WORKER_SKILL_HINT = '动手写代码或设计方案前先加载技能：重构类任务（只改结构不改行为：'
+  + '提取/合并函数、改名、拆 god function、删死代码、消除重复）调 skill({ name: \'refactor\' })；'
+  + '其余任务调 skill({ name: \'karpathy-guidelines\' }) 并按它的准则做最小改动；'
+  + '混入行为变更的任务按非重构处理。'
 
 /**
  * 执行期上报（W1 唯一措辞）。

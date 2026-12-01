@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { loadConfig } from '../src/config.js'
+import { BUNDLED_SKILL_NAMES } from '../src/skill-bundled.js'
 
 test('loadConfig 填默认值', () => {
   const config = loadConfig({})
@@ -301,7 +302,7 @@ test('协调者不挂整机读/搜工具：tool-fs / tool-fs-search 整行移除
   assert.doesNotMatch(personaLine, /glob|grep/, 'persona 不应再提 glob/grep')
 })
 
-test('协调者挂随包技能全量 + 本地技能发现：skill-filesystem / skill-bundled / tool-skill 各一行，worker 只取 karpathy 子集', () => {
+test('协调者挂随包技能全量 + 本地技能发现：skill-filesystem / skill-bundled / tool-skill 各一行，worker 取写码/重包子集', () => {
   const source = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
   const worker = presetPlugins(source, 'dsh-orchestrator-worker')
@@ -336,8 +337,12 @@ test('协调者挂随包技能全量 + 本地技能发现：skill-filesystem / s
   assert.equal(workerRegister.length, 1, 'worker 预设应恰好一行 skill-bundled（只注册子集）')
   const workerRegisterText = workerRegister[0].lines.join('\n')
   assert.match(workerRegisterText, /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-bundled'/)
-  assert.match(workerRegisterText, /skills:\s*\n\s+- karpathy-guidelines/, 'worker 只注册 karpathy-guidelines')
+  // 路由口径：重构类任务走 refactor，其余走 karpathy-guidelines；两者都必须下放给子会话。
+  assert.match(workerRegisterText, /skills:\s*\n\s+- karpathy-guidelines\n\s+- refactor/, 'worker 注册 karpathy-guidelines + refactor')
   assert.doesNotMatch(workerRegisterText, /grill-me|orch-|dispatch-gates|approval-flow/, '编排指引不得下放给子会话')
+  // 两份预设都可见：协调者不带 config = BUNDLED_SKILL_NAMES 全量，清单里必须有 refactor 且 karpathy 未移除。
+  assert.ok(BUNDLED_SKILL_NAMES.includes('refactor'), '协调者全量清单缺 refactor：只 warn 跳过 = 协调者看不到该技能')
+  assert.ok(BUNDLED_SKILL_NAMES.includes('karpathy-guidelines'), 'karpathy-guidelines 不得从随包清单移除')
   assert.equal((source.match(/id: skill-bundled/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 skill-bundled')
   // 两行 skill-filesystem：协调者 + worker 各一行（重复行会让 loader 报重复 id）。
   assert.equal((source.match(/id: skill-filesystem/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 skill-filesystem')
