@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.50.1（2026-12-04）—— `task_create` 的权限互斥改报工具错误（不再伪装成成功文本）
+
+**一句话**：`task_create` 传了互斥的权限参数（`planFirst` + `readOnly`、`access:"full"` + `readOnly`、`access:"full"` + `planFirst`）时，原来把拒绝原因当普通**成功返回值**交给模型——模型看到「文本返回」就以为工具调用没问题，既不建任务也不停下来，于是它换着参数反复重试或静默降级。本版这三处互斥拒绝改为**抛出工具错误**：宿主把调用标成失败，错误文案带「未创建任务 / 不要用相同参数重试 / 不要改成更高权限 / 无法省略冲突字段就停下告知用户」；`task_create` 自己的兜底 `catch` 只对普通的执行期异常仍返回文本，权限冲突这类错误原样上抛。
+
+**改了什么**（代码已在 `45e4bd9` 由 PR #4 合入，本提交只抬版本与写 CHANGELOG）：
+- `src/tools.js`：新增 `TaskCreatePermissionConflict`（message 统一追加「未创建任务。不要用相同参数重试，也不要改成更高权限；若无法省略冲突字段，请停止并告知用户。」）；三处互斥判断（planFirst+readOnly、access:"full"+readOnly、access:"full"+planFirst）由 `return '…'` 改为 `throw new TaskCreatePermissionConflict(…)`；工具入口 `catch` 对这类错误直接 `throw`，其余异常仍返回「任务协调失败：…」文本。
+- `test/access-full.test.js`：`access:'full'` 与 `readOnly` / `planFirst` 互斥用例由「断言返回文本」改为 `assert.rejects`，并断言文案含「省略 access / 不要用相同参数重试」；仍断言不建任务、不派发。
+- `test/plan-mode.test.js`：P8 的 `planFirst` 与 `readOnly` 互斥用例同样改为 `assert.rejects`（含「互斥 / 二选一 / 不要用相同参数重试」），仍断言不建任务、不派发。
+- 行为面：拒绝时依旧在创建期拦住、不建任务、不派发子会话，只是从「成功文本」变成「工具错误」；已派发任务、既有参数形状、面板与配置项均不变。`engines.dsh` 基线未动。
+- 版本：root 0.50.0 → 0.50.1（`README.md` 四处版本点位同步）。
+
+**验证**：`pnpm test` 全绿（含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`pnpm run check:client`、`pnpm run check:client-size`、`node scripts/check-version.mjs`（0.50.1 三处一致）、`node scripts/check-docs.mjs` 均通过。`npm publish` 交给 release workflow（推 `v0.50.1` tag 触发），本地不发布。
+
 ## 0.50.0（2026-12-01）—— 内置 `refactor` 技能 + 按任务类型路由 policy（重构走 refactor，其余走 karpathy-guidelines）
 
 **一句话**：把「重构」单列成一条随包技能——`skills/refactor/SKILL.md`（645 行正文原样，frontmatter 补 `whenToUse` 判据）进 `BUNDLED_SKILL_NAMES`，协调者预设挂全量、worker 预设 `config.skills` 补一项，两份预设都能 `skill({ name: 'refactor' })`；同时给两份 policy 写同一条路由判据：**重构类任务**（只改结构不改行为：提取/合并函数、改名、拆 god function、删死代码、消除重复）加载 `refactor`，**其余任务**仍走 `karpathy-guidelines`，混入行为变更的按非重构处理。**对用户无可见行为变化**（工具面、配置项、面板都不动），但技能与 policy 是插件加载时读的——已装用户要看到效果需**彻底退出 DSH 再启动**。
