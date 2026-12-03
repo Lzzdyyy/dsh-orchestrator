@@ -141,14 +141,12 @@ test('access 非法值：创建期报错并提示，不建任务、不派发', a
 
 test("access:'full' 与 readOnly / planFirst 互斥（创建期拒绝，不建任务）", async () => {
   const { db, dispatcher, tools } = await setup()
-  const withReadOnly = await call(tools, 'task_create', {
+  await assert.rejects(call(tools, 'task_create', {
     ...sampleBrief({ title: '互斥-只读' }), access: 'full', readOnly: true,
-  })
-  assert.match(withReadOnly, /与只读（readOnly）互斥/)
-  const withPlan = await call(tools, 'task_create', {
+  }), /与只读（readOnly）互斥.*省略 access.*不要用相同参数重试/)
+  await assert.rejects(call(tools, 'task_create', {
     ...sampleBrief({ title: '互斥-计划' }), access: 'full', planFirst: true,
-  })
-  assert.match(withPlan, /与计划模式（planFirst）互斥/)
+  }), /与计划模式（planFirst）互斥.*省略 access.*不要用相同参数重试/)
   assert.equal(listTasks(db).length, 0)
   assert.equal(dispatcher.calls.filter(item => item.kind === 'spawn').length, 0)
   db.close()

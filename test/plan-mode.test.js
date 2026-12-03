@@ -270,9 +270,10 @@ test('P8 task_create：字符串 "true" 不生效（只认显式布尔）', asyn
 
 test('P8 task_create：planFirst 与 readOnly 互斥，创建期拒绝且不建任务', async () => {
   const { db, dispatcher, tools } = await setupTools()
-  const text = await mainCall(tools, 'task_create', sampleBrief({ title: '冲突', planFirst: true, readOnly: true }), {})
-  assert.match(text, /互斥/)
-  assert.match(text, /二选一/)
+  await assert.rejects(
+    mainCall(tools, 'task_create', sampleBrief({ title: '冲突', planFirst: true, readOnly: true }), {}),
+    /互斥.*二选一.*不要用相同参数重试/,
+  )
   assert.equal(listTasks(db).length, 0)
   assert.equal(dispatcher.calls.length, 0)
   db.close()
