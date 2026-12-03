@@ -84,6 +84,12 @@ import { WRITE_DOMAIN_DENIED } from './action-errors.js'
 // 0.32.0 能力包工厂：工具定义在 src/pack/tool.js（参数校验 + 文案），闸门/回滚在 src/pack/service.js。
 import { createCapabilityPackTool } from './pack/tool.js'
 
+class TaskCreatePermissionConflict extends Error {
+  constructor(message) {
+    super(`${message} 未创建任务。不要用相同参数重试，也不要改成更高权限；若无法省略冲突字段，请停止并告知用户。`)
+  }
+}
+
 const objectSchema = properties => ({ type: 'object', properties, additionalProperties: false })
 const str = description => ({ type: 'string', description })
 const strList = description => ({ type: 'array', items: { type: 'string' }, description })
@@ -588,6 +594,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       try {
         return await execute(args ?? {}, exec ?? {})
       } catch (error) {
+        // 让宿主将权限冲突标为工具错误，而不是成功返回的文本。
+        if (error instanceof TaskCreatePermissionConflict) throw error
         return `任务协调失败：${error?.message ?? error}`
       }
     },
@@ -1523,7 +1531,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       const planFirst = args.planFirst === true
       if (planFirst && readOnly) {
         log('task.create.rejected', { agentId, detail: { reason: 'plan-readonly-conflict', callId } })
-        return '计划模式（planFirst）与只读（readOnly）互斥：只读任务永远不切回可写，而计划批准后要执行。请二选一（要计划就只传 planFirst:true）。'
+        throw new TaskCreatePermissionConflict('计划模式（planFirst）与只读（readOnly）互斥。请按用户授权二选一，省略另一个字段。')
       }
       // per-task 访问级别：只接受显式 'full'，空值等价于没传（沿用会话策略）。
       // 其余值（'workspace-write' / 'read-only' / 'true' / 数字…）一律拒绝，不静默降级成默认——
@@ -1540,11 +1548,11 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       // 互斥：只读是硬拦写、计划阶段靠只读沙箱兜底，都不可能同时要完整访问。
       if (fullAccess && readOnly) {
         log('task.create.rejected', { agentId, detail: { reason: 'access-readonly-conflict', callId } })
-        return '完整访问（access:"full"）与只读（readOnly）互斥：只读任务永远不写文件，完整访问恰是为了放开写。请二选一。'
+        throw new TaskCreatePermissionConflict('完整访问（access:"full"）与只读（readOnly）互斥。只读任务须保留 readOnly:true，省略 access。')
       }
       if (fullAccess && planFirst) {
         log('task.create.rejected', { agentId, detail: { reason: 'access-plan-conflict', callId } })
-        return '完整访问（access:"full"）与计划模式（planFirst）互斥：计划阶段靠只读沙箱硬拦写操作，批准后才切回可写。请先 planFirst 探索，批准后再决定要不要派完整访问任务。'
+        throw new TaskCreatePermissionConflict('完整访问（access:"full"）与计划模式（planFirst）互斥。计划任务须保留 planFirst:true，省略 access。')
       }
       // P2-2：续跑轮次预算。只认 0–50 的整数；非法值明确拒绝，不静默降级成 0
       // （「我配了续跑但它没跑」是最难排的一类问题）。
