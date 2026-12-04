@@ -861,6 +861,7 @@ export async function apply(ctx, rawConfig = {}) {
     // 0.36.0：派发/投递的 parent 按**任务的协调者**取（名单成员各自派各自的任务）。
     agentById: coordinatorAgentOf,
     provider: config.spawnProvider,
+    llm: () => ctx.get?.('llm'),
     // 子会话预设（dispatch 里落到启动 spec 的 agentPreset）：默认 worker，调试时可指 orch-debug。
     workerPreset: config.workerPreset,
     onWarn: warnings,

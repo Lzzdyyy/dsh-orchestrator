@@ -10,6 +10,7 @@ import { createSettlementReporter } from '../src/settlement.js'
 import { createNotifier } from '../src/notify.js'
 import { DELIVERED_HINT } from '../src/copy.js'
 import { createQueue } from '../src/queue.js'
+import { createSubagentDispatcher } from '../src/dispatch.js'
 import { captureLastMessage } from '../src/last-message.js'
 import { resolveMessageBody } from '../src/message-body.js'
 import { createBodySource } from '../src/session-body.js'
@@ -102,6 +103,73 @@ async function setup(options = {}) {
 const MAIN_TOOLS = new Set([
   'task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace',
 ])
+
+test('native worker pins survive the ledger and fail closed before activation', async () => {
+  const specs = []
+  const backend = { capabilities: { agentOptions: true }, prepareContinuable() {} }
+  const parent = { id: 's-1', session: { id: 's-1', header: {} } }
+  let loseRoute = false
+  let stall
+  const registry = {
+    listModels: async () => [{ id: 'a' }, { id: 'b' }],
+    async resolveCallConfig(pin) {
+      if (stall) await stall(pin)
+      if (loseRoute || pin.reasoningEffort === 'invalid') throw new Error('private adapter error')
+      return pin
+    },
+  }
+  const dispatcher = createSubagentDispatcher({
+    agentById: () => parent,
+    llm: () => registry,
+    subagents: {
+      getProvider: () => backend,
+      async startActivation(spec) {
+        specs.push(spec)
+        if (spec.agentOptions?.model === 'b') throw new Error("reading 'request'")
+        return { childId: spec.childId, result: Promise.resolve({ stopReason: 'completed' }) }
+      },
+    },
+  })
+  const { db, tools, queue } = await setup({ dispatcher })
+  try {
+    const pin = { provider: 'fixture', model: 'a', reasoningEffort: 'low' }
+    const create = (title, worker) => tools.task_create.execute(sampleBrief({ title, worker, readOnly: true }), { agent: parent })
+    await create('unrouted')
+    await create('first', pin)
+    await create('second', { provider: 'fixture', model: 'b' })
+    assert.deepEqual(specs.map(spec => spec.agentOptions), [undefined, pin, { provider: 'fixture', model: 'b' }])
+    assert.ok(specs.every(spec => !Object.hasOwn(spec, 'request')))
+    const rows = () => listTasks(db)
+    assert.deepEqual(rows().find(task => task.title === 'first').brief.worker, pin)
+    assert.match(rows().find(task => task.title === 'second').error, /WORKER_START_FAILED/)
+    assert.match(await create('unknown option', { ...pin, access: 'full' }), /INVALID_WORKER/)
+    assert.match(await create('unknown effort', { ...pin, reasoningEffort: 'invalid' }), /WORKER_ROUTE_UNAVAILABLE/)
+    assert.equal(rows().length, 3)
+
+    loseRoute = true
+    const stale = createTask(db, { brief: sampleBrief({ title: 'stale', worker: pin }), coordinatorSession: parent.id })
+    await queue.enqueueAndPump(stale.id)
+    assert.match(getTask(db, stale.id).error, /WORKER_ROUTE_UNAVAILABLE/)
+    assert.equal(specs.length, 3)
+
+    loseRoute = false
+    const stopping = createTask(db, { brief: sampleBrief({ title: 'stopping', worker: pin }), coordinatorSession: parent.id })
+    let reached, release
+    const entered = new Promise(resolve => { reached = resolve })
+    const pending = new Promise(resolve => { release = resolve })
+    stall = () => { reached(); return pending }
+    const pumping = queue.enqueueAndPump(stopping.id)
+    await entered
+    transition(db, stopping.id, 'cancelled')
+    release()
+    await pumping
+    assert.equal(getTask(db, stopping.id).status, 'cancelled')
+    assert.equal(specs.length, 3)
+  } finally {
+    queue.stop()
+    db.close()
+  }
+})
 const call = (tools, name, args, exec) => {
   const resolved = MAIN_TOOLS.has(name) ? { agent: { id: 's-1' }, ...(exec ?? {}) } : exec
   return tools[name].execute(args, resolved)

@@ -1464,6 +1464,14 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', objectSchema({
       title: str('一句话任务名，卡片上显示'),
       goal: str('要达成的目标，一两句话'),
+      worker: {
+        ...objectSchema({
+          provider: str('原生模型供应商 ID'),
+          model: str('原生模型 ID'),
+          reasoningEffort: str('可选：该模型支持的推理强度 ID'),
+        }),
+        required: ['provider', 'model'],
+      },
       constraints: strList('约束，可空'),
       acceptance: strList('验收标准，至少一条'),
       checks: {
@@ -1553,6 +1561,17 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       if (fullAccess && planFirst) {
         log('task.create.rejected', { agentId, detail: { reason: 'access-plan-conflict', callId } })
         throw new TaskCreatePermissionConflict('完整访问（access:"full"）与计划模式（planFirst）互斥。计划任务须保留 planFirst:true，省略 access。')
+      }
+      let worker
+      if (args.worker !== undefined) {
+        if (typeof dispatcher.validateWorker !== 'function') return 'WORKER_UNSUPPORTED'
+        try {
+          worker = await dispatcher.validateWorker(args.worker, exec?.signal)
+          exec?.signal?.throwIfAborted()
+        } catch (error) {
+          if (exec?.signal?.aborted) throw error
+          return ['INVALID_WORKER', 'WORKER_ROUTE_UNAVAILABLE'].includes(error?.code) ? error.code : 'WORKER_UNSUPPORTED'
+        }
       }
       // P2-2：续跑轮次预算。只认 0–50 的整数；非法值明确拒绝，不静默降级成 0
       // （「我配了续跑但它没跑」是最难排的一类问题）。
@@ -1822,6 +1841,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       // JSON.stringify 会丢掉 undefined，无 target 时 brief 与旧版一致；只读/计划/完整访问/经验/验收才写入标记。
       const brief = {
         ...args,
+        ...(worker === undefined ? {} : { worker }),
         // 清洗后的标题：brief_json 是 task_detail 的原文来源，不能让裸编号从这里回流出用户面。
         title,
         // 存规范化后的 spec（command 仍是 argv 数组 + 毫秒超时），不存原始入参：快照要稳定可重放。
