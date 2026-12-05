@@ -299,7 +299,7 @@
 | 文案域 | 真源常量 | 复用到 |
 |---|---|---|
 | 计划阶段 | `PLAN_PHASE_LINES` / `PLAN_FIRST_DETAIL` / `EXIT_PLAN_MODE_DENIAL` / `PLAN_STATUS_LINES` / `PLAN_APPROVE_CALL` / `PLAN_MESSAGE_NOTES` / `planDocPathText()` / `planCreateReceipt()` / `PLAN_SAVE_TOOL_DESC` / `planSavedNextStep` | `task/detail`（L3）、`plan-mode`、`plan-doc`、`tools`、`panel-actions`、`dispatch`、`index.js` |
-| 两段式终态 | `DELIVERY_LINES` / `DELIVERY_NOT_FINAL` / `DELIVERED_HINT` / `finishHint()` / `deliveredReceiptNote` | `task/detail`、`brief`、`notify`、`prompt-layers`、`write/guard`、`tools`、`deps` / `tool-migrations` |
+| 两段式终态 | `DELIVERY_LINES` / `DELIVERY_NOT_FINAL` / `DELIVERED_HINT` / `finishHint()` | `task/detail`、`brief`、`notify`、`prompt-layers`、`write/guard`、`tools`、`deps` / `tool-migrations` |
 | 完整访问 | `ACCESS_FULL.label` / `.briefLine` / `.workerHint` / `.createNote` | `brief`、`task/detail`、`tools` |
 | 交互闸门 | `BLOCKER_RULE` / `CHANGE_REVIEW_FIELDS` | `index.js`（L1 三闸门一句）、`skills/dispatch-gates`（评估三行正文）、`brief`（`BLOCKED_HINT`）、`tools`（`task_message` 描述） |
 | 推进循环 | `ADVANCE_LOOP_LINES` / `ADVANCE_NOTICE_HINT` | `prompt-layers`（`renderAdvanceLoopPolicy`，L1 独占）、`index.js`（`renderCoordinatorPolicy` 拼接）、`notify`（done / delivered / blocked / needs_auth 通知尾部） |

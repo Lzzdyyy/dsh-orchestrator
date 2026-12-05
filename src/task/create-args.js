@@ -16,7 +16,7 @@ import { CHAIN_AUTO_TOOL_DESC, TASK_CHAIN_TOOL_DESC } from '../copy.js'
 import { CHAIN_AUTO } from '../delivered.js'
 import { normalizeGoalRounds } from '../goal.js'
 import { findRole, rolesOf } from '../roles.js'
-import { INDEX_TITLE } from '../workspace-index.js'
+import { INDEX_TITLE } from '../workspace/scan.js'
 import { objectSchema, str, strList } from '../tool-kit.js'
 
 /** `task_create` 的 schema 真源（工具描述在 tools.js，因为那不是「参数面」）。 */

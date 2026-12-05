@@ -18,7 +18,7 @@ import { autoCloseChainDelivered } from './delivered.js'
 import { CHAIN_AUTO_NOTICE } from './copy.js'
 // P0-1：配了可执行验收的任务，自然结束也要有「本轮通过」的证据才能落 delivered（见 acceptanceGapOf）。
 import { acceptanceGapOf } from './acceptance.js'
-import { workspaceIndexSavedKey } from './workspace-index.js'
+import { workspaceIndexSavedKey } from './workspace/scan.js'
 import { captureLastMessage, messageText, summarizeText } from './last-message.js'
 import { statusLabel } from './state.js'
 import { statusesWith } from './status-facts.js'

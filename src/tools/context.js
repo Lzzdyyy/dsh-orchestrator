@@ -9,7 +9,7 @@ import { listTasks, recentMessages } from '../ledger.js'
 import { GLOBAL_PROJECT, MEMORY_FACT_KINDS, TASK_LOG_KIND, buildMemoryBlock, memoryAgeLabel, memoryHiddenCounts, memoryInvalidLabel, memoryLineLabel, memoryRowState, memoryTokens, projectKeyOf, searchMemories } from '../memory.js'
 import { taskLabelWithRef } from '../task/label.js'
 import { objectSchema, str, strList, wrap } from '../tool-kit.js'
-import { loadWorkspaceIndex, workspaceIndexText } from '../workspace-index.js'
+import { loadWorkspaceIndex, workspaceIndexText } from '../workspace/scan.js'
 import { inferWorkspaceTarget } from '../workspace-match.js'
 import { labelOf, short } from './shared.js'
 

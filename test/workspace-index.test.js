@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLedger, setSetting, getSetting } from '../src/ledger.js'
-import { redactRemote, scanWorkspaces, saveWorkspaceIndex, loadWorkspaceIndex, registeredWorkspaces } from '../src/workspace-index.js'
+import { redactRemote, scanWorkspaces, saveWorkspaceIndex, loadWorkspaceIndex, registeredWorkspaces } from '../src/workspace/scan.js'
 import { createOnboarding, onboardingKey, ONBOARDING_PROMPT } from '../src/onboarding.js'
 
 const entries = [{ id: 'ws-1', title: '项目别名', path: '/work/repo' }]

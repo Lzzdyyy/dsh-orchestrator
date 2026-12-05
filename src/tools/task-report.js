@@ -15,7 +15,7 @@ import { noticeIdentity } from '../notify.js'
 import { isPlanTask, planStateOf } from '../plan-mode.js'
 import { renderReportText } from '../session-body.js'
 import { objectSchema, str, strList, wrap } from '../tool-kit.js'
-import { saveWorkspaceIndex } from '../workspace-index.js'
+import { saveWorkspaceIndex } from '../workspace/scan.js'
 import { notifyWorktreeOf } from '../worktree/request.js'
 import { WAITING_STATUS, labelOf } from './shared.js'
 

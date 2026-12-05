@@ -539,10 +539,6 @@ export function toolFailureNotice({ label, ref, tool, code, mode, head, category
  */
 export const CHANGE_REVIEW_FIELDS = '影响面（哪些任务/产物/已交付结论会变）、风险（验收是否失效、是否触碰不可逆或授权）、建议（继续/增量追加/停下重派）'
 
-/** `task_report` 交付回执：交付不是结束，确认/超时才收成完成。 */
-export const deliveredReceiptNote = `\n${DELIVERY_LINES.state}：这是交付、${DELIVERY_LINES.notFinal}；`
-  + `协调者可能用 task_message 追问（同一会话继续），确认或${DELIVERY_LINES.timeoutWord}后才收成完成。`
-
 /**
  * 四个判据的原子句（一句一条判断口径 + 指向对应技能的指针），给 L1 瘦身用。
  *

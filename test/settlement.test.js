@@ -6,7 +6,7 @@ import { openLedger, createTask, getTask, transition, addMessage, recentMessages
 import { createSettlementReporter, mapSettle, outputSummary, PAUSED_REASON } from '../src/settlement.js'
 import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../src/last-message.js'
 import { HOST_LOG_MISSING } from '../src/session-body.js'
-import { saveWorkspaceIndex } from '../src/workspace-index.js'
+import { saveWorkspaceIndex } from '../src/workspace/scan.js'
 import { tempDir, sampleBrief, markDone } from './helpers.js'
 
 const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, beforeNotify, terminal, autoResume } = {}) => {
