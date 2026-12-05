@@ -26,6 +26,7 @@ import {
   buildOps, isDirty, parseInput, plainValues, overriddenKeys,
   COLLAPSED_BY_DEFAULT, CONFIG_ENTRY_ID, CONFIG_SLOT_KEY,
 } from './config-logic.js'
+import { createRolesEditor } from './roles-editor.js'
 
 // 两个 key 从这里再导出一次：client.js 只 import config-form.js，不必知道它们放在 logic 里。
 export { CONFIG_ENTRY_ID, CONFIG_SLOT_KEY }
@@ -36,9 +37,16 @@ export { CONFIG_ENTRY_ID, CONFIG_SLOT_KEY }
  * @param {Function} deps.React React 本体。
  * @param {Function} deps.h createElement 别名。
  * @param {object} deps.Icon 图标组件。
+ * @param {object} deps.EmptyState 空态组件（角色编辑器用）。
+ * @param {Function} deps.readRoles 读角色投影（roles-snapshot）。
+ * @param {Function} deps.saveRoles 整表保存（roles-save）。
+ * @param {Function} deps.loadModelCatalog 读宿主模型目录（取不到返回 undefined → 手填降级）。
  * @returns {Function} 卡片组件。
  */
-export function createConfigCard({ React, h, Icon }) {
+export function createConfigCard({ React, h, Icon, EmptyState, readRoles, saveRoles, loadModelCatalog }) {
+  // 角色编辑器挂在「派发与队列」分组之后：roles 字段本身在表单里只读（单一写入口是编辑器）。
+  const RolesEditor = createRolesEditor({ React, h, EmptyState })
+
   /**
    * 订阅一个 ConfigForm（getSnapshot/subscribe），返回当前快照。
    * 宿主对象可能在挂载后才就绪，所以每次渲染都重新取；`undefined` 时给一个稳定的占位快照。
@@ -205,7 +213,22 @@ export function createConfigCard({ React, h, Icon }) {
       ])
     }
 
-    const groups = FIELDS_BY_GROUP.map(group => {
+    // 角色编辑器（插件页配置卡内）：读 roles-snapshot / 写 roles-save，不碰通用字段的保存路径。
+    // 挂在「派发与队列」分组之后（`roles` 字段本身在表单里只读，唯一写入口是这里）。
+    const rolesSection = h('section', { key: 'roles-editor', className: 'orch-cfg-group' }, [
+      h('div', { key: 'header', className: 'orch-cfg-group-header orch-cfg-group-header--static' }, [
+        h('span', { key: 'label', className: 'orch-cfg-group-label' }, '专家角色（列表 / 新增 / 编辑 / 删除）'),
+      ]),
+      h(RolesEditor, {
+        key: 'editor',
+        writable: !readonly,
+        read: readRoles,
+        save: saveRoles,
+        loadModels: loadModelCatalog,
+      }),
+    ])
+
+    const sections = FIELDS_BY_GROUP.flatMap(group => {
       const isCollapsed = collapsed.has(group.id)
       const header = h('button', {
         key: 'header',
@@ -228,7 +251,8 @@ export function createConfigCard({ React, h, Icon }) {
           disabled: readonly || saving,
           onChange,
         })))
-      return h('section', { key: group.id, className: 'orch-cfg-group' }, [header, body])
+      const section = h('section', { key: group.id, className: 'orch-cfg-group' }, [header, body])
+      return group.id === 'dispatch' ? [section, rolesSection] : [section]
     })
 
     const actions = readonly ? null : h('div', { key: 'actions', className: 'orch-cfg-actions' }, [
@@ -260,7 +284,7 @@ export function createConfigCard({ React, h, Icon }) {
         '保存在当前 profile 的 cordis.patch.yml；运行中的插件不热重载，需重载插件或重启 DSH 后生效（台账不受影响）。'),
       error === null ? null : h('div', { key: 'error', className: 'orch-banner orch-banner--error', role: 'alert' }, error),
       notice === null ? null : h('div', { key: 'notice', className: 'orch-banner orch-banner--info', role: 'status' }, notice),
-      ...groups,
+      ...sections,
       actions,
     ])
   }

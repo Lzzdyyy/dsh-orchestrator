@@ -286,10 +286,10 @@ test('可写态渲染：每个字段一行，压力提醒阈值可编辑、coord
   assert.ok(collectNodes(overrideRow).some(node => typeof node.props?.className === 'string'
     && node.props.className.includes('orch-cfg-tag--readonly')), 'coordinatorSession 那一行应有「只读」标记')
 
-  // 「只读」标记只挂在 coordinatorSession 那一行（分组标题不带「只读」）。
+  // 「只读」标记只挂在两个只读字段上（coordinatorSession 运维兜底 + roles 走专用编辑器；分组标题不带）。
   const readonlyTaggedRows = rows.filter(row => collectNodes(row)
     .some(node => typeof node.props?.className === 'string' && node.props.className.includes('orch-cfg-tag--readonly')))
-  assert.equal(readonlyTaggedRows.length, 1, '整张卡片只有 coordinatorSession 一行带「只读」标记')
+  assert.equal(readonlyTaggedRows.length, 2, '整张卡片只有 coordinatorSession 与 roles 两行带「只读」标记')
   // 分组标题沿用「主会话」，且 help 里点明与宿主 compaction-basic 的阈值无关。
   assert.match(textOf(tree), /主会话/)
   assert.match(textOf(tree), /compaction-basic/)

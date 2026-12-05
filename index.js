@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
 // 角色库唯一读入口（Step 5）：L1 角色目录、W1 职责段都从这里取；配置串只在该模块解析一次。
 import { roleOfTask, rolesOf, saveRoles } from './src/roles.js'
+// 角色库的读取投影 + 整表保存：`role_manage` 与插件页角色编辑器（roles-snapshot / roles-save）共用。
+import { listRoles, saveRoleTable } from './src/role-service.js'
 import { createHostCapabilities } from './src/host-capabilities.js'
 import { Config, unwrapVolatile } from './src/config-schema.js'
 import {
@@ -1178,6 +1180,20 @@ export async function apply(ctx, rawConfig = {}) {
   const coordinatorCwd = () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace')
   // 角色库写入口：`role_manage` 与将来的角色 UI 共用（→ src/roles.js#saveRoles → configEditor.edit）。
   const persistRoles = nextRoles => saveRoles({ editor: ctx.get?.('configEditor'), entry: ctx.fiber?.entry, nextRoles })
+  // 插件页角色编辑器：读 = 当前角色表 + 本会话可派路由；写 = 整表校验后走同一个 persistRoles。
+  // 会话 id 由页面带（配置卡可能不在会话视图里）：能取到活 agent 就用它读白名单，否则回落主协调者。
+  const roleAgentOf = sessionId => (typeof sessionId === 'string' && resolvedCoordinatorIds().includes(sessionId)
+    ? coordinatorAgentOf(sessionId)
+    : undefined) ?? resolveCoordinator()
+  const readRoles = ({ sessionId }) => listRoles(currentRoles, roleAgentOf(sessionId))
+  const writeRoles = ({ sessionId, roles, revision }) => saveRoleTable({
+    roles: currentRoles,
+    nextRoles: roles,
+    revision,
+    persistRoles,
+    llm: llmService(),
+    agent: roleAgentOf(sessionId),
+  })
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
     workspaces: () => service('workspaceRegistry'),
@@ -1262,6 +1278,9 @@ export async function apply(ctx, rawConfig = {}) {
       workbench,
       // 0.32.0：能力包面板（只读快照 + 窄写口；confirm/planHash 在 service 层再判）。
       packs: packPanel,
+      // 插件页角色编辑器（只读投影 + 整表写口）：写入口仍是 src/roles.js#saveRoles。
+      rolesRead: readRoles,
+      rolesSave: writeRoles,
       // P2-4（D6）：官方 Team 板只读快照（服务缺失/未开启/读失败都在 handler 里降级）。
       teamBoard: () => teamBoard.read(resolveCoordinator()),
       // 0.25.0：上下文观测缓存（只读诊断；面板不常驻渲染压力）。

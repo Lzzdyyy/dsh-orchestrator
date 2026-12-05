@@ -27,6 +27,7 @@ import {
   readSnapshot, readArtifacts, readDetail, readPreview, panelAction, openMainOnce, adoptCoordinator, dropCoordinator,
   readGroups, readGroup, readCalendar, readAutomations, readStats,
   saveGroup, archiveGroup, setPlan, toggleAutomation, deleteAutomation,
+  readRolesSnapshot, saveRolesTable,
   readMainNav, ackMainNav,
 } from './api.js'
 import { createMainNavPoller, createNavNotice } from './nav.js'
@@ -51,7 +52,26 @@ export const createClient = (req) => {
 
   const { Icon, Badge, Chip, EmptyState, Banner, SkeletonList } = createUi(h)
   // 插件页配置卡片组件（P10）：只吃 props，自己订阅 ConfigForm。
-  const OrchestratorConfigCard = createConfigCard({ React, h, Icon })
+  // 角色编辑器要现取「当前会话 id」与宿主 `remote`（服务比插件晚就绪）：apply 里登记读取器。
+  const configRuntime = { sessionId: () => undefined }
+  const OrchestratorConfigCard = createConfigCard({
+    React,
+    h,
+    Icon,
+    EmptyState,
+    readRoles: () => readRolesSnapshot(configRuntime.sessionId()),
+    // 保存带快照下发的 revision（整表乐观并发）：不一致服务端回 409，页面重读后再存。
+    saveRoles: (roles, revision) => saveRolesTable({ roles, revision, sessionId: configRuntime.sessionId() }),
+    // 模型目录 = 客户端 modelCatalog（宿主 llm 注册表的运行时投影）；取不到就降级手填。
+    loadModelCatalog: async () => {
+      const remote = configRuntime.remote?.()
+      if (typeof remote?.session?.modelCatalog !== 'function') return undefined
+      try {
+        const response = await remote.session.modelCatalog()
+        return response?.ok === true ? response.value : undefined
+      } catch { return undefined }
+    },
+  })
   const { CapabilityPacksPanel, CapabilityPacksIcon } = createCapabilityPacksPanel({
     React, h, Icon, Badge, Chip, EmptyState, Banner, SkeletonList,
   })
@@ -152,6 +172,9 @@ export const createClient = (req) => {
       } catch { /* 同上 */ }
       return undefined
     }
+    // 配置卡片里的角色编辑器用这两个读取器（惰性取，服务晚就绪也能拿到）。
+    configRuntime.sessionId = readSessionId
+    configRuntime.remote = () => serviceOf('remote')
     // 面板来源会话（用户 2026-12-05 拍板）：从某个会话打开任务面板时记住它，「打开主会话」
     // 优先回到这里；只存会话 id，localStorage 不可用（隐私模式/配额）就静默降级为「记不住」。
     const panelSourceStore = () => {

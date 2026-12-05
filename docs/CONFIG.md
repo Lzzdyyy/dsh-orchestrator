@@ -8,7 +8,7 @@
 | `coordinatorSession` | — | 显式覆盖协调者名单（覆盖成单个会话）；不配则读 `settings.main_session_ids`（名单，首位是主协调者；缺失时回落 `settings.main_session_id`）。**页面只读**：运维兜底通道，仅手改 profile YAML；填错会让协调者指向不存在的会话 |
 | `spawnProvider` | `spawn` | 本地 fresh 子会话 provider（只支持 `spawn`） |
 | `workerPreset` | `dsh-orchestrator-worker` | 子会话预设；调试可切 `orch-debug`（生成器与说明已移出主包，见 [tools/debug-preset/README.md](../tools/debug-preset/README.md)，不随 npm 包发货） |
-| `roles` | `''` | 专家角色库（JSON 数组字符串）：每项 `{id, name?, responsibility, worker?}`；`worker` 只认 `provider`/`model`/`reasoningEffort`，`task_create.role` 按 id 引用（显式 `worker` 覆盖角色默认路由）；留空 = 没有角色（不做列表 UI）；整串解析不出角色（非字符串、JSON 坏、数组为空或全部项非法）→ 按没有角色运行 + warn 一次；单个角色的 `worker` 形状非法 → 保留职责、只丢默认路由、逐角色 warn 一次（带角色名与原因） |
+| `roles` | `''` | 专家角色库（JSON 数组字符串）：每项 `{id, name?, responsibility, worker?}`；`worker` 只认 `provider`/`model`/`reasoningEffort`，`task_create.role` 按 id 引用（显式 `worker` 覆盖角色默认路由）；留空 = 没有角色。**页面只读**：用插件页配置卡里的「专家角色」编辑器（列表 / 新增 / 编辑 / 删除）维护——保存走 `roles-save` → `roles.js#saveRoles`，先校验 id 形状、职责非空、本会话白名单与 effort 档位，越界时把可派路由列在字段下；整表保存按 `roles-snapshot` 下发的 `revision` 做乐观并发校验，与当前表不一致返回 409 `ROLES_CONFLICT`（两个页面不会互相覆盖，重读后重试）；手改走 profile YAML。整串解析不出角色（非字符串、JSON 坏、数组为空或全部项非法）→ 按没有角色运行 + warn 一次；单个角色的 `worker` 形状非法 → 保留职责、只丢默认路由、逐角色 warn 一次（带角色名与原因） |
 | `staleMinutes` | `30` | 多久无动静标陈旧 / 卡住提醒间隔 |
 | `deliveredTimeoutMinutes` | `60` | 「已交付待确认」多久没确认就自动 `done`（1–1440） |
 | `idleWatchdog` | `true` | 空闲看门狗，只告警 |

@@ -157,10 +157,11 @@ test('「主会话」分组：2 个字段（提醒阈值可编辑 + 协调者覆
   assert.ok(group, '要有 context 分组')
   assert.deepEqual(group.fields.map(item => item.key), ['contextPressureThreshold', 'coordinatorSession'])
   assert.equal(group.label, '主会话')
-  // 只读只有一处，且理由明确：填错会让协调者指向不存在的会话（高危误操作）。
+  // 只读两处，理由各自明确：coordinatorSession 填错会让协调者指向不存在的会话（高危误操作）；
+  // roles 的唯一写入口是插件页「专家角色」编辑器（roles-save），通用表单不再直写。
   assert.equal(FIELD_BY_KEY.coordinatorSession.readonly, true, 'coordinatorSession 应保持只读')
   assert.equal(EDITABLE_KEYS.includes('coordinatorSession'), false, 'coordinatorSession 不得下发保存')
-  assert.equal(EDITABLE_KEYS.length, CONFIG_FIELDS.length - 1, '只有 coordinatorSession 只读')
+  assert.equal(EDITABLE_KEYS.length, CONFIG_FIELDS.length - 2, '只读只有 coordinatorSession 与 roles（角色库走专用编辑器）')
 
   // 卡片保存路径：提醒阈值经 loadConfig 归一化后真读到新值；coordinatorSession 走手改 YAML。
   assert.equal(loadConfig({ contextPressureThreshold: 0.55 }).contextPressureThreshold, 0.55)

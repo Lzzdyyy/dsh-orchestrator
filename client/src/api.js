@@ -226,3 +226,39 @@ export const copyPackEnvCommand = (id, ref) => postEndpoint({ endpoint: 'pack-en
 export const setPackEnv = (id, ref, value) => postEndpoint({
   endpoint: 'pack-env-set', id, ref, value, confirm: true, clientRequestId: newRequestId(),
 })
+
+// ---------------------------------------------------------------------------
+// 插件页角色编辑器：一个只读投影（当前角色 + 可派路由）+ 一个窄写口（整表保存）。
+// 写口只能走 `roles-save`（服务端 → src/roles.js#saveRoles）；页面不直写配置。
+// 失败时把 `problems`/`allowedRoutes`/`efforts` 挂到 Error 上，供字段下内联报错。
+// ---------------------------------------------------------------------------
+const withRoleProblems = (body, failure) => {
+  if (Array.isArray(body?.problems)) failure.problems = body.problems
+  if (Array.isArray(body?.allowedRoutes)) failure.allowedRoutes = body.allowedRoutes
+  if (Array.isArray(body?.efforts)) failure.efforts = body.efforts
+  return failure
+}
+
+export const readRolesSnapshot = sessionId => postEndpoint({
+  endpoint: 'roles-snapshot',
+  ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
+})
+
+export const saveRolesTable = async ({ roles, revision, sessionId }) => {
+  const payload = {
+    endpoint: 'roles-save',
+    roles,
+    // 整表版本（roles-snapshot 下发）：与当前表不一致 → 409 ROLES_CONFLICT，不静默覆盖别的页面。
+    revision,
+    clientRequestId: newRequestId(),
+    ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
+  }
+  const response = await fetch(ROUTE, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  const body = await response.json()
+  if (body && body.ok === true) return body
+  throw withRoleProblems(body, actionFailure(body, response.status))
+}

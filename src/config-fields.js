@@ -60,9 +60,11 @@ export const CONFIG_FIELDS = Object.freeze([
     label: '子会话预设', hint: '只认小写字母/数字/连字符；非法值回落 dsh-orchestrator-worker',
   }),
   Object.freeze({
-    key: 'roles', group: 'dispatch', kind: 'string', default: '',
+    // 只读：角色库的写入口只有一条（插件页「专家角色」编辑器 → roles-save → src/roles.js#saveRoles），
+    // 通用表单不再直写这个键，免得出现第二条绕过白名单/effort 校验的写路径。
+    key: 'roles', group: 'dispatch', kind: 'string', default: '', readonly: true,
     label: '专家角色库',
-    hint: 'JSON 数组字符串，每项 {id, name?, responsibility, worker?}；留空 = 没有角色（不做列表 UI）',
+    hint: 'JSON 数组字符串，每项 {id, name?, responsibility, worker?}；留空 = 没有角色。页面只读：请用下方「专家角色」编辑器（列表 / 新增 / 编辑 / 删除）维护，手改走当前 profile 的 cordis.patch.yml',
   }),
   Object.freeze({
     key: 'maxQueue', group: 'dispatch', kind: 'number', min: 1, max: 10000, integer: true, default: 50,

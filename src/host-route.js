@@ -29,6 +29,10 @@ const WORKBENCH_WRITES = new Set([
 // 环境变量 / 删除用户包」，每个写动作都要宿主侧 confirm（面板按钮不是授权）。
 const PACK_READS = new Set(['pack-snapshot', 'pack-describe'])
 const PACK_WRITES = new Set(['pack-open', 'pack-install', 'pack-uninstall', 'pack-delete', 'pack-env-copy', 'pack-env-set'])
+// 插件页角色编辑器：一个只读投影（当前角色 + 本会话可派路由）+ 一个窄写口（整表保存）。
+// 写入只能经 `roles-save` → `src/roles.js#saveRoles`（与 role_manage 同一入口），页面不直写配置。
+const ROLES_READS = new Set(['roles-snapshot'])
+const ROLES_WRITES = new Set(['roles-save'])
 
 /** 能力包动作的 HTTP 状态：确认缺失/计划过期用 409（客户端可据 code 给二次确认），其余 400/500。 */
 const packHttpStatus = code => {
@@ -37,6 +41,12 @@ const packHttpStatus = code => {
   if (code === 'PLATFORM_UNSUPPORTED' || code === 'CAPABILITY_PACKS_DISABLED') return 400
   if (code === 'BUILTIN_READONLY' || code === 'PACK_EXISTS' || code === 'DRAFT_INVALID' || code === 'ENV_NOT_DECLARED') return 409
   return 500
+}
+/** 角色端点的 HTTP 状态：校验类 400、授权/冲突 409、装配缺失 500（与 `panelHttpStatus` 同取向）。 */
+const rolesHttpStatus = code => {
+  if (code === 'ROLE_ID_DUP' || code === 'ROLE_ROUTE_NOT_AUTHORIZED' || code === 'ROLES_POLICY_UNREADABLE' || code === 'ROLES_CONFLICT') return 409
+  if (code === 'CONFIG_EDITOR_UNAVAILABLE' || code === 'ROLES_SAVE_FAILED' || code === 'ROLES_UNAVAILABLE') return 500
+  return 400
 }
 const ACTIVE = new Set(ACTIVE_STATUSES)
 // 「待拍板」口径：等人（waiting_user/waiting_auth）+ 已交付待确认（delivered）——`waiting` 能力
@@ -48,7 +58,7 @@ const json = (value, status) => new Response(JSON.stringify(value), {
   headers: { 'content-type': 'application/json' },
 })
 
-export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession, dropCoordinator, mainNav, contextSnapshot, panel, workbench, teamBoard, packs, staleMinutes = 30, limit = 200, now = Date.now }) {
+export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession, dropCoordinator, mainNav, contextSnapshot, panel, workbench, teamBoard, packs, rolesRead, rolesSave, staleMinutes = 30, limit = 200, now = Date.now }) {
   // message 请求级幂等：按 (taskId, clientRequestId) 去重，只在进程内（重启失效，见 request-dedupe.js）。
   const dedupe = createRequestDedupe({ max: 200 })
   // 工作台写动作的请求级幂等（同一个 endpoint + 目标 id + clientRequestId 只执行一次）。
@@ -56,6 +66,8 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
   // 能力包写动作（开包会话/安装/删除/环境变量）同样按 clientRequestId 去重：
   // 面板重复点击/网络重发不该装两次、开两个会话。env-set 的值不参与缓存键（键只含 endpoint+id+ref）。
   const packDedupe = createRequestDedupe({ max: 200 })
+  // 角色保存的请求级幂等：重复点击/网络重发不该整表写两次（键只含 endpoint + 会话 id）。
+  const rolesDedupe = createRequestDedupe({ max: 200 })
   // 官方 Team 板：读失败也只降级（快照是面板的轮询入口，不能因为一块只读分区 500）。
   const boardSnapshot = () => {
     if (typeof teamBoard !== 'function') {
@@ -384,6 +396,33 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
         ? await execute()
         : (await packDedupe.run(key, requestId, execute)).result
       return json(result, result?.ok === true ? 200 : packHttpStatus(result?.code))
+    }
+    if (ROLES_READS.has(endpoint) || ROLES_WRITES.has(endpoint)) {
+      // 只读投影不写配置；写口先校验整张表（形状/白名单/effort）再一次写，失败带 problems 供行内报错。
+      const handler = ROLES_READS.has(endpoint) ? rolesRead : rolesSave
+      if (typeof handler !== 'function') {
+        return json({ ok: false, code: 'ROLES_UNAVAILABLE', error: '角色库端点未装配（插件装配不完整）' }, 500)
+      }
+      const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
+      const execute = async () => {
+        try {
+          // 保存带快照下发的 revision（整表乐观并发）：不一致由服务层回 ROLES_CONFLICT → 409。
+          return await handler(ROLES_READS.has(endpoint)
+            ? { sessionId }
+            : { sessionId, roles: body?.roles, revision: body?.revision })
+        } catch (error) {
+          return { ok: false, code: 'ROLES_SAVE_FAILED', error: `角色库操作失败：${error?.message ?? error}` }
+        }
+      }
+      if (ROLES_READS.has(endpoint)) {
+        const result = await execute()
+        return json(result, result?.ok === true ? 200 : rolesHttpStatus(result?.code))
+      }
+      const requestId = typeof body?.clientRequestId === 'string' ? body.clientRequestId.trim().slice(0, 128) : ''
+      const result = requestId === ''
+        ? await execute()
+        : (await rolesDedupe.run(`roles-save|${sessionId}`, requestId, execute)).result
+      return json(result, result?.ok === true ? 200 : rolesHttpStatus(result?.code))
     }
     if (ACTIONS.has(endpoint)) {
       if (panel === undefined) return json(panelFailure('PANEL_ACTIONS_UNAVAILABLE'), 500)

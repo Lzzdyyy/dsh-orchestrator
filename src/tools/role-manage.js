@@ -16,108 +16,16 @@
 //
 // 角色库是授权面（worker 决定以后任务用哪个模型、responsibility 进别人的提示词），
 // 所以执行层 `requireMain` 只放行协调者名单成员；预设层再 deny 一次（纵深防御）。
+import { pickWorkerPin, workerPinProblem } from '../worker-authorizer.js'
 import {
-  parentRouteOf, pickWorkerPin, policyCodeOf, policyKindOf, readAllowedRoutes, workerPinProblem, workerRouteAllowed,
-} from '../worker-authorizer.js'
+  APPLIED_NOTE, ROLE_ID_PATTERN, appliedOf, effortProblemOf, invalid, listRoles, routeProblemOf,
+} from '../role-service.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
 export const ROLE_MANAGE_TOOL = 'role_manage'
 
-/** 角色 id 规则（与 `parseRoles` 的读入口径一致：小写字母/数字/连字符）。 */
-export const ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
-
 const ROLE_ACTIONS = ['list', 'save', 'delete']
-
-/** 校验失败：统一 `{ok:false, code, message, problems}`，让协调者一次改对。 */
-const invalid = (code, message, extra = {}) => ({ ok: false, code, message, ...extra })
-
-const routeList = routes => routes.map(route => ({ provider: route.provider, model: route.model }))
-
-/**
- * 授权判定（**与派发期同一判据**）：四态拒派码来自 `policyCodeOf`，白名单判定来自
- * `workerRouteAllowed`（`routes === undefined` = 无策略，只允许父路由）。
- * 不调 `workerRouteProblem`：保存角色不发起宿主预检（网络），只看形状/白名单。
- * @returns {string | undefined} 拒派码（`undefined` = 可派）
- */
-function routeCodeOf(policy, parent, worker) {
-  const code = policyCodeOf(policy.kind)
-  if (code !== undefined) return code
-  return workerRouteAllowed(policy.routes, parent, worker) ? undefined : 'WORKER_NOT_AUTHORIZED'
-}
-
-/** 可派发判定：没钉路由 = 走协调者默认 worker（可派）；钉了路由要看本会话白名单。 */
-function dispatchableOf(role, policy, parent) {
-  if (role.worker === undefined) return { dispatchable: true, note: '没钉路由：派发用协调者默认 worker' }
-  const code = routeCodeOf(policy, parent, role.worker)
-  if (code === undefined) return { dispatchable: true }
-  // 原因按四态语义表分三档：策略内的路由不命中 / 无策略（只许父路由）/ 策略本身不可用。
-  const kind = policyKindOf(policy.kind)
-  if (kind.routes === 'policy') {
-    return { dispatchable: false, reason: `worker 不在本会话冻结白名单内（派发期会报 ${code}）` }
-  }
-  if (kind.modelCode === undefined) {
-    return { dispatchable: false, reason: `本会话没有模型白名单：只有父路由可派（派发期会报 ${code}）` }
-  }
-  return { dispatchable: false, reason: '读不到本会话模型授权策略，无法判定（派发期会报 WORKER_UNSUPPORTED）' }
-}
-
-function listRoles(roles, agent) {
-  const policy = readAllowedRoutes(agent?.session ?? agent)
-  const parent = parentRouteOf(agent)
-  const items = roles().map(role => ({
-    id: role.id,
-    name: role.name,
-    responsibility: role.responsibility,
-    worker: role.worker ?? null,
-    ...dispatchableOf(role, policy, parent),
-  }))
-  return { ok: true, count: items.length, roles: items, policy: { kind: policy.kind } }
-}
-
-/** 白名单校验：越界回可派路由；会话策略读不到时 fail closed（与派发期同取向）。 */
-function routeProblemOf(agent, worker) {
-  const policy = readAllowedRoutes(agent?.session ?? agent)
-  const parent = parentRouteOf(agent)
-  if (routeCodeOf(policy, parent, worker) === undefined) return undefined
-  const kind = policyKindOf(policy.kind)
-  // 表里只有「策略本身不可用」的两态带展示错误码：它们连白名单都读不到，不能给可派路由。
-  if (kind.modelCode !== undefined) {
-    return invalid('ROLES_POLICY_UNREADABLE', '读不到本会话的模型授权策略（事件通道不可用或 payload 损坏），无法校验 worker：'
-      + '去掉 worker 钉路由，或重启会话后再保存')
-  }
-  return invalid('ROLE_ROUTE_NOT_AUTHORIZED', kind.routes === 'policy'
-    ? `worker ${worker.provider}/${worker.model} 不在本会话冻结白名单内；改用下面可派路由之一`
-    : '本会话没有模型白名单：worker 只能等于父路由（或省略 worker）', {
-    allowedRoutes: kind.routes === 'policy'
-      ? routeList(policy.routes)
-      : (parent.provider === undefined || parent.model === undefined ? [] : [parent]),
-  })
-}
-
-/** effort 校验：明确不支持才拒；目录不可用/未列档位只警告（模型目录成员资格是建议性信息）。 */
-async function effortProblemOf(llm, worker, signal) {
-  if (worker.reasoningEffort === undefined) return undefined
-  if (typeof llm?.resolveModelInfo !== 'function') {
-    return { warning: 'MODEL_CATALOG_UNAVAILABLE：llm 服务不可用，未校验 reasoningEffort' }
-  }
-  let info
-  try {
-    info = await llm.resolveModelInfo(worker.provider, worker.model, signal)
-  } catch {
-    return { warning: 'MODEL_CATALOG_UNVERIFIED：模型不在宿主目录，未校验 reasoningEffort' }
-  }
-  const efforts = Array.isArray(info?.reasoning?.efforts)
-    ? info.reasoning.efforts.map(item => item?.id).filter(id => typeof id === 'string' && id !== '')
-    : []
-  if (efforts.length === 0) {
-    return { warning: 'MODEL_CATALOG_UNVERIFIED：宿主没列出该模型的 reasoning 档位，未校验 reasoningEffort' }
-  }
-  if (efforts.includes(worker.reasoningEffort)) return undefined
-  return invalid('ROLE_EFFORT_UNSUPPORTED', `模型 ${worker.provider}/${worker.model} 不支持 reasoningEffort="${worker.reasoningEffort}"`, {
-    efforts,
-  })
-}
 
 /**
  * 把一次 save 入参归一成完整角色（更新时未给的字段沿用原值）。
@@ -157,16 +65,6 @@ function mergeRole(args, base) {
       ...(worker === undefined ? {} : { worker: pickWorkerPin(worker) }),
     },
   }
-}
-
-/** 保存后回读比对：读回来不是这张表就说明本进程还没拿到新值（需重载插件），如实回报。 */
-function appliedOf(roles, nextRoles) {
-  return JSON.stringify(roles()) === JSON.stringify(nextRoles) ? 'immediate' : 'reload-required'
-}
-
-const APPLIED_NOTE = {
-  immediate: '已写入配置并立即生效（本次未重启、未重载插件）',
-  'reload-required': '配置已写入，但本进程读回来仍是旧值（版本不匹配）：需重载插件后才生效',
 }
 
 async function executeSave(args, { roles, persistRoles, llm, agent, signal }) {
