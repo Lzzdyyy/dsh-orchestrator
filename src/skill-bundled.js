@@ -6,7 +6,7 @@
 // worker 用 `config.skills` 只取子集，不需要靠工具收窄去「遮」。
 //
 // 为什么运行时注册而不是 customSkillDirs 指目录：patch 里的 `!!js` 表达式在磁盘上求值，
-// `createRequire(baseUrl)` 在 bundle 里会 MODULE_NOT_FOUND（test/config.test.js 锁了这条）。
+// `createRequire(baseUrl)` 在 bundle 里会 MODULE_NOT_FOUND（test/config/config.test.js 锁了这条）。
 // 运行时注册只需要 SKILL.md 文本，路径用 `import.meta.url` 解析，安装目录在哪都成立。
 //
 // 0.44.0 把单技能（原 skill-grill-me.js）与批量（原 src/skill-orch-guides.js）两个注册器合并：

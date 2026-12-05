@@ -8,7 +8,7 @@
 // 分工（与 `src/prompt-layers.js` 的层归属配套）：
 // - 这里只放**跨模块共享的原子句 + 拼装函数**；本模块不 import 任何模块（叶子），谁都能引用而不引入环；
 // - 一层独占的措辞仍留在本层（协调者规则归 L1 `/index.js`，面板短标签归客户端）；
-// - 客户端是浏览器 bundle、无法 import 服务端模块，靠 `test/copy-consistency.test.js` 的同值断言兜住漂移。
+// - 客户端是浏览器 bundle、无法 import 服务端模块，靠 `test/prompt/copy-consistency.test.js` 的同值断言兜住漂移。
 //
 // 判据（写新文案前先自问）：这句话会不会在第二个模块出现？会 → 放这里；不会 → 留在本层。
 
@@ -277,7 +277,7 @@ export const TASK_CHAIN_WAITING_NOTE = '依赖完成由插件队列自动晋升�
  * 链式自动放行（默认行为）的四句文案：工具描述 / 创建回执 / 交付回执 / 通知。
  *
  * 为什么单独一组而不是塞进 TASK_CHAIN_LINES：那组句子有「L1 → 工具描述逐字同源」的探针
- * （`test/task-chain-policy.test.js` 断言 dependsOn 描述 == TASK_CHAIN_TOOL_DESC），
+ * （`test/prompt/task-chain-policy.test.js` 断言 dependsOn 描述 == TASK_CHAIN_TOOL_DESC），
  * 而 `chain` 是**另一个参数**（兼容保留）的描述，混进去会让 dependsOn 的描述多讲一个它不管的开关。
  * L1 只讲判断口径（TASK_CHAIN_LINES.chainAuto），回执/通知/工具描述各自引用这组常量，句子仍只定义一次。
  */

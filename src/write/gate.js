@@ -6,7 +6,7 @@
 // - 于是「新增动作忘了拼 tasks/holds」这种漏判**不可能发生**——调用点只需 `decideCreate` / `decideRegrant`。
 //
 // 「每个写权限动作都真的过了这道门」由行为用例守住（写域被占就拒绝、投递窗口内真的占住写域）：
-// 见 `test/write-guard.test.js` 与 `test/panel-actions.test.js` 的写域场景用例。
+// 见 `test/write/write-guard.test.js` 与 `test/panel/panel-actions.test.js` 的写域场景用例。
 import { getTask, listTasks } from '../ledger.js'
 import {
   DEFAULT_SAME_DIR_GUARD, isolatedConflicts, isolatedTask, checkoutRejection, decideFollowupGuard, decideRegrantGuard,

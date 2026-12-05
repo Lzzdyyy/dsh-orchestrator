@@ -3,7 +3,7 @@
 // 旧名**立刻删**（不注册、不在 allow 名单里、不在协调者 policy 里），但**不能静默**：
 // - `index.js` 的执行层 guard 用它给「旧名调用」返回可读迁移提示（模型照旧 AGENTS.md / 旧提示词
 //   调 `task_stop` 时，至少拿到一句「改成什么」，而不是一句未知工具就卡住）；
-// - CHANGELOG / README 的映射表、`test/tool-migrations.test.js` 断言都读这张表——
+// - CHANGELOG / README 的映射表、`test/tools/tool-migrations.test.js` 断言都读这张表——
 //   一处真源，别再各写一份（0.19.x 的 `RESUME_STATUS` 就是各写一份写歪的）。
 //
 // 注意：这里**只放被合并掉的 6 个名**；`task_create` / `task_status` / `task_detail` /

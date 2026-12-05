@@ -53,7 +53,7 @@
   "scripts": {
     "build": "vite build --config vite.client.config.mjs",
     "pretest": "pnpm run build && node scripts/check-client-size.mjs && pnpm run check:docs",
-    "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/*.test.js\"",
+    "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.js\"",
     "check:client": "node --check dist/client.js",
     "check:client-size": "node scripts/check-client-size.mjs",
     "check:version": "node scripts/check-version.mjs",

@@ -14,7 +14,7 @@ export { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, WORKTREE_INSTALL_HINT }
 // 三条静态提示（执行中怎么上报 / 交付怎么回报 / worktree 装依赖）已经全部迁到 W1：
 // `src/copy.js` 定义句子 → `src/prompt-layers.js` 的 `renderWorkerPolicy` 渲染 →
 // `index.js` 的 `systemPrompt.context` 按任务子会话每回合注入。同一句不许在两层各写一份
-// （`test/prompt-layers.test.js` 的 `layerViolations('L2', ...)` 探针锁住）。
+// （`test/prompt/prompt-layers.test.js` 的 `layerViolations('L2', ...)` 探针锁住）。
 //
 // 为什么 task_detail 指引还留一行指针：派发那一刻子会话必须知道「先读详情、参数是哪个引用」；
 // 字段清单与「不要凭 brief 猜任务内容」属 W1（WORKER_DETAIL_HINT），这里不重复。

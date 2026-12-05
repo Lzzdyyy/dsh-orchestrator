@@ -9,7 +9,7 @@
 //
 // 与 `loadConfig()` 的关系：本文件**不取代**归一化。`loadConfig` 继续按自己的规则把非法值
 // 回落默认（那是运行时的最后一道防线，行为零变化）；本文件描述的是「字段的规格」，供
-// schema 与 UI 使用。两边由 test/config-fields.test.js 双向比对守住。
+// schema 与 UI 使用。两边由 test/config/config-fields.test.js 双向比对守住。
 //
 // 0.25.0（B'）：字段表投影的是 `loadConfig({})` **实际产出的键**（0.25.0 起 22 个，0.32.0 加入能力包
 // 三键后 25 个，0.35.0 删 worktreeBranchPrefix 后 24 个，C3 加入 policyMaxChars / promptProfile 后 26 个；

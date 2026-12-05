@@ -1,7 +1,7 @@
 // 角色库的**唯一读入口 + 唯一写原语**：配置串只在这里解析，其余地方（提示词 L1 目录、task_create 查表、
 // 派发期默认路由、W1 职责段）都从这里取；`role_manage` 与将来的角色 UI 也只对接这一个模块的 `saveRoles`。
 //
-// 为什么不把 `parseRoles` 搬过来：它是 `config.js` 的对外出口（`test/config.test.js` 直接 import），
+// 为什么不把 `parseRoles` 搬过来：它是 `config.js` 的对外出口（`test/config/config.test.js` 直接 import），
 // 搬动位置属于改公共接口，不是重构。这里只是「按配置串缓存解析结果」的读侧包装：
 // 同一次 `task_create`（以及同一回合的提示词渲染）不会重复 JSON.parse 同一串。
 //

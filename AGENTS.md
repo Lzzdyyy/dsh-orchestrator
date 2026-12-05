@@ -25,12 +25,12 @@
 
 ## 源码文本断言怎么处置
 
-- **优先转行为/场景断言**。先例：`test/write-gate.test.js` 的 S12 原本靠 `dispatch.includes('delivered = true')`
-  这类文本断言（还假绿过），审计后删除，改由 `test/dispatch.test.js` 的行为用例覆盖。
+- **优先转行为/场景断言**。先例：`test/write/write-gate.test.js` 的 S12 原本靠 `dispatch.includes('delivered = true')`
+  这类文本断言（还假绿过），审计后删除，改由 `test/dispatch/dispatch.test.js` 的行为用例覆盖。
 - **转不了的**（客户端 JSX 组件无法在 node 里执行）可以保留，但必须**扫描整个目录**
   （`client/src/**` 拼接后匹配）而不是钉死某个文件名，这样拆文件不会红。
 - **属于契约的结构断言保留**：对外字段名、错误码、事件名、配置键集合、文档与代码同源
-  （`test/copy-consistency.test.js`、`test/tool-migrations.test.js`、`scripts/check-docs.mjs`）——
+  （`test/prompt/copy-consistency.test.js`、`test/tools/tool-migrations.test.js`、`scripts/check-docs.mjs`）——
   它们锁的是接口，不是实现。
 
 ## 仍然必须守住的硬约束

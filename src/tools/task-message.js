@@ -94,7 +94,7 @@ export function createTaskMessageTool(deps) {
   //
   // 收缩只换**入口**，不换语义：stop / retry / close / inbox / history / project 六段实现原样搬到这里，
   // 由 `task_message` 的 `action`、`task_list` 的 `view`、`context` 的 `mode` 分派。搬动时一个字都没改，
-  // 所以「同 fixture 同输出」可断言（见 test/tools.test.js 的等价用例）；旧名已删，调用时由
+  // 所以「同 fixture 同输出」可断言（见 test/tools/tools.test.js 的等价用例）；旧名已删，调用时由
   // index.js 的执行层 guard 返回可读迁移提示（src/tool-migrations.js）。
 
   // 六个 action 的统一前置（**唯一顺序**：协调者闸门 → 主会话未打开 → 解析任务引用）。

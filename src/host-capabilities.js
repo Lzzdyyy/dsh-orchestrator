@@ -21,7 +21,7 @@ import { join } from 'node:path'
  * 声明的宿主兼容基线（含预发布）：README 首屏定位行与 docs/compat.md 同口径。
  *
  * 单一真源：本常量是**运行时判读**（诊断行/日志），`package.json` 的 `engines.dsh` 是**宿主硬闸门**
- * 读的那份声明；两者逐字一致由 `test/engines-compat.test.js` 锁死（漂移即红），别只改一边。
+ * 读的那份声明；两者逐字一致由 `test/platform/engines-compat.test.js` 锁死（漂移即红），别只改一边。
  *
  * 宿主侧的判定口径（rc.5 app-boot 的 `plugin-compatibility`）是
  * `semver.satisfies(hostVersion, range, { includePrerelease: true })`：预发布参与比较，所以上界写作

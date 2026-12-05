@@ -35,7 +35,7 @@ client/src/**        面板/入口/抽屉/工作台（vite 构建成 dist/client
 scripts/             文档预算、客户端体积、版本口径、镜像同步
 tools/debug-preset/ orch-debug 预设生成器（维护者工具，不随 npm 包发货）
 cordis.patch.yml     随包预设：协调者 + worker
-test/                node:test，按模块分文件（*.test.js）
+test/                node:test，按模块分目录（test/<模块>/*.test.js，镜像 src/；helpers.js 在根）
 docs/                ARCHITECTURE / LIMITATIONS / testing / compat / api-notes / probes
 ```
 

@@ -18,7 +18,7 @@ const sourceFilesOf = (base, extensions) => readdirSync(base, { recursive: true 
  * 客户端源码全文（`client/src/**`）：端点 / 常量 / 禁用词这类「整个客户端」的源码断言用它。
  *
  * 为什么不用 `readFileSync('client/src/xxx.js')`：那样断言会钉死文件名，组件一拆文件就红。
- * 真正的渲染仍由 build 产物 + 浏览器冒烟覆盖（见 test/client.test.js 的 dist vm 口径）。
+ * 真正的渲染仍由 build 产物 + 浏览器冒烟覆盖（见 test/client/client.test.js 的 dist vm 口径）。
  */
 export function clientSource() {
   const base = new URL('../client/src/', import.meta.url)

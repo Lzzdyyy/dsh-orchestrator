@@ -7,7 +7,7 @@
 
 | 项 | 值 | 真源 |
 |---|---|---|
-| 兼容区间 | `>=0.2.2-rc.2 <0.3.0-0` | `package.json` 的 `engines.dsh`（宿主闸门读这份）；`src/host-capabilities.js` 的 `HOST_BASELINE`（运行时判读）；`test/engines-compat.test.js` 锁死两者逐字一致 |
+| 兼容区间 | `>=0.2.2-rc.2 <0.3.0-0` | `package.json` 的 `engines.dsh`（宿主闸门读这份）；`src/host-capabilities.js` 的 `HOST_BASELINE`（运行时判读）；`test/platform/engines-compat.test.js` 锁死两者逐字一致 |
 | 人类可读 | `0.2.2-rc.2` – `rc.5` | `README.md` 首屏定位行 |
 | 最低声明版本 | `0.2.2-rc.2`（用户拍板下限；rc.2 已有本机 Web 全链路 PASS，rc.3–rc.5 另有实测/复核，§2 / §3） | 本文件 |
 | 边界语义 | `semver.satisfies(宿主版本, 区间, { includePrerelease: true })` | 宿主 `app-boot` 的 `plugin-compatibility`（rc.5 安装包内核实） |
@@ -47,7 +47,7 @@
 
 ```bash
 pnpm test && pnpm run check:client && pnpm run check-version
-node --test test/host-capabilities.test.js test/engines-compat.test.js   # 10 类访问器 + 版本基线 + 兼容声明/文档同口径
+node --test test/platform/host-capabilities.test.js test/platform/engines-compat.test.js   # 10 类访问器 + 版本基线 + 兼容声明/文档同口径
 ```
 
 再确认本次加载的宿主版本与 10 类能力（插件每次加载写一行 `host.capabilities`）：
@@ -98,5 +98,5 @@ grep host.capabilities "$DSH_HOME/state/orchestrator/logs/orchestrator-$(date +%
 
 1. **消费点迁移（6 类）**：`dispatch.js` 仍裸取 `ctx.get('agentPresets')` / `ctx.get('planMode')`；客户端槽位名与 `TurnLocation` 语义仍在 `client/src` 里硬编码（`client.js:226/247/252/267`、`logic.js:233-247`）。迁移完加静态断言：业务模块出现裸 `ctx.get(` 即测试失败。
 2. **面板诊断行**：把 `report()` 渲染成「宿主能力 10/10，缺失 X」一行（复用 `index.js` 里 `checkScheduleCapability` 的降级文案模式）。
-3. **`engines.dsh` 一致性门禁**：声明已接入（§1，`test/engines-compat.test.js` 锁 `engines.dsh` == `HOST_BASELINE` == README/docs 口径逐字一致），`release.yml` 发布前本来就会跑 `pnpm test`，所以**不需要**再补一条发布门禁；缺的只是 CI 红点指向（漂移现在显示成「某个测试失败」，没有独立 `check:engines` 步骤）。区间含 rc.3/rc.2 不会把自己拒在门外：rc.3 tarball 的 `app-boot:1811` 有 `evaluatePluginCompatibility`（代码在），但 CLI 安装/启动路径未实测拦截；rc.1 用未放宽 engines 的原包也能装/启动、未被禁用（rc.5 安装包里已核实）。
+3. **`engines.dsh` 一致性门禁**：声明已接入（§1，`test/platform/engines-compat.test.js` 锁 `engines.dsh` == `HOST_BASELINE` == README/docs 口径逐字一致），`release.yml` 发布前本来就会跑 `pnpm test`，所以**不需要**再补一条发布门禁；缺的只是 CI 红点指向（漂移现在显示成「某个测试失败」，没有独立 `check:engines` 步骤）。区间含 rc.3/rc.2 不会把自己拒在门外：rc.3 tarball 的 `app-boot:1811` 有 `evaluatePluginCompatibility`（代码在），但 CLI 安装/启动路径未实测拦截；rc.1 用未放宽 engines 的原包也能装/启动、未被禁用（rc.5 安装包里已核实）。
 4. **CI 宿主矩阵**：当前 CI 跑单测 + 构建 + 版本断言（不装宿主），rc.3 冒烟是真机手工；把 §3 变成 CI 作业（装 `@deepseek-ai/dsh-base@0.2.2-rc.3` 跑契约探针）留待后续。

@@ -4,7 +4,7 @@
 // - 面板：失败结果 { ok:false, code, error }；HTTP 状态由 code 映射（host-route）。
 // - 工具层：保持历史「返回可读字符串」的契约，文本也从这里渲染。
 // - 新增错误码时同时补 panel/tool 文案（按通道使用的可只写一个），并在
-//   test/action-errors.test.js 断言 code 唯一、状态合法、两个通道取词不抛错。
+//   test/panel/action-errors.test.js 断言 code 唯一、状态合法、两个通道取词不抛错。
 const define = ({ http = 400, panel, tool }) => Object.freeze({ http, panel, tool })
 
 /**

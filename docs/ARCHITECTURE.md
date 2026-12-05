@@ -272,7 +272,7 @@
 | 旁路 | 通知（`src/notify.js`） | 每次通知 | 只讲「现在要你做什么」的动作指令 |
 
 - **W1 是 t-4f7ce108 新增的层**（用户原话：「协调者预设有 policy，但任务执行者却没有……将静态提示词内容都统一移入任务执行者的 policy」）：brief 与 persona 只在出生那一刻到达子会话，续派/多轮之后容易被上下文挤掉；per-turn policy 每回合重渲染。注入判定：`subagent.spawn.accepted` 事件先记「子会话 id → 任务 id」，台账 `tasks.session_id`（`transition(..., 'running', { sessionId })` 写入）是唯一真相，两者都查；协调者、无关会话、孙会话一律拿到空串。两条 context 用不同 `order`（130 / 131）分开注册，互不覆盖。
-- **L1 结构收敛**：硬规则段不再复述 T0–T3 判级、计划批准五步、交付后推进三类动作；这些分别归交互三闸门、拍板流程、推进循环。工具数量 / 旧工具迁移等工具面文档也从每回合 policy 移出。`test/policy-budget.test.js` 同时锁总量、minimal 档与逐段上限，防止规则重新摊回硬规则段。**第二批（结构重排）**：判级全表、不算堵塞项清单、R0–R2 与评估三行下沉 `skills/dispatch-gates`，拍板仪式、推进循环细则与通知处理下沉 `skills/approval-flow`；L1 只留判据句 + 「何时加载哪个技能」（4,392 → 2,410 码点，逐段上限随之重定）。
+- **L1 结构收敛**：硬规则段不再复述 T0–T3 判级、计划批准五步、交付后推进三类动作；这些分别归交互三闸门、拍板流程、推进循环。工具数量 / 旧工具迁移等工具面文档也从每回合 policy 移出。`test/prompt/policy-budget.test.js` 同时锁总量、minimal 档与逐段上限，防止规则重新摊回硬规则段。**第二批（结构重排）**：判级全表、不算堵塞项清单、R0–R2 与评估三行下沉 `skills/dispatch-gates`，拍板仪式、推进循环细则与通知处理下沉 `skills/approval-flow`；L1 只留判据句 + 「何时加载哪个技能」（4,392 → 2,410 码点，逐段上限随之重定）。
 - **偏好归 L1 末尾**（`src/preferences.js`）：存 `settings.orchestrator_preferences` 单键 JSON，每回合现渲染；字数 2400 为主约束、条数 24 为安全阀；超限**显式告知**被截条数；停用走 `memory_note({action:'forget', id})`（`enabled:false` + `disabledAt` 审计，重写同一句即恢复注入）；写入侧查重（归一化全等覆盖同 id / 近重复拒绝并回执候选）；全局偏好只写 settings（不双写 memories），项目偏好只写 memories。偏好只是提示词文本，不进 config、不改 dispatch、不碰沙箱。
 
 ## 交互三闸门（T0–T3 / 堵塞项 / 调整评估）
@@ -306,12 +306,12 @@
 
 1. **判据**：这句话会不会在第二个模块出现？会 → 放 `copy.js`；不会 → 留在本层（协调者规则归 L1、面板短标签归客户端）。
 2. `copy.js` 是**叶子**：不 import 任何模块，谁都能引用而不引入环。
-3. 客户端是浏览器 bundle、**不能** import 服务端模块：面板的 `STATUS_LABEL` / `PLAN_STATE_LABEL` 仍各存一份字面量，由 `test/copy-consistency.test.js` 的**同值断言**兜住漂移。
+3. 客户端是浏览器 bundle、**不能** import 服务端模块：面板的 `STATUS_LABEL` / `PLAN_STATE_LABEL` 仍各存一份字面量，由 `test/prompt/copy-consistency.test.js` 的**同值断言**兜住漂移。
 4. 静态断言守着「别再抄一份」：`唯一允许的写入口`、`3–8 行摘要`、`不要自行宣告任务结束` 等标记只许出现在 `src/copy.js`。
 
-## 属性测试（`test/status-property.test.js`）
+## 属性测试（`test/state/status-property.test.js`）
 
-状态机与文案拼装用**固定种子的随机路径**验证，而不是再抄一遍 10×10 矩阵（那由 `test/state.test.js` 锁静态表）：随机迁移 12,000 步（seed `0x9e3779b9`，可复现、< 2s）断言每条边与 `TRANSITIONS` 逐位一致、非法边必抛错；能力位不变量（`terminal ⇒ !followup`、`releases ⇒ !active`、终态闭包等）；文案随机组合 10,000 组断言同输入渲染两次逐字相同。失败信息带种子与步号，抄进新用例即可复现。
+状态机与文案拼装用**固定种子的随机路径**验证，而不是再抄一遍 10×10 矩阵（那由 `test/state/state.test.js` 锁静态表）：随机迁移 12,000 步（seed `0x9e3779b9`，可复现、< 2s）断言每条边与 `TRANSITIONS` 逐位一致、非法边必抛错；能力位不变量（`terminal ⇒ !followup`、`releases ⇒ !active`、终态闭包等）；文案随机组合 10,000 组断言同输入渲染两次逐字相同。失败信息带种子与步号，抄进新用例即可复现。
 
 ## 结算闭环（S1）
 
@@ -416,7 +416,7 @@
 
 - **两种收窄形态**（`preset-tools.js`）：0.26.0 起本插件的**两个预设都用遮挡式**（点名 `deny` + `keep` 正向声明）。协调者只遮「编排正确性」项与三个角色专属工具（`keep` 声明 7 个任务工具）；worker 是 **keep-only**（deny 为空）：不遮任何工具，只 keep 声明 `context` / `task_detail` / `task_report` / `memory_note` 出生即可用（0.29.x 起子会话也可写项目记忆，见上表与下面「子会话写入项目记忆」一节）。不再用 `allow` 补集：那要把平台所有全局工具名抄全，漏一个就悄悄少一个工具（协调者还会把只读工具也遮掉）。保留式（`allow`）形态仍留在模块里兼容旧 profile 与探针，新配置不再使用。真机语义实验见 `docs/probes/preset-scope-restrict.mjs`（10/10 PASS，含「deny 名单只遮点名项」「`keep` 晚注册后补确认」）。
 - **`keep` 是正向声明**：声明这些全局工具必须对子会话出生即可用；挂载后随 `tools/change` 校验，确认到就写 `preset.keep` 审计（写 `$DSH_HOME/state/orchestrator/logs/*.jsonl`），未注册先静默、不抛——可见性以平台真值为准。
-- **引导写在 W1 per-turn policy 里**（不是每条 brief、也不再写进 persona）：`src/copy.js` 的 `WORKER_CONTEXT_HINT`（「需要历史经验/项目背景时主动调 context：查本项目经验要显式传 project:<你的 target_dir 或工作区名>（不传只查 global 跨项目记忆），不要等协调者注入」）与 `WORKER_MEMORY_HINT`（「有值得复用的项目经验就用 memory_note 写一条 note/lesson/decision：project 只能是你自己任务的 target_dir、单任务最多 3 条；不写 preference、不写全局/跨项目记忆，也不写日志」）由 `renderWorkerPolicy` 每回合渲染，`test/prompt-layers.test.js` 逐字校验；brief 只剩两行、persona 只剩身份一句，都不重复这两句。
+- **引导写在 W1 per-turn policy 里**（不是每条 brief、也不再写进 persona）：`src/copy.js` 的 `WORKER_CONTEXT_HINT`（「需要历史经验/项目背景时主动调 context：查本项目经验要显式传 project:<你的 target_dir 或工作区名>（不传只查 global 跨项目记忆），不要等协调者注入」）与 `WORKER_MEMORY_HINT`（「有值得复用的项目经验就用 memory_note 写一条 note/lesson/decision：project 只能是你自己任务的 target_dir、单任务最多 3 条；不写 preference、不写全局/跨项目记忆，也不写日志」）由 `renderWorkerPolicy` 每回合渲染，`test/prompt/prompt-layers.test.js` 逐字校验；brief 只剩两行、persona 只剩身份一句，都不重复这两句。
 - **注入侧只做减法**：brief 自 T1 起就没有记忆正文；`task_detail` 的 `【经验文件】<路径>（N 条）` 保留（关键指针），只在末尾加一句出口「更多历史与项目背景用 `context({ mode: 'history' | 'project' })`」。
 
 ### 记忆检索与容量（0.25.1，审 t-c8df6366 后的最小落地包）
@@ -465,10 +465,10 @@
 用户决策：「工作区只读权限下没必要限制工具；手切 full 是用户自担风险」。落地分两片，都只对本插件自己的两个预设生效：
 
 - **B 片：只读文件工具（0.26.0 挂上，0.39.x 收回）**。0.26.0 给协调者挂 `tool-fs`（只开 `read`）与 `tool-fs-search`（`glob`/`grep`），无写工具；但用户 2026-11-29 拍板「直接关闭，开关也不需要了」——协调者会自己做调用、排查、搜索，偏离协调职责。0.39.x 把两行**整行移除**（不加兼容开关），协调者工具表里没有 `read`/`glob`/`grep`；唯一读取入口是 `read_workspace`，需要整机读/检索就派只读子任务。同批把直连子代理 `subagent_codex`/`subagent_claude_code` 加进协调者硬拦（只允许子会话用）。worker 预设的 `tool-fs`（可写）/`tool-fs-search` 原样保留。执行层 `COORDINATOR_DENY` 仍是「编排正确性」名单（`wait_agent` / 团队工具 / 直连子代理 / `plugin_manager` / 密钥 / IM）；角色专属的 `task_report` / `task_detail` / `plan_save` 由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到，执行层各自还有归属校验）。`bash` / `pwsh` **不挂**；默认权限仍是钉死的 `read-only`，用户手切 `full` 时插件不加限制、也不放宽工具面。
-- **`working_directory` 被两处遮掉**（发版前真机复验补漏）：宿主全局工具 `@deepseek-ai/dsh-tool-working-directory` 在 0.25.x 的 `allow` 补集下被顺带遮住，0.26.0 改遮挡式后漏进了协调者工具表。它会改**协调者会话的 cwd**——而 cwd 是指挥锚（`task_create` 未给 `target` 时子会话继承它、工作区/写域判定与 `projectKeyOf` 推断都以它为准），会话内切目录会让锚点静默漂移。所以协调者预设 `preset-tools` 的 `deny` 与执行层 `COORDINATOR_DENY` 各列一份（预设层出生即生效、执行层再硬拦），`test/config.test.js` / `test/index.test.js` 双锁。读产物不需要它：`read_workspace` 收路径。
+- **`working_directory` 被两处遮掉**（发版前真机复验补漏）：宿主全局工具 `@deepseek-ai/dsh-tool-working-directory` 在 0.25.x 的 `allow` 补集下被顺带遮住，0.26.0 改遮挡式后漏进了协调者工具表。它会改**协调者会话的 cwd**——而 cwd 是指挥锚（`task_create` 未给 `target` 时子会话继承它、工作区/写域判定与 `projectKeyOf` 推断都以它为准），会话内切目录会让锚点静默漂移。所以协调者预设 `preset-tools` 的 `deny` 与执行层 `COORDINATOR_DENY` 各列一份（预设层出生即生效、执行层再硬拦），`test/config/config.test.js` / `test/plugin/index.test.js` 双锁。读产物不需要它：`read_workspace` 收路径。
 - **A 片：随包技能（0.44.0 起统一注册器）**。`skills/*/SKILL.md` 随包发（`package.json.files` 含 `skills/`），`src/skill-bundled.js`（原 `skill-grill-me.js` 单技能模块与 `src/skill-orch-guides.js` 批量模块已合并，唯一清单 `BUNDLED_SKILL_NAMES`）在 `apply()` 里逐个读文件 → `src/skill-markdown.js` 的 `parseSkillMarkdown` 解析 frontmatter（name/description/whenToUse，只认顶层标量）→ `ctx.skills.register({ name, description, whenToUse, content, source: 'bundled', path })`。注册进的是**调用方 context 的作用域层**（dsh-skill 的分层注册表：预设挂载的插件进该预设层，unscoped 插件进全局层），所以协调者预设挂的这份**只有协调者可见**；worker 预设挂同一模块但只取清单子集（`config.skills`，目前是 `karpathy-guidelines` 与 `refactor`，按任务类型路由）。`@deepseek-ai/dsh-tool-skill` 同挂该预设，提供模型面 `skill({name})` 与技能目录（目录随会话注入、只含 name+description，正文按需加载）。**0.35.0 又给协调者补挂 `skill-filesystem`**（纯行、无 config，与 worker 预设同一位置）：本地技能发现已下放给预设（base 补丁把 `skill-filesystem` / `tool-skill` 都 `disabled` 了），不挂它主会话就只有宿主内置技能 + 随包技能；挂上以后**技能目录来自预设的 `skill-filesystem`，含用户本地全局技能**（`~/.agents/skills`、`~/.dsh/skills`）与项目技能根（`<project>/.agents/skills`、`<project>/.dsh/skills`）——本机 2026-11-24 实测 8 → 35 条（`disable-model-invocation: true` 的那些不进模型目录，数字随装机变化 ±1），代价是会话前缀约 +5.7k 字符（≈1.5–2k tokens）、只影响新开的协调者会话。
-- **不用 `customSkillDirs` 指目录**：patch 里的 `!!js` 表达式在磁盘上求值，`createRequire(baseUrl)` 在 bundle 里会 `MODULE_NOT_FOUND`（`test/config.test.js` 锁了这条）。运行时注册只依赖 `import.meta.url` 解析出的 SKILL.md 文本，安装目录在哪都成立。
-- **L1 只加一行触发语**（判为 T2/T3 时先 `skill({ name: 'grill-me' })`），技能正文不进系统提示；SKILL.md 缺失或格式不合法时只 `warn`、不注册——技能是增强项，不能让协调者预设挂载失败（`test/skill-bundled.test.js` 覆盖）。同一工具也**允许按需加载其它技能，只为判断「怎么派活」**（该不该派、带什么约束、要不要建议用户走某个技能；一次 1–2 个、只在摘要不足时加载）：协调者**只读不执行**——加载技能不等于按技能步骤干活，仍不写文件、不跑命令。
+- **不用 `customSkillDirs` 指目录**：patch 里的 `!!js` 表达式在磁盘上求值，`createRequire(baseUrl)` 在 bundle 里会 `MODULE_NOT_FOUND`（`test/config/config.test.js` 锁了这条）。运行时注册只依赖 `import.meta.url` 解析出的 SKILL.md 文本，安装目录在哪都成立。
+- **L1 只加一行触发语**（判为 T2/T3 时先 `skill({ name: 'grill-me' })`），技能正文不进系统提示；SKILL.md 缺失或格式不合法时只 `warn`、不注册——技能是增强项，不能让协调者预设挂载失败（`test/platform/skill-bundled.test.js` 覆盖）。同一工具也**允许按需加载其它技能，只为判断「怎么派活」**（该不该派、带什么约束、要不要建议用户走某个技能；一次 1–2 个、只在摘要不足时加载）：协调者**只读不执行**——加载技能不等于按技能步骤干活，仍不写文件、不跑命令。
 - **协议**：多轮前沿提问（一次一个决定性问题）、每问带我的推荐、事实自己查、决策归用户、最多 2 轮 8 问、最后给三栏决策记录（决策点｜你定的｜影响），与交互三闸门 T2/T3 衔接；**grill ≠ 批准**。灵感来自 Matt Pocock 的 grilling（MIT），措辞重写。
 
 ## 只读子任务
@@ -637,7 +637,7 @@ slot key = bundle **包名**（`CONFIG_SLOT_KEY`）；`configForms.get()` / `whi
 **保存语义（0.23.0 发版前冒烟订正）**：保存**只**写当前 profile 的 `cordis.patch.yml`——运行中的插件实例**不会**重新 apply，
 判定/计时器仍按启动时那份配置，**重载插件或重启 DSH 后生效**（台账在 SQLite，不受影响）。卡片回执/简介、README 与 LIMITATIONS 都是这一口径；0.23.0 及以前回执写的「保存后热重载」与实际不符，别按它做用户承诺。
 
-**四个必须守住的 P0**（改动前先读 `src/config-schema.js` 文件头，`test/config-fields.test.js` 逐条反向验证过）：
+**四个必须守住的 P0**（改动前先读 `src/config-schema.js` 文件头，`test/config/config-fields.test.js` 逐条反向验证过）：
 
 1. **不得拒载**：Cordis `resolveConfig()` 校验失败抛 `ValidationError` → 插件起不来。解法：每字段 `.default()`、
    不 `required()`、`.loose()` 兜底。反向验证：去掉 `.loose()` → 2 条用例变红。

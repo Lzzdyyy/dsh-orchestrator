@@ -30,7 +30,7 @@ export function backfillGroups(db, now = Date.now()) {
     return { created: 0 }
   }
   const rows = db.prepare("SELECT DISTINCT group_id FROM tasks WHERE group_id IS NOT NULL AND group_id <> ''").all()
-  // 没有任何组时不写标记：保持「仅仅打开台账不写 settings」这条既有不变量（test/index.test.js 锁着）。
+  // 没有任何组时不写标记：保持「仅仅打开台账不写 settings」这条既有不变量（test/plugin/index.test.js 锁着）。
   if (rows.length === 0) return { created: 0 }
   const insert = db.prepare('INSERT OR IGNORE INTO groups_v1 (id, name, goal, color, archived, created_at, updated_at) VALUES (?, ?, NULL, NULL, 0, ?, ?)')
   let created = 0

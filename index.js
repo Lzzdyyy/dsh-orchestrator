@@ -87,7 +87,7 @@ export { Config }
 const COORDINATOR_INVALID_HINT = '主会话已失效，请从面板「打开主会话」重建。'
 const SCHEDULE_TOOLS = ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
 const WAIT_AGENT_DENIAL = '协调者禁止阻塞等待：不要调用 wait_agent；查看进度用 task_list / task_status，本回合没有别的事就立即结束回合。'
-// 硬规则段（L1 第 1 段）：**永不降级**。导出仅供 test/policy-budget.test.js 逐段计长（只读）。
+// 硬规则段（L1 第 1 段）：**永不降级**。导出仅供 test/prompt/policy-budget.test.js 逐段计长（只读）。
 // 第二批瘦身（结构重排）：本段只留**总原则 + 各能力一句判据 + 不可逆闸门**；判级全表、四类堵塞项清单、
 // R0–R2 与评估三行、拍板仪式、推进循环细则、通知处理都在 skills/dispatch-gates 与 skills/approval-flow，
 // 由下一行「何时加载技能」按场景取回。改这里之前先问：这句必须**每回合都在**吗？

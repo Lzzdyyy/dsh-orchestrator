@@ -10,7 +10,7 @@
 //      `failed → cancelled`，把「失败」这个信息抹成「已取消」。
 //
 // 设计：一张 `STATUS_CAPS` 表 + 一组派生集合，别处一律从这里取，不再写本地 Set。
-// 新增状态时只改这张表，13 处引用自动跟上（`test/status-facts.test.js` 有静态断言守着）。
+// 新增状态时只改这张表，13 处引用自动跟上（`test/state/status-facts.test.js` 有静态断言守着）。
 //
 // 命名口径（每个字段都回答一个**具体问题**，不要用 `active` 一把梭）：
 //   active       —— 还算「没落终态」吗？（台账 listTasks(active)、面板筛「进行中」）

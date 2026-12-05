@@ -10,13 +10,13 @@
 
 | 命令 | 作用 | 判据 |
 | --- | --- | --- |
-| `pnpm test` | `pretest` = `pnpm run build` + `check:client-size` + `check:docs`，然后 `node --test … "test/*.test.js"` | 0 fail；pass 数与用例数一致；无未说明的 skip；进程正常退出不挂起 |
+| `pnpm test` | `pretest` = `pnpm run build` + `check:client-size` + `check:docs`，然后 `node --test … "test/**/*.test.js"` | 0 fail；pass 数与用例数一致；无未说明的 skip；进程正常退出不挂起 |
 | `pnpm run check:client` | `node --check dist/client.js`（构建产物语法） | exit 0 |
 | `pnpm run check:client-size` | `dist/client.js` 字节数 ≤ **212 KiB**（`scripts/check-client-size.mjs`） | exit 0 |
 | `pnpm run check:version` | `package.json` / README / CHANGELOG 三处版本口径 | exit 0 |
 | `pnpm run check:docs` | 文档行数预算（**1,830**）+ README 首屏结构 + 参考表（`docs/CONFIG.md` / `docs/TOOLS.md`）与代码同源 + 文档链接与内链可达 | exit 0（详见 §3.4） |
 | `npm pack --dry-run` | 包内容与 `package.json.files` | 含 `README`/`CHANGELOG`/`docs/testing.md`，不含被删文档与调试预设 |
-| `node --test test/<file>.test.js` | 单文件复跑（先跑 `pnpm run build`，客户端用例读 `dist/client.js`） | 同上 |
+| `node --test test/<模块>/<file>.test.js` | 单文件复跑（先跑 `pnpm run build`，客户端用例读 `dist/client.js`） | 同上 |
 | `node docs/probes/<probe>.mjs` | 宿主契约探针（升级 DSH 后按 `docs/probes/` 逐条重跑） | 探针自报 PASS/FAIL |
 | `pnpm run mirror:check` | npm 镜像是否已有本版本（版本端点 `/:name/:version`，带 `?t=` + `no-cache` 绕缓存；`mirror:sync` 会先等上游版本可下载，空跑时按间隔重触发） | 发版后核对 |
 
@@ -45,33 +45,33 @@
 
 ### 3.1 基本约定
 
-- `node:test` + `assert/strict`，一个模块一个 `test/*.test.js`；`--experimental-test-isolation=none`（共享进程省启动）。
+- `node:test` + `assert/strict`，一个模块一个 `test/<模块>/*.test.js`（目录镜像 `src/` 的模块边界，`test/helpers.js` 留在根）；`--experimental-test-isolation=none`（共享进程省启动）。
 - 新增/修改行为：**先补一条会红的用例**，再改实现；台账类用例用临时 `DSH_HOME` + 独立 db 文件。
 - 纯函数优先：状态机、筛选、分组、prompt 渲染都提到组件/模块外层再断言，避免靠 UI 快照兜底。
 - 未注入能力（`ctx.schedule`、`ctx.goals`、`sessionPersistence` 等）一律测「缺失不崩 + 明确降级文案」，不模拟成功。
 
 ### 3.2 文案与提示词的单一事实源
 
-- `test/copy-consistency.test.js` 锁口径：`done` 不是终态、协调者默认不主动确认交付、`present` 1–4 个、
+- `test/prompt/copy-consistency.test.js` 锁口径：`done` 不是终态、协调者默认不主动确认交付、`present` 1–4 个、
   brief 不越权定义交付语义、计划/完整访问的原子句只允许在 `src/copy.js` 定义一次。
-- `test/prompt-layers.test.js` 锁分层：L1 policy / W1 任务执行者 policy / L2 brief / L3 task_detail / L4 onboarding / 通知 hint 各自独占，
+- `test/prompt/prompt-layers.test.js` 锁分层：L1 policy / W1 任务执行者 policy / L2 brief / L3 task_detail / L4 onboarding / 通知 hint 各自独占，
   `layerViolations` 防「删掉的重叠又抄回来」（L2 探针会抓「W1 的静态句被抄回 brief」）；brief 行数为 **2 行基准（只给引用），
   有任务名 +1、`access:'full'` +1 → 2–4 行**，静态提示（上报 / 交付 / 装依赖 / 主动读 `context`）只在 W1 出现一次。
-- `test/index.test.js` 锁 W1 注入：`orchestrator:worker-policy` 的 `order` 是 131（与 L1 的 130 分开注册）、
+- `test/plugin/index.test.js` 锁 W1 注入：`orchestrator:worker-policy` 的 `order` 是 131（与 L1 的 130 分开注册）、
   只命中 `tasks.session_id` 属于任务的子会话（协调者、无关会话、孙会话都拿到空串）；隔离任务（台账
   `worktree_state=created`）多一句装依赖授权。worker 预设 persona 只剩身份一句，不再内联 `WORKER_CONTEXT_HINT`。
-- `test/preset-tools.test.js` 锁预设层收窄：保留式（`allow` 补集）与遮挡式（`deny` 点名 + `keep` 声明）二选一、
+- `test/platform/preset-tools.test.js` 锁预设层收窄：保留式（`allow` 补集）与遮挡式（`deny` 点名 + `keep` 声明）二选一、
   互斥/冲突配置直接抛错、`preset.deny` / `preset.keep` 审计；真机语义（真实 `ToolsService`）由
   `docs/probes/preset-scope-restrict.mjs` 覆盖（10/10 PASS）。
-- `test/status-facts.test.js` 锁能力位：`STATUS_CAPS` 是唯一状态能力表；`test/status-property.test.js` 用固定种子
+- `test/state/status-facts.test.js` 锁能力位：`STATUS_CAPS` 是唯一状态能力表；`test/state/status-property.test.js` 用固定种子
   跑 10k 步随机迁移，断言无非法边、终态闭包、`delivered` 可追问不可轮换（<2s，确定性可复现）。
-- `test/tool-migrations.test.js`：旧工具名 → 新调用的映射表是唯一真源，README「工具迁移映射」必须与它逐条一致。
-- **兼容声明（0.32.x）**：`test/engines-compat.test.js` 锁 `package.json:engines.dsh` 与 `HOST_BASELINE` 逐字一致、区间语义矩阵（rc.2–rc.5 放行；`0.2.1`、`0.2.2-rc.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0` 拒绝——上界必须是 `<0.3.0-0`，写 `<0.3.0` 会被 `0.3.0-rc.1 < 0.3.0` 钻过去）、README / docs/compat.md 同口径，以及「不许再写区间外只 warn」。改区间 = 声明 + 常量 + 文档三处同改，少一处就红。
-- 交互三闸门（0.26.0；0.41.x 第二批「结构重排」）：**常驻=判级一句 + T1 不可逆闸门 + 四类堵塞项一句 + 追加一句；判级全表 / 不算堵塞项清单 / R0–R2 与评估三行在 `skills/dispatch-gates/SKILL.md`**。`test/interaction-policy.test.js` 锁两层：常驻句（含技能指针）与技能正文（表头、四行、清单、评估三行），并对下沉细节做「反回涨」（`assert.equal(policy.includes(...), false)`）；四类堵塞项仍逐字同源 `src/copy.js` 的 `BLOCKER_RULE`，`layerViolations` 的 L2/L3 探针挡住子会话把分级与评估抄回去。两个新技能（`dispatch-gates` / `approval-flow`）的目录、frontmatter whenToUse 与预设作用域注册由同一文件锁住（缺失或未登记即红）。
-- 拍板流程（版本 A，0.32.x 同版，**只改提示词/文案**；第二批把仪式细节下沉 `skills/approval-flow/SKILL.md`，L1 只留拍板硬闸门一句）：`test/interaction-policy.test.js` 锁技能正文五条规则与批准四选一（旧「批准执行 / 先看计划文档 / 调整计划」组合必须消失、均按推荐必须用户点选）与「批准是显式动作」；`test/decision-flow.test.js` 锁决策汇总顺序（3 项样例）、blocked 通知「待拍板 N 项」措辞、`plan_save` **参数面未变**（仍只有 `task_id` / `content`，无结构化参数/文档 lint）、回执「子会话」保留会话 id；P0-4 的显式批准（`test/plan-mode.test.js`）锁「普通 message 不批准 / approve 前置 / 审计落库 / 四态收口」；L1 结构预算由 `test/policy-budget.test.js` 锁 full ≤2450（实测 2410）、minimal ≤1350、硬规则段 ≤1050、gates ≤520、decision ≤330、advance ≤230、W1 ≤1350，并断言硬规则段不再承载判级表、计划批准细则、工具数量/旧工具迁移表，以及下沉细节（判级表 / 不算清单 / 四选一 / 决策汇总 / 推进会细则）不许回涨到常驻段。`test/copy-consistency.test.js 另锁 inbox 与自动化细节的落点（`task_list` 描述 + 三份文档 + 新技能），落点被删即红。
-- 随包技能（0.26.0 起，0.44.0 合并注册器）：`test/skill-bundled.test.js` 锁四件事——`skills/grill-me/SKILL.md` 的 frontmatter（name=kebab / description / whenToUse）与协议要点（前沿提问、每问带推荐、事实自己查、2 轮 8 问、三栏决策记录、T2/T3 衔接、grill≠批准），`BUNDLED_SKILL_NAMES` 与 `skills/` 目录一一对应，统一注册模块「读包内文件 → 预设作用域 `ctx.skills.register`」与 `config.skills` 子集过滤，frontmatter 坏格式给可读报错、文件缺失/注册失败只 warn 不阻断预设挂载；`test/config.test.js` 锁协调者预设挂 `skill-bundled`（默认全量）+ `tool-skill`、worker 只挂 `karpathy-guidelines` + `refactor` 子集（2026-12-01 内置 `refactor` 并锁「重构 → `refactor`、其余 → `karpathy-guidelines`」路由，`test/copy-consistency.test.js` 锁两份 policy 同口径）；0.35.0 P0 追加锁 `skill-filesystem`（本地技能发现：协调者一行、纯行无 `config`/`disabled`、排在 `tool-skill` 之前，整份补丁恰好协调者+worker 两行），并锁「技能发现不是工具面变更」（协调者仍不挂 `tool-bash`/`tool-pwsh`/`tool-web`/`tool-todo`，也不挂 `tool-fs`/`tool-fs-search`）。
+- `test/tools/tool-migrations.test.js`：旧工具名 → 新调用的映射表是唯一真源，README「工具迁移映射」必须与它逐条一致。
+- **兼容声明（0.32.x）**：`test/platform/engines-compat.test.js` 锁 `package.json:engines.dsh` 与 `HOST_BASELINE` 逐字一致、区间语义矩阵（rc.2–rc.5 放行；`0.2.1`、`0.2.2-rc.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0` 拒绝——上界必须是 `<0.3.0-0`，写 `<0.3.0` 会被 `0.3.0-rc.1 < 0.3.0` 钻过去）、README / docs/compat.md 同口径，以及「不许再写区间外只 warn」。改区间 = 声明 + 常量 + 文档三处同改，少一处就红。
+- 交互三闸门（0.26.0；0.41.x 第二批「结构重排」）：**常驻=判级一句 + T1 不可逆闸门 + 四类堵塞项一句 + 追加一句；判级全表 / 不算堵塞项清单 / R0–R2 与评估三行在 `skills/dispatch-gates/SKILL.md`**。`test/prompt/interaction-policy.test.js` 锁两层：常驻句（含技能指针）与技能正文（表头、四行、清单、评估三行），并对下沉细节做「反回涨」（`assert.equal(policy.includes(...), false)`）；四类堵塞项仍逐字同源 `src/copy.js` 的 `BLOCKER_RULE`，`layerViolations` 的 L2/L3 探针挡住子会话把分级与评估抄回去。两个新技能（`dispatch-gates` / `approval-flow`）的目录、frontmatter whenToUse 与预设作用域注册由同一文件锁住（缺失或未登记即红）。
+- 拍板流程（版本 A，0.32.x 同版，**只改提示词/文案**；第二批把仪式细节下沉 `skills/approval-flow/SKILL.md`，L1 只留拍板硬闸门一句）：`test/prompt/interaction-policy.test.js` 锁技能正文五条规则与批准四选一（旧「批准执行 / 先看计划文档 / 调整计划」组合必须消失、均按推荐必须用户点选）与「批准是显式动作」；`test/scenarios/decision-flow.test.js` 锁决策汇总顺序（3 项样例）、blocked 通知「待拍板 N 项」措辞、`plan_save` **参数面未变**（仍只有 `task_id` / `content`，无结构化参数/文档 lint）、回执「子会话」保留会话 id；P0-4 的显式批准（`test/plan/plan-mode.test.js`）锁「普通 message 不批准 / approve 前置 / 审计落库 / 四态收口」；L1 结构预算由 `test/prompt/policy-budget.test.js` 锁 full ≤2450（实测 2410）、minimal ≤1350、硬规则段 ≤1050、gates ≤520、decision ≤330、advance ≤230、W1 ≤1350，并断言硬规则段不再承载判级表、计划批准细则、工具数量/旧工具迁移表，以及下沉细节（判级表 / 不算清单 / 四选一 / 决策汇总 / 推进会细则）不许回涨到常驻段。`test/prompt/copy-consistency.test.js 另锁 inbox 与自动化细节的落点（`task_list` 描述 + 三份文档 + 新技能），落点被删即红。
+- 随包技能（0.26.0 起，0.44.0 合并注册器）：`test/platform/skill-bundled.test.js` 锁四件事——`skills/grill-me/SKILL.md` 的 frontmatter（name=kebab / description / whenToUse）与协议要点（前沿提问、每问带推荐、事实自己查、2 轮 8 问、三栏决策记录、T2/T3 衔接、grill≠批准），`BUNDLED_SKILL_NAMES` 与 `skills/` 目录一一对应，统一注册模块「读包内文件 → 预设作用域 `ctx.skills.register`」与 `config.skills` 子集过滤，frontmatter 坏格式给可读报错、文件缺失/注册失败只 warn 不阻断预设挂载；`test/config/config.test.js` 锁协调者预设挂 `skill-bundled`（默认全量）+ `tool-skill`、worker 只挂 `karpathy-guidelines` + `refactor` 子集（2026-12-01 内置 `refactor` 并锁「重构 → `refactor`、其余 → `karpathy-guidelines`」路由，`test/prompt/copy-consistency.test.js` 锁两份 policy 同口径）；0.35.0 P0 追加锁 `skill-filesystem`（本地技能发现：协调者一行、纯行无 `config`/`disabled`、排在 `tool-skill` 之前，整份补丁恰好协调者+worker 两行），并锁「技能发现不是工具面变更」（协调者仍不挂 `tool-bash`/`tool-pwsh`/`tool-web`/`tool-todo`，也不挂 `tool-fs`/`tool-fs-search`）。
 
-### 3.3 文档一致性（`test/copy-consistency.test.js` 静态部分）
+### 3.3 文档一致性（`test/prompt/copy-consistency.test.js` 静态部分）
 
 - 任何「N 个工具」的说法都必须是 14（全局工具；0.32.0 加入 `capability_pack`，0.52.0 加入 `model_routes`，+`role_manage`），修旧数会红。
 - 维护者内容放 `docs/`，README 只留用户内容与链接；README 必须链到 CONTRIBUTING / ARCHITECTURE / LIMITATIONS / CONFIG / TOOLS / testing / CHANGELOG。
@@ -90,7 +90,7 @@
 
 ### 3.5 用例规模
 
-- 89 个 `test/*.test.js`、约 2.3 万行、1,329 条 `test()`（静态扫描统计；`pnpm test` 会打印通过/跳过总数）。
+- 110 个 `test/<模块>/*.test.js`、约 3.6 万行、1,696 条 `test()`（静态扫描统计；`pnpm test` 会打印通过/跳过总数）。
 - 大文件：`client.test.js`（U2 客户端）、`index.test.js`（装配）、`tools.test.js`（工具面）、`main-session.test.js`（open-main / adopt / 代建协调者会话）。
 
 ## 4. 已知 flaky / 环境限制
@@ -135,7 +135,7 @@
 | 队列额度 | `maxActive` 废弃改 `maxQueue` 安全阀；等待态不占额度；并发不超发 | `f02bd10`、`60d8ef9`；CHANGELOG `0.12.0` |
 | 幽灵任务 | spawn 失败落 `failed`（不留无 session 的 pending）、同 title+goal 幂等、启动清理 | `7413a2b` 等；CHANGELOG `0.12.0` |
 | 协调者硬规则 | 「不得凭记忆推断」进 L1；三路隔离；与 team policy 的优先级声明 | `ef99e1f`；ARCHITECTURE「提示词分层」 |
-| 结构化日志 | 按天一个 jsonl、保留 7 天、单文件 5MB 换新 | `test/log.test.js` |
+| 结构化日志 | 按天一个 jsonl、保留 7 天、单文件 5MB 换新 | `test/ops/log.test.js` |
 | 阶段 2 客户端 | L1 槽位探针 / L2 路由探针 / 快照零写入、筛选与退避、错误分流 | `d59da8f`、`5bdca13`；CHANGELOG `0.13.0` |
 | 阶段 2 主会话 | 创建/复用/失效重建、target 落库、`open-main` 200/500、in-flight 互斥、惰性服务 | `6d2f6b9`；`docs/probes/qa-main-session*.mjs` |
 | 侧栏入口 | 入口从 `panellist` 改 `footer.action`（Bot 模式隐藏面板列表），再改「插件」下方启动器 | `e4bb07e`；CHANGELOG `0.13.0` |
@@ -144,33 +144,33 @@
 | `access:'full'` | 只接受 `'full'`、与只读/计划互斥、不继承、可观测 | `scripts/verify-access-full.mjs`；CHANGELOG `0.14.0` |
 | 协调者读产物 | 工作区包含性 + 已登记产物并集、符号链接/`../` 拒绝、行窗口截断、审计日志 | CHANGELOG `0.15.0` |
 | 回复底部 chip | R1–R4 关联规则、6 个视觉态、点击定位、单实例 feed 与退避、历史轮次不渲染 | `docs/probes/qa-taskchip-dom.mjs`；CHANGELOG `0.16.0` |
-| P8 计划模式 | 仓库只读 + 可写 `$TMPDIR`/scratch（模式与授权解耦）、`plan_save` 唯一写入口、`exit_plan_mode` 拒绝；P0-4 起批准是显式 `task_message({action:'approve'})`（前置 + 审计 + 四态） | CHANGELOG `0.17.0` / `0.33.0`；`test/plan-mode.test.js`；`scripts/verify-plan-scratch.mjs` |
-| 拍板流程 vA（0.32.x 同版） | **只改提示词/文案**：L1 五条规则、批准四选一、决策汇总顺序、blocked 通知「待拍板 N 项」、回执「子会话」保留会话 id；`plan_save` 参数面未变（无结构化参数/文档 lint） | `test/decision-flow.test.js`、`test/interaction-policy.test.js`；CHANGELOG `0.32.0` |
-| P9 worktree | 结构化声明、建树 7 类失败、多分支询问、清理三档、`.agents/` exclude | CHANGELOG `0.18.x`；`test/worktree*.test.js` |
-| T1 brief 纯指引 | brief 只给编号+指引，详情走 `task_detail`；经验只留指针；越权拒绝 | CHANGELOG `0.19.0`；`test/task-detail.test.js` |
+| P8 计划模式 | 仓库只读 + 可写 `$TMPDIR`/scratch（模式与授权解耦）、`plan_save` 唯一写入口、`exit_plan_mode` 拒绝；P0-4 起批准是显式 `task_message({action:'approve'})`（前置 + 审计 + 四态） | CHANGELOG `0.17.0` / `0.33.0`；`test/plan/plan-mode.test.js`；`scripts/verify-plan-scratch.mjs` |
+| 拍板流程 vA（0.32.x 同版） | **只改提示词/文案**：L1 五条规则、批准四选一、决策汇总顺序、blocked 通知「待拍板 N 项」、回执「子会话」保留会话 id；`plan_save` 参数面未变（无结构化参数/文档 lint） | `test/scenarios/decision-flow.test.js`、`test/prompt/interaction-policy.test.js`；CHANGELOG `0.32.0` |
+| P9 worktree | 结构化声明、建树 7 类失败、多分支询问、清理三档、`.agents/` exclude | CHANGELOG `0.18.x`；`test/worktree/*.test.js` |
+| T1 brief 纯指引 | brief 只给编号+指引，详情走 `task_detail`；经验只留指针；越权拒绝 | CHANGELOG `0.19.0`；`test/task/task-detail.test.js` |
 | 状态事实源 | `STATUS_CAPS` 单表、删三条死边、`failed` 非流程终态、worktree 转移校验 | CHANGELOG `0.19.2` |
 | 自动绑定回归 | 协调者会话失效/未绑定文案、`open-main` 互斥、面板三态 | CHANGELOG `0.19.x` |
 | P0 版本口径 | README/CHANGELOG/package.json 三处一致 + `CHANGELOG` 进 files | `scripts/check-version.mjs`；CHANGELOG `0.21.0` |
-| P1-A 配置收缩 | 41→35 键、弃用警告去重、轮换只剩两因子、默认 `off` | CHANGELOG `0.21.0`；`test/config-deprecated.test.js` |
-| P1-B 工具面 | 15→10、旧名迁移提示、文案面三处同步、输出逐字等价 | CHANGELOG `0.21.0`；`test/tool-migrations.test.js` |
-| P1-C 文案单源 | 计划文案单一真源、12k 步状态迁移 + 10k 组文案属性测试 | CHANGELOG `0.21.0`；`test/status-property.test.js` |
+| P1-A 配置收缩 | 41→35 键、弃用警告去重、轮换只剩两因子、默认 `off` | CHANGELOG `0.21.0`；`test/config/config-deprecated.test.js` |
+| P1-B 工具面 | 15→10、旧名迁移提示、文案面三处同步、输出逐字等价 | CHANGELOG `0.21.0`；`test/tools/tool-migrations.test.js` |
+| P1-C 文案单源 | 计划文案单一真源、12k 步状态迁移 + 10k 组文案属性测试 | CHANGELOG `0.21.0`；`test/state/status-property.test.js` |
 | P1-D 文档合并 | 文档 3,128→1,985 行、README 配置表/工具表与代码同源、内链可达 | `scripts/check-docs.mjs`（预算 2,250）；CHANGELOG `0.21.0` |
 | P1-E 调试预设外移 | 生成器/测试/文档移出主包、`files` 不含 `docs/DEBUG-PRESET.md`、`tools/debug-preset/` 四件套 | CHANGELOG `0.21.0`；`node tools/debug-preset/cli.mjs --check` |
-| P2-2 续跑委托宿主 goal | 28 键（再删 7 键各一条弃用警告）、`goalRounds=0` create+disarm / `>0` create 带 maxGoalRounds 且保持 armed、`src/` 无 `turn-stopping` 订阅 | `test/config-deprecated.test.js`、`test/goal.test.js`、`test/index.test.js` |
-| P2-2 通知合并窗口 | 配置键删除后仍按 5 秒合并；测试用 `DSH_ORCH_NOTIFY_MERGE_MS` 旁路（只调窗口，不改语义） | `test/notify.test.js`、`test/index.test.js` |
-| 追问必达 / progress 送达 | `report_expected_at` 置位与清标记、`answeredFollowup` 跳过水位与窗口、同任务水位尾沿补投、投递失败不占水位、每条 progress 都有 `notifications` 行；水位测试用 `DSH_ORCH_PROGRESS_MS` 旁路（只调水位，不改语义） | `test/notify.test.js`、`test/tools.test.js`、`test/ledger.test.js`、`test/resume.test.js`、`test/integration.test.js`（端到端：追问 → 先报 progress → 主会话立刻收到） |
-| 记忆优化 P0（0.25.1） | `history` 首行【检索范围】、`project` 多键（≤2）/`all`/未知名警告、质量门槛（多词 ≥2 命中或 score ≥2、停用词）、分层配额 2+1、日志层单独成块 ≤2 且排在事实层后、`task-log` 单项目 200 且事实层不淘汰、`done` 的 projectKey 取 `brief.target → repo_root → target_dir`、`docs/ARCHITECTURE.md` 默认 1200/`include` 4000 字、旧全局偏好迁移取更正版且不双写 | `test/memory.test.js`、`test/tools.test.js`、`test/preferences.test.js`；CHANGELOG `0.25.1` 同批。另含偏好写入查重（归一化全等覆盖 / 近重复拒绝）、冲突回执与 `forget` 命中偏好 id 软停用（`disabledAt`、重写同一句恢复）用例 |
-| P2-1 可执行验收 | `task_create.checks`（1–5 条、argv、超时/跳过）、交付前执行且失败阻断、`readOnly` 拒绝配检查、台账 `acceptance_json` ALTER 幂等 | `test/acceptance.test.js`、`test/tools.test.js`、`test/ledger.test.js` |
-| P2-3 交接契约 v1 | 三条确认路径的 `acceptedBy` + 链式自动放行（`chain`）、事件各一次、幂等关闭、存量行 NULL、字段表与代码同源 | `test/handoff.test.js`、`test/chain-auto.test.js`、`test/host-route.test.js`、`scripts/check-docs.mjs` |
-| P2-4 官方 Team 板 | 只读快照透传 `revision`、`enabled:false` 不读板、CAS 冲突只重读一次、超时自动完成不反写 | `test/team-board.test.js`、`test/index.test.js` |
-| P2-5 面板 S9′ | esbuild minify + ≤95 KiB 闸门、官方板只读分区、交接区块、验收小标 | `test/client-build.test.js`、`test/client.test.js` |
+| P2-2 续跑委托宿主 goal | 28 键（再删 7 键各一条弃用警告）、`goalRounds=0` create+disarm / `>0` create 带 maxGoalRounds 且保持 armed、`src/` 无 `turn-stopping` 订阅 | `test/config/config-deprecated.test.js`、`test/goal/goal.test.js`、`test/plugin/index.test.js` |
+| P2-2 通知合并窗口 | 配置键删除后仍按 5 秒合并；测试用 `DSH_ORCH_NOTIFY_MERGE_MS` 旁路（只调窗口，不改语义） | `test/notify/notify.test.js`、`test/plugin/index.test.js` |
+| 追问必达 / progress 送达 | `report_expected_at` 置位与清标记、`answeredFollowup` 跳过水位与窗口、同任务水位尾沿补投、投递失败不占水位、每条 progress 都有 `notifications` 行；水位测试用 `DSH_ORCH_PROGRESS_MS` 旁路（只调水位，不改语义） | `test/notify/notify.test.js`、`test/tools/tools.test.js`、`test/ledger/ledger.test.js`、`test/recovery/resume.test.js`、`test/plugin/integration.test.js`（端到端：追问 → 先报 progress → 主会话立刻收到） |
+| 记忆优化 P0（0.25.1） | `history` 首行【检索范围】、`project` 多键（≤2）/`all`/未知名警告、质量门槛（多词 ≥2 命中或 score ≥2、停用词）、分层配额 2+1、日志层单独成块 ≤2 且排在事实层后、`task-log` 单项目 200 且事实层不淘汰、`done` 的 projectKey 取 `brief.target → repo_root → target_dir`、`docs/ARCHITECTURE.md` 默认 1200/`include` 4000 字、旧全局偏好迁移取更正版且不双写 | `test/memory/memory.test.js`、`test/tools/tools.test.js`、`test/memory/preferences.test.js`；CHANGELOG `0.25.1` 同批。另含偏好写入查重（归一化全等覆盖 / 近重复拒绝）、冲突回执与 `forget` 命中偏好 id 软停用（`disabledAt`、重写同一句恢复）用例 |
+| P2-1 可执行验收 | `task_create.checks`（1–5 条、argv、超时/跳过）、交付前执行且失败阻断、`readOnly` 拒绝配检查、台账 `acceptance_json` ALTER 幂等 | `test/acceptance/acceptance.test.js`、`test/tools/tools.test.js`、`test/ledger/ledger.test.js` |
+| P2-3 交接契约 v1 | 三条确认路径的 `acceptedBy` + 链式自动放行（`chain`）、事件各一次、幂等关闭、存量行 NULL、字段表与代码同源 | `test/settlement/handoff.test.js`、`test/settlement/chain-auto.test.js`、`test/panel/host-route.test.js`、`scripts/check-docs.mjs` |
+| P2-4 官方 Team 板 | 只读快照透传 `revision`、`enabled:false` 不读板、CAS 冲突只重读一次、超时自动完成不反写 | `test/settlement/team-board.test.js`、`test/plugin/index.test.js` |
+| P2-5 面板 S9′ | esbuild minify + ≤95 KiB 闸门、官方板只读分区、交接区块、验收小标 | `test/client/client-build.test.js`、`test/client/client.test.js` |
 | P2-6 文档收口 | 文档 ≤1,800 行（预算常量与失败提示同改）、README 首屏重写 + 结构断言、P2 变更入档 | `scripts/check-docs.mjs`、本文件 §3.4 |
 | 外部依赖 | ds-bot Bot 模式不撤外部 root 会话皮肤、rc.3 子会话沙箱根=父目录、团队工具残留 | CHANGELOG `0.13.0`/`0.14.0`；[LIMITATIONS](LIMITATIONS.md) |
-| 任务链规则（0.28.0） | L1 五条规则（判据与建链时机 / 不阻塞 / 失败传播 / delivered≠done / 同检出串行）逐字来自 `src/copy.js`；`task_create.dependsOn` 描述与 `waiting_dep` 回执同源；L2/L3 探针；机制用 `dependencyState`/`promoteDependents` 复核 | `test/task-chain-policy.test.js`、`test/prompt-layers.test.js`；CHANGELOG `0.28.0` |
-| 并行策略（t-c8adaeb1） | L1 独立一段（互不依赖 + 无需复用上下文 + 同写域撞车 → 优先 `worktree:true` 并行；有依赖/复用上下文才串行；代价与只读/计划例外；同一检出必须串行）逐字来自 `src/copy.js` 的 `PARALLEL_LINES`；与 worktree/写域/任务链三段口径对齐（不再暗示默认先串行）；派发/队列/写域判定未动 | `test/parallel-policy.test.js`、`test/prompt-layers.test.js` |
-| 协调者整机读/搜移除 + 直连子代理硬拦 + W1 任务执行者 policy | 协调者预设不挂 `tool-fs` / `tool-fs-search`（无 `read`/`glob`/`grep`，读文件/检索派只读子任务）；`subagent_codex`/`subagent_claude_code` 只允许子会话用，协调者预设 `deny` 与 `COORDINATOR_DENY` 双遮、worker 不遮；W1 由 `renderWorkerPolicy` 渲染、`index.js` 第二条 `systemPrompt.context`（order 131）按 `tasks.session_id` 注入，静态提示（详情/上报/交付/装依赖/context）只在此出现一次；brief 收到 2–3 行、persona 只剩身份 | `test/config.test.js`、`test/index.test.js`、`test/prompt-layers.test.js`、`test/brief.test.js`、`test/copy-consistency.test.js`、`test/worktree.test.js` |
-| 子会话工具失败监听（2026-11-23） | `tools/result` 观察者：判定三通道（结构化 code → `sandbox.denied` → stderr 文本，**不要求退出码非零**），再细分为 `category`/`retryable`/`action`（git 并发锁可等待，`index.lock: Permission denied` 归 ACL/受限令牌）、`workerTaskOf` 归属 + 协调者/非任务会话排除、10 分钟 `(taskId,tool,category)` 去重通知、env 类只写日志、家目录脱敏；denied/env 都落 `tasks.last_failure_json`（不改状态/活跃时间），`task_status`/`task_detail` 展示，`task_report.failure` 可自报、坏结构拒绝且不迁移状态；真实样本 seq 816 / seq 824 做成夹具；W1 改为「失败用结构化 failure 上报」 | `test/child-tool-failure.test.js`、`test/index.test.js`、`test/prompt-layers.test.js`、`test/ledger.test.js`、`test/task-detail.test.js`、`test/tools.test.js` |
-| 链可靠推进 A/B/C/orphaned（2026-12-05） | A：交付时有 `waiting_dep` 下游即自动收 `done`（`accepted_by/close_reason=chain`），`chain:'auto'` 只是兼容参数、无下游仍等确认；B：`stopReason=error` 自动续跑同一会话 1 次（`resume_count` 预算、发起即 +1、只记自动续跑，投递在途的重复事件不重投；审计 `kind='resume'` + `meta.auto/trigger`），用尽/投递失败/超时落 `waiting_user` 且下游保持 `waiting_dep`（不判 failed、不连坐）；C：晋升/派发遇写域被占留 `waiting_dep`/`pending` 并 12×30s 重试，到上限只通知不判死；orphaned：重启对账先自动续跑同一会话一次，用尽落 `waiting_user` | `test/chain-auto.test.js`、`test/auto-resume.test.js`、`test/settlement.test.js`、`test/queue.test.js`、`test/reconcile.test.js` |
+| 任务链规则（0.28.0） | L1 五条规则（判据与建链时机 / 不阻塞 / 失败传播 / delivered≠done / 同检出串行）逐字来自 `src/copy.js`；`task_create.dependsOn` 描述与 `waiting_dep` 回执同源；L2/L3 探针；机制用 `dependencyState`/`promoteDependents` 复核 | `test/prompt/task-chain-policy.test.js`、`test/prompt/prompt-layers.test.js`；CHANGELOG `0.28.0` |
+| 并行策略（t-c8adaeb1） | L1 独立一段（互不依赖 + 无需复用上下文 + 同写域撞车 → 优先 `worktree:true` 并行；有依赖/复用上下文才串行；代价与只读/计划例外；同一检出必须串行）逐字来自 `src/copy.js` 的 `PARALLEL_LINES`；与 worktree/写域/任务链三段口径对齐（不再暗示默认先串行）；派发/队列/写域判定未动 | `test/prompt/parallel-policy.test.js`、`test/prompt/prompt-layers.test.js` |
+| 协调者整机读/搜移除 + 直连子代理硬拦 + W1 任务执行者 policy | 协调者预设不挂 `tool-fs` / `tool-fs-search`（无 `read`/`glob`/`grep`，读文件/检索派只读子任务）；`subagent_codex`/`subagent_claude_code` 只允许子会话用，协调者预设 `deny` 与 `COORDINATOR_DENY` 双遮、worker 不遮；W1 由 `renderWorkerPolicy` 渲染、`index.js` 第二条 `systemPrompt.context`（order 131）按 `tasks.session_id` 注入，静态提示（详情/上报/交付/装依赖/context）只在此出现一次；brief 收到 2–3 行、persona 只剩身份 | `test/config/config.test.js`、`test/plugin/index.test.js`、`test/prompt/prompt-layers.test.js`、`test/prompt/brief.test.js`、`test/prompt/copy-consistency.test.js`、`test/worktree/worktree.test.js` |
+| 子会话工具失败监听（2026-11-23） | `tools/result` 观察者：判定三通道（结构化 code → `sandbox.denied` → stderr 文本，**不要求退出码非零**），再细分为 `category`/`retryable`/`action`（git 并发锁可等待，`index.lock: Permission denied` 归 ACL/受限令牌）、`workerTaskOf` 归属 + 协调者/非任务会话排除、10 分钟 `(taskId,tool,category)` 去重通知、env 类只写日志、家目录脱敏；denied/env 都落 `tasks.last_failure_json`（不改状态/活跃时间），`task_status`/`task_detail` 展示，`task_report.failure` 可自报、坏结构拒绝且不迁移状态；真实样本 seq 816 / seq 824 做成夹具；W1 改为「失败用结构化 failure 上报」 | `test/notify/child-tool-failure.test.js`、`test/plugin/index.test.js`、`test/prompt/prompt-layers.test.js`、`test/ledger/ledger.test.js`、`test/task/task-detail.test.js`、`test/tools/tools.test.js` |
+| 链可靠推进 A/B/C/orphaned（2026-12-05） | A：交付时有 `waiting_dep` 下游即自动收 `done`（`accepted_by/close_reason=chain`），`chain:'auto'` 只是兼容参数、无下游仍等确认；B：`stopReason=error` 自动续跑同一会话 1 次（`resume_count` 预算、发起即 +1、只记自动续跑，投递在途的重复事件不重投；审计 `kind='resume'` + `meta.auto/trigger`），用尽/投递失败/超时落 `waiting_user` 且下游保持 `waiting_dep`（不判 failed、不连坐）；C：晋升/派发遇写域被占留 `waiting_dep`/`pending` 并 12×30s 重试，到上限只通知不判死；orphaned：重启对账先自动续跑同一会话一次，用尽落 `waiting_user` | `test/settlement/chain-auto.test.js`、`test/recovery/auto-resume.test.js`、`test/settlement/settlement.test.js`、`test/queue/queue.test.js`、`test/recovery/reconcile.test.js` |
 
 ## 7. 真机复核（开发/安装面 = Desktop；自动化验收面 = Web 测试 profile）
 

@@ -144,7 +144,7 @@
           # persona：只留身份一句。任务执行者的静态提示（先读详情 / 执行中上报 / 交付回报 / 主动读 context /
           # 装依赖授权）已迁到 W1 per-turn policy（src/copy.js 定义句子、src/prompt-layers.js 的
           # renderWorkerPolicy 渲染、index.js 按 tasks.session_id 注册 ctx.systemPrompt.context）：
-          # 出生即带的东西现在每回合重渲染，「同一句只在一层出现」由 test/prompt-layers.test.js 锁住。
+          # 出生即带的东西现在每回合重渲染，「同一句只在一层出现」由 test/prompt/prompt-layers.test.js 锁住。
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

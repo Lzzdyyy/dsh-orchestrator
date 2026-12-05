@@ -12,7 +12,7 @@
 //   - id 一律**逐字**比较（来自台账/宿主，不做 trim 之外的归一，更不做大小写归一）。
 //
 // 为什么不把 db 读写放这里：台账/设置是 `src/ledger.js` 的唯一职责，这里只做「怎么算」，
-// 这样上限、去重、前插、升主这些容易出错的分支都能用纯函数单测锁死（test/coordinator-set.test.js）。
+// 这样上限、去重、前插、升主这些容易出错的分支都能用纯函数单测锁死（test/main/coordinator-set.test.js）。
 
 /** 名单上限：常量。为什么不进配置面：配置面每加一键要同步 CONFIG 文档/参考表/门禁，收益不足。 */
 export const MAX_COORDINATORS = 4

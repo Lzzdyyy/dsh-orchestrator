@@ -3,7 +3,7 @@
  *
  * 这里只放「不依赖 React、不依赖 ctx」的纯常量：面板 id、路由、轮询间隔、筛选项与文案映射。
  * 服务端/测试与客户端约定的字符串（STATUS_ / MESSAGE_KIND_ / DELIVERY_ / GOAL_ 系列）改动要同步
- * src/panel-actions.js、src/panel-gates.js 与 test/client.test.js。
+ * src/panel-actions.js、src/panel-gates.js 与 test/client/client.test.js。
  */
 // 客户端工厂 id 必须等于包名（DSH client-modules 按包名索引），scoped 包也一样。
 export const CLIENT_ID = '@wjj865-code/dsh-orchestrator'
@@ -80,7 +80,7 @@ export const GOAL_PHASE_LABEL = {
 }
 export const GOAL_ACTIVATION_LABEL = { armed: '自动续轮已启用', disarmed: '不自动续轮' }
 // P8 计划模式：plan_state 由服务端台账下发（none/planning/waiting_user/revising/approved/rejected），面板只读展示。
-// 文案必须与 src/plan-mode.js 的 PLAN_STATE_LABEL 同值（test/copy-consistency.test.js 锁）。
+// 文案必须与 src/plan-mode.js 的 PLAN_STATE_LABEL 同值（test/prompt/copy-consistency.test.js 锁）。
 export const PLAN_STATE_LABEL = {
   none: '无计划状态',
   planning: '计划中（仓库只读探索）',

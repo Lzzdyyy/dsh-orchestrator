@@ -46,7 +46,7 @@ import { createExpertRolesPanel } from './expert-roles.js'
 export const createClient = (req) => {
   const React = req('react')
   // 经典运行时的工厂别名：用解构而不是 `React.createElement`，产物里就不会出现那个字面量
-  // （test/client.test.js 的 JSX 守卫把它当「有人退回手写 createElement」的红线）。
+  // （test/client/client.test.js 的 JSX 守卫把它当「有人退回手写 createElement」的红线）。
   const { createElement: h } = React
   // sidebarRight 不进 inject：它是可选能力，缺了也要能加载面板（预览回退行内）。
   // 与 uiSession / sessions 同一口径——用 serviceOf 现取，服务晚就绪也能拿到。
@@ -531,14 +531,14 @@ export const createClient = (req) => {
       coordinatorSummaryOf,
       mostActiveCoordinatorOf,
       panelJumpTargetOf,
-      // R3：正文里的引用切段/查表（五种兜底的纯函数，test/client.test.js 直接断言）。
+      // R3：正文里的引用切段/查表（五种兜底的纯函数，test/client/client.test.js 直接断言）。
       splitTaskRefs,
       refDisplayOf,
       refSegmentsOf,
       isLatestTurn,
       createFocusRequest,
       createTaskFeed,
-      // 工作台 v1（P11）：纯逻辑与页面组件都从这里暴露，供 test/client-workbench.test.js 直接断言。
+      // 工作台 v1（P11）：纯逻辑与页面组件都从这里暴露，供 test/client/client-workbench.test.js 直接断言。
       createWorkbench,
       monthGrid,
       dateKeyOf,

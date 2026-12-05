@@ -3,7 +3,7 @@
  *
  * - 只读：snapshot / detail / artifacts / preview / session-role
  * - 写动作：stop / retry / message / delete（幂等键 clientRequestId）、open-main
- * 端点白名单与零写入约束由服务端 src/host-route.js 与 test/host-route.test.js 兜住。
+ * 端点白名单与零写入约束由服务端 src/host-route.js 与 test/panel/host-route.test.js 兜住。
  */
 import { ROUTE } from './constants.js'
 

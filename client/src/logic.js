@@ -1,7 +1,7 @@
 /**
  * 面板纯逻辑（P7 / T7.2 迁入）：显示名、筛选/计数、搜索、产物分组、时间文案。
  *
- * 全部是无副作用的纯函数，单测经 __test 直接断言（test/client.test.js 的「U2 纯函数」用例）。
+ * 全部是无副作用的纯函数，单测经 __test 直接断言（test/client/client.test.js 的「U2 纯函数」用例）。
  */
 import {
   CHIP_ACTIVE_STATUSES, CHIP_MAX, CHIP_RECENT_MS, CHIP_STATE_OF, CHIP_STATE_VIEW, STATUS_LABEL,
@@ -216,7 +216,7 @@ export const fileAddressProblem = (sessionId, path) => {
 // 为什么在客户端做：模型回复（最新回复 / 消息）里常出现 `tk-7f3a2c` 这种引用，用户认不出是哪个任务。
 // 这里把正文按引用切段，查台账现名后渲染成 chip；查不到就**原样显示**（绝不隐藏用户的字）。
 //
-// 五种兜底 + tooltip 口径（改这里必须同步 test/client.test.js 的 RefText 用例）：
+// 五种兜底 + tooltip 口径（改这里必须同步 test/client/client.test.js 的 RefText 用例）：
 //   F1 重名：两个任务同名 → chip 写「名称（tk-xxx）」，否则用户分不清是哪一个；
 //   F2 改名过期：正文是旧时间段写的，名字以**台账现名**为准（快照/详情每轮刷新，不用正文里的旧名）；
 //   F3 长名：chip 按码点截断（chipVisibleTitle），全名放 tooltip；
@@ -325,7 +325,7 @@ export const refSegmentsOf = (value, source = {}) => splitTaskRefs(value).map(se
 // ---------------------------------------------------------------------------
 // 回复底部「关联任务 chip」（conversation.chat.turnTail）
 //
-// 关联规则（写进报告；改这里必须同步 test/client.test.js 的 chip 用例）：
+// 关联规则（写进报告；改这里必须同步 test/client/client.test.js 的 chip 用例）：
 // R1 会话绑定：只收 task.coordinatorSession === 当前会话 id 的任务 —— 会话不是派任务的协调者时
 //    一个都收不到，于是整行不渲染（无关联 = 不渲染）。
 // R2 轮次：组件只在「最新一轮已完成回复」的尾部渲染（见 views.js 的 isLatestTurn），历史回复不带 chip。
@@ -496,7 +496,7 @@ export const createFocusRequest = () => {
 
 // ---------------------------------------------------------------------------
 // 工作台 v1（P11）纯逻辑：日历格 / 看板列 / 排期桶 / 文案
-// 与 React 无关，单测经 __test 直接断言（见 test/client-workbench.test.js）。
+// 与 React 无关，单测经 __test 直接断言（见 test/client/client-workbench.test.js）。
 // ---------------------------------------------------------------------------
 
 /** 本地零点（日历格里「拖到某天」的基准）。 */
