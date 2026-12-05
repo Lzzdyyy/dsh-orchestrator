@@ -7,6 +7,7 @@ import { promoteDependents } from './deps.js'
 import { renderBriefForTask } from './brief.js'
 import { taskLabel } from './task-label.js'
 import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree.js'
+import { resolveWorkerOf } from './roles.js'
 
 export function createQueue({ db, dispatcher, config = {}, logger, notifier, worktree, cleanupWorktree, retryDelaysMs = [2000, 5000, 10000, 30000], writableRootJudge }) {  const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志不能打断派发 */ }
@@ -156,9 +157,8 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
         }
         let member
         // 显式 worker 永远优先；没给（undefined）就用专家角色的默认路由（R6，同一份形状校验与授权链）。
-        // 用 !== undefined 而不是 ??：显式 null 是「给了但形状不对」，要交给派发期报 INVALID_WORKER，
-        // 不能当成「没传」静默回落到角色默认路由（那会让写错配置的人以为 pin 生效了）。
-        const worker = task.brief?.worker !== undefined ? task.brief.worker : task.brief?.role?.worker
+        // 读法收在 src/roles.js（角色库唯一入口）：`!== undefined` 的语义在那里逐字保留。
+        const worker = resolveWorkerOf(task)
         const canStart = () => {
           const current = getTask(db, id)
           return !stopped && current?.status === 'pending' && current.session_id === null

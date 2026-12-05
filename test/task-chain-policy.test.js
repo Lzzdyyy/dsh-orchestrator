@@ -112,8 +112,9 @@ test('waiting_dep 创建回执写明「自动晋升、不占回合」', () => {
   assert.match(TASK_CHAIN_WAITING_NOTE, /不用轮询/)
   assert.equal(TASK_CHAIN_WAITING_NOTE.includes(TASK_CHAIN_LINES.notBlocking), false, '回执只留一句结论，不搬展开版')
   // 静态断言：回执真的用上了这句（不是只在 copy.js 里躺着）。
-  const toolsSource = readFileSync(new URL('../src/tools.js', import.meta.url), 'utf8')
-  assert.match(toolsSource, /TASK_CHAIN_WAITING_NOTE/)
+  // Step 4 起等待回执的 note 装配在 src/task-create-receipt.js（只改本断言的读取路径，断言本身未改）。
+  const receiptSource = readFileSync(new URL('../src/task-create-receipt.js', import.meta.url), 'utf8')
+  assert.match(receiptSource, /TASK_CHAIN_WAITING_NOTE/)
 })
 
 test('机制与文案一致：delivered 不算 done、done 后自动晋升、失败向下游传播', async () => {

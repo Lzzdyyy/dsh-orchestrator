@@ -2,10 +2,9 @@
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
-import { validateBrief, renderBriefForTask, validateTargetDir } from './brief.js'
+import { renderBriefForTask, validateTargetDir } from './brief.js'
 import { inferWorkspaceTarget } from './workspace-match.js'
 import { INDEX_TITLE, registeredWorkspaces, loadWorkspaceIndex, saveWorkspaceIndex, workspaceIndexText } from './workspace-index.js'
-import { fileURLToPath } from 'node:url'
 import { taskLabel, taskLabelWithRef } from './task-label.js'
 // 版本 B《ID 出口网关》：统一解析入口（先 t-xxxx 再 tk-）+ 写入前出口清洗。
 import { TASK_REF_UNKNOWN, resolveTaskInput, taskRefOf } from './task-ref.js'
@@ -25,16 +24,15 @@ import {
   addMessage, createTask, findTaskBySession, getTask, lastSentMessageId, listTasks, recentMessages, setMessageDelivery,
   setTaskAcceptance, setTaskArtifacts, setTaskError, setTaskLastFailure, setTaskWorktree, touchTask, transition, incrementAttempts,
   setTaskQuestion, clearTaskQuestion, recordProgress, mergeArtifacts, MAX_TASK_ARTIFACTS,
-  countTaskMessages, incrementResumeCount, markReportExpected, clearReportExpected, setTaskPlanPath, setPlanState, setTaskDeliveryPending,
+  countTaskMessages, incrementResumeCount, markReportExpected, clearReportExpected, setPlanState, setTaskDeliveryPending,
 } from './ledger.js'
 import {
   acceptanceFailureText, acceptancePassText, acceptanceStatusLines,
   checksOf, executionDirOf, normalizeChecks, runChecks, specOf,
 } from './acceptance.js'
-import { ensureArtifactDirectory, saveArtifactDocument } from './artifact-store.js'
+import { ensureArtifactDirectory } from './artifact-store.js'
 import { collectArtifactStage } from './artifact-stage.js'
 import { formatBytes, PREVIEW_CHARS, readLastMessage, resolveLastMessage } from './last-message.js'
-import { parseRoles } from './config.js'
 // P1 去重：正文类消息只存借条（digest + 摘要），正文按需从宿主会话日志冷读。
 import { compactMessage } from './message-body.js'
 import { HOST_LOG_MISSING, renderReportText } from './session-body.js'
@@ -46,7 +44,7 @@ import {
 } from './preferences.js'
 import { artifactLines } from './notify.js'
 import {
-  CHAIN_AUTO, CHAIN_AUTO_FIELD, CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered,
+  CHAIN_AUTO, CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered,
   closeReasonLabel,
 } from './delivered.js'
 // P2-3 交接契约 v1：`task_status` 的「交接」段与面板/JSONL 同源（src/handoff.js 是唯一字段真源）。
@@ -54,7 +52,7 @@ import { handoffOfTask, handoffStatusLines } from './handoff.js'
 // P2-4（D6）：官方 Team 板只读关联（校验/展示在这里，反写在 closeDelivered 的 sink 里）。
 import { TEAM_BOARD_UNAVAILABLE, teamLinkStatusLine } from './team-board.js'
 import { toolFailure } from './action-errors.js'
-import { objectiveForMessage, normalizeGoalRounds } from './goal.js'
+import { objectiveForMessage } from './goal.js'
 import { followupGate, stopIsIdempotent } from './panel-gates.js'
 // v0.24 resume：续跑的判定/阈值/投递文案单一来源（面板第二批与提示词都从这里取）。
 import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from './resume.js'
@@ -62,12 +60,10 @@ import {
   approvalNote, dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planApproveGate,
   planListMarker, planPhaseMode, planStateOf, planStatusLine, PLAN_STATE_LABEL, recordApproval,
 } from './plan-mode.js'
-import { MAX_PLAN_CHARS, planSavedNote } from './plan-doc.js'
 // P1-C 文案单源：计划阶段与「交付不是终态」的句子都在 src/copy.js，这里只拼装工具回执。
 import {
-  ACCESS_FULL, CHANGE_REVIEW_FIELDS, CHAIN_AUTO_CREATE_NOTE,
-  CHAIN_AUTO_TOOL_DESC, DELIVERY_LINES, PLAN_MESSAGE_NOTES, PLAN_SAVE_TOOL_DESC, TASK_CHAIN_TOOL_DESC,
-  TASK_CHAIN_WAITING_NOTE, planCreateReceipt,
+  ACCESS_FULL, CHANGE_REVIEW_FIELDS,
+  DELIVERY_LINES, PLAN_MESSAGE_NOTES,
 } from './copy.js'
 import {
   branchChoiceText, decideWorktreeFacts, decideWorktreeIntent, reusableCheckoutCandidates,
@@ -84,20 +80,13 @@ import { normalizeMessageId } from './dispatch.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
 // 0.32.0 能力包工厂：工具定义在 src/pack/tool.js（参数校验 + 文案），闸门/回滚在 src/pack/service.js。
 import { createCapabilityPackTool } from './pack/tool.js'
-
-class TaskCreatePermissionConflict extends Error {
-  constructor(message) {
-    super(`${message} 未创建任务。不要用相同参数重试，也不要改成更高权限；若无法省略冲突字段，请停止并告知用户。`)
-  }
-}
-
-const objectSchema = properties => ({ type: 'object', properties, additionalProperties: false })
-const str = description => ({ type: 'string', description })
-const strList = description => ({ type: 'array', items: { type: 'string' }, description })
-const textOutput = {
-  schema: { type: 'string' },
-  render: (_args, value) => [{ type: 'text', text: value === undefined ? '' : String(value) }],
-}
+// Step 2：工具对象的公共形状与注册协议在 src/tool-kit.js（零业务），产物文档族工厂在 src/tool-docs.js。
+import { objectSchema, str, strList, wrap, TaskCreatePermissionConflict } from './tool-kit.js'
+import { createArtifactSaveTool, createPlanSaveTool } from './tool-docs.js'
+// Step 3：task_create 的入参面（schema 真源 + 归一）在 src/task-create-args.js。
+import { normalizeTaskCreate, TASK_CREATE_SCHEMA } from './task-create-args.js'
+// Step 4：brief 快照与回执装配（两份有序 note 列表收成一张带 stage 的表）在 src/task-create-receipt.js。
+import { briefOf, receiptOf } from './task-create-receipt.js'
 
 const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
 const CONTEXT_MODES = ['history', 'project', 'workspaces']
@@ -268,28 +257,6 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     return mapped ?? findTaskBySession(db, agentId)
   }
 
-  // 分组 / 写域 / 优先级：都只做轻量归一，非法值忽略。
-  const normalizeGroup = value => {
-    if (typeof value !== 'string') return null
-    const text = value.trim()
-    return text === '' ? null : text.slice(0, 80)
-  }
-  const normalizeScopes = value => {
-    if (!Array.isArray(value)) return []
-    const out = []
-    for (const item of value) {
-      if (typeof item !== 'string') continue
-      const text = item.trim().replace(/\\/g, '/').replace(/\/+$/, '')
-      if (text === '' || out.includes(text)) continue
-      out.push(text.slice(0, 200))
-      if (out.length >= 20) break
-    }
-    return out
-  }
-  const normalizePriority = value => {
-    if (!Number.isFinite(value)) return 0
-    return Math.max(-10, Math.min(10, Math.trunc(value)))
-  }
   const sameScope = (left, right) => left === right
     || left.startsWith(`${right}/`)
     || right.startsWith(`${left}/`)
@@ -585,22 +552,6 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     if (/未找到协调者会话/.test(message)) return false
     return /not a direct child|does not exist|doesn't exist|not found|会话不存在|子会话不可达/i.test(message)
   }
-
-  const wrap = (name, description, parameters, execute) => ({
-    name,
-    description,
-    parameters,
-    output: textOutput,
-    async execute(args = {}, exec = {}) {
-      try {
-        return await execute(args ?? {}, exec ?? {})
-      } catch (error) {
-        // 让宿主将权限冲突标为工具错误，而不是成功返回的文本。
-        if (error instanceof TaskCreatePermissionConflict) throw error
-        return `任务协调失败：${error?.message ?? error}`
-      }
-    },
-  })
 
   // —— P1-B：合并工具的内部实现（工具面 15 → 10）——
   //
@@ -1462,233 +1413,33 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     wrap('task_create', '创建子任务：目标与验收必填；其余执行参数按需。'
       + '\n多任务派发：同一需求拆成多条就 group 归组、writeScopes 标写域；B 的输入是 A 的产物就 dependsOn 建链；'
       + '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行。'
-      + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', objectSchema({
-      title: str('一句话任务名，卡片上显示'),
-      goal: str('要达成的目标，一两句话'),
-      worker: {
-        ...objectSchema({
-          provider: str('原生模型供应商 ID'),
-          model: str('原生模型 ID'),
-          reasoningEffort: str('可选：该模型支持的推理强度 ID'),
-        }),
-        required: ['provider', 'model'],
-      },
-      role: str('可选：专家角色 id（配置键 roles 定义；只给职责与默认路由，不是会话角色）'),
-      constraints: strList('约束，可空'),
-      acceptance: strList('验收标准，至少一条'),
-      checks: {
-        type: 'array',
-        description: '可选：机器可判定验收，交付前在任务 target / worktree 目录按 argv 执行；失败即拒绝交付、任务保持进行中。'
-          + '1–5 条；task_report 不能覆盖。',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          properties: {
-            name: str('检查名（缺省 check-1..check-5；同一任务内必须唯一）'),
-            command: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'argv 数组：第 1 项是命令、其余是参数（每项 ≤2000 字符，最多 16 项）',
-            },
-            timeoutMs: { type: 'number', description: '超时毫秒（1000–600000，默认 120000）' },
-            skipIfMissing: { type: 'boolean', description: '命令不存在（ENOENT）时跳过而不是判失败' },
-          },
-        },
-      },
-      refs: strList('背景资料，如文件路径，可空'),
-      user_verbatim: str('用户原话，可空'),
-      teamTaskId: str('可选：关联官方 Team 板任务 id（仅团队开启时）。只读校验并记下 revision；'
-        + '确认交付时按 CAS 标 complete，冲突只提示'),
-      target: str('目标目录：可空；给了必须是已存在的绝对路径，子会话在该目录运行'),
-      readOnly: { type: 'boolean', description: '只读任务：子会话沙箱 read-only（读正常，写文件/写 shell 被拒）；默认 false，只在明确需要时传 true' },
-      planFirst: { type: 'boolean', description: '计划模式：先只读探索并交回计划，用户批准后才执行；与 readOnly 互斥；默认 false' },
-      access: {
-        type: 'string',
-        enum: ['full'],
-        description: '只接受 "full"（danger-full-access）；只改沙箱，不增加工具、不绕审批；'
-          + '不传沿用会话策略；与 readOnly/planFirst 互斥',
-      },
-      dependsOn: strList(TASK_CHAIN_TOOL_DESC),
-      chain: {
-        type: 'string',
-        enum: [CHAIN_AUTO],
-        description: CHAIN_AUTO_TOOL_DESC,
-      },
-      group: str('可选分组名，如“登录改造”。判据：同一需求拆出的多条子任务、或彼此有 dependsOn 链的，放同一个 group；'
-        + '跨需求、互不相关的不同 group；组名取需求语义。理由：便于管理与观察——面板按组汇总进度、task_list({ group }) 可按组过滤。'),
-      goalRounds: {
-        type: 'number',
-        description: '续跑轮次预算 0–50（默认 0 = 不续跑）。>0 时平台 goal 以 maxGoalRounds=N 保持 armed，由宿主轮次驱动；'
-          + '与 planFirst 互斥。进度看 task_status 的「目标轮次」',
-      },
-      writeScopes: strList('可选写域（目录/文件路径）；与活跃未隔离任务重叠时按配置 sameDirGuard 拒绝或警告（不是文件锁）'),
-      priority: { type: 'number', description: '优先级，-10..10，默认 0；高的先派发' },
-      allowConcurrent: { type: 'boolean', description: '显式放行同写域并发；放行后返回会标注风险' },
-      worktree: { type: 'boolean', description: '在目标仓库新建 git worktree 隔离执行；不传按 worktreePolicy 兜底（required 自动建）；与 readOnly/planFirst 互斥' },
-      worktreeBase: str('隔离基线：分支名或 commit-ish（缺省 "default"=默认分支）；近 N 天有 ≥2 个活跃分支时返回 needsBranchChoice，先问用户'),
-      worktreeBranch: str('新建检出的分支名（必填）：`<type>/<slug>`，type 取 feat|fix|docs|refactor|chore|test|perf|build|ci|style|revert，'
-        + 'slug 为小写 ASCII kebab（1–40 字符）。缺省/不规范/已存在都直接报错；`worktreeMode:"continue"` 复用不需要'),
-      worktreeMode: str('"new"（默认，新建检出）或 "continue"（复用同 group/dependsOn 的已有检出）'),
-      worktreeCleanup: str('终态后清理："off"（默认，检出+分支都保留）｜"checkout-only"（只删检出）｜"full"（连分支一起删）'),
-    }), async (args, exec) => {
+      + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', TASK_CREATE_SCHEMA, async (args, exec) => {
       const denied = requireMain(exec)
       if (denied !== undefined) return denied
       const callId = exec?.callId
       const agentId = exec?.agent?.id
-      // 只认显式 true：字符串/偏真值都不算，避免模型顺手传 'true' 把普通任务变只读。
-      const readOnly = args.readOnly === true
-      // P8：计划模式同样是显式 true；与只读互斥（只读任务永远不切回可写，计划批准后要执行）。
-      const planFirst = args.planFirst === true
-      if (planFirst && readOnly) {
-        log('task.create.rejected', { agentId, detail: { reason: 'plan-readonly-conflict', callId } })
-        throw new TaskCreatePermissionConflict('计划模式（planFirst）与只读（readOnly）互斥。请按用户授权二选一，省略另一个字段。')
+      // 入参面（schema + 互斥/枚举/范围/校验/角色/Team 板/目录/依赖 归一）全在 src/task-create-args.js：
+      // 新增一个只做校验的参数只改那里一处，拒绝的审计日志统一在这里写一次。
+      const normalized = normalizeTaskCreate(args, {
+        config, log, agentId, callId, sanitizeFacing, defaultDir,
+        validateDepends: values => validateDepends(db, values),
+        inferTarget: input => inferWorkspaceTarget(input, workspaceList()),
+        linkTeamTask: teamTaskId => (typeof teamBoard?.link === 'function'
+          ? teamBoard.link(exec?.agent, teamTaskId)
+          : { ok: false, code: TEAM_BOARD_UNAVAILABLE, reason: '插件没有装配官方 Team 板读取（宿主缺 agentTeams 服务）' }),
+      })
+      if (normalized.ok !== true) {
+        log('task.create.rejected', { agentId, detail: { ...normalized.detail, callId } })
+        if (normalized.conflict === true) throw new TaskCreatePermissionConflict(normalized.text)
+        return normalized.text
       }
-      // per-task 访问级别：只接受显式 'full'，空值等价于没传（沿用会话策略）。
-      // 其余值（'workspace-write' / 'read-only' / 'true' / 数字…）一律拒绝，不静默降级成默认——
-      // 用户以为放开了写权限、实际没放开，比报错危险得多。
-      const rawAccess = args.access
-      const accessText = typeof rawAccess === 'string' ? rawAccess.trim() : String(rawAccess ?? '').trim()
-      const accessProvided = rawAccess !== undefined && rawAccess !== null && accessText !== ''
-      if (accessProvided && accessText !== 'full') {
-        log('task.create.rejected', { agentId, detail: { reason: 'access-invalid', access: accessText, callId } })
-        return `access 只接受 "full"（完整访问：该子会话沙箱 danger-full-access，构建/发版类任务用）；`
-          + `不传就沿用当前会话策略、不动沙箱。收到的是 ${JSON.stringify(rawAccess)}。`
-      }
-      const fullAccess = accessText === 'full'
-      // 互斥：只读是硬拦写、计划阶段靠只读沙箱兜底，都不可能同时要完整访问。
-      if (fullAccess && readOnly) {
-        log('task.create.rejected', { agentId, detail: { reason: 'access-readonly-conflict', callId } })
-        throw new TaskCreatePermissionConflict('完整访问（access:"full"）与只读（readOnly）互斥。只读任务须保留 readOnly:true，省略 access。')
-      }
-      if (fullAccess && planFirst) {
-        log('task.create.rejected', { agentId, detail: { reason: 'access-plan-conflict', callId } })
-        throw new TaskCreatePermissionConflict('完整访问（access:"full"）与计划模式（planFirst）互斥。计划任务须保留 planFirst:true，省略 access。')
-      }
-      // P2-2：续跑轮次预算。只认 0–50 的整数；非法值明确拒绝，不静默降级成 0
-      // （「我配了续跑但它没跑」是最难排的一类问题）。
-      const goalRounds = normalizeGoalRounds(args.goalRounds)
-      if (goalRounds === undefined) {
-        log('task.create.rejected', { agentId, detail: { reason: 'goal-rounds', value: args.goalRounds ?? null, callId } })
-        return `goalRounds 只接受 0–50 的整数（0 = 不续跑，也是默认值）：收到的是 ${JSON.stringify(args.goalRounds)}。`
-      }
-      // 计划模式 + 自动续跑互斥：计划任务每轮都要停下来等批准，续轮会绕过「批准」这道闸门。
-      if (goalRounds > 0 && planFirst) {
-        log('task.create.rejected', { agentId, detail: { reason: 'goal-rounds-plan-conflict', callId } })
-        return '计划模式（planFirst）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
-          + '先 planFirst 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。'
-      }
-      // 链式自动放行（用户 2026-11-23 拍板的名字 chain:'auto'）：只认显式 'auto'，
-      // 其余值明确拒绝、不静默降级成「不自动放行」（用户以为放开了、实际还卡在确认，最难排）。
-      const rawChain = args.chain
-      const chainText = typeof rawChain === 'string' ? rawChain.trim() : String(rawChain ?? '').trim()
-      const chainAuto = chainText === CHAIN_AUTO
-      if (chainText !== '' && !chainAuto) {
-        log('task.create.rejected', { agentId, detail: { reason: 'chain-invalid', value: rawChain ?? null, callId } })
-        return `chain 只接受 "${CHAIN_AUTO}"（链式自动放行：交付时若仍有下游在等就自动确认完成）；`
-          + `不传就完全不自动放行。收到的是 ${JSON.stringify(rawChain)}。`
-      }
-      log('task.create.requested', { agentId, detail: { title: args.title, goal: args.goal, readOnly, planFirst, access: fullAccess ? 'full' : null, goalRounds, chain: chainAuto ? CHAIN_AUTO : null, callId } })
-      const errors = validateBrief(args)
-      if (errors.length > 0) {
-        log('task.create.rejected', { agentId, detail: { reason: 'validation', message: errors.join('；'), callId } })
-        return `任务描述不完整：${errors.join('；')}。补齐后再派。`
-      }
-      // P2-1 A1：机器可判定验收。校验在派发前做完（避免建了任务才发现命令写错），
-      // 规范化后的 spec 写进 brief 快照——子会话只能读到它，不能改它。
-      const normalizedChecks = normalizeChecks(args.checks)
-      if (normalizedChecks.ok !== true) {
-        log('task.create.rejected', { agentId, detail: { reason: 'checks', message: normalizedChecks.error, callId } })
-        return `checks 不合法：${normalizedChecks.error}。`
-      }
-      const checks = normalizedChecks.checks
-      // 只读任务语义是「这个子会话不写」，而检查是**宿主进程**执行（不是子会话沙箱），
-      // 没法保证命令只读——两者放在一起等于给只读任务开一条写后门。要么别只读，要么别配检查。
-      if (readOnly && checks.length > 0) {
-        log('task.create.rejected', { agentId, detail: { reason: 'checks-readonly-conflict', callId } })
-        return '只读任务不接受 checks：验收命令在插件宿主进程里执行（不是子会话沙箱），无法保证「只读」。'
-          + '要跑测试/构建就别传 readOnly:true；真要只读核对，把结论写进 acceptance 由人看。'
-      }
-      // 专家角色（R6）：只查表 + 快照，不做路由/授权校验——唯一校验点仍是派发期 dispatch.validateWorker。
-      // 角色拼错（或被删）在创建期就拒建：建一条注定 failed 的任务只是把错误推给子会话。
-      const roleId = typeof args.role === 'string' ? args.role.trim() : ''
-      let roleEntry
-      if (roleId !== '') {
-        const roles = parseRoles(config?.roles)
-        roleEntry = roles.find(entry => entry.id === roleId)
-        if (roleEntry === undefined) {
-          log('task.create.rejected', { agentId, detail: { reason: 'role-unknown', role: roleId, callId } })
-          return roles.length === 0
-            ? `未知专家角色 "${roleId}"：当前配置「roles」里还没有配置任何角色。`
-            : `未知专家角色 "${roleId}"：当前配置「roles」里没有它；可用：${roles.map(entry => entry.id).join('、')}。`
-        }
-      }
-      // P2-4（D6）：可选关联官方 Team 板任务。**只读**校验（任务存在 + 当前 revision），不 claim、不改官方任务；
-      // 关联只写进我们自己的台账（team_task_id / team_task_revision），确认交付时才按 CAS 反写 complete。
-      // 官方不可用/未开启时明确拒绝，不静默忽略参数（用户以为关联上了、结果什么都没发生最糟）。
-      const teamTaskIdText = typeof args.teamTaskId === 'string' ? args.teamTaskId.trim() : ''
-      let teamTask = null
-      let teamTaskNote = ''
-      if (teamTaskIdText !== '') {
-        const linked = typeof teamBoard?.link === 'function'
-          ? teamBoard.link(exec?.agent, teamTaskIdText)
-          : { ok: false, code: TEAM_BOARD_UNAVAILABLE, reason: '插件没有装配官方 Team 板读取（宿主缺 agentTeams 服务）' }
-        if (linked.ok !== true) {
-          log('task.create.rejected', { agentId, detail: { reason: 'team-task', code: linked.code, callId } })
-          return `官方 Team 任务关联失败：${linked.reason}。`
-        }
-        teamTask = { id: linked.task.id, revision: linked.task.revision }
-        teamTaskNote = `官方板：已关联「${teamTask.id}」（创建时 revision ${teamTask.revision ?? '未知'}）；`
-          + `确认交付时按 CAS 反写完成，冲突只提示、不阻塞本地交付。${linked.note === '' ? '' : `\n${linked.note}`}`
-      }
-      // 显式 target 先归一：空串/全空白等价于没传（模型常用 "" 表示没有），不能把空串当目录写库。
-      const targetText = typeof args.target === 'string' ? args.target.trim() : ''
-      const targetError = validateTargetDir(targetText)
-      if (targetError !== undefined) {
-        log('task.create.rejected', { agentId, detail: { reason: 'target', message: targetError, callId } })
-        return `${targetError}。`
-      }
-      // 没传 target 时才推断：唯一命中用它的 path 并落 target_dir；多命中列候选、不建任务；无命中仍回主协调者工作区。
-      let effectiveTarget = targetText === '' ? (args.title === INDEX_TITLE ? defaultDir() : undefined) : targetText
-      let inferred
-      if (effectiveTarget === undefined) {
-        const match = inferWorkspaceTarget({ title: args.title, goal: args.goal }, workspaceList())
-        if (match.ok === false) {
-          const lines = match.candidates.map(item => `- ${item.title ?? item.path} → ${item.path}`).join('\n')
-          log('task.create.rejected', { agentId, detail: { reason: 'target-ambiguous', candidates: match.candidates.length, callId } })
-          return `匹配到多个工作区，未创建任务。请让用户确认目标目录，再用 target 指定绝对路径：\n${lines}`
-        }
-        if (match.workspace !== undefined) {
-          effectiveTarget = match.workspace.path
-          inferred = match.workspace
-          log('task.create.target-inferred', {
-            agentId,
-            detail: { workspaceId: match.workspace.id, path: match.workspace.path, callId },
-          })
-        }
-      }
-      // 验收命令只在任务自己的目录里跑（安全边界）：没有 target 就没有执行目录，不建任务。
-      if (checks.length > 0 && effectiveTarget === undefined) {
-        log('task.create.rejected', { agentId, detail: { reason: 'checks-without-target', callId } })
-        return 'checks 需要 target 目录：验收命令只在任务目标目录（或 worktree 检出）里执行，不继承主会话目录。'
-          + '请给 target 绝对路径后再派；没有目标目录就不传 checks。'
-      }
-      // P0-2/F：无 target 的任务按**派发时的父 cwd**归一（判定口径），并把归一结果写进 brief.inheritedTarget——
-      // 否则两条无 target 的任务都判「无冲突」，实际却在同一个父 cwd 里写（派发用父会话 cwd 当子会话 cwd）。
-      // 只写 brief 快照（不加 DB 列）：台账 target_dir 仍保持 null（回执/视图不假装有目标目录）。
-      const guardTarget = effectiveTarget ?? defaultDir()
+      const {
+        readOnly, planFirst, fullAccess, goalRounds, chainAuto, checks,
+        teamTask, effectiveTarget, guardTarget,
+        title, goal, depends, groupId, writeScopes, priority,
+      } = normalized.draft
+      const draft = normalized.draft
       const current = status()
-      // 去重、队列容量、创建必须在同一个同步段里，中间不能再 await，否则并发调用会一起通过检查。
-      // 版本 B：标题是回执/面板/计划文件名/通知的公共出口——写入前把台账已知编号换成 tk-（硬清洗）。
-      const title = sanitizeFacing(String(args.title).trim())
-      const goal = String(args.goal).trim()
-      const depends = validateDepends(db, args.dependsOn)
-      if (depends.ok === false) {
-        log('task.create.rejected', { agentId, detail: { reason: 'depends', message: depends.error, callId } })
-        return `依赖不合法：${depends.error}。`
-      }
-      const groupId = normalizeGroup(args.group)
-      const writeScopes = normalizeScopes(args.writeScopes)
-      const priority = normalizePriority(args.priority)
       const depState = dependencyState(db, { depends_on: depends.ids })
       const initialStatus = depState.ready ? 'pending' : 'waiting_dep'
       const duplicate = listTasks(db, { active: true })
@@ -1843,31 +1594,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
           }
         } catch { /* 记忆检索失败不能阻止派任务 */ }
       }
-      // JSON.stringify 会丢掉 undefined，无 target 时 brief 与旧版一致；只读/计划/完整访问/经验/验收才写入标记。
-      const brief = {
-        // worker 原样进快照：形状/授权/路由的唯一校验点是派发期（dispatch.validateWorker），
-        // 创建期不再预校验一遍（同一份数据验两次只换来一个更早的错误提示）。
-        ...args,
-        // 专家角色快照（R6）：配置后来改删不影响存量任务；显式 worker 永远覆盖角色的默认路由。
-        role: roleEntry,
-        // 清洗后的标题：brief_json 是 task_detail 的原文来源，不能让裸编号从这里回流出用户面。
-        title,
-        // 存规范化后的 spec（command 仍是 argv 数组 + 毫秒超时），不存原始入参：快照要稳定可重放。
-        checks: checks.length > 0 ? specOf(checks) : undefined,
-        // dependsOn 归一成台账 id（入参可以是 tk- 引用；brief 里存的是可执行的 id 口径）。
-        ...(depends.ids.length === 0 ? {} : { dependsOn: depends.ids }),
-        // 链式自动放行标记只进 brief 快照（不加 DB 列、不做迁移）：读侧一律 task.brief.chain。
-        ...(chainAuto ? { [CHAIN_AUTO_FIELD]: CHAIN_AUTO } : {}),
-        target: effectiveTarget,
-        // F：无 target 的任务在 brief 快照里记「继承协调者 cwd」——写域判定与 task_detail 都按它归一。
-        ...(effectiveTarget === undefined && typeof guardTarget === 'string' && guardTarget.trim() !== '' ? { inheritedTarget: guardTarget } : {}),
-        ...(readOnly ? { readOnly: true } : {}),
-        ...(planFirst ? { planFirst: true } : {}),
-        ...(fullAccess ? { access: 'full' } : {}),
-        ...(experience === undefined ? {} : { experience }),
-        workspaceIndexEntries,
-        workspaceIndexScript: workspaceIndexEntries === undefined ? undefined : fileURLToPath(new URL('../scripts/workspace-index.mjs', import.meta.url)),
-      }
+      // brief 快照在 src/task-create-receipt.js（briefOf）：子会话只能读到它，不能改它。
+      const brief = briefOf({ args, draft, experience, workspaceIndexEntries })
       // 同写域并发防护：与活跃未隔离任务的 target 相同/互相包含，或写域重叠 → 按 config.sameDirGuard 处理。
       // 与去重/容量同理，「判定 + createTask」必须是同一个同步段（中间没有 await）：并发调用不会一起通过。
       // 新任务自己要被隔离或只读时不判：前者在独立检出里跑，后者不写文件。
@@ -1974,17 +1702,6 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         return dep === undefined ? '已不存在的任务' : `「${taskLabelWithRef(dep)}」（${labelOf(dep.status)}）`
       }).join('、')
       const dependencyNote = depends.ids.length === 0 ? '' : `前置任务：${depNames}`
-      // 完整访问在返回里明说：用户/协调者要能一眼看出这次子会话不在沙箱里跑。
-      const accessNote = fullAccess ? ACCESS_FULL.createNote : ''
-      const checksNote = checks.length === 0
-        ? ''
-        : `验收：已配置 ${checks.length} 条可执行检查（交付前在任务目录自动执行；未通过则拒绝交付、任务保持进行中）。`
-      // P2-2：续跑是显式开的——回执写清楚「轮次由宿主 driver 驱动」，别让人以为插件在自己续。
-      const goalRoundsNote = goalRounds > 0
-        ? `续跑：goalRounds=${goalRounds}（平台 goal 保持 armed，由宿主 goal 轮次驱动；进度看 task_status 的「目标轮次」）。`
-        : ''
-      // 链式自动放行：建链那一刻就说清「这条链不会再卡在确认上（有下游时）」。
-      const chainNote = chainAuto ? CHAIN_AUTO_CREATE_NOTE : ''
       // 所有协调者都不在线时直接失败：挂进队列只会永远派不出去（副协调者在线时照常可派）。
       if ((current.anyLive ?? current.live) === false) {
         const message = invalidHint() === '' ? '协调者会话已失效' : invalidHint()
@@ -2001,14 +1718,16 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
           hint: worktreeHint,
         })
         // 回执补一句「自动晋升、不占回合」：否则协调者看到「等待前置」就会自己盯着等，机制白搭。
-        const notes = [dependencyNote, TASK_CHAIN_WAITING_NOTE, chainNote, checksNote, goalRoundsNote, teamTaskNote, accessNote, conflictNote, ...pendingWorktree].filter(Boolean).join('\n')
+        const notes = receiptOf({
+          stage: 'waiting',
+          draft,
+          notes: { dependency: dependencyNote, conflict: conflictNote, worktree: pendingWorktree },
+        })
         log('task.dep.waiting', { taskId: task.id, detail: { dependsOn: depends.ids, callId } })
         return `任务「${taskLabelWithRef(task)}」已创建，等待前置任务完成。${notes === '' ? '' : `\n${notes}`}`
       }
       const outcome = await queue.enqueueAndPump(task.id)
       const resultTask = outcome.task
-      const inferredNote = inferred === undefined ? '' : `（目标目录按工作区推断：${inferred.path}）`
-      const planNote = planFirst ? planCreateReceipt(title) : ''
       // 派发后以台账实际状态为准（created / reused / degraded / failed），不要凭创建期的计划糊弄用户。
       const worktreeLines = worktreeNoteLines({
         state: resultTask?.worktree_state ?? worktreeRecord?.state ?? 'none',
@@ -2018,8 +1737,11 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         error: resultTask?.status === 'failed' ? resultTask.error : undefined,
         hint: worktreeHint,
       })
-      const notes = [invalidHint(), inferredNote, planNote, chainNote, checksNote, goalRoundsNote, teamTaskNote, accessNote, ...worktreeLines, conflictNote, dependencyNote]
-        .filter(Boolean).join('\n')
+      const notes = receiptOf({
+        stage: 'dispatched',
+        draft,
+        notes: { invalidHint: invalidHint(), conflict: conflictNote, dependency: dependencyNote, worktree: worktreeLines },
+      })
       if (resultTask?.status === 'failed') throw new Error(resultTask.error ?? toolFailure('RETRY_FAILED', {}))
       if (resultTask?.status === 'running') {
         return `任务「${taskLabelWithRef(task)}」已派发，子会话 ${resultTask.target}。${notes === '' ? '' : `\n${notes}`}`
@@ -2796,65 +2518,11 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       return `已记录任务「${labelFor(next)}」的 ${args.status} 回报。${hint === '' ? '' : `\n${hint}`}`
     }),
 
-    // 计划落盘（P8 计划交付）：计划阶段是只读沙箱，这是子会话**唯一**被允许的写入口。
-    // 路径不开放参数：任务引用/编号 → 任务 → 文件名=**任务名**（安全化/去重/长度见 src/plan-doc.js），
-    // 目录固定「主会话工作区/reports/plans/」，文件名白名单 + relative() 包含性校验拒绝逃逸。
-    // 拍板流程 vA（用户最终拍板）：工具层**不改**——只有 content，原样落盘；待拍板清单由模型自己
-    // 生成并经 ask_user_question 逐项提问，插件不解析正文、不校验格式、不存元数据。
-    wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
-      task_id: str('任务编号，创建时给过'),
-      content: str('计划正文（Markdown）：目标、步骤、要改的文件、验证方式、风险与待拍板问题'),
-    }), async (args, exec) => {
-      // 版本 B：与其余 task_* 同一个解析入口（t-xxxx 或 tk-），路径不再由入参拼（防逃逸也从根上去掉了）。
-      const found = findTaskInput(args.task_id)
-      if (found.ok !== true) return `计划未落盘：${found.message}`
-      const task = found.task
-      if (!isPlanTask(task)) {
-        return `计划未落盘：只有计划模式（planFirst）的任务需要落盘计划；任务「${labelFor(task)}」是普通任务，直接写到自己的工作目录即可。`
-      }
-      if (task.delivery_pending) return '交付收集中，暂不能保存新计划。'
-      // 越权：只有任务自己的子会话能落盘（与 task_report 同口径）。
-      const reporter = exec?.agent
-      const reporterId = reporter?.id ?? reporter?.session?.id
-      if (reporter !== undefined && task.session_id !== null && task.session_id !== undefined
-        && String(reporterId) !== String(task.session_id)) {
-        return `计划被拒绝：任务「${labelFor(task)}」属于子会话 ${task.target ?? task.session_id}，当前调用方不是它。`
-      }
-      const raw = typeof args.content === 'string' ? args.content.trim() : ''
-      if (raw === '') return '计划正文不能为空：把目标、步骤、要改的文件、验证方式写进 content。'
-      // 出口清洗：正文会原样进 reports/plans/ 下的文档（用户直接打开的文件），写入前把台账已知编号换成 tk-。
-      const content = sanitizeFacing(raw)
-      if (content.length > MAX_PLAN_CHARS) {
-        return `计划正文太长（${content.length} 字，上限 ${MAX_PLAN_CHARS} 字）：请精简（步骤级即可）或拆成更小的计划。`
-      }
-      const mainDir = workspaceRoot()
-      if (mainDir === undefined) return '计划未落盘：找不到主会话工作区（主会话尚未打开），请让协调者先从面板「打开主会话」。'
-      const written = saveArtifactDocument({ db, mainDir, task, name: task.title.replace(/[\\/]/g, '-'), content, callId: exec?.callId })
-      // 登记产物：通知、task_status、面板抽屉都从台账产物里读，不需要另开一套视图。
-      setTaskArtifacts(db, task.id, [{ path: written.path, label: `计划文档（${written.chars} 字）`, exists: true }])
-      // 批准始终引用最新版本；旧文档不覆盖。
-      setTaskPlanPath(db, task.id, written.path)
-      log('task.plan.saved', {
-        taskId: task.id,
-        sessionId: task.session_id,
-        agentId: reporterId,
-        detail: { path: written.path, chars: written.chars, bytes: written.bytes, callId: exec?.callId },
-      })
-      return planSavedNote(written)
-    }),
-
-    wrap('artifact_save', '保存自己的阶段 Markdown 文档到任务产物目录（版本化，不开放工作区写权限）。', objectSchema({
-      task_id: str('自己的任务引用'), name: str('文档名称，不含路径'), content: str('Markdown 正文'),
-    }), async (args, exec) => {
-      const found = findTaskInput(args.task_id)
-      if (!found.ok) return found.message
-      const task = found.task
-      const caller = exec?.agent?.id ?? exec?.agent?.session?.id
-      if (!caller || !task.session_id || String(caller) !== String(task.session_id)) return '文档保存被拒绝：仅任务自己的执行者可保存。'
-      if (task.delivery_pending || (task.status !== 'running' && !WAITING_STATUS.has(task.status))) return '当前任务不接受新文档。'
-      const saved = saveArtifactDocument({ db, task, mainDir: workspaceRoot(), name: args.name, content: args.content, callId: exec?.callId })
-      return `文档已保存并登记：${saved.path}`
-    }),
+    // 计划落盘（P8 计划交付）+ 阶段文档：实现在 src/tool-docs.js（工厂只吃注入的 ctx）。
+    // 计划阶段是只读沙箱，plan_save 是子会话**唯一**被允许的写入口；路径不开放参数
+    // （文件名=任务名，目录固定「主会话工作区/reports/plans/」，安全化见 src/plan-doc.js）。
+    createPlanSaveTool({ db, log, workspaceRoot, findTaskInput, sanitizeFacing }),
+    createArtifactSaveTool({ db, workspaceRoot, findTaskInput }),
 
     // 0.32.0 能力包工厂（协调者专用；worker/包会话由 preset-tools deny 掉）：
     // list/describe/create/update/delete/open/install/uninstall/health/export-static。

@@ -1,6 +1,8 @@
 // dsh-orchestrator：协调者会话 + 子任务。唯一写入是 $DSH_HOME/state/orchestrator。
 import { join } from 'node:path'
-import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
+import { loadConfig, DEFAULT_WORKER_PRESET } from './src/config.js'
+// 角色库唯一读入口（Step 5）：L1 角色目录、W1 职责段都从这里取；配置串只在该模块解析一次。
+import { roleOfTask, rolesOf } from './src/roles.js'
 import { createHostCapabilities } from './src/host-capabilities.js'
 import { Config, unwrapVolatile } from './src/config-schema.js'
 import {
@@ -200,7 +202,7 @@ export function renderCoordinatorPolicy(config = {}) {
     { id: 'parallel', text: renderParallelPolicy() },
     { id: 'worktree', text: renderWorktreePolicy(config) },
     { id: 'writeGuard', text: renderWriteGuardPolicy(config) },
-    { id: 'roles', text: renderRolesPolicy(parseRoles(config.roles)) },
+    { id: 'roles', text: renderRolesPolicy(rolesOf(config)) },
   ]
   // 空段整段丢弃（角色库没配时 roles 段是空串）：不留多余空行，默认 policy 与改前逐字一致。
   const present = segments.filter(segment => segment.text !== '')
@@ -843,7 +845,7 @@ export async function apply(ctx, rawConfig = {}) {
       if (agentId === undefined || resolvedCoordinatorIds().includes(agentId)) return ''
       const task = workerTaskOf(agentId)
       if (task === undefined) return ''
-      return renderWorkerPolicy({ worktreeState: task.worktree_state, role: task.brief?.role })
+      return renderWorkerPolicy({ worktreeState: task.worktree_state, role: roleOfTask(task) })
     },
   })
 

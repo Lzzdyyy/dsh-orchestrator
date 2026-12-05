@@ -325,13 +325,15 @@ export function worktreeNoteLines(worktree = {}) {
   } else if (state === 'reused') {
     lines.push(`隔离：复用已有检出 ${worktree.path}（分支 ${worktree.branch || '未知'}）。同一检出上的任务请用 dependsOn 串行，避免两个子会话写同一目录。`)
   } else if (state === 'degraded') {
+    // 降级说明的唯一来源就是这一行（`decideWorktreeFacts` 给的 `hint` 是同一句 `DEGRADE_HINT`）。
     lines.push(`${DEGRADE_HINT}。`)
   } else if (state === 'failed') {
     lines.push(`隔离创建失败：${worktree.error ?? '未知原因'}。任务按失败处理，没有静默降级。`)
   } else if (state === 'cleaned') {
     lines.push(`隔离：检出已清理（${worktree.path ?? '-'}）。`)
   }
-  if (typeof worktree.hint === 'string' && worktree.hint !== '') lines.push(`${worktree.hint}。`)
+  // `hint` 只补充状态行没说的别的事实；degraded 已在上面的状态行说完，再追加就是同一句出现两次。
+  if (state !== 'degraded' && typeof worktree.hint === 'string' && worktree.hint !== '') lines.push(`${worktree.hint}。`)
   return lines
 }
 
