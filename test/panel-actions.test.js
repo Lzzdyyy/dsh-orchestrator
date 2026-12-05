@@ -432,10 +432,38 @@ test('retry 已有活跃同目标任务返回 RETRY_DUPLICATE_ACTIVE', async () 
   const old = createTask(db, {
     brief: sampleBrief({ title: '同目标', goal: '做同一件事' }), coordinatorSession: 's-1', status: 'failed',
   })
-  createTask(db, { brief: sampleBrief({ title: '同目标', goal: '做同一件事' }), coordinatorSession: 's-1' })
+  const other = createTask(db, { brief: sampleBrief({ title: '同目标', goal: '做同一件事' }), coordinatorSession: 's-1' })
   const result = await actions.retry(old.id)
   assert.equal(result.ok, false)
   assert.equal(result.code, 'RETRY_DUPLICATE_ACTIVE')
+  // P3：文案要点名「真正占位的那条」（带引用），不再含糊成「未重复重派」。
+  assert.match(result.error, /已存在同名同目标的另一条活跃任务/)
+  assert.ok(result.error.includes(other.ref), result.error)
+  db.close()
+})
+
+test('retry 链式重派：retry_of 链上的旧尝试不算重复活跃（含三连重派）', async () => {
+  const env = setup()
+  const { db, actions } = await env.init()
+  const first = createTask(db, {
+    brief: sampleBrief({ title: '链式重派', goal: '做同一件事' }), coordinatorSession: 's-1', status: 'waiting_user',
+  })
+  const second = await actions.retry(first.id)
+  assert.equal(second.ok, true, second.error)
+  assert.equal(getTask(db, second.taskId).retry_of, first.id)
+  // 再点一次「重派」= 幂等返回那条活跃重派，不建第二条。
+  const again = await actions.retry(first.id)
+  assert.equal(again.already, true)
+  assert.equal(again.taskId, second.taskId)
+  // 第二代失败 → 重派第二代（第一代仍停在 waiting_user）
+  transition(db, second.taskId, 'failed', { error: 'boom' })
+  const third = await actions.retry(second.taskId)
+  assert.equal(third.ok, true, third.error)
+  transition(db, third.taskId, 'failed', { error: 'boom' })
+  const fourth = await actions.retry(third.taskId)
+  assert.equal(fourth.ok, true, fourth.error)
+  assert.equal(getTask(db, fourth.taskId).retry_of, third.taskId)
+  assert.equal(getTask(db, first.id).status, 'waiting_user', '旧尝试仍留给人决定（重派不吞掉它）')
   db.close()
 })
 

@@ -441,6 +441,37 @@ export function listTasks(db, { active = false } = {}) {
   return db.prepare(sql).all().map(taskOf)
 }
 
+/**
+ * `retry_of` 链上的全部任务 id（自己 + 祖先 + 子孙）。
+ *
+ * 重派的「重复活跃」判定要放行**同一条重派链**：`A waiting_user → 重派出 B → B 又失败 → 重派 B`
+ * 时 A 仍是活跃态，且 B 的 title/goal 与 A 逐字相同（重派沿用原 brief），不排除链就永远拒。
+ * 只沿 `retry_of` 走，不按 `group_id` / `depends_on` 扩散——同组其它任务仍算「另一条任务」。
+ */
+export function retryChainIds(db, id) {
+  const parentOf = new Map(listTasks(db).map(task => [task.id, task.retry_of ?? null]))
+  const ids = new Set([id])
+  for (let cursor = parentOf.get(id); cursor !== null && cursor !== undefined && !ids.has(cursor); cursor = parentOf.get(cursor)) {
+    ids.add(cursor)
+  }
+  const childrenOf = new Map()
+  for (const [childId, parentId] of parentOf) {
+    if (parentId === null || parentId === undefined) continue
+    const children = childrenOf.get(parentId)
+    if (children === undefined) childrenOf.set(parentId, [childId])
+    else children.push(childId)
+  }
+  const pending = [...ids]
+  while (pending.length > 0) {
+    for (const childId of childrenOf.get(pending.pop()) ?? []) {
+      if (ids.has(childId)) continue
+      ids.add(childId)
+      pending.push(childId)
+    }
+  }
+  return ids
+}
+
 /** 终态历史：按创建时间倒序取最多 limit 条（面板快照用，避免把活跃任务挤掉）。 */
 export function listHistoryTasks(db, limit = 200) {
   return db.prepare(`${TASK_SELECT}

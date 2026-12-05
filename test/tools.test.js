@@ -1605,6 +1605,43 @@ test('task_message action:retry 也接受 waiting_user（落点给的 retry 选�
   assert.equal(getTask(db, waiting.id).status, 'waiting_user', '旧任务仍等人决定')
 })
 
+test('task_message action:retry：retry_of 链上的旧尝试不算重复活跃（含三连重派）', async () => {
+  const { db, tools } = await setup()
+  const first = createTask(db, { brief: sampleBrief({ title: '链式重派', goal: '做同一件事' }), coordinatorSession: 's-1' })
+  transition(db, first.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+  transition(db, first.id, 'waiting_user')
+  const r1 = await call(tools, 'task_message', { action: 'retry', task_id: first.id })
+  assert.match(r1, /已重派/)
+  const second = listTasks(db).find(task => task.retry_of === first.id)
+  // 再点一次：幂等返回那条活跃重派（不建第二条），文案点名它。
+  const again = await call(tools, 'task_message', { action: 'retry', task_id: first.id })
+  assert.match(again, /已有活跃重派/)
+  assert.ok(again.includes(second.ref), again)
+  assert.equal(listTasks(db).filter(task => task.retry_of === first.id).length, 1)
+  // 第二代失败 → 重派第二代（第一代仍停在 waiting_user）
+  transition(db, second.id, 'failed', { error: 'boom' })
+  const r2 = await call(tools, 'task_message', { action: 'retry', task_id: second.id })
+  assert.match(r2, /已重派/)
+  const third = listTasks(db).find(task => task.retry_of === second.id)
+  transition(db, third.id, 'failed', { error: 'boom' })
+  const r3 = await call(tools, 'task_message', { action: 'retry', task_id: third.id })
+  assert.match(r3, /已重派/)
+  const fourth = listTasks(db).find(task => task.retry_of === third.id)
+  assert.ok(fourth, '三连重派要能建出第四代')
+  assert.equal(getTask(db, first.id).status, 'waiting_user', '旧尝试仍留审计')
+})
+
+test('task_message action:retry：链外的同名同目标活跃任务仍拒，文案点名占位任务引用', async () => {
+  const { db, tools } = await setup()
+  const old = createTask(db, { brief: sampleBrief({ title: '同名同目标', goal: '做同一件事' }), coordinatorSession: 's-1' })
+  transition(db, old.id, 'failed', { error: 'boom' })
+  const other = createTask(db, { brief: sampleBrief({ title: '同名同目标', goal: '做同一件事' }), coordinatorSession: 's-1' })
+  const text = await call(tools, 'task_message', { action: 'retry', task_id: old.id })
+  assert.match(text, /已存在同名同目标的另一条活跃任务/)
+  assert.ok(text.includes(other.ref), text)
+  assert.equal(listTasks(db).filter(task => task.retry_of === old.id).length, 0)
+})
+
 test('memory_note 写入并可按关键词检索；done 回报自动沉淀', async () => {
   const { db, tools } = await setup()
   // 决策类进 memories（可检索）：这是 context 检索 / task_detail 的来源。

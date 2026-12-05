@@ -12,7 +12,7 @@ import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from '../delivered.js
 import { dependencyState, validateDepends } from '../deps.js'
 import { normalizeMessageId } from '../dispatch.js'
 import { objectiveForMessage } from '../goal.js'
-import { addMessage, createTask, getTask, lastSentMessageId, listTasks, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, markReportExpected, setPlanState } from '../ledger.js'
+import { addMessage, createTask, getTask, lastSentMessageId, listTasks, retryChainIds, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, markReportExpected, setPlanState } from '../ledger.js'
 import { compactMessage } from '../message-body.js'
 import { followupGate, stopIsIdempotent } from '../panel-gates.js'
 import { approvalNote, dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planApproveGate, planPhaseMode, planStateOf, PLAN_STATE_LABEL, recordApproval } from '../plan-mode.js'
@@ -395,9 +395,16 @@ export function createTaskMessageTool(deps) {
     if (!RETRYABLE_STATUS.has(task.status)) {
       return toolFailure('RETRY_NOT_ALLOWED', { label: labelFor(task), statusLabel: labelOf(task.status) })
     }
-    // 排除自己：`waiting_user` 也是活跃态，重派它时不能拿它自己当「已有活跃同目标任务」。
+    // 幂等：同一失败任务已有活跃重派 → 直接返回那一条（与面板 retry 同一口径，双击不会建第二条）。
+    const existing = listTasks(db, { active: true }).find(item => item.retry_of === task.id)
+    if (existing !== undefined) {
+      return `任务「${labelFor(task)}」已有活跃重派「${taskLabelWithRef(existing)}」（${labelOf(existing.status)}），未重复重派。`
+    }
+    // 排除自己 + `retry_of` 链上的祖先/子孙：`waiting_user` 也是活跃态，且链上旧尝试与当前任务
+    // title/goal 逐字相同（重派沿用原 brief）；只有**链外**的同名同目标活跃任务才算重复。
+    const chain = retryChainIds(db, task.id)
     const duplicate = listTasks(db, { active: true })
-      .find(item => item.id !== task.id && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
+      .find(item => !chain.has(item.id) && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
     if (duplicate !== undefined) {
       return toolFailure('RETRY_DUPLICATE_ACTIVE', {
         label: taskLabelWithRef(duplicate),

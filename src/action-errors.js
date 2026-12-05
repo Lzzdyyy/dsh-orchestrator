@@ -40,8 +40,8 @@ export const ACTION_ERRORS = Object.freeze({
   }),
   RETRY_DUPLICATE_ACTIVE: define({
     http: 409,
-    panel: ({ label, statusLabel }) => `已存在活跃任务「${label}」（${statusLabel}），未重复重派。`,
-    tool: ({ label, statusLabel }) => `已存在活跃任务「${label}」（${statusLabel}），未重复重派。`,
+    panel: ({ label, statusLabel }) => `已存在同名同目标的另一条活跃任务「${label}」（${statusLabel}），这次没有重派；先停止它，或用 task_create 换标题/目标。`,
+    tool: ({ label, statusLabel }) => `已存在同名同目标的另一条活跃任务「${label}」（${statusLabel}），这次没有重派；先停止它，或用 task_create 换标题/目标。`,
   }),
   RETRY_DEPENDS_INVALID: define({
     http: 409,

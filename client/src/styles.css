@@ -603,7 +603,8 @@ textarea.orch-input { height: auto; padding: 6px 8px; resize: vertical; }
   color: var(--dsw-alias-label-tertiary, #8a8f99);
   overflow-wrap: anywhere;
 }
-.orch-cfg-hint--warn { color: var(--dsw-alias-state-warn-primary, #f59f0a); }
+/* 12px 正文用 warn-label（浅色主题白底 ≈5:1；warn-primary 只有 ≈2:1，留给边框/底色的 color-mix）。 */
+.orch-cfg-hint--warn { color: var(--dsw-alias-state-warn-label, #b45309); }
 .orch-cfg-tag {
   padding: 0 5px;
   border-radius: 4px;

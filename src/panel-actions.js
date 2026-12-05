@@ -7,10 +7,10 @@ import { compactMessage } from './message-body.js'
 import { resolveLastMessage } from './last-message.js'
 import {
   addMessage, clearTaskQuestion, createTask, deleteTask, findRecentDeliveredFollowup, getTask, listTasks,
-  recentMessages, setMessageDelivery, setTaskError, transition, touchTask, incrementAttempts, markReportExpected,
+  recentMessages, retryChainIds, setMessageDelivery, setTaskError, transition, touchTask, incrementAttempts, markReportExpected,
 } from './ledger.js'
 import { dependencyState, validateDepends } from './deps.js'
-import { taskLabel } from './task-label.js'
+import { taskLabel, taskLabelWithRef } from './task-label.js'
 import { refsInText, taskRefInfo, taskRefTokenOfAny } from './task-ref.js'
 import { ensureArtifactDirectory } from './artifact-store.js'
 import { statusLabel } from './state.js'
@@ -422,11 +422,13 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     if (existing !== undefined) {
       return { ok: true, taskId: existing.id, status: existing.status, already: true, retryOf: task.id }
     }
-    // 排除自己：waiting_user 也是活跃态，重派它时不能拿它自己当「已有活跃同目标任务」。
+    // 排除自己 + `retry_of` 链上的祖先/子孙：waiting_user 也是活跃态，且链上旧尝试与当前任务
+    // title/goal 逐字相同（重派沿用原 brief）；只有**链外**的同名同目标活跃任务才算重复。
+    const chain = retryChainIds(db, task.id)
     const duplicate = listTasks(db, { active: true })
-      .find(item => item.id !== task.id && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
+      .find(item => !chain.has(item.id) && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
     if (duplicate !== undefined) {
-      return panelFailure('RETRY_DUPLICATE_ACTIVE', { label: taskLabel(duplicate), statusLabel: statusLabel(duplicate.status) })
+      return panelFailure('RETRY_DUPLICATE_ACTIVE', { label: taskLabelWithRef(duplicate), statusLabel: statusLabel(duplicate.status) })
     }
     const depends = validateDepends(db, task.depends_on)
     if (depends.ok === false) return panelFailure('RETRY_DEPENDS_INVALID', { reason: depends.error })

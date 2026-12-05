@@ -115,7 +115,7 @@
 
 | 入口 | `acceptedBy` | `close_reason` |
 |---|---|---|
-| `task_message({action:'close'})`（`src/tools.js`） | `coordinator` | `coordinator` |
+| `task_message({action:'close'})`（`src/tools/task-message.js`） | `coordinator` | `coordinator` |
 | 面板「确认交付」（`src/panel-actions.js`） | `panel` | `coordinator` |
 | 超时 sweeper（`src/delivered.js`） | `timeout` | `timeout` |
 | 链式自动放行（交付钩子，`src/delivered.js`：交付时仍有下游在等） | `chain` | `chain` |
@@ -410,7 +410,7 @@
 
 | 工具 | 协调者（主会话） | 子会话 | 依据 |
 |---|---|---|---|
-| `context` | 可调（只读） | 可调（只读，**同一条实现**，同参数输出逐字一致） | worker 预设 `preset-tools` 的 `keep: [context, …]`；`src/tools.js` 三种 mode 都不再拦主会话 |
+| `context` | 可调（只读） | 可调（只读，**同一条实现**，同参数输出逐字一致） | worker 预设 `preset-tools` 的 `keep: [context, …]`；`src/tools/context.js` 三种 mode 都不再拦主会话 |
 | `memory_note` | 可写（任意项目 + 全局偏好） | 可写，但**只能写自己任务 `target_dir` 的项目记忆**（`note`/`lesson`/`decision`，单任务 ≤3 条、同 `kind`+`text` 幂等、行上记 `source:'worker'` + taskId/sessionId）；`preference`、`global`/跨项目一律拒绝并给替代路径 | worker 预设 `preset-tools` 的 `keep`（keep-only，不遮任何工具）；执行层 `taskOfWorker` + `countWorkerMemories` 做归属与护栏校验，拒绝记 `memory.note.rejected`（见下「子会话写入项目记忆」） |
 | `task_report` / `task_detail` / `plan_save` | 不可见（协调者预设 `preset-tools` 的 `deny`） | 只对任务自己的子会话 | 预设层遮挡 + 执行层 `task.detail.rejected` 等归属校验 |
 
@@ -438,7 +438,7 @@
 用户方向：「子会话在执行任务也能读到很多项目背景和已有实践，也需要进行写入记忆」。放开的是**写项目记忆**，不是权限模型：
 
 - **能力声明**：worker 预设的 `preset-tools` 改 **keep-only**（deny 为空、`keep` 含 `memory_note`）——子会话工具表里出生就有它；`preset-tools.js` 允许「deny 空 + keep 非空」的形态。
-- **归属由台账判定**（`src/tools.js` 的 `taskOfWorker`）：先查 `index.js` 注入的 spawn 映射（首回合 `tasks.session_id` 可能还没回写），再退 `findTaskBySession`。项目键只取 `tasks.target_dir`（`projectKeyOf` 归一），**不接受模型自由传**：`project` 不传 → 强制落本项目；传别的项目/`global` → 拒绝并点名两个键。
+- **归属由台账判定**（`src/tools/memory-note.js` 的 `taskOfWorker`）：先查 `index.js` 注入的 spawn 映射（首回合 `tasks.session_id` 可能还没回写），再退 `findTaskBySession`。项目键只取 `tasks.target_dir`（`projectKeyOf` 归一），**不接受模型自由传**：`project` 不传 → 强制落本项目；传别的项目/`global` → 拒绝并点名两个键。
 - **只放三类 kind**：`note`/`lesson`/`decision`；`kind:'preference'` 直接拒绝（偏好每回合注入协调者 policy，只由协调者维护）。没有 target 的任务、找不到归属的会话（别的 profile/孙会话）同样拒绝，并给替代路径（写 `task_report` 的 summary / 让协调者 `memory_note`）。
 - **硬护栏**（不是提示词约束）：同 `project + kind + text` 由 `memories.hash` 唯一约束幂等（重复返回 `already`）；单任务上限 `MAX_WORKER_MEMORIES_PER_TASK = 3`，用 `countWorkerMemories` 按 `source='worker' + source_task_id` 计数，超限拒绝。
 - **来源审计**：`memories` 新增 `source` 列（旧库 ALTER 补），子会话写入记 `source='worker'` + `source_task_id` + `source_session_id`；每条写入/拒绝都记 `memory.note` / `memory.note.rejected` 日志（含 `written`/`cap`）。
@@ -455,7 +455,7 @@
 新产物登记宿主 `artifact_store_dir` 内的稳定副本，历史产物仍可位于 target 或主会话工作区；不批量迁移历史路径。读取边界仍是**两个判据的并集**：工作区包含性 **OR** 已登记产物（台账 `tasks.artifacts_json`），不因存在 `storage.json` 引用而开放整个私有库。
 
 - **为什么必须是它（协调者唯一的文件读取入口）**：平台文件工具没有产物白名单、看得到全盘凭据（`dsh-fs-sandbox` 只给写操作加栅栏，`dsh-fs-local` 的 `cwd` 只是相对路径基准，检索会 spawn ripgrep 全树枚举）。0.39.x 起协调者预设不挂 `tool-fs`/`tool-fs-search`，所以 `read_workspace` 是**产物边界**的唯一受控读：只认工作区 ∪ 已登记产物，越界/`../`/符号链接逃逸/未登记都拒并写 `workspace.read.rejected`；要整机读或检索就派只读子任务。
-- **实现分层**：`src/read-workspace.js` 是纯函数 + 一次有界读（路径判定、行窗口切分、目录列条目、二进制识别、文案渲染）；`src/tools.js` 只做 `requireMain` 身份校验、调用、审计日志。
+- **实现分层**：`src/read-workspace.js` 是纯函数 + 一次有界读（路径判定、行窗口切分、目录列条目、二进制识别、文案渲染）；`src/tools/read-workspace.js` 只做 `requireMain` 身份校验、调用、审计日志。
 - **判据分层**：`src/artifact-location.js` 是产物唯一合法性判据（`registeredArtifacts` / `registeredMatch` / `deliverableOf`）；`read_workspace`、`preview`、右侧栏、`present` 四条路径对「什么算合法产物」同源。
 - **闸**：① 形状（空 / NUL / `~` 拒绝，不做家目录展开）；② `realpathSync` 真实路径包含性（挡符号链接逃逸）；③ 解析失败时退回词法包含性，把「越界」与「不存在」分开报；④ 都不放行时查**已登记产物**（文件本身或已登记目录子树），登记表不借符号链接放行。
 - **体积与截断**：单文件 > 4 MB 直接拒绝；正文按行窗口返回（默认 400 行 / 上限 2000 行，单次 ≤ 64 K 字符），截断给 `nextOffset`；单行超上限时截断该行并标 `truncatedLine`。目录只列一层、最多 200 项。
@@ -605,7 +605,7 @@
 - **常用工具**（11 个，完整清单与角色差异见 [TOOLS](TOOLS.md#工具清单)）：协调者 `task_create` / `task_list` / `task_status` / `task_message` / `context` / `memory_note` / `read_workspace` / `capability_pack`（另有预设自有的 `skill`、`present`、`schedule_*`，不计入这 11 个）；子会话 `task_report` / `task_detail` / `plan_save` / 共用的只读 `context` 与**只能写自己任务目录项目记忆**的 `memory_note`。
 - **面板动作与错误码同源**：面板 stop / retry / message / delete 与 `task_message({action})` 共用 `src/action-errors.js` 的 code 与门控；面板失败返回 `{ok:false, code, error}`，`host-route` 按 code 映射 HTTP 状态（400 参数 / 404 不存在 / 409 状态冲突 / 502 投递失败 / 500 内部）。
 - `stop`：已结束再 stop 返回 `{ok:true, already:true}`；收子会话失败不阻断取消（`warnings[].code=STOP_DISPATCH_FAILED`）。
-- `retry`：只允许 failed/orphaned/waiting_user（能力表的 `retryable`；waiting_user 的落点选项就写着重派，必须能执行）；已有活跃重派直接返回那条任务；同 title+goal 的其他活跃任务返回 `RETRY_DUPLICATE_ACTIVE`（比对时排除任务自己）。
+- `retry`：只允许 failed/orphaned/waiting_user（能力表的 `retryable`；waiting_user 的落点选项就写着重派，必须能执行）；已有活跃重派直接返回那条任务（工具层与面板层同口径）；同 title+goal 的**链外**活跃任务返回 `RETRY_DUPLICATE_ACTIVE`——比对时排除任务自己与 `retry_of` 链上的祖先/子孙（否则 `A waiting_user → 重派出 B → B 又失败 → 重派 B` 会被祖先 A 顶掉），文案点名占位任务并带引用。
 - `message`：只允许 running / waiting_user / waiting_auth / delivered 且已有子会话（`delivered` 上是追问）；错误码 `MESSAGE_TASK_ENDED` / `MESSAGE_WAITING_DEP` / `MESSAGE_NO_SESSION` / `MESSAGE_NOT_FOLLOWABLE` / `MESSAGE_DELIVERY_FAILED`。面板每次点击生成 `clientRequestId`，按 `(taskId, clientRequestId)` 进程内去重。
 - `resume`：只允许 `failed` / `orphaned` / 超时收尾的 `done`，且已有子会话、隔离检出未清理（`src/resume.js` 的 `resumeGate`，与 `retry` 的分工写在文件头）。投递走 `dispatch.send` 的同一条冷恢复链（幂等补沙箱/可写根/goal），成功后 `attempts` 自增、清死因与 `close_reason`（`resume_count` 只记自动续跑，手动 resume 不写）；**投递失败只报错回退**（`RESUME_UNREACHABLE` / `RESUME_DELIVERY_FAILED`，文案指向 retry），绝不静默新建任务。历史消息 > 60 条只回「建议 retry」，不拦截。台账列 `resume_count` / `last_stop_reason` 由旧库 ALTER 补。
 - `delete`：只允许终态；还有活跃下游返回 `DELETE_HAS_ACTIVE_DEPENDENTS`；成功时级联删 messages / notifications，产物文件与 memories 不动。
