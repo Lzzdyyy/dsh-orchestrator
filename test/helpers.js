@@ -61,25 +61,6 @@ export function clientComponent(name) {
   throw new Error(`client/src 里找不到组件 ${name}`)
 }
 
-/** 服务端函数区域：同 `clientComponent`，但扫 `index.js` + `src/**`（`const X = ` / `function X(` / `X: (`）。 */
-export function serverFunction(name) {
-  const files = [
-    { text: readFileSync(new URL('../index.js', import.meta.url), 'utf8') },
-    ...sourceFilesOf(new URL('../src/', import.meta.url), ['.js'])
-      .map(file => ({ text: readFileSync(new URL(file, new URL('../src/', import.meta.url)), 'utf8') })),
-  ]
-  const declaration = new RegExp(`^([ \\t]*)(?:export\\s+)?(?:async\\s+)?(?:const|function)\\s+${name}\\b`, 'm')
-  for (const { text } of files) {
-    const match = declaration.exec(text)
-    if (match === null) continue
-    const indent = match[1]
-    const rest = text.slice(match.index + match[0].length)
-    const sibling = new RegExp(`^${indent}(?:export\\s+)?(?:async\\s+)?(?:const|function)\\s+[A-Za-z_$][\\w$]*`, 'm').exec(rest)
-    return sibling === null ? text.slice(match.index) : text.slice(match.index, match.index + match[0].length + sibling.index)
-  }
-  throw new Error(`index.js / src/** 里找不到函数 ${name}`)
-}
-
 /** 既有场景显式模拟回合结束；artifact-delivery.test 验证结束前不交付。 */
 export function endReportedTurn(db, { taskId, notifier, dispatcher, queue, workspaceChanges, session, mainDir, goalBridge, sender } = {}) {
   const task = getTask(db, taskId)

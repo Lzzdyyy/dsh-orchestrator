@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
 import {
   ACTION_ERRORS, actionErrorText, panelFailure, toolFailure, panelHttpStatus,
 } from '../src/action-errors.js'
+import { serverSource } from './helpers.js'
 
 const HTTP_STATUSES = new Set([200, 400, 404, 409, 500, 502])
 
@@ -57,16 +57,9 @@ test('panelHttpStatus：成功 200，已知 code 用映射，旧格式 400', () 
 })
 
 test('源码里使用的每个 panelFailure/toolFailure code 都在集中表里', () => {
-  const toolsDir = new URL('../src/tools/', import.meta.url)
-  const toolFiles = readdirSync(toolsDir).filter(name => name.endsWith('.js')).map(name => `../src/tools/${name}`)
-  const workbenchFiles = readdirSync(new URL('../src/workbench/', import.meta.url), { recursive: true })
-    .filter(name => name.endsWith('.js'))
-    .map(name => `../src/workbench/${name.replaceAll('\\', '/')}`)
-  for (const file of ['../src/panel-actions.js', '../src/host-route.js', '../src/tools.js',
-    ...toolFiles, '../src/workbench.js', ...workbenchFiles]) {
-    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
-    for (const match of source.matchAll(/(?:panelFailure|toolFailure)\('([A-Z][A-Z0-9_]*)'/g)) {
-      assert.ok(ACTION_ERRORS[match[1]] !== undefined, `${file} 使用了未定义错误码 ${match[1]}`)
-    }
+  // 扫整个 src/**（serverSource()）而不是钉文件清单：拆文件、新增模块都不会漏检。
+  const source = serverSource()
+  for (const match of source.matchAll(/(?:panelFailure|toolFailure)\('([A-Z][A-Z0-9_]*)'/g)) {
+    assert.ok(ACTION_ERRORS[match[1]] !== undefined, `使用了未定义错误码 ${match[1]}`)
   }
 })

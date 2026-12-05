@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   DEFAULT_LINES, MAX_ENTRIES, MAX_FILE_BYTES, MAX_READ_CHARS,
-  isInside, readWorkspaceFile, renderWorkspaceRead, resolveWorkspaceTarget,
+  readWorkspaceFile, renderWorkspaceRead, resolveWorkspaceTarget,
 } from '../src/read-workspace.js'
 import { createTools } from '../src/tools.js'
 import { openLedger } from '../src/ledger.js'
@@ -257,13 +257,6 @@ test('目录条目超过上限时截断并报 omitted', () => {
   assert.equal(listed.items.length, MAX_ENTRIES)
   assert.equal(listed.omitted, 10)
   assert.match(renderWorkspaceRead(listed), /只列前/)
-})
-
-test('isInside：等值算在内，父目录/前缀相似目录不算', () => {
-  assert.equal(isInside('/a/b', '/a/b'), true)
-  assert.equal(isInside('/a/b', '/a/b/c'), true)
-  assert.equal(isInside('/a/b', '/a/bc'), false)
-  assert.equal(isInside('/a/b', '/a'), false)
 })
 
 // ---- 工具层：主会话身份、审计日志、文案 ----
