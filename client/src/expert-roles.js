@@ -8,20 +8,18 @@
  * 页面外壳（`orch-body--packs` › `orch-packs-shell`，滚动与阅读宽度都在这一层）与页头、卡片全部复用
  * 能力包那套 class，由编辑器自己渲染（它要拿可写/表单状态）；这里只做装配：
  * 读 `roles-snapshot`、写 `roles-save`（服务端唯一写入口），面板不直写配置、不自己判定授权。
+ *
+ * 读写口由 client.js 经宿主 `inject()` 当 props 传进来（组件嵌套注入，不需要工厂包装）；
+ * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.mjs）。
  */
-import { createRolesEditor } from './roles-editor.js'
+import { RolesEditor } from './roles-editor.js'
+import { Icon } from './ui.js'
 
-export function createExpertRolesPanel({ React, h, Icon, Badge, Banner, EmptyState, SkeletonList, readRoles, saveRoles, loadModelCatalog, openPluginsPanel }) {
-  const RolesEditor = createRolesEditor({ React, h, Icon, Badge, Banner, EmptyState, SkeletonList })
-
-  const ExpertRolesPanel = () => (
-    <RolesEditor read={readRoles} save={saveRoles} loadModels={loadModelCatalog} openPlugins={openPluginsPanel} />
-  )
-
-  // 侧栏入口图标：与「主会话」/「能力包」同一规格（宿主按 size 传边长，展开 16 / 收起 18）。
-  const ExpertRolesIcon = ({ size = 16 }) => (
-    <Icon name="navRoles" size={size} className="orch-nav-glyph" />
-  )
-
-  return { ExpertRolesPanel, ExpertRolesIcon }
+export function ExpertRolesPanel({ read, save, loadModels, openPlugins }) {
+  return <RolesEditor read={read} save={save} loadModels={loadModels} openPlugins={openPlugins} />
 }
+
+// 侧栏入口图标：与「主会话」/「能力包」同一规格（宿主按 size 传边长，展开 16 / 收起 18）。
+export const ExpertRolesIcon = ({ size = 16 }) => (
+  <Icon name="navRoles" size={size} className="orch-nav-glyph" />
+)

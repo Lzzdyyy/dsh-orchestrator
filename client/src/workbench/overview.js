@@ -1,13 +1,15 @@
 /**
- * 工作台总览页（从 client/src/workbench.js 拆出）：今日排期 + 下一条自动化 + 全量列表。
+ * 工作台总览页：今日排期 + 下一条自动化 + 全量列表。
  */
 import { clockOf, displayNameOf, planWhenLabel } from '../logic.js'
+import { Badge, EmptyState, Icon } from '../ui.js'
+import { statusBadge } from './shared.js'
 
-export function createOverviewPage({ h, Icon, Badge, EmptyState, statusBadge }) {
-  // ---- 总览：今天要做什么 → 下一条自动化 → 全量列表（列表由 views.js 传入） ----
-  // 信息优先级：等你决定（状态条）→ 今日排期 → 在跑 → 全量。空态只留一句人话 + 一个动作，
-  // 原来的整句说明书进 title（第一眼不读说明书）。
-  const OverviewPage = ({ tasks, planned, nextAutomation, onOpenDetail, onPage, list }) => (
+// ---- 总览：今天要做什么 → 下一条自动化 → 全量列表（列表由 views.js 传入） ----
+// 信息优先级：等你决定（状态条）→ 今日排期 → 在跑 → 全量。空态只留一句人话 + 一个动作，
+// 原来的整句说明书进 title（第一眼不读说明书）。
+export function OverviewPage({ tasks, planned, nextAutomation, onOpenDetail, onPage, list }) {
+  return (
     <div className="orch-wb-page orch-wb-overview">
       <div className="orch-wb-cols">
         <section className="orch-wb-card">
@@ -68,5 +70,4 @@ export function createOverviewPage({ h, Icon, Badge, EmptyState, statusBadge }) 
       {list}
     </div>
   )
-  return OverviewPage
 }

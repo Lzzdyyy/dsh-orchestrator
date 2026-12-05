@@ -58,6 +58,15 @@
 // `createXxx(deps)` 工厂包装 + 一次 deps 解构，15 个模块净增 1,514 B（实测 217,028 → 218,542 B）。
 // 这是**拆分本身的成本**，不是新视图/新样式；抬 2 KiB 后实测余 594 B，规矩不变：再加功能仍先砍范围。
 //
+// 预算变更（结构收敛重构·第二轮，用户拍板「参考 dsh-context 的 react / zustand 用法」）：214 KiB → **228 KiB**。
+// 原因：这一轮同样**没有新功能**，只换了两处底座——
+//   1. React 改由宿主平台模块表提供：`react` / `react/jsx-runtime` 设为 external，产物整段包进
+//      `__ModuleLoader__.load({ factory })`，源码直接 `import { useState } from 'react'`（删掉 runtime 单源）；
+//   2. 面板状态抽到 zustand（React 入口，内联进产物）+ 面板按视图拆成 8 个模块。
+// 实测：改前 214,086 B；自动 JSX 运行时（`jsx: 'automatic'`，与 dsh-context 同款，不再每文件 import `h`）
+// 单这一项 +11,189 B（同一份源码切回经典运行时实测 215,248 B），zustand 与拆视图再 +3,404 B。
+// 这是**底座与拆分本身的成本**，不是新视图/新样式；抬 14 KiB 后实测余 4,793 B，规矩不变：再加功能仍先砍范围。
+//
 // 口径：只算 `dist/client.js`（平台按 exports["./client"] 原样 serve 的那个文件）。
 // sourcemap 保留（`dist/client.js.map`），不计入预算——它不随页面加载，只服务排障。
 //
@@ -69,7 +78,7 @@ import { fileURLToPath } from 'node:url'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 /** 预算（字节）：214 KiB。0.37.0 界面系统重做 176 → 200 KiB；0.52.0 角色编辑器 200 → 212 KiB；结构收敛重构 212 → 214 KiB。 */
-export const CLIENT_SIZE_LIMIT = 214 * 1024
+export const CLIENT_SIZE_LIMIT = 228 * 1024
 
 /** 人类可读：`75.5 KB (77315 B)`。 */
 export const formatSize = bytes => `${(bytes / 1024).toFixed(1)} KB (${bytes} B)`

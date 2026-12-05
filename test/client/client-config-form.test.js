@@ -16,7 +16,15 @@ const artifact = readFileSync(new URL('../../dist/client.js', import.meta.url), 
 const renderCard = snapshot => {
   const registrations = []
   const hooks = { cursor: 0, slots: [] }
-  const requireFn = () => ({
+  // 产物里的 `require` 是宿主注入的平台模块表查找：react / react/jsx-runtime 都是 external。
+  // 自动运行时的 jsx/jsxs 把子节点放在 props.children 上，这里摊平成与经典运行时同形的 children 数组。
+  const childrenOf = props => {
+    const value = props === null || props === undefined ? undefined : props.children
+    if (value === undefined) return []
+    return Array.isArray(value) ? value : [value]
+  }
+  const elementOf = (type, props) => ({ type, props, children: childrenOf(props) })
+  const reactShim = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: initial => {
       const i = hooks.cursor++
@@ -27,7 +35,9 @@ const renderCard = snapshot => {
     useMemo: fn => { hooks.cursor++; return fn() },
     useCallback: fn => { hooks.cursor++; return fn },
     useEffect: () => { hooks.cursor++ },
-  })
+  }
+  const jsxRuntimeShim = { Fragment: props => childrenOf(props), jsx: elementOf, jsxs: elementOf }
+  const requireFn = spec => (spec === 'react/jsx-runtime' ? jsxRuntimeShim : reactShim)
   const form = { getSnapshot: () => snapshot, subscribe: () => () => {}, mutate: async () => true }
   const ctx = {
     slots: { inject: (_n, f) => { f(); return () => {} }, register: (s, c) => { registrations.push({ s, c }); return () => {} } },

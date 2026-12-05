@@ -7,14 +7,10 @@
  * - 产物里不能有顶层 import/export（源码的 ESM 在构建期被摊平）；本条由 test/client/client-build.test.js 守；
  * - 样式表用 `./styles.css?inline` 内联回 JS（.css 路由平台不 serve）；
  * - 模块 id 必须等于 package.json 的 name（平台按包名索引，不一致会半静默丢弃）；
- * - 源码不许 import react：React 只能从 factory 的 req 参数拿（否则平台与产物各一份 React，hooks 全废）。
+ * - `react` / `react/jsx-runtime` 是 external：产物里的 `require("react")` 落在 factory 闭包里，
+ *   由宿主的平台模块表提供（与 dsh-context 同款），所以源码直接 `import { useState } from 'react'`。
  *
- * 这个文件只做「注册 factory」这一件事；面板与详情在 views.js，装配在 client.js。
+ * `window.__ModuleLoader__.load({ id, factory })` 这层壳由构建的 banner / intro / footer 生成
+ * （见 vite.client.config.mjs）；这里只导出插件模块本体——factory 的返回值就是这些导出。
  */
-import { CLIENT_ID } from './constants.js'
-import { createClient } from './client.js'
-
-window.__ModuleLoader__.load({
-  id: CLIENT_ID,
-  factory: req => createClient(req),
-})
+export { apply, inject, __test } from './client.js'

@@ -184,7 +184,7 @@ test('自动化行：可直接打开绑定的目标会话', () => {
   assert.match(page, /title="打开这条自动化绑定的会话"/, '「打开」按钮要有明确说明')
   assert.match(page, /<Icon name="external" size=\{12\} \/>[\s\S]{0,80}<span>\{'打开'\}<\/span>/,
     '「打开」按钮要有外链图标和可读文字')
-  assert.match(views, /<Wb\.AutomationsPage[\s\S]{0,500}onOpenSession=\{open\}/,
+  assert.match(views, /<AutomationsPage[\s\S]{0,500}onOpenSession=\{open\}/,
     '自动化页要从工作台接上宿主打开会话的能力')
 })
 

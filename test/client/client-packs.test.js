@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
 import { CLIENT_SIZE_LIMIT } from '../../scripts/check-client-size.mjs'
-import { clientComponent, clientSource } from '../helpers.js'
+import { clientModuleSource, clientSource } from '../helpers.js'
 
 // P4 客户端：能力包面板的契约用「源码 + 产物标记」守住。React 组件本身不在这里跑
 // （源码是 JSX，Node 不能直接 import）；真正渲染由产物 build + 浏览器冒烟覆盖。
@@ -15,7 +15,7 @@ import { clientComponent, clientSource } from '../helpers.js'
 const root = new URL('../../', import.meta.url)
 
 test('P4 面板源码：端点走 api.js，安装带 planHash，环境变量是 password 且不清空前不回显', () => {
-  const panel = clientComponent('createCapabilityPacksPanel')
+  const panel = clientModuleSource('capability-packs')
   for (const name of ['readPackSnapshot', 'openPackSession', 'installPackCli', 'uninstallPackCli', 'deletePack', 'copyPackEnvCommand', 'setPackEnv']) {
     assert.ok(panel.includes(name), `面板缺少 ${name}（端点必须走 client/src/api.js）`)
   }
@@ -39,7 +39,7 @@ test('P4 端点与常量：pack-* 端点写全，面板 key/轮询间隔与 clie
   const client = api
   assert.match(client, /name: 'main', key: CAPABILITY_PACKS_PANEL_ID/)
   assert.match(client, /id: CAPABILITY_PACKS_PANEL_ID, order: 15, label: \(\) => '能力包'/)
-  assert.match(client, /createCapabilityPacksPanel/)
+  assert.match(client, /CapabilityPacksPanel/)
 })
 
 test('P4 产物：能力包面板真的打进 dist/client.js（不是只写源码）', () => {
@@ -54,7 +54,7 @@ test('P4 产物：能力包面板真的打进 dist/client.js（不是只写源�
 test('t-8a81264c：开包会话经 openSessionWhenReady 等会话目录，失败给「请从左侧列表打开」', () => {
   // 宿主 sessions.retain 对新会话有竞态（HTTP 结果先于 WS 目录行）：直接 openSession 会把
   // 「会话已建好」报成「开包会话失败」。面板必须走重试 + 可读降级，且降级提示要留在产物里。
-  const panel = clientComponent('createCapabilityPacksPanel')
+  const panel = clientModuleSource('capability-packs')
   assert.match(panel, /openSessionWhenReady\(openSession, body\?\.sessionId\)/, '开包会话必须经 openSessionWhenReady')
   assert.doesNotMatch(panel, /openSession\(body\.sessionId\)/, '不能直接 openSession（丢掉可读降级）')
   const helper = clientSource()

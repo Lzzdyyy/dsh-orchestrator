@@ -88,15 +88,26 @@
     "tasks"
   ],
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "^3.19.0"
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "react": "^18.3.1 || ^19.3.1",
+    "react-dom": "^18.3.1 || ^19.3.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/schemastery": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
       "optional": true
     }
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "3.19.0",
-    "vite": "7.3.8"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "7.3.8",
+    "zustand": "5.1.0"
   }
 }

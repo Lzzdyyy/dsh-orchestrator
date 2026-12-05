@@ -5,8 +5,6 @@
  * 服务端/测试与客户端约定的字符串（STATUS_ / MESSAGE_KIND_ / DELIVERY_ / GOAL_ 系列）改动要同步
  * src/panel-actions.js、src/panel-gates.js 与 test/client/client.test.js。
  */
-// 客户端工厂 id 必须等于包名（DSH client-modules 按包名索引），scoped 包也一样。
-export const CLIENT_ID = '@wjj865-code/dsh-orchestrator'
 export const PANEL_ID = 'orchestrator'
 export const LAUNCHER_ID = 'orchestrator-launcher'
 // 0.32.0 能力包：main 面板 key 与侧栏入口 id 同值（一个面板一个 key；侧栏 selectPanel 用它）。

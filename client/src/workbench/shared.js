@@ -1,8 +1,9 @@
 /**
- * 工作台共用的小工具（从 client/src/workbench.js 拆出）：拖拽载荷类型、看板空列文案、
- * 本地时间输入互转、完成率、状态 tone / 状态徽标。
+ * 工作台共用的小工具：拖拽载荷类型、看板空列文案、本地时间输入互转、完成率、状态 tone / 状态徽标。
  */
 import { pad } from '../../../src/util.js'
+import { STATUS_LABEL } from '../constants.js'
+import { Badge } from '../ui.js'
 
 /** 拖拽载荷类型（只在本页/本面板内流转，不写剪贴板；不含 orch- 前缀，免得被样式自检当成 class）。 */
 export const DND_TYPE = 'application/x-dsh-task'
@@ -40,8 +41,8 @@ export const statusTone = status => (status === 'done' ? 'good'
     : status === 'running' ? 'info'
       : status === 'delivered' || status === 'waiting_user' || status === 'waiting_auth' ? 'warn' : 'muted')
 
-/** 状态徽标：文案走 STATUS_LABEL，tone 走 statusTone（Badge 由 createWorkbench 注入）。 */
-export const createStatusBadge = ({ h, Badge, STATUS_LABEL }) => status => (
+/** 状态徽标：文案走 STATUS_LABEL，tone 走 statusTone。 */
+export const statusBadge = status => (
   <Badge tone={statusTone(status)}>{STATUS_LABEL[status] || status || '未知'}</Badge>
 )
 

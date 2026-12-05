@@ -22,13 +22,18 @@ const artifact = readFileSync(distPath, 'utf8')
 const loadArtifact = () => {
   const loadedIds = []
   let loaded
-  const requireFn = () => ({
-    createElement: () => ({}),
-    useState: initial => [initial, () => {}],
-    useRef: initial => ({ current: initial }),
-    useCallback: fn => fn,
-    useEffect: () => {},
-  })
+  // 产物里的 `require` 是宿主注入的模块表查找：react / react/jsx-runtime 都走它（external）。
+  const requireFn = spec => (spec === 'react/jsx-runtime'
+    ? { jsx: () => ({}), jsxs: () => ({}), Fragment: 'Fragment' }
+    : {
+      createElement: () => ({}),
+      useState: initial => [initial, () => {}],
+      useRef: initial => ({ current: initial }),
+      useCallback: fn => fn,
+      useEffect: () => {},
+      useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+      useDebugValue: () => {},
+    })
   const sandbox = {
     window: {
       __ModuleLoader__: {
@@ -58,9 +63,9 @@ test('构建脚本：vite 是 pin 住的 devDependency，build/pretest/check:cli
   assert.equal(pkg.scripts.prepack, 'pnpm run build', 'npm pack / publish 前必须现建产物（仓库里没有 dist/）')
 })
 
-test('P2-5 体积预算：dist/client.js ≤ 214 KiB（工作台 v1 148 KiB，0.32.0 能力包 160 KiB，0.35.0 引用 chip 164 KiB，关系图两轮 168 → 172 → 176 KiB，0.37.0 界面系统重做 200 KiB，0.52.0 角色编辑器 212 KiB，结构收敛重构（views/workbench 按模块拆文件，无新功能）214 KiB），闸门脚本可单独执行且给可读结论', () => {
-  // 机器可判定：214 KiB 预算写死在脚本里，产物超了 CI 直接红（不是「看着差不多」）。
-  assert.equal(CLIENT_SIZE_LIMIT, 214 * 1024)
+test('P2-5 体积预算：dist/client.js ≤ 228 KiB（工作台 v1 148 KiB，0.32.0 能力包 160 KiB，0.35.0 引用 chip 164 KiB，关系图两轮 168 → 172 → 176 KiB，0.37.0 界面系统重做 200 KiB，0.52.0 角色编辑器 212 KiB，结构收敛重构 214 KiB，React 走宿主模块表 + zustand + 面板按视图拆分 228 KiB），闸门脚本可单独执行且给可读结论', () => {
+  // 机器可判定：228 KiB 预算写死在脚本里，产物超了 CI 直接红（不是「看着差不多」）。
+  assert.equal(CLIENT_SIZE_LIMIT, 228 * 1024)
   const size = statSync(distPath).size
   assert.ok(size <= CLIENT_SIZE_LIMIT, `dist/client.js ${formatSize(size)} 超出预算 ${formatSize(CLIENT_SIZE_LIMIT)}`)
   // 纯函数口径：预算内空数组、超预算给两条（超了多少 + 怎么回去）、产物缺失也算问题。
@@ -155,18 +160,19 @@ test('产物不是空壳：UI、样式表与 __test 出口都真的打进了 dis
   // __test 出口保留（T7.2 验收点：单测经它验纯逻辑与闸门）。
   const { loaded } = loadArtifact()
   assert.deepEqual(Object.keys(loaded.__test).sort(), [
-    'STYLE_TEXT', 'TONE_COLOR', 'WORKBENCH_PAGES', 'artifactDate', 'artifactProject', 'automationStateLabel',
+    'AutomationsPage', 'Dock', 'GroupPage', 'GroupsPage', 'OverviewPage', 'PageNav', 'ReviewPage',
+    'STYLE_TEXT', 'SchedulePage', 'TONE_COLOR', 'WORKBENCH_PAGES', 'artifactDate', 'artifactProject', 'automationStateLabel',
     'chipOpenTargetOf', 'chipStateOf', 'chipTooltipOf', 'chipViewOf', 'chipVisibleTitle', 'coordinatorSummaryOf', 'countTasks',
     'createFocusRequest', 'createMainNavPoller', 'createMainViewGate', 'createNavNotice', 'createTaskFeed',
-    'createWorkbench', 'dateKeyOf',
-    'fileAddressOf', 'fileAddressProblem', 'groupArtifacts', 'groupTasksOf', 'isLatestTurn', 'matchesFilter',
-    'matchesQuery', 'monthGrid', 'mostActiveCoordinatorOf', 'nextPlannedTask', 'panelJumpTargetOf',
-    'planStampOnDay', 'plannedOnDay', 'refDisplayOf',
+    'dateKeyOf',
+    'fileAddressOf', 'fileAddressProblem', 'groupArtifacts', 'groupTasksOf', 'initialPanelState', 'isLatestTurn',
+    'matchesFilter', 'matchesQuery', 'monthGrid', 'mostActiveCoordinatorOf', 'nextPlannedTask', 'panelJumpTargetOf',
+    'panelStore', 'planStampOnDay', 'plannedOnDay', 'refDisplayOf',
     'refSegmentsOf', 'selectTaskChips', 'splitTaskRefs',
   ])
 })
 
-test('源码守约束 1：client/src/** 不出现打包 react 的写法（React 只能 req("react")）', () => {
+test('React 单源：源码直接 import react，构建把它留给宿主平台模块表（产物里不打包第二份 React）', () => {
   const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true })
     .filter(file => String(file).endsWith('.js'))
   assert.ok(files.length > 0, 'client/src/** 里应有 ESM 源码')
@@ -177,16 +183,30 @@ test('源码守约束 1：client/src/** 不出现打包 react 的写法（React 
   ]) {
     assert.ok(existsSync(new URL(`../../client/src/${expected}`, import.meta.url)), `缺少源码文件 client/src/${expected}`)
   }
+  // 源码像本地依赖一样 import react（与 dsh-context / 官方 UI 包同款），不再有运行时单源模块。
+  assert.ok(!existsSync(new URL('../../client/src/runtime.js', import.meta.url)), 'runtime.js 已随宿主模块表方案删除')
+  const viteConfig = readFileSync(new URL('../../vite.client.config.mjs', import.meta.url), 'utf8')
+  assert.match(viteConfig, /external: PLATFORM_MODULES/, 'react / react\/jsx-runtime 必须是 external')
+  assert.match(viteConfig, /'react', 'react\/jsx-runtime'/)
+  // 产物里必须留着对注入 require 的两次请求：宿主那份 React 才是唯一一份（双 React 会废掉 hooks）。
+  assert.match(artifact, /\("react"\)/, '产物应通过注入的 require 取 react')
+  assert.match(artifact, /\("react\/jsx-runtime"\)/, '产物应通过注入的 require 取 react/jsx-runtime')
+  assert.doesNotMatch(artifact, /Symbol\.for\("react\.element"\)/, '产物里不应出现被打包进来的第二份 React')
+  // 入口只导出插件模块本体；`__ModuleLoader__.load({ id, factory })` 那层壳由构建的 banner / footer 生成。
+  const entry = readFileSync(entryPath, 'utf8')
+  assert.match(entry, /export \{ apply, inject, __test \} from '\.\/client\.js'/)
+  assert.match(viteConfig, /banner: `window\.__ModuleLoader__\.load\(/)
+  assert.match(viteConfig, /footer: 'return module\.exports; \} \}\);'/)
+})
+
+test('旧约束已作废：源码不再需要 runtime 单源，也不再由 factory 参数透传 React', () => {
+  const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true })
+    .filter(file => String(file).endsWith('.js'))
   for (const file of files) {
     const text = readFileSync(new URL(`../../client/src/${file}`, import.meta.url), 'utf8')
-    assert.doesNotMatch(text, /from\s*['"]react['"]/, `${file} 不得 import react（会导致双 React）`)
-    assert.doesNotMatch(text, /require\(\s*['"]react['"]\s*\)/, `${file} 不得直接 require react（只能从 factory 的 req 参数拿）`)
+    assert.doesNotMatch(text, /from\s*['"]\.\.?\/runtime\.js['"]/, `${file} 不应再 import runtime 单源`)
+    assert.doesNotMatch(text, /provideRuntime/, `${file} 不应再写运行时单源`)
   }
-  // 入口只负责注册 factory：UI 装配在 client.js，产物才是摊平后的 classic script。
-  const entry = readFileSync(entryPath, 'utf8')
-  assert.match(entry, /window\.__ModuleLoader__\.load\(/)
-  assert.match(entry, /import \{ createClient \} from '\.\/client\.js'/)
-  assert.match(entry, /factory: req => createClient\(req\)/)
 })
 
 test('生效路径不悬空：exports["./client"] 指向的文件必须真实存在于仓库', () => {

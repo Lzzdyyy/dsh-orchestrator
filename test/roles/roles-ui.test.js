@@ -9,7 +9,7 @@ import { completeRoleTable } from '../../src/builtin-roles.js'
 import { createHostRoute } from '../../src/host-route.js'
 import { createRoleWriteGuard, listRoles, roleCatalog, saveRoleTable } from '../../src/role-service.js'
 import { editableRoleOf, tableWithRole, tableWithoutRole } from '../../client/src/role-payload.js'
-import { clientSource, clientStyles, pluginSource, tempDir } from '../helpers.js'
+import { clientModuleSource, clientStyles, pluginSource, tempDir } from '../helpers.js'
 
 const POLICY_EVENT = 'subagent/model-selection-policy'
 const ROUTE = ['deepseek-account', 'deepseek-v4-pro']
@@ -244,8 +244,9 @@ test('B2 闭环：保存响应回 revision，同一页面用响应里的版本�
 })
 
 // 下面两条读源码（.js 里的 JSX 只有 vite 能编译，node --test 不能 import）：守的是「UI 侧契约」。
-// 断言扫整个客户端 / 插件装配源码（不钉文件名）：角色编辑器被拆到别的文件也不会红。
-const editorSource = clientSource()
+// 断言按**模块**取源码（角色编辑器模块 = `roles-editor.js` + `roles-editor/**`，不钉具体文件）：
+// 别的模块（配置卡等）各自增减 role="alert" 不会误伤这条「角色页只留一个告警播报面」的契约。
+const editorSource = clientModuleSource('roles-editor')
 const stylesSource = clientStyles()
 const indexSource = pluginSource()
 

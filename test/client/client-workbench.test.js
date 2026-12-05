@@ -210,7 +210,9 @@ test('复盘页（P11 阶段 3）：导航第 6 项、7/30 天窗口、三态齐
   // 数据源与渲染都接上了 stats 端点，且窗口天数可切（7/30）。
   assert.match(wb, /endpoint: 'stats'/)
   assert.match(wb, /readStats\(/)
-  assert.match(wb, /page === 'review' \? reviewPage\(\)/)
+  // 页面切换把复盘页接上了：不钉三元表达式的写法（拆视图后分支形态会变，行为不变即可）。
+  assert.match(wb, /data-page="review"/)
+  assert.match(wb, /<ReviewPage/)
   assert.match(wb, /WORKBENCH_POLL_MS/)
 })
 

@@ -1,9 +1,11 @@
 /**
- * 工作台一级导航（从 client/src/workbench.js 拆出）：六个页签 + 收件箱 / 组 / 自动化计数。
+ * 工作台一级导航：六个页签 + 收件箱 / 组 / 自动化计数。
  */
-export function createNav({ h, Icon }) {
-  // ---- 一级导航（工作台内部六页；不新开 main 面板）----
-  const PageNav = ({ page, onPage, inboxCount, groupCount, automationCount }) => (
+import { Icon } from '../ui.js'
+
+// ---- 一级导航（工作台内部六页；不新开 main 面板）----
+export function PageNav({ page, onPage, inboxCount, groupCount, automationCount }) {
+  return (
     <nav className="orch-wb-nav" aria-label="工作台页面">
       {[['overview', '总览', null], ['groups', '任务组', groupCount], ['schedule', '排期', null], ['automations', '自动化', automationCount], ['review', '复盘', null]].map(([key, label, count]) => (
         <button
@@ -22,5 +24,4 @@ export function createNav({ h, Icon }) {
       ))}
     </nav>
   )
-  return PageNav
 }

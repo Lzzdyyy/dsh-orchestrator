@@ -64,7 +64,8 @@ const load = (options = {}) => {
   // views.js 里用 useMemo 读 sessionStorage，缺了这个 hook 首帧会直接 TypeError。
   const hooks = { cursor: 0, slots: [], effects: [] }
   const resetHooks = () => { hooks.cursor = 0; hooks.slots.length = 0; hooks.effects.length = 0 }
-  const requireFn = () => ({
+  // 产物里的 `require` 是宿主注入的平台模块表查找（react / react/jsx-runtime 都是 external）。
+  const reactShim = {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: initial => {
       const index = hooks.cursor++
@@ -84,7 +85,24 @@ const load = (options = {}) => {
     useMemo: compute => { hooks.cursor += 1; return compute() },
     useCallback: (fn) => { hooks.cursor += 1; return fn },
     useEffect: effect => { hooks.cursor += 1; hooks.effects.push(effect) },
-  })
+    // zustand 的 React 入口（面板状态单源）走这两个 hook：整份状态订阅一次即可。
+    useSyncExternalStore: (_subscribe, getSnapshot) => { hooks.cursor += 1; return getSnapshot() },
+    useDebugValue: () => { hooks.cursor += 1 },
+  }
+  // 自动运行时的 `jsx` / `jsxs` 把子节点放在 props.children 上；垫片把它摊平成与经典运行时
+  // `h(type, props, ...children)` 相同的 `children` 数组，用例里的树遍历（collect / flattenText）不用改。
+  const childrenOf = props => {
+    const value = props === null || props === undefined ? undefined : props.children
+    if (value === undefined) return []
+    return Array.isArray(value) ? value : [value]
+  }
+  const elementOf = (type, props) => ({ type, props, children: childrenOf(props) })
+  const jsxRuntimeShim = {
+    Fragment: props => childrenOf(props),
+    jsx: elementOf,
+    jsxs: elementOf,
+  }
+  const requireFn = spec => (spec === 'react/jsx-runtime' ? jsxRuntimeShim : reactShim)
   const sandbox = {
     // 面板 effect（轮询/详情请求）要用 AbortController；浏览器里本来就有，vm 沙箱要显式给。
     // 定时器不默认注入：给了真 setTimeout，闸门的自排程会真的跑起来，测试进程就退不出去。
@@ -106,6 +124,15 @@ const load = (options = {}) => {
 }
 
 const flush = async () => { await new Promise(resolve => setImmediate(resolve)) }
+
+// 面板状态单源（zustand）：预置状态直接写 store，不再按 hook 槽位下标塞值——那会把
+// 「哪个 useState 排在第几位」这种实现细节钉死，拆视图 / 抽状态就必红。
+// 每次预置都先回到初值，避免上一帧的状态串到这一帧。
+const seedPanel = (loaded, patch = {}) => {
+  const { panelStore, initialPanelState } = loaded.__test
+  panelStore.setState(initialPanelState())
+  panelStore.setState(patch)
+}
 
 // 从内联样式表里切出某个选择器的规则块（到第一个 `}` 为止）：断言 .orch-entry-* 这类
 // 单层规则时够用，也避免每条用例各写一份同样的切片逻辑。
@@ -153,31 +180,30 @@ test('经典脚本：能被 <script> 解析，无顶层 import/export，id 等�
   }
 })
 
-// S0/S1（JSX 迁移）：构建链切到经典运行时 `jsxFactory: 'h'`，`.js` 源码里可以直接写 JSX，
-// 编译结果必须是工厂注入的 h(...)。产物里**一个** `React.createElement` 都不许有：
-// 那意味着有人退回了手写 createElement，或把 JSX 运行时改成了自动运行时（双 React 会废 hooks）。
+// S0/S1（JSX 迁移）：`.js` 源码里可以直接写 JSX，编译结果必须是对注入 require 的
+// `react/jsx-runtime` 请求（React 由宿主平台模块表提供，见 client-build.test.js）。
+// 产物里**一个** `React.createElement` 都不许有：那意味着有人退回了手写 createElement。
 // 这条守卫同时钉三件事：构建配置没被改回去、ui.js 真的是 JSX、源码后缀仍是 .js。
-test('JSX 迁移：构建链用经典运行时 h，产物不得出现 React.createElement', () => {
-  // 按组件名取区域（不钉文件名）：ui.js 被拆到别的文件也不会红。
-  const uiFile = clientComponent('createUi')
-  // ui.js 全部展示件已写成 JSX（有标签，不再有 h('div') 这种手写调用）。
-  assert.match(uiFile, /export function createUi\(h\)/, 'h 仍从工厂参数拿，源码不许 import react')
-  assert.match(uiFile, /<svg[\s\S]*?<\/svg>/, 'Icon 应写成 JSX')
-  assert.match(uiFile, /<span className="orch-badge"/, 'Badge 应写成 JSX')
-  assert.doesNotMatch(uiFile, /\bh\(\s*['"`]/, 'ui.js 不应再有 h(\'div\') 这类手写调用（JSX 已接管）')
-  // 构建链：`.js` 按 JSX 解析 + 经典运行时工厂 h；源码后缀保持不变（不引入 .jsx 文件）。
+test('JSX 迁移：构建链用自动运行时（react/jsx-runtime），产物不得出现 React.createElement', () => {
+  // 扫整个 `client/src/**`（不钉文件名）：展示件拆到别的文件也不会红。
+  // 全部展示件已写成 JSX（有标签，不再有 h('div') 这种手写调用）。
+  assert.match(source, /<svg[\s\S]*?<\/svg>/, 'Icon 应写成 JSX')
+  assert.match(source, /<span className="orch-badge"/, 'Badge 应写成 JSX')
+  assert.doesNotMatch(source, /\bh\(\s*['"`]/, '不应再有 h(\'div\') 这类手写调用（JSX 已接管）')
+  // 构建链：`.js` 按 JSX 解析 + 自动运行时；源码后缀保持不变（不引入 .jsx 文件）。
   const viteConfig = readFileSync(new URL('../../vite.client.config.mjs', import.meta.url), 'utf8')
   assert.match(viteConfig, /loader: 'jsx'/, 'esbuild 必须把 .js 当 JSX 解析')
-  assert.match(viteConfig, /jsxFactory: 'h'/, 'JSX 必须编译成 h(...)，不是 React.createElement')
+  assert.match(viteConfig, /jsx: 'automatic'/, 'JSX 必须编译成 react/jsx-runtime 调用')
   const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true }).map(String)
   assert.equal(files.some(file => file.endsWith('.jsx')), false, 'JSX 迁移保留 .js 后缀，不新增 .jsx 文件')
-  // 产物：JSX 编译结果走 h(...)，整份产物里没有 React.createElement（连别名赋值都不许）。
+  // 产物：JSX 编译结果走 react/jsx-runtime，整份产物里没有 React.createElement（连别名赋值都不许）。
   assert.doesNotMatch(
     artifact,
     /React\.createElement/,
-    'dist/client.js 出现 React.createElement：JSX 运行时配置被改回去了（应走 jsxFactory h）',
+    'dist/client.js 出现 React.createElement：有人退回手写 createElement',
   )
-  assert.match(artifact, /"span",\s*\{\s*className:\s*"orch-badge"/, 'ui.js 的 Badge 应编译成 h(...) 调用（工厂名会被 minify 压成单字母）')
+  assert.match(artifact, /\("react\/jsx-runtime"\)/, '产物应通过注入的 require 取 react/jsx-runtime')
+  assert.match(artifact, /"span",\s*\{\s*className:\s*"orch-badge"/, 'ui.js 的 Badge 应编译成 jsx(...) 调用（工厂名会被 minify 压成单字母）')
 })
 
 test('apply 不再注册侧栏底部入口；注册任务面板、启动器面板、侧栏入口与会话回复 chip', () => {
@@ -293,13 +319,9 @@ test('自动化创建：注入的 prefillDraft 调 conversation.input.requestDra
 // 无主会话时按钮仍可点（内部 open-main 会建），宿主没有 schedule 服务时按钮禁用。
 test('自动化页结构：单个「创建自动化」按钮 + 官方页入口，没有自定义表单', () => {
   const { loaded } = load()
-  const h = (type, props, ...children) => ({ type, props, children })
-  const Stub = props => ({ type: 'stub', props: props ?? {}, children: [] })
-  const Wb = loaded.__test.createWorkbench({
-    React: { useState: value => [value, () => {}] }, h,
-    Icon: Stub, Badge: Stub, Chip: Stub, EmptyState: Stub, Banner: Stub, SkeletonList: Stub, STATUS_LABEL: {},
-  })
-  const render = (data, handlers = {}) => Wb.AutomationsPage({
+  // 页面组件本身就是函数（React/h 走 runtime 单源），不需要再注入一堆 stub 依赖。
+  const { AutomationsPage } = loaded.__test
+  const render = (data, handlers = {}) => AutomationsPage({
     state: { data, error: null },
     busy: false,
     onReload: () => {},
@@ -744,9 +766,8 @@ test('侧栏入口图标：按宿主 size 画 size×size SVG（不再用行盒�
   expectIcon('LauncherIcon', launcher, 'navMain')
   expectIcon('CapabilityPacksIcon', packsIcon, 'navPacks')
   // 字形在 ui.js 的图标表里（两条路径都关于 12,12 对称 → 墨迹重心落在盒子中心）。
-  const ui = clientComponent('createUi')
-  assert.match(ui, /\n    navMain: \[/, 'ui.js 缺 navMain 字形')
-  assert.match(ui, /\n    navPacks: \[/, 'ui.js 缺 navPacks 字形')
+  assert.match(source, /navMain: \[/, '图标表缺 navMain 字形')
+  assert.match(source, /navPacks: \[/, '图标表缺 navPacks 字形')
   // 图标块样式：块级落位、不参与行盒基线、不被压扁；旧的字符字形规则必须删干净。
   const { STYLE_TEXT } = load().loaded.__test
   const glyph = cssBlock(STYLE_TEXT, '.orch-nav-glyph {')
@@ -1178,17 +1199,19 @@ const snapshotOf = tasks => ({
 })
 
 test('按钮门控：「追加」已移除；删除只给终态任务（读快照 canDelete）', () => {
-  const { loaded, ctx, registrations, resetHooks, hooks } = load()
+  const { loaded, ctx, registrations, resetHooks } = load()
   loaded.apply(ctx)
   const panel = registrations.find(row => row.spec.name === 'main' && row.spec.key === 'orchestrator')
   resetHooks()
-  hooks.slots[0] = snapshotOf([
-    taskRow('t-run', 'running', { childSessionId: 'c-run', canFollowup: true }),
-    taskRow('t-pending', 'pending'),
-    taskRow('t-done', 'done', { childSessionId: 'c-done', canDelete: true }),
-    taskRow('t-done-blocked', 'done', { canDelete: false }),
-    taskRow('t-failed', 'failed', { childSessionId: 'c-fail', canDelete: true }),
-  ])
+  seedPanel(loaded, {
+    snapshot: snapshotOf([
+      taskRow('t-run', 'running', { childSessionId: 'c-run', canFollowup: true }),
+      taskRow('t-pending', 'pending'),
+      taskRow('t-done', 'done', { childSessionId: 'c-done', canDelete: true }),
+      taskRow('t-done-blocked', 'done', { canDelete: false }),
+      taskRow('t-failed', 'failed', { childSessionId: 'c-fail', canDelete: true }),
+    ]),
+  })
   const tree = panel.component({ openSession: () => {} })
   const cards = collect(tree, node => node.type === 'article')
   assert.equal(cards.length, 5, '5 条任务各一张卡')
@@ -1227,7 +1250,7 @@ test('按钮门控：「追加」已移除；删除只给终态任务（读快�
 })
 
 test('抽屉动作条同源门控：「追加消息」已移除；进行中不给删除，终态给删除并提示先停止才可删', () => {
-  const { loaded, ctx, registrations, resetHooks, hooks } = load()
+  const { loaded, ctx, registrations, resetHooks } = load()
   loaded.apply(ctx)
   const panel = registrations.find(row => row.spec.name === 'main' && row.spec.key === 'orchestrator')
   const detailOf = (id, extra) => ({
@@ -1243,9 +1266,7 @@ test('抽屉动作条同源门控：「追加消息」已移除；进行中不�
   // 抽屉打开：detail 槽位 + detailTaskId 槽位；任务卡列表给空，避免背景卡干扰断言。
   const footLabels = detail => {
     resetHooks()
-    hooks.slots[0] = snapshotOf([])
-    hooks.slots[10] = detail
-    hooks.slots[13] = detail.task.id
+    seedPanel(loaded, { snapshot: snapshotOf([]), detail, detailTaskId: detail.task.id })
     const tree = panel.component({ openSession: () => {} })
     const foot = collect(tree, node => node.type === 'footer' && node.props?.className === 'orch-drawer-foot')[0]
     assert.ok(foot, '抽屉应渲染底部动作条')
@@ -1262,9 +1283,11 @@ test('抽屉动作条同源门控：「追加消息」已移除；进行中不�
   // 活跃任务不显示删除，但给一句「先停止」的提示（验收允许「不显示或提示先 stop」）。
   const drawerText = (() => {
     resetHooks()
-    hooks.slots[0] = snapshotOf([])
-    hooks.slots[10] = detailOf('t-run2', { status: 'running', canFollowup: true, canDelete: false })
-    hooks.slots[13] = 't-run2'
+    seedPanel(loaded, {
+      snapshot: snapshotOf([]),
+      detail: detailOf('t-run2', { status: 'running', canFollowup: true, canDelete: false }),
+      detailTaskId: 't-run2',
+    })
     return flattenText(panel.component({ openSession: () => {} }))
   })()
   assert.match(drawerText, /先「停止」/)
@@ -1273,7 +1296,7 @@ test('抽屉动作条同源门控：「追加消息」已移除；进行中不�
 // P2-1 A1：抽屉「验收」区块——配置了 checks 的任务显示检查清单；交付前跑过则逐条给退出码/耗时/输出尾部。
 // 数据只来自服务端（detail.task.acceptance / brief.checks），前端不自己算「过没过」。
 test('P2-1 验收区块：抽屉显示检查清单、失败输出尾部、通过标记与空态', () => {
-  const { loaded, ctx, registrations, resetHooks, hooks } = load()
+  const { loaded, ctx, registrations, resetHooks } = load()
   loaded.apply(ctx)
   const panel = registrations.find(row => row.spec.name === 'main' && row.spec.key === 'orchestrator')
   // Badge/Chip 是函数组件，需要按 React 语义带 children 展开才能读到文案。
@@ -1299,9 +1322,7 @@ test('P2-1 验收区块：抽屉显示检查清单、失败输出尾部、通过
   })
   const render = detail => {
     resetHooks()
-    hooks.slots[0] = snapshotOf([])
-    hooks.slots[10] = detail
-    hooks.slots[13] = detail.task.id
+    seedPanel(loaded, { snapshot: snapshotOf([]), detail, detailTaskId: detail.task.id })
     return textOf(panel.component({ openSession: () => {} }))
   }
   const record = (patch, result) => ({
@@ -1368,12 +1389,12 @@ const boardRowOf = (id, extra = {}) => ({
 })
 
 test('P2-5 官方 Team（只读）分区：enabled 才渲染、行不可操作、disabled 隐藏、enabled 且读不到才提示', () => {
-  const { hooks, panel, resetHooks } = panelOf()
+  const { loaded, panel, resetHooks } = panelOf()
   const render = (tasks = [], teamBoard = undefined) => {
     resetHooks()
     const snapshot = snapshotOf(tasks)
     if (teamBoard !== undefined) snapshot.teamBoard = teamBoard
-    hooks.slots[0] = snapshot
+    seedPanel(loaded, { snapshot })
     return panel.component({ openSession: () => {} })
   }
 
@@ -1404,8 +1425,10 @@ test('P2-5 官方 Team（只读）分区：enabled 才渲染、行不可操作�
 
   // 折叠：复用 collapsedSections（key='board'），收起只是 CSS 高度为 0，行仍在 DOM。
   resetHooks()
-  hooks.slots[0] = { ...snapshotOf([]), teamBoard: { enabled: true, rows: [boardRowOf('o-3')], degraded: null } }
-  hooks.slots[14] = ['board']
+  seedPanel(loaded, {
+    snapshot: { ...snapshotOf([]), teamBoard: { enabled: true, rows: [boardRowOf('o-3')], degraded: null } },
+    collapsedSections: ['board'],
+  })
   const collapsed = panel.component({ openSession: () => {} })
   const collapsedSection = collect(collapsed, node => node.props?.['data-orch-board'] === 'true')[0]
   assert.equal(collapsedSection.props['data-collapsed'], 'true')
@@ -1428,7 +1451,7 @@ test('P2-5 官方 Team（只读）分区：enabled 才渲染、行不可操作�
   assert.doesNotMatch(textAll(degraded), /官方 Team（只读）/)
   // 首帧（snapshot=null）没有分区，也不抛。
   resetHooks()
-  hooks.slots[0] = null
+  seedPanel(loaded, { snapshot: null })
   assert.doesNotMatch(textAll(panel.component({ openSession: () => {} })), /官方 Team（只读）/)
   // 源码层：只读投影字段，前端没有任何写官方板的调用。
   assert.match(source, /snapshot\.teamBoard/)
@@ -1436,10 +1459,10 @@ test('P2-5 官方 Team（只读）分区：enabled 才渲染、行不可操作�
 })
 
 test('P2-5 验收小标：只在有 acceptance 时出现，通过/未通过对色而不是自己算', () => {
-  const { hooks, panel, resetHooks } = panelOf()
+  const { loaded, panel, resetHooks } = panelOf()
   const render = tasks => {
     resetHooks()
-    hooks.slots[0] = snapshotOf(tasks)
+    seedPanel(loaded, { snapshot: snapshotOf(tasks) })
     return panel.component({ openSession: () => {} })
   }
   const passed = render([taskRow('t-acc', 'done', { acceptance: { ok: true, total: 2, passed: 2, skipped: 0, failed: 0, ranAt: 1 } })])
@@ -1458,7 +1481,7 @@ test('P2-5 验收小标：只在有 acceptance 时出现，通过/未通过对�
 })
 
 test('P2-5 交接：卡片写清谁确认；抽屉交接区块给交付/确认/轮次/官方板关联', () => {
-  const { hooks, panel, resetHooks } = panelOf()
+  const { loaded, panel, resetHooks } = panelOf()
   const now = Date.now()
   const handoff = (extra = {}) => ({
     contract: 1, taskId: 't-h', sessionId: 'c-1', title: 't-h',
@@ -1469,9 +1492,11 @@ test('P2-5 交接：卡片写清谁确认；抽屉交接区块给交付/确认/�
   })
   // 卡片：已确认就带确认方式小标（未确认时靠状态徽标「待确认」，不重复）。
   resetHooks()
-  hooks.slots[0] = snapshotOf([taskRow('t-h', 'done', {
-    handoff: { contract: 1, deliveredAt: now - 180_000, acceptedAt: now - 90_000, acceptedBy: 'coordinator', acceptedByLabel: '协调者确认', acceptanceOk: true },
-  })])
+  seedPanel(loaded, {
+    snapshot: snapshotOf([taskRow('t-h', 'done', {
+      handoff: { contract: 1, deliveredAt: now - 180_000, acceptedAt: now - 90_000, acceptedBy: 'coordinator', acceptedByLabel: '协调者确认', acceptanceOk: true },
+    })]),
+  })
   const cardTree = panel.component({ openSession: () => {} })
   assert.match(textAll(cardTree), /协调者确认/)
   assert.ok(
@@ -1496,12 +1521,9 @@ test('P2-5 交接：卡片写清谁确认；抽屉交接区块给交付/确认/�
   })
   const renderDrawer = (taskHandoff, teamTask) => {
     resetHooks()
-    const snapshot = snapshotOf([])
-    hooks.slots[0] = snapshot
     const detail = detailOf(taskHandoff)
     if (teamTask !== undefined) detail.task.teamTask = teamTask
-    hooks.slots[10] = detail
-    hooks.slots[13] = 't-h'
+    seedPanel(loaded, { snapshot: snapshotOf([]), detail, detailTaskId: 't-h' })
     return textAll(panel.component({ openSession: () => {} }))
   }
   const confirmed = renderDrawer(handoff())
@@ -1532,7 +1554,7 @@ test('P2-5 交接：卡片写清谁确认；抽屉交接区块给交付/确认/�
 // 被错误边界清空（面板全白）。这条用例把「接线 + 未知状态兜底」钉在产物上：喂快照渲染一次，
 // 断言不抛错、卡片出现「隔离·已隔离」，未知状态退化成原始值而不是崩面板。
 test('F4 回归：worktree 任务渲染「隔离」小标，状态表缺失/未知值不抛错', () => {
-  const { loaded, ctx, registrations, resetHooks, hooks } = load()
+  const { loaded, ctx, registrations, resetHooks } = load()
   loaded.apply(ctx)
   const panel = registrations.find(row => row.spec.name === 'main' && row.spec.key === 'orchestrator')
   // 这个文件里的 flattenText 调函数组件时只传 props、不传 children（React 垫片的 children 在
@@ -1550,18 +1572,20 @@ test('F4 回归：worktree 任务渲染「隔离」小标，状态表缺失/未�
     return textOf(node.children)
   }
   resetHooks()
-  hooks.slots[0] = snapshotOf([
-    taskRow('t-wt', 'running', {
-      worktreeState: 'created',
-      worktreeBranch: 'task/t9-demo',
-      worktreePath: 'C:/repo/.agents/worktrees/t-demo',
-      worktreeSource: 'task',
-    }),
-    // 文案表里没有的状态（脏数据 / 服务端新增枚举）：小标退化成原始值，不能打死面板。
-    taskRow('t-wt-weird', 'done', { worktreeState: 'weird-state', worktreeSource: 'nope' }),
-    // 未隔离任务：零「隔离」字样，不受影响。
-    taskRow('t-plain', 'done', { worktreeState: 'none' }),
-  ])
+  seedPanel(loaded, {
+    snapshot: snapshotOf([
+      taskRow('t-wt', 'running', {
+        worktreeState: 'created',
+        worktreeBranch: 'task/t9-demo',
+        worktreePath: 'C:/repo/.agents/worktrees/t-demo',
+        worktreeSource: 'task',
+      }),
+      // 文案表里没有的状态（脏数据 / 服务端新增枚举）：小标退化成原始值，不能打死面板。
+      taskRow('t-wt-weird', 'done', { worktreeState: 'weird-state', worktreeSource: 'nope' }),
+      // 未隔离任务：零「隔离」字样，不受影响。
+      taskRow('t-plain', 'done', { worktreeState: 'none' }),
+    ]),
+  })
   const tree = panel.component({ openSession: () => {} })
   assert.equal(tree.props.className, 'orch-shell')
   const cards = collect(tree, node => node.type === 'article')
@@ -1575,20 +1599,22 @@ test('F4 回归：worktree 任务渲染「隔离」小标，状态表缺失/未�
 
   // 抽屉「隔离」行同样接线：状态/分支/检出/决定者四段都能读出来。
   resetHooks()
-  hooks.slots[0] = snapshotOf([])
-  hooks.slots[10] = {
-    ok: true,
-    task: {
-      id: 't-wt', title: 't-wt', status: 'running', goal: '', targetDir: null, target: 'c-1',
-      readOnly: false, group: null, priority: 0, dependsOn: [], writeScopes: [], question: null,
-      options: [], error: null, createdAt: 0, updatedAt: 0, artifacts: [], brief: {}, goalState: null,
-      lastMessage: null, canFollowup: false, canDelete: false,
-      worktreeState: 'created', worktreeBranch: 'task/t9-demo',
-      worktreePath: 'C:/repo/.agents/worktrees/t-demo', worktreeSource: 'task',
+  seedPanel(loaded, {
+    snapshot: snapshotOf([]),
+    detail: {
+      ok: true,
+      task: {
+        id: 't-wt', title: 't-wt', status: 'running', goal: '', targetDir: null, target: 'c-1',
+        readOnly: false, group: null, priority: 0, dependsOn: [], writeScopes: [], question: null,
+        options: [], error: null, createdAt: 0, updatedAt: 0, artifacts: [], brief: {}, goalState: null,
+        lastMessage: null, canFollowup: false, canDelete: false,
+        worktreeState: 'created', worktreeBranch: 'task/t9-demo',
+        worktreePath: 'C:/repo/.agents/worktrees/t-demo', worktreeSource: 'task',
+      },
+      dependencies: [], dependents: [], messages: [],
     },
-    dependencies: [], dependents: [], messages: [],
-  }
-  hooks.slots[13] = 't-wt'
+    detailTaskId: 't-wt',
+  })
   const drawerText = flattenText(panel.component({ openSession: () => {} }))
   assert.match(drawerText, /已隔离｜分支 task\/t9-demo｜检出 C:\/repo\/\.agents\/worktrees\/t-demo｜决定 协调者传字段/)
 })
@@ -2013,7 +2039,7 @@ test('面板消费 chip 的降级提示：抽屉顶部说清「为什么没跳�
   const panel = registrations.find(row => row.spec.name === 'main' && row.spec.key === 'orchestrator')
   const injected = panel.spec.inject()
   resetHooks()
-  hooks.slots[0] = snapshotOf([])
+  seedPanel(loaded, { snapshot: snapshotOf([]) })
   const props = { openSession: () => {}, focus: injected.focus }
   // 同一份槽位再渲染一次：只把游标归零，状态（含 focusNotice）保留下来。
   const render = () => {
@@ -2399,7 +2425,7 @@ test('面板顶部显示主会话跳转失败提示：已挂载订阅即时显�
   const injected = panel.spec.inject()
   const text = '新主会话已建好，但自动跳转失败：unknown session。请从左侧会话列表打开「主会话」。'
   resetHooks()
-  hooks.slots[0] = snapshotOf([])
+  seedPanel(loaded, { snapshot: snapshotOf([]) })
   // 未挂载时先到的提示：挂载时 take 一次就显示。
   injected.notice.set(text)
   const props = { openSession: () => {}, focus: injected.focus, notice: injected.notice }
@@ -2433,7 +2459,7 @@ test('面板顶部显示主会话跳转失败提示：已挂载订阅即时显�
 // P1 正文去重：台账里的最新返回消息只有借条，正文由服务端 `detail.body` 说明来源。
 // 抽屉必须把「正文来自子会话 / 正文不可读（摘要）」标出来：读不到时给降级说明行，不伪造正文。
 test('P1 正文去重：抽屉「最新回复」标出正文来源与降级原因', () => {
-  const { hooks, panel, resetHooks } = panelOf()
+  const { loaded, panel, resetHooks } = panelOf()
   const detailOf = (body, lastMessage) => ({
     ok: true,
     task: {
@@ -2446,9 +2472,7 @@ test('P1 正文去重：抽屉「最新回复」标出正文来源与降级原�
   })
   const render = detail => {
     resetHooks()
-    hooks.slots[0] = snapshotOf([])
-    hooks.slots[10] = detail
-    hooks.slots[13] = detail.task.id
+    seedPanel(loaded, { snapshot: snapshotOf([]), detail, detailTaskId: detail.task.id })
     return textAll(panel.component({ openSession: () => {} }))
   }
   // 台账借条的形状（与 src/last-message.js 的 captureLastMessage 一致）：没有正文，只有摘要。
@@ -2598,7 +2622,7 @@ test('R3 引用查表：重名 / 改名过期 / 长名 / 查不到 / 已删除 �
 })
 
 test('R3 抽屉覆盖：最新回复与消息正文里的 tk- 引用都渲染成任务名 chip', () => {
-  const { hooks, panel, resetHooks } = panelOf()
+  const { loaded, panel, resetHooks } = panelOf()
   const task = (id, ref, title) => taskRow(id, 'done', { ref, title })
   // 两个同名任务：chip 必须带引用后缀，否则分不清；外加一个不重名的任务（正文只该显示名字）。
   const snapshot = snapshotOf([
@@ -2630,9 +2654,7 @@ test('R3 抽屉覆盖：最新回复与消息正文里的 tk- 引用都渲染成
     ],
   }
   resetHooks()
-  hooks.slots[0] = snapshot
-  hooks.slots[10] = detail
-  hooks.slots[13] = detail.task.id
+  seedPanel(loaded, { snapshot, detail, detailTaskId: detail.task.id })
   const tree = panel.component({ openSession: () => {} })
   const text = textAll(tree)
 
