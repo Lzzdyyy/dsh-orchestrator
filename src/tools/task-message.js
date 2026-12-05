@@ -6,7 +6,6 @@
 import { randomUUID } from 'node:crypto'
 import { toolFailure, WRITE_DOMAIN_DENIED } from '../action-errors.js'
 import { ensureArtifactDirectory } from '../artifact/store.js'
-import { renderBriefForTask } from '../brief.js'
 import { CHANGE_REVIEW_FIELDS, DELIVERY_LINES, PLAN_MESSAGE_NOTES } from '../copy.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from '../delivered.js'
 import { normalizeMessageId } from '../dispatch.js'
@@ -21,7 +20,7 @@ import { taskLabelWithRef } from '../task/label.js'
 import { TASK_REF_UNKNOWN } from '../task/ref.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 import { decideFollowup, decideRegrant } from '../write/gate.js'
-import { planRetry } from '../task/actions.js'
+import { planRetry, retryTaskPayload, writeRetryBrief } from '../task/actions.js'
 import { taskTargetDir } from '../write/guard.js'
 import { acquireWriteHold, releaseWriteHold, touchWriteHold } from '../write/hold.js'
 import { RESUME_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
@@ -411,44 +410,28 @@ export function createTaskMessageTool(deps) {
       })
     }
     const current = status()
-    const depends = plan.depends
-    const depState = plan.depState
-    const retryWorktree = plan.retryWorktree
-    const retryTarget = plan.retryTarget
     // G1：旧尝试的目标到此为止（failed/orphaned），清掉后再建新任务；新子会话派发时重新 create。
     void goalBridge?.clear?.(task.id, task.session_id)
-    const retried = createTask(db, {
+    const retried = createTask(db, retryTaskPayload({
+      task,
+      plan,
       artifactRoot: workspaceRoot(),
-      brief: task.brief,
       coordinatorSession: attributorOf(exec),
-      targetDir: retryTarget,
-      readOnly: task.read_only === true,
-      // P8：计划任务重派后重新走一次计划阶段（新会话要重新探索/批准）。
-      planFirst: task.plan_first === true,
-      planState: task.plan_first === true ? 'planning' : 'none',
-      // per-task 访问级别跟着原任务走（重派是同一次尝试的延续，不该静默降级成默认策略）。
-      access: task.access === 'full' ? 'full' : null,
-      // P2-2：续跑预算同样跟着原任务走（重派不改续跑语义）。
-      goalRounds: task.goal_rounds ?? 0,
-      worktree: retryWorktree,
-      // P2-4：官方 Team 板关联跟着原任务走（重派是同一次尝试的延续；CAS 基线仍用创建时的 revision，
-      // 真冲突时反写会重读一次再试一次，不会因为重派就永远写不进去）。
-      teamTask: task.team_task_id === null ? null : { id: task.team_task_id, revision: task.team_task_revision },
-      retryOf: task.id,
-      dependsOn: depends.ids,
-      groupId: task.group_id,
-      writeScopes: task.write_scopes,
-      priority: task.priority,
-      status: depState.ready ? 'pending' : 'waiting_dep',
-    })
+      extra: {
+        // P2-2：续跑预算同样跟着原任务走（重派不改续跑语义）。
+        goalRounds: task.goal_rounds ?? 0,
+        // P2-4：官方 Team 板关联跟着原任务走（重派是同一次尝试的延续；CAS 基线仍用创建时的 revision，
+        // 真冲突时反写会重读一次再试一次，不会因为重派就永远写不进去）。
+        teamTask: task.team_task_id === null ? null : { id: task.team_task_id, revision: task.team_task_revision },
+      },
+    }))
     log('task.retry', {
       taskId: retried.id,
       sessionId: current.id,
-      detail: { retryOf: task.id, dependsOn: depends.ids, status: retried.status, access: retried.access ?? null, callId: exec?.callId },
+      detail: { retryOf: task.id, dependsOn: plan.depends.ids, status: retried.status, access: retried.access ?? null, callId: exec?.callId },
     })
     // P1：重派也走借条（与 task_create / 面板重派同口径）。
-    const retriedBrief = compactMessage('brief', renderBriefForTask(retried))
-    addMessage(db, retried.id, { kind: 'brief', rendered: retriedBrief.rendered, meta: retriedBrief.meta })
+    writeRetryBrief(db, retried)
     if ((current.anyLive ?? current.live) === false) {
       const message = invalidHint() === '' ? toolFailure('MAIN_SESSION_UNAVAILABLE') : invalidHint()
       log('task.spawn.failed', { taskId: retried.id, agentId: exec?.agent?.id, detail: { error: message, retryOf: task.id } })

@@ -2,7 +2,6 @@
 // 与工具层共享同一台账/队列/派发器；鉴权由连接层 owner-only 负责。
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { renderBriefForTask } from './brief.js'
 import { compactMessage } from './message-body.js'
 import { resolveLastMessage } from './last-message.js'
 import {
@@ -34,7 +33,7 @@ import { statusesWith } from './status-facts.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from './delivered.js'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from './handoff.js'
-import { planRetry } from './task/actions.js'
+import { planRetry, retryTaskPayload, writeRetryBrief } from './task/actions.js'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
 const TERMINAL = new Set(TERMINAL_STATUSES)
@@ -431,42 +430,22 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     if (plan.note !== '') {
       log('ui.retry.concurrent-write', { taskId: task.id, detail: { mode: plan.mode, targetDir: plan.retryTarget ?? null } })
     }
-    const depends = plan.depends
-    const depState = plan.depState
-    const retryWorktree = plan.retryWorktree
-    const retryTarget = plan.retryTarget
     // G1：旧尝试进入终态，清掉平台 goal；新任务派发时会重新 create+disarm。
     void goalBridge?.clear?.(task.id, task.session_id)
     let retried
     try {
-      retried = createTask(db, {
+      retried = createTask(db, retryTaskPayload({
+        task,
+        plan,
         artifactRoot: artifactDir(),
-        brief: task.brief,
         // 0.36.0：重派沿用原任务的协调者归属（同一次需求的延续）；创建者已不在名单时才回落主协调者。
         coordinatorSession: (() => {
           const owner = task.coordinator_session
           const ids = Array.isArray(status.ids) ? status.ids : []
           return typeof owner === 'string' && ids.includes(owner) ? owner : (status.id ?? owner)
         })(),
-        targetDir: retryTarget,
-        readOnly: task.read_only === true,
-        // P8：计划任务重派后重新走计划阶段（新会话要重新探索/批准）。
-        planFirst: task.plan_first === true,
-        planState: task.plan_first === true ? 'planning' : 'none',
-        // per-task 访问级别跟着原任务走（与工具层重派同口径）。
-        access: task.access === 'full' ? 'full' : null,
-        worktree: retryWorktree,
-        retryOf: task.id,
-        dependsOn: depends.ids,
-        groupId: task.group_id,
-        writeScopes: task.write_scopes,
-        priority: task.priority,
-        status: depState.ready ? 'pending' : 'waiting_dep',
-      })
-      // T1：面板重派与 task_create 同口径——brief 只留任务编号 + task_detail 指引。
-      // P1：正文不进台账（借条 = digest + 摘要）。
-      const briefBody = compactMessage('brief', renderBriefForTask(retried))
-      addMessage(db, retried.id, { kind: 'brief', rendered: briefBody.rendered, meta: briefBody.meta })
+      }))
+      writeRetryBrief(db, retried)
     } catch (error) {
       return panelFailure('RETRY_FAILED', { reason: error?.message ?? String(error) })
     }

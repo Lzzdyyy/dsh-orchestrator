@@ -4,8 +4,11 @@
 // 产物根、归属会话、日志事件名、返回形状都不同），把投递也合并就会把差异抹平。
 // 但「能不能重派 / 会不会撞写域 / 复用检出有没有被占」这串判定必须只有一份——两份已经各漏过一次闸门。
 //
-// 本模块只读台账与写域门面，不建任务、不投递、不写日志（拒绝时把日志细节交给调用方自己记）。
-import { listTasks, retryChainIds } from '../ledger.js'
+// 本模块**不投递、不迁状态、不写日志**（拒绝时把日志细节交给调用方自己记）；只读台账与写域门面，
+// 外加重派那条「照原任务抄一遍」的建任务载荷与 brief 借条行——那两处是逐字同构的，抄两份必然漏字段。
+import { addMessage, listTasks, retryChainIds } from '../ledger.js'
+import { renderBriefForTask } from '../brief.js'
+import { compactMessage } from '../message-body.js'
 import { dependencyState, validateDepends } from '../deps.js'
 import { retryWorktreeOf } from '../worktree.js'
 import { decideCreate, decideRegrant } from '../write/gate.js'
@@ -102,4 +105,56 @@ export function planRetry({ db, task, mode, defaultDir, labelFor, statusLabelOf,
     }
   }
   return { ok: true, depends, depState, retryWorktree, retryTarget, note: guard.note, mode: guard.mode }
+}
+
+/**
+ * 重派建任务的载荷（工具层与面板层同一份）。
+ *
+ * 「照原任务抄一遍 + 换掉重派专属字段」原本两层各抄 15 个字段：漏一个就是一次静默降级
+ * （面板曾漏带 `goalRounds` / `teamTask`，重派后续跑预算与官方板关联悄悄丢了）。
+ * 刻意差异全部走参数：产物根（面板 `artifactCwd()` / 工具 `workspaceRoot()`）、
+ * 归属会话（面板沿用原协调者 / 工具 `attributorOf(exec)`）、以及只有工具层才带的 `extra`。
+ *
+ * 纯函数：不碰台账，调用方自己在同一个同步段里 `createTask(db, retryTaskPayload(...))`。
+ *
+ * @param {object} options
+ * @param {object} options.task - 台账任务行（原任务）
+ * @param {object} options.plan - `planRetry` 的成功返回值
+ * @param {string|undefined} options.artifactRoot
+ * @param {string|undefined} options.coordinatorSession
+ * @param {object} [options.extra] - 调用方独有的附加字段（工具层：goalRounds / teamTask）
+ */
+export function retryTaskPayload({ task, plan, artifactRoot, coordinatorSession, extra = {} }) {
+  return {
+    artifactRoot,
+    brief: task.brief,
+    coordinatorSession,
+    targetDir: plan.retryTarget,
+    readOnly: task.read_only === true,
+    // P8：计划任务重派后重新走一次计划阶段（新会话要重新探索/批准）。
+    planFirst: task.plan_first === true,
+    planState: task.plan_first === true ? 'planning' : 'none',
+    // per-task 访问级别跟着原任务走（重派是同一次尝试的延续，不该静默降级成默认策略）。
+    access: task.access === 'full' ? 'full' : null,
+    worktree: plan.retryWorktree,
+    retryOf: task.id,
+    dependsOn: plan.depends.ids,
+    groupId: task.group_id,
+    writeScopes: task.write_scopes,
+    priority: task.priority,
+    status: plan.depState.ready ? 'pending' : 'waiting_dep',
+    ...extra,
+  }
+}
+
+/**
+ * 重派任务的 brief 借条行（两层同一份）。
+ *
+ * T1：brief 只留任务编号 + task_detail 指引；P1：正文不进台账（借条 = digest + 摘要）。
+ * 单独成一个函数而不是并进 `retryTaskPayload`：两层「建任务 → 记日志 → 写借条」的语句顺序不同，
+ * 合并会改动日志与借条行的先后。
+ */
+export function writeRetryBrief(db, retried) {
+  const brief = compactMessage('brief', renderBriefForTask(retried))
+  addMessage(db, retried.id, { kind: 'brief', rendered: brief.rendered, meta: brief.meta })
 }
