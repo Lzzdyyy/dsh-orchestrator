@@ -398,6 +398,19 @@ test('task_create：缺 acceptance 返回可读提示且不建任务、不 spawn
   db.close()
 })
 
+test('task_create：group 必填——缺失/空白/非字符串都返回 group-required（含收到值），不建任务', async () => {
+  const { db, dispatcher, tools } = await setup()
+  for (const group of [undefined, '   ', 42, null]) {
+    const text = await call(tools, 'task_create', { title: 'A', goal: 'g', acceptance: ['a'], group })
+    assert.match(text, /缺少 group/, `group=${JSON.stringify(group)} 应被拒`)
+    assert.match(text, /不可省略、不会自动生成/)
+    assert.match(text, /收到的是 /)
+  }
+  assert.equal(listTasks(db).length, 0)
+  assert.equal(dispatcher.calls.length, 0)
+  db.close()
+})
+
 function seedTask(db, title, status) {
   const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1' })
   if (status !== 'pending') transition(db, task.id, 'running')
@@ -1319,7 +1332,7 @@ test('不传 target：唯一命中工作区 → target_dir 落工作区目录，
   const target = tempDir()
   const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: target }] }
   const { db, dispatcher, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '公众号文章选题整理', goal: '给下一篇做准备', acceptance: ['a'] })
+  const result = await call(tools, 'task_create', { title: '公众号文章选题整理', goal: '给下一篇做准备', acceptance: ['a'], group: '测试' })
   assert.match(result, /已派发/)
   assert.match(result, /目标目录按工作区推断/)
   const task = listTasks(db)[0]
@@ -1342,7 +1355,7 @@ test('不传 target：多命中工作区 → 列候选、不建任务、不派�
     ],
   }
   const { db, dispatcher, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '项目甲和项目乙的对比', goal: 'g', acceptance: ['a'] })
+  const result = await call(tools, 'task_create', { title: '项目甲和项目乙的对比', goal: 'g', acceptance: ['a'], group: '测试' })
   assert.match(result, /匹配到多个工作区/)
   assert.match(result, /项目甲/)
   assert.match(result, /项目乙/)
@@ -1354,7 +1367,7 @@ test('不传 target：多命中工作区 → 列候选、不建任务、不派�
 test('不传 target：无命中 → 不写 target_dir，行为与旧版一致', async () => {
   const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: tempDir() }] }
   const { db, dispatcher, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '评审 Rust 文章', goal: '找错', acceptance: ['a'] })
+  const result = await call(tools, 'task_create', { title: '评审 Rust 文章', goal: '找错', acceptance: ['a'], group: '测试' })
   assert.match(result, /已派发/)
   assert.doesNotMatch(result, /按工作区推断/)
   assert.equal(listTasks(db)[0].target_dir, null)
@@ -1366,10 +1379,10 @@ test('target 为空串/全空白与不传等价：走推断、不写空串', asy
   const inferredDir = tempDir()
   const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: inferredDir }] }
   const { db, dispatcher, tools } = await setup({ workspaces })
-  const first = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: '' })
+  const first = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: '', group: '测试' })
   assert.match(first, /已派发/)
   assert.equal(listTasks(db)[0].target_dir, inferredDir)
-  const second = await call(tools, 'task_create', { title: '无关任务', goal: 'g', acceptance: ['a'], target: '   ' })
+  const second = await call(tools, 'task_create', { title: '无关任务', goal: 'g', acceptance: ['a'], target: '   ', group: '测试' })
   assert.match(second, /已派发/)
   const other = listTasks(db).find(task => task.title === '无关任务')
   assert.equal(other.target_dir, null)
@@ -1383,7 +1396,7 @@ test('显式 target 优先于工作区推断，且不受标题命中影响', asy
   const explicit = tempDir()
   const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: tempDir() }] }
   const { db, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: explicit })
+  const result = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: explicit, group: '测试' })
   assert.match(result, /已派发/)
   assert.doesNotMatch(result, /按工作区推断/)
   assert.equal(listTasks(db)[0].target_dir, explicit)
@@ -1392,7 +1405,7 @@ test('显式 target 优先于工作区推断，且不受标题命中影响', asy
 
 test('workspaces 服务缺失时按无工作区降级，不崩', async () => {
   const { db, tools } = await setup()
-  const result = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'] })
+  const result = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], group: '测试' })
   assert.match(result, /已派发/)
   assert.equal(listTasks(db)[0].target_dir, null)
   db.close()

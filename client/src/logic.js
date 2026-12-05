@@ -44,6 +44,54 @@ export const coordinatorSummaryOf = (snapshot, currentSessionId) => {
   return { count: ids.length, ids, primary: ids[0] ?? null, selfIndex: index, isSelf, canLeave: isSelf && ids.length > 1 }
 }
 
+/**
+ * 当前协调者名单里「运行中任务最多」的会话（面板跳转与左侧入口共用同一判据）。
+ *
+ * 只数 `status==='running'`（与面板「在跑」指标同口径），只认名单内的 `coordinatorSession`；
+ * 平手取该会话 running 任务里最近一次活动（`lastEventAt`/`updatedAt`）更晚的；全 0 返回 null。
+ */
+export const mostActiveCoordinatorOf = (tasks, coordinatorIds) => {
+  const ids = listOf(coordinatorIds)
+  if (ids.length === 0) return null
+  const stats = new Map(ids.map(id => [id, { count: 0, latest: -Infinity }]))
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    if (task === null || typeof task !== 'object' || task.status !== 'running') continue
+    const row = stats.get(textOf(task.coordinatorSession))
+    if (row === undefined) continue
+    row.count += 1
+    const at = Number(task.lastEventAt ?? task.updatedAt ?? 0)
+    if (Number.isFinite(at) && at > row.latest) row.latest = at
+  }
+  let best = null
+  let bestLatest = -Infinity
+  for (const id of ids) {
+    const row = stats.get(id)
+    if (row.count === 0) continue
+    if (best === null || row.count > best.count || (row.count === best.count && row.latest > bestLatest)) {
+      best = { id, count: row.count }
+      bestLatest = row.latest
+    }
+  }
+  return best
+}
+
+/**
+ * 面板「打开主会话」的定序（用户 2026-12-05 拍板）：来源会话 → 运行中任务最多 → 主协调者。
+ *
+ * 来源先取 localStorage 记住的会话、再取点击时的当前会话；两者都必须在当前协调者名单里，
+ * 否则视为失效（退出名单/被淘汰的历史会话不打开——那已经不是主会话了）。primary 时由调用方
+ * 走 `open-main`（可能新建）兜底；其余 kind 的 sessionId 可直接 `openSession`。
+ */
+export const panelJumpTargetOf = ({ source, current, coordinatorIds, tasks } = {}) => {
+  const ids = listOf(coordinatorIds)
+  for (const candidate of [textOf(source), textOf(current)]) {
+    if (candidate !== '' && ids.includes(candidate)) return { kind: 'source', sessionId: candidate }
+  }
+  const active = mostActiveCoordinatorOf(tasks, ids)
+  if (active !== null) return { kind: 'active', sessionId: active.id }
+  return { kind: 'primary', sessionId: null }
+}
+
 // 三段式里的纯逻辑：计数 / 筛选 / 搜索 / 产物分组都提到组件外，便于单测直接断言。
 export const countTasks = tasks => {
   const counts = { all: 0, active: 0, waiting: 0, done: 0, failed: 0, closed: 0, artifacts: 0 }
@@ -901,4 +949,3 @@ export const automationStateLabel = row => {
   if (row?.active !== true) return '已暂停'
   return row?.nextFireAt ? `下次 ${planWhenLabel(row.nextFireAt)}` : '等待宿主触发'
 }
-

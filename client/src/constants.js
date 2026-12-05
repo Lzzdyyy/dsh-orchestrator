@@ -120,6 +120,8 @@ export const TONE_COLOR = {
 // `selectPanel(null)` 卸载面板，回来要能复原到同一页同一组。
 export const WORKBENCH_PAGES = [['overview', '总览'], ['groups', '任务组'], ['schedule', '排期'], ['automations', '自动化'], ['review', '复盘']]
 export const WORKBENCH_STORAGE_KEY = 'dsh-orchestrator:workbench'
+// 面板「打开主会话」记住来源会话（只存会话 id，不进台账；localStorage 不可用就退化成「记不住」）。
+export const PANEL_SOURCE_KEY = 'dsh-orchestrator:panel-source'
 // 工作台的独立数据源（组/日历/自动化/复盘）不跟 2s 快照轮询：15s 或动作后刷新，页面不可见时停表。
 export const WORKBENCH_POLL_MS = 15000
 // 复盘页的两个窗口（天）。窗口口径由服务端 stats 夹到 ≤62 天，客户端只提供这两个入口。

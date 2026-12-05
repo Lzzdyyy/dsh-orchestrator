@@ -99,6 +99,7 @@ test('task_create 入参 schema 总量不超预算（细节留给 description �
   // 2026-12-05（PR #5）：可选 worker（provider/model/reasoningEffort 三段）实测 +278（3317 → 3595）；
   // 压缩 description 必须把三条字段说明全删光才可能贴近 3500（删光仍 3511，还得再删 required），按契约流程抬到 3620（余 25）。
   // 2026-12-05（R6）：可选 role +83（3595 → 3678），按契约流程抬到 3700；单参数 ≤220 防「一个参数讲一千字」。
+  // 2026-12-05（group 必填）：required +21、group 描述 133 → 100（-33），实测 3666；上限不抬。
   assert.ok(size <= 3700, `task_create schema 回涨到 ${size} 字符`)
   for (const [key, spec] of Object.entries(parameters.properties)) {
     const length = [...(spec.description ?? '')].length

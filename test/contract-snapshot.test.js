@@ -114,8 +114,8 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
       assert.deepEqual(actual[key], shape, `${name}.${key} 入参结构变了`)
     }
   }
-  // required 冻结：顶层不声明必填；worker 的必填键仍是 provider + model（放宽 = 调用方可以少传）。
-  assert.equal(tools.task_create.parameters.required, undefined, 'task_create 不该新增顶层 required')
+  // required 冻结：顶层只允许 group（group 必填的模型侧契约）；worker 的必填键仍是 provider + model。
+  assert.deepEqual(tools.task_create.parameters.required, ['group'], 'task_create 顶层 required 只允许 group')
   assert.deepEqual(tools.task_create.parameters.properties.worker.required, ['provider', 'model'], 'worker 必填键变了')
   // 五个 task_* 的标识参数仍叫 task_id，且**没有**新增任何「引用专用」参数（值层面放宽，schema 零变化）。
   for (const name of ['task_status', 'task_message', 'task_detail', 'task_report', 'plan_save']) {
@@ -133,15 +133,17 @@ test('回执行结构冻结：task_status 的行前缀与顺序不变（值可�
   const status = await asMain(tools, 'task_status', { task_id: ref })
   const lines = status.split('\n')
   // 行结构（前缀 + 顺序）是契约：只允许「引用值」不同。
+  // group 必填后新任务恒有分组，`分组：` 行固定出现在会话行之前（历史无组任务不出这一行）。
   assert.match(lines[0], /^任务「结构（tk-[0-9a-z]{6}）」$/)
   assert.equal(lines[1], '状态：进行中')
-  assert.match(lines[2], /^子会话：c-\d+$/)
-  assert.equal(lines[3], '目标：目标')
-  assert.match(lines[4], /^产物目录：/)
-  assert.match(lines[5], /^产物真源：/)
-  assert.equal(lines[6], '打开方式：协调者会话的子代理目录（subagent catalog），按上面的子会话 id 打开；它不在普通会话列表里。')
-  assert.equal(lines[7], '最近消息：')
-  assert.match(lines[8], /^- \[brief\] /)
+  assert.equal(lines[2], '分组：测试')
+  assert.match(lines[3], /^子会话：c-\d+$/)
+  assert.equal(lines[4], '目标：目标')
+  assert.match(lines[5], /^产物目录：/)
+  assert.match(lines[6], /^产物真源：/)
+  assert.equal(lines[7], '打开方式：协调者会话的子代理目录（subagent catalog），按上面的子会话 id 打开；它不在普通会话列表里。')
+  assert.equal(lines[8], '最近消息：')
+  assert.match(lines[9], /^- \[brief\] /)
   db.close()
 })
 

@@ -32,7 +32,7 @@ export function createViews({
   FILTERS, METRICS, POLL_MS, POLL_BACKOFF_MS,
   STATUS_LABEL, STATUS_TONE, MESSAGE_KIND_LABEL, DELIVERY_LABEL, DELIVERY_TONE,
   GOAL_PHASE_LABEL, GOAL_ACTIVATION_LABEL, PLAN_STATE_LABEL, WORKTREE_STATE_LABEL, WORKTREE_SOURCE_LABEL, TONE_COLOR,
-  displayNameOf, textOf, listOf, timeLabel, shortPath, coordinatorSummaryOf,
+  displayNameOf, textOf, listOf, timeLabel, shortPath, coordinatorSummaryOf, mostActiveCoordinatorOf, panelJumpTargetOf,
   countTasks, matchesFilter, matchesQuery, groupArtifacts,
   readSnapshot, readArtifacts, readDetail, readPreview, panelAction, openMainOnce,
   selectTaskChips, chipViewOf, chipTooltipOf, chipVisibleTitle, chipOpenTargetOf, isLatestTurn,
@@ -324,13 +324,28 @@ export function createViews({
     )
   }
 
-  // 启动器面板：侧栏条目点击 → 选到这个面板 → 挂载即跑现有 open-main → 跳到主会话 → 清空面板回对话。
-  const LauncherPanel = ({ openMain, openSession, clearPanel }) => {
+  // 启动器面板：侧栏「主会话」点击 → 拉一次快照，优先打开运行中任务最多的协调者会话；
+  // 没有 running / 快照失败 → 现有 open-main（打开或创建主协调者）。
+  const LauncherPanel = ({ openMain, openSession, clearPanel, readSnapshot }) => {
     const [error, setError] = React.useState(null)
     const started = React.useRef(false)
     const run = React.useCallback(async () => {
       setError(null)
       try {
+        let target = null
+        try {
+          const snap = typeof readSnapshot === 'function' ? await readSnapshot() : null
+          const main = snap !== null && typeof snap === 'object' ? snap.mainSession : undefined
+          const ids = Array.isArray(main?.ids) ? main.ids : (typeof main?.id === 'string' ? [main.id] : [])
+          target = mostActiveCoordinatorOf(snap?.tasks, ids)
+        } catch { target = null }
+        if (target !== null) {
+          const opened = await openSessionWhenReady(openSession, target.id, { attempts: 1 })
+          if (opened.ok === true) {
+            clearPanel()
+            return
+          }
+        }
         const body = await openMain()
         // open-main 首次会现建会话，它的目录行经 WebSocket 到达、与 HTTP 结果没有顺序保证：
         // 宿主 retain 会同步抛 unknown session。与开包/自动化同一条等待重试（open-session.js），
@@ -341,7 +356,7 @@ export function createViews({
       } catch (failure) {
         setError(`打开主会话失败：${String((failure && failure.message) || failure)}`)
       }
-    }, [openMain, openSession, clearPanel])
+    }, [openMain, openSession, clearPanel, readSnapshot])
     React.useEffect(() => {
       if (started.current) return
       started.current = true
@@ -364,7 +379,7 @@ export function createViews({
     )
   }
 
-  const TasksPanel = ({ openSession, openArtifactPreview, focus, notice, prefillDraft, openSchedules, readSessionId, dropCoordinator }) => {
+  const TasksPanel = ({ openSession, openArtifactPreview, focus, notice, prefillDraft, openSchedules, readSessionId, readPanelSource, dropCoordinator }) => {
     // ---- 数据与状态（A3/A4/B1/G1 全部保留）----
     const [snapshot, setSnapshot] = React.useState(null)
     // 快照（轮询/刷新）和动作（打开主会话/打开会话）分开记，避免把动作错误显示成「台账暂不可用」。
@@ -705,6 +720,23 @@ export function createViews({
       setOpeningMain(true)
       setOpenedMain(false)
       try {
+        // 定序（用户 2026-12-05 拍板）：来源会话 → 运行中任务最多 → 主协调者。
+        const summary = coordinatorSummaryOf(snapshot, sessionIdNow())
+        const target = panelJumpTargetOf({
+          source: typeof readPanelSource === 'function' ? readPanelSource() : null,
+          current: sessionIdNow(),
+          coordinatorIds: summary.ids,
+          tasks: snapshot?.tasks,
+        })
+        if (target.kind !== 'primary') {
+          // 已在宿主会话目录里的老会话，不需要「新建后等目录」的重试窗口。
+          const opened = await openSessionWhenReady(openSession, target.sessionId, { attempts: 1 })
+          if (opened.ok === true) {
+            setActionError(null)
+            setOpenedMain(true)
+            return
+          }
+        }
         const body = await openMainOnce()
         // 刚建出来的会话可能还没进客户端会话目录 → retain 抛 unknown session；与启动器同一套等待重试。
         const opened = await openSessionWhenReady(openSession, body.sessionId)

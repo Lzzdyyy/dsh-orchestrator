@@ -160,7 +160,8 @@ test('产物不是空壳：UI、样式表与 __test 出口都真的打进了 dis
     'createFocusRequest', 'createMainNavPoller', 'createMainViewGate', 'createNavNotice', 'createTaskFeed',
     'createWorkbench', 'dateKeyOf',
     'fileAddressOf', 'fileAddressProblem', 'groupArtifacts', 'groupTasksOf', 'isLatestTurn', 'matchesFilter',
-    'matchesQuery', 'monthGrid', 'nextPlannedTask', 'planStampOnDay', 'plannedOnDay', 'refDisplayOf',
+    'matchesQuery', 'monthGrid', 'mostActiveCoordinatorOf', 'nextPlannedTask', 'panelJumpTargetOf',
+    'planStampOnDay', 'plannedOnDay', 'refDisplayOf',
     'refSegmentsOf', 'selectTaskChips', 'splitTaskRefs',
   ])
 })

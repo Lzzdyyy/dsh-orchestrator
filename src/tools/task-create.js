@@ -48,7 +48,7 @@ export function createTaskCreateTool(deps) {
     : `写域与活跃任务冲突：${conflicts.map(({ task, scope }) => `${taskLabelWithRef(task)}（${scope}）`).join('、')}；建议拆分或串行。`
 
   return (
-    wrap('task_create', '创建子任务：目标与验收必填；其余执行参数按需。'
+    wrap('task_create', '创建子任务：目标与验收必填；group 也必填（单条任务同样按需求语义命名，不可省略、不会自动生成）；其余执行参数按需。'
       + '\n多任务派发：同一需求拆成多条就 group 归组、writeScopes 标写域；B 的输入是 A 的产物就 dependsOn 建链；'
       + '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行。'
       + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', TASK_CREATE_SCHEMA, async (args, exec) => {

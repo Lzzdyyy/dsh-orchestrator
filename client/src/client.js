@@ -11,7 +11,7 @@ import {
   FILTERS, METRICS, POLL_MS, POLL_BACKOFF_MS,
   STATUS_LABEL, STATUS_TONE, MESSAGE_KIND_LABEL, DELIVERY_LABEL, DELIVERY_TONE,
   GOAL_PHASE_LABEL, GOAL_ACTIVATION_LABEL, PLAN_STATE_LABEL,
-  WORKTREE_STATE_LABEL, WORKTREE_SOURCE_LABEL,
+  WORKTREE_STATE_LABEL, WORKTREE_SOURCE_LABEL, PANEL_SOURCE_KEY,
   WORKBENCH_PAGES, WORKBENCH_STORAGE_KEY, WORKBENCH_POLL_MS, AUTOMATION_CREATE_PROMPT,
 } from './constants.js'
 import {
@@ -21,7 +21,7 @@ import {
   chipOpenTargetOf, isLatestTurn,
   splitTaskRefs, refDisplayOf, refSegmentsOf,
   startOfMonth, plannedOnDay, planStampOnDay, groupTasksOf, nextPlannedTask, automationStateLabel,
-  monthGrid, dateKeyOf, coordinatorSummaryOf,
+  monthGrid, dateKeyOf, coordinatorSummaryOf, mostActiveCoordinatorOf, panelJumpTargetOf,
 } from './logic.js'
 import {
   readSnapshot, readArtifacts, readDetail, readPreview, panelAction, openMainOnce, adoptCoordinator, dropCoordinator,
@@ -90,6 +90,9 @@ export const createClient = (req) => {
     shortPath,
     // 0.36.0：面板「主会话」行的协调者摘要（名单/主协调者/本会话是否在名单里）。
     coordinatorSummaryOf,
+    // 0.x：「打开主会话」的定序与来源记忆（纯函数；localStorage 读写留在 client.js）。
+    mostActiveCoordinatorOf,
+    panelJumpTargetOf,
     countTasks,
     matchesFilter,
     matchesQuery,
@@ -148,6 +151,24 @@ export const createClient = (req) => {
         if (found && typeof found.id === 'string' && found.id !== '') return found.id
       } catch { /* 同上 */ }
       return undefined
+    }
+    // 面板来源会话（用户 2026-12-05 拍板）：从某个会话打开任务面板时记住它，「打开主会话」
+    // 优先回到这里；只存会话 id，localStorage 不可用（隐私模式/配额）就静默降级为「记不住」。
+    const panelSourceStore = () => {
+      try { return typeof window === 'undefined' ? null : window.localStorage } catch { return null }
+    }
+    const rememberPanelSource = sessionId => {
+      const id = typeof sessionId === 'string' ? sessionId.trim() : ''
+      if (id === '') return
+      try { panelSourceStore()?.setItem(PANEL_SOURCE_KEY, id) } catch { /* 记不住不算错 */ }
+    }
+    const readPanelSource = () => {
+      try { return panelSourceStore()?.getItem(PANEL_SOURCE_KEY) ?? null } catch { return null }
+    }
+    // 会话头「任务」/chip 打开面板的那几处统一记来源；navNotice 那条路不记（指针刚切走，记了会把用户弹回旧会话）。
+    const openTasksPanel = () => {
+      rememberPanelSource(readSessionId())
+      ctx.layout.selectPanel(PANEL_ID)
     }
     // 子智能体判定（2026-11-22）：客户端会话行透出宿主 header.origin（'subagent'）。
     // 子会话头不该出现「任务 / 设为协调者」两个入口，所以闸门先问宿主“是不是主会话”，
@@ -333,6 +354,7 @@ export const createClient = (req) => {
         },
         // 0.36.0：面板「主会话」行的协调者名单需要知道「当前是哪个会话」（本会话退出）与退出动作。
         readSessionId,
+        readPanelSource,
         dropCoordinator,
       }),
     }, TasksPanel))
@@ -344,6 +366,7 @@ export const createClient = (req) => {
       inject: () => ({
         openMain: openMainOnce,
         openSession: openChildSession,
+        readSnapshot,
         clearPanel: () => ctx.layout.selectPanel(null),
       }),
     }, LauncherPanel))
@@ -368,7 +391,7 @@ export const createClient = (req) => {
     ctx.slots.inject('conversation.header.leading', () => ctx.slots.register({
       name: 'conversation.header.leading',
       inject: () => ({
-        openPanel: () => ctx.layout.selectPanel(PANEL_ID),
+        openPanel: openTasksPanel,
         hooks: { mainView },
         adopt: adoptCoordinator,
         readSessionId,
@@ -398,14 +421,14 @@ export const createClient = (req) => {
               const reason = String((error && error.message) || error)
               // 会话打不开也要让用户落到看得见的地方：面板 + 该任务详情 + 一句为什么。
               if (focusRequest.request(task.id, { notice: `子会话已打不开（${reason}），已改为展示任务详情` })) {
-                ctx.layout.selectPanel(PANEL_ID)
+                openTasksPanel()
               }
               return
             }
           }
-          if (focusRequest.request(task.id)) ctx.layout.selectPanel(PANEL_ID)
+          if (focusRequest.request(task.id)) openTasksPanel()
         },
-        openPanel: () => ctx.layout.selectPanel(PANEL_ID),
+        openPanel: openTasksPanel,
         hooks: { mainView },
         chips: chipFeed,
       }),
@@ -465,6 +488,8 @@ export const createClient = (req) => {
       chipVisibleTitle,
       chipOpenTargetOf,
       coordinatorSummaryOf,
+      mostActiveCoordinatorOf,
+      panelJumpTargetOf,
       // R3：正文里的引用切段/查表（五种兜底的纯函数，test/client.test.js 直接断言）。
       splitTaskRefs,
       refDisplayOf,

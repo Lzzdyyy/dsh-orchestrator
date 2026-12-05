@@ -247,11 +247,8 @@ export function createWorkbench({ React, h, Icon, Badge, Chip, EmptyState, Banne
           ))}
           {ungrouped !== null && ungrouped.total > 0
             ? (
-                <div
-                  className="orch-wb-gcard" data-virtual="true" role="button" tabIndex={0}
-                  onClick={() => onOpen(null)}
-                  onKeyDown={event => { if (event.key === 'Enter') onOpen(null) }}
-                >
+                // 虚拟卡只报数：不是真实组，点进去也没有可打开的空 id（旧行为是停在骨架屏）。
+                <div className="orch-wb-gcard" data-virtual="true">
                   <div className="orch-wb-ghead">
                     <span className="orch-wb-gdot" style={{ background: TONE_COLOR.muted }} />
                     <span className="orch-wb-gname">{'未分组'}</span>

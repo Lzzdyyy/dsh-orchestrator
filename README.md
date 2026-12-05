@@ -52,7 +52,7 @@ task_create({
 })
 ```
 
-有先后关系用 `dependsOn`，同批需求用 `group`，会改同一批文件用 `writeScopes`，紧急的给 `priority`。整条链想一口气跑完就带 `chain: 'auto'`：前置交付时若还有下游在等，插件会自动确认完成（不必再等你确认）。
+有先后关系用 `dependsOn`，每个任务都要 `group`（同批需求放同一个组），会改同一批文件用 `writeScopes`，紧急的给 `priority`。整条链想一口气跑完就带 `chain: 'auto'`：前置交付时若还有下游在等，插件会自动确认完成（不必再等你确认）。
 
 ### 3. 看进度（不用守着）
 

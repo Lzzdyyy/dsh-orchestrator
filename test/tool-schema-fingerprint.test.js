@@ -12,9 +12,9 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createTools } from '../src/tools.js'
 
-/** 基线 = feat/expert-role-library @ eb39a31（task_create 26 参数 / 3678 字）。 */
+/** 基线 = feat/expert-role-library @ eb39a31（task_create 26 参数 / 3678 字）；group 必填后 3666 字。 */
 const FINGERPRINTS = {
-  task_create: '93834a08e480b77145c1246c60d9a4aee0193c3331e3c68ecc163a2de00d04eb',
+  task_create: 'a0c104bd68f3f58a50ae180fa558b87e8612391939d41b2083b18950b02fa5cf',
   task_list: '79067e52efd48f4f3af816c9cda860d4ad4d99fe9cbd555683778e739ceb095e',
   task_status: '61ed08508452326ff3b1e42320485b263a24b0320f2603cf880caa9ca8937e17',
   task_detail: '4ff73b6258b82c764a097651abd4595855ff4bb204b9c3d6953d71d487ef1bf3',

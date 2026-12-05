@@ -2708,4 +2708,50 @@ test('0.36.0 多协调者：面板有「协调者 N」与「退出协调者」�
   assert.match(source, /schedule_create/)
 })
 
+// 用户 2026-12-05 拍板：面板「打开主会话」记住来源会话（localStorage），定序
+// 来源 → 运行中任务最多 → 主协调者；左侧「主会话」入口默认打开 running 最多的协调者会话。
+test('面板跳转：来源 → 运行中最多（并列按最近活动）→ 主协调者，失效来源优雅回退', () => {
+  const { loaded } = load()
+  const { panelJumpTargetOf, mostActiveCoordinatorOf } = loaded.__test
+  const plain = value => JSON.parse(JSON.stringify(value))
+  const ids = ['s-a', 's-b', 's-c']
+  const tasks = [
+    { status: 'running', coordinatorSession: 's-b', lastEventAt: 100 },
+    { status: 'running', coordinatorSession: 's-b', lastEventAt: 300 },
+    { status: 'running', coordinatorSession: 's-c', lastEventAt: 200 },
+    { status: 'delivered', coordinatorSession: 's-c' },
+  ]
+  // ① 来源有效：来源赢，哪怕它不是 running 最多的。
+  assert.deepEqual(
+    plain(panelJumpTargetOf({ source: 's-a', current: 's-b', coordinatorIds: ids, tasks })),
+    { kind: 'source', sessionId: 's-a' },
+  )
+  // ② 来源失效（不在当前协调者名单，如已退出/被淘汰）：回退到 running 最多的 s-b。
+  assert.deepEqual(
+    plain(panelJumpTargetOf({ source: 's-gone', current: null, coordinatorIds: ids, tasks })),
+    { kind: 'active', sessionId: 's-b' },
+  )
+  // ③ 没有 running：回退主协调者（sessionId 为 null，由调用方走 open-main，可能新建）。
+  assert.deepEqual(
+    plain(panelJumpTargetOf({ source: 's-gone', coordinatorIds: ids, tasks: [] })),
+    { kind: 'primary', sessionId: null },
+  )
+  // 并列按最近活动：a/b 各 1 条 running，b 更晚活动 → b。
+  assert.deepEqual(plain(mostActiveCoordinatorOf([
+    { status: 'running', coordinatorSession: 's-a', lastEventAt: 500 },
+    { status: 'running', coordinatorSession: 's-b', lastEventAt: 900 },
+  ], ['s-a', 's-b'])), { id: 's-b', count: 1 })
+  // 名单外的会话不参与（已不是主会话）；全 0 → null。
+  assert.equal(mostActiveCoordinatorOf([{ status: 'running', coordinatorSession: 's-x' }], ids), null)
+  // 源码：键名、写入点（打开面板时）、面板与启动器的新装配。
+  const constants = readFileSync(new URL('../client/src/constants.js', import.meta.url), 'utf8')
+  const client = readFileSync(new URL('../client/src/client.js', import.meta.url), 'utf8')
+  const views = readFileSync(new URL('../client/src/views.js', import.meta.url), 'utf8')
+  assert.match(constants, /PANEL_SOURCE_KEY = 'dsh-orchestrator:panel-source'/)
+  assert.match(client, /rememberPanelSource\(readSessionId\(\)\)/)
+  assert.match(client, /readPanelSource/)
+  assert.match(views, /panelJumpTargetOf/)
+  assert.match(views, /mostActiveCoordinatorOf/)
+  assert.match(views, /readSnapshot/)
+})
 

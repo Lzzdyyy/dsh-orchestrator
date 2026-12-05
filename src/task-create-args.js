@@ -7,7 +7,7 @@
 // 纪律（重构，行为保持）：
 //   - schema 与全部拒绝文案**逐字**搬自重构前的 tools.js，一个字都没改；
 //   - 拒绝的**短路顺序**与重构前逐条一致（plan/readOnly → access → goalRounds → chain → validateBrief →
-//     checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）：
+//     group → checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）：
 //     顺序一变，用户看到的第一条错误就变了，而契约测试抓不到；
 //   - 只读、只记日志：不写台账、不 await（目录推断/依赖校验/Team 板只读校验由调用方注入）。
 import { normalizeChecks } from './acceptance.js'
@@ -72,8 +72,8 @@ export const TASK_CREATE_SCHEMA = objectSchema({
     enum: [CHAIN_AUTO],
     description: CHAIN_AUTO_TOOL_DESC,
   },
-  group: str('可选分组名，如“登录改造”。判据：同一需求拆出的多条子任务、或彼此有 dependsOn 链的，放同一个 group；'
-    + '跨需求、互不相关的不同 group；组名取需求语义。理由：便于管理与观察——面板按组汇总进度、task_list({ group }) 可按组过滤。'),
+  group: str('必填的分组名（1–80 字，如“登录改造”）：同一需求拆成多条、或彼此有 dependsOn 链的放同一组；'
+    + '跨需求分开，组名取需求语义；面板按组汇总、task_list({ group }) 可过滤。'),
   goalRounds: {
     type: 'number',
     description: '续跑轮次预算 0–50（默认 0 = 不续跑）。>0 时平台 goal 以 maxGoalRounds=N 保持 armed，由宿主轮次驱动；'
@@ -89,6 +89,8 @@ export const TASK_CREATE_SCHEMA = objectSchema({
   worktreeMode: str('"new"（默认，新建检出）或 "continue"（复用同 group/dependsOn 的已有检出）'),
   worktreeCleanup: str('终态后清理："off"（默认，检出+分支都保留）｜"checkout-only"（只删检出）｜"full"（连分支一起删）'),
 })
+// 顶层唯一必填：group（模型侧契约；宿主不保证按 required 校验，唯一硬闸是 normalizeTaskCreate 的检查）。
+TASK_CREATE_SCHEMA.required = ['group']
 
 // 分组 / 写域 / 优先级：都只做轻量归一，非法值忽略（逐字搬自 tools.js）。
 const normalizeGroup = value => {
@@ -187,6 +189,14 @@ export function normalizeTaskCreate(args, ctx) {
   const errors = validateBrief(args)
   if (errors.length > 0) {
     return reject('validation', `任务描述不完整：${errors.join('；')}。补齐后再派。`, { message: errors.join('；') })
+  }
+  // group 必填，且**不兜底**：历史任务可以没有组（展示兼容），新任务必须明确归组——自动编一个
+  // 「未命名组」等于替协调者判断需求边界，比报错更糟。拒绝是回执文本（不是异常），可当回合补参重试。
+  const groupText = typeof args.group === 'string' ? args.group.trim() : ''
+  if (groupText === '') {
+    return reject('group-required', '缺少 group：task_create 必须传非空分组名（1–80 字，如“登录改造”）——这个参数不可省略、不会自动生成。'
+      + '同一需求拆成的多条子任务放同一个 group；单条任务按需求语义命名。'
+      + `收到的是 ${JSON.stringify(args.group ?? null)}。`, { value: args.group ?? null })
   }
   // P2-1 A1：机器可判定验收。校验在派发前做完（避免建了任务才发现命令写错），
   // 规范化后的 spec 写进 brief 快照——子会话只能读到它，不能改它。

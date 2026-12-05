@@ -100,7 +100,7 @@ export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者：拆任
 - **钉 worker**：要指定原生 provider/model 时传 \`task_create.worker\`（可选 reasoningEffort）；须在宿主子智能体设置的授权模型内（关闭时只能等于父模型），越界报 WORKER_NOT_AUTHORIZED。
 - **只用任务名 + 任务引用（tk-xxxxxx）**：首次补引用，再次提到只写名称，不要只写 tk-xxxxxx。
 - done 是交付请求、进入「待确认」（delivered）、**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；不要问「任务能不能关闭」；不确认就等超时自动完成。
-- 需要独立验证的改动，done 后可再派全新只读子任务复核（不复用原会话，避免自证）。
+- 需要独立验证的改动，done 后可再派全新只读子任务复核（不复用原会话，避免自证）。复核发现的问题由独立会话统一修（不交回实现者或复核者），涉及面广时再拆。
 - 协调者 ≤4（首位主），不在协调者名单时回落主协调者；收到通知再行动，无事立即结束。`
 
 /**
