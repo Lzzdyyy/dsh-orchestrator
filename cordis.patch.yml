@@ -216,13 +216,13 @@
           - id: preset-tools
             name: '@wjj865-code/dsh-orchestrator/preset-tools'
             config:
-          # 0.32.0：能力包工厂只属于协调者；子会话与包会话都不该创建/修改包。
-          # 0.52.0：model_routes（只读列本会话可派发路由）同理只属于协调者。
-          # role_manage（改角色库 = 改以后任务的默认路由）同理只属于协调者。
-          deny:
-            - capability_pack
-            - model_routes
-            - role_manage
+              # 0.32.0：能力包工厂只属于协调者；子会话与包会话都不该创建/修改包。
+              # 0.52.0：model_routes（只读列本会话可派发路由）同理只属于协调者。
+              # role_manage（改角色库 = 改以后任务的默认路由）同理只属于协调者。
+              deny:
+                - capability_pack
+                - model_routes
+                - role_manage
               keep:
                 - context
                 - task_detail
