@@ -67,6 +67,8 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
     task_create: {
       title: { type: 'string' }, goal: { type: 'string' }, constraints: { type: 'array', items: 'string' },
       worker: { type: 'object' },
+      // R6：专家角色 id（只给职责与默认路由，不是会话角色）。
+      role: { type: 'string' },
       acceptance: { type: 'array', items: 'string' }, checks: { type: 'array', items: 'object' },
       refs: { type: 'array', items: 'string' }, user_verbatim: { type: 'string' }, teamTaskId: { type: 'string' },
       target: { type: 'string' }, readOnly: { type: 'boolean' }, planFirst: { type: 'boolean' },

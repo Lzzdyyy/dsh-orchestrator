@@ -10,10 +10,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   DELIVERY_NOT_FINAL, LAYER_NAME, PRESENT_LIMIT_TEXT, PRESENT_MAX_FILES, PROMPT_LAYERS, WORKER_CONTEXT_HINT,
-  WORKER_MEMORY_HINT, layerViolations, renderAdvanceLoopPolicy, renderTaskChainPolicy, renderWorkerPolicy,
+  WORKER_MEMORY_HINT, layerViolations, renderAdvanceLoopPolicy, renderRolesPolicy, renderTaskChainPolicy, renderWorkerPolicy,
 } from '../src/prompt-layers.js'
 import {
-  ADVANCE_LOOP_LINES, ADVANCE_NOTICE_HINT, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES, WORKER_PERMISSION_HINT,
+  ADVANCE_LOOP_LINES, ADVANCE_NOTICE_HINT, ROLE_LINES, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES, WORKER_PERMISSION_HINT,
   WORKER_POLICY_HEADING, WORKER_POLICY_LINES, WORKER_SCOPE_HINT,
 } from '../src/copy.js'
 import { renderCoordinatorPolicy } from '../index.js'
@@ -200,6 +200,34 @@ test('W1 拥有改动范围 / 执行中上报 / 权限·环境失败回报 / 交
   ]) {
     assert.notDeepEqual(layerViolations('L2', leaked), [], `L2 不该复述 W1 的口径：${leaked.slice(0, 24)}…`)
   }
+})
+
+test('W1 专家角色段（R6）：有 role 才出现，职责原文每回合注入，无 role 时输出逐字不变', () => {
+  const role = { id: 'review', name: '代码审查', responsibility: '只找具体缺陷、风险与漏测点；不重构。' }
+  const withRole = renderWorkerPolicy({ role })
+  assert.ok(withRole.includes(`## ${ROLE_LINES.heading}：代码审查`), 'W1 应有专家角色段标题')
+  assert.ok(withRole.includes(role.responsibility), 'W1 应带职责原文')
+  assert.ok(withRole.indexOf(role.responsibility) < withRole.indexOf(WORKER_POLICY_LINES.detail),
+    '职责段应排在固定八句之前')
+  assert.deepEqual(layerViolations('W1', withRole), [])
+  // 无 role：输出与改前逐字相等，且不含角色段（不因空 role 多出空行）。
+  const plain = renderWorkerPolicy()
+  assert.equal(plain, renderWorkerPolicy({}))
+  assert.equal(plain.includes(ROLE_LINES.heading), false)
+  assert.equal(renderWorkerPolicy({ role: {} }).includes(ROLE_LINES.heading), false)
+})
+
+test('L1 角色目录段（R6）：配了角色才出现（只列 id），空配置时 policy 逐字不变', () => {
+  const roles = '[{"id":"review","responsibility":"x"},{"id":"arch","responsibility":"y"}]'
+  const configured = renderCoordinatorPolicy({ roles })
+  assert.ok(configured.includes('task_create.role）'), 'L1 角色段应说明 role 参数')
+  assert.ok(configured.includes('review、arch'), 'L1 角色段应列出可用角色 id')
+  assert.deepEqual(layerViolations('L1', configured), [])
+  assert.equal(renderRolesPolicy([]), '')
+  // 空配置：空段整段丢弃，policy 与不传 roles 逐字相同。
+  const plain = renderCoordinatorPolicy({})
+  assert.equal(plain.includes(ROLE_LINES.heading), false, '没配角色时 L1 不该出现角色段')
+  assert.equal(plain, renderCoordinatorPolicy({ roles: '' }))
 })
 
 test('W1 与 brief / persona / task_detail 的句子不重复（同一句只在一层）', () => {

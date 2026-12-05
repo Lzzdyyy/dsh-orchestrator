@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
-import { loadConfig } from '../src/config.js'
+import { loadConfig, parseRoles } from '../src/config.js'
 import { BUNDLED_SKILL_NAMES } from '../src/skill-bundled.js'
 
 test('loadConfig 填默认值', () => {
@@ -36,6 +36,86 @@ test('digestAt 只接受 HH:MM，非法值关闭；时区可空', () => {
   assert.equal(loadConfig({ digestAt: '9:30' }).digestAt, '')
   assert.equal(loadConfig({ digestAt: 930 }).digestAt, '')
   assert.equal(loadConfig({ digestAt: '09:30', digestTimeZone: 'Asia/Shanghai' }).digestTimeZone, 'Asia/Shanghai')
+})
+
+test('专家角色库 parseRoles：合法项规范成 {id,name,responsibility,worker?}，非法项丢弃', () => {
+  const role = (extra = {}) => ({ id: 'review', responsibility: '只找缺陷', ...extra })
+  // 空串 / 坏 JSON / 非数组 → 没有角色（不抛错）。
+  assert.deepEqual(parseRoles(''), [])
+  assert.deepEqual(parseRoles('{'), [])
+  assert.deepEqual(parseRoles('{"id":"review"}'), [])
+  // name 缺省 = id；合法 worker 只保留三键。
+  const [review] = parseRoles(JSON.stringify([role({
+    name: '代码审查',
+    worker: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+  })]))
+  assert.deepEqual(review, {
+    id: 'review', name: '代码审查', responsibility: '只找缺陷',
+    worker: { provider: 'deepseek', model: 'deepseek-chat', reasoningEffort: 'high' },
+  })
+  assert.equal(parseRoles(JSON.stringify([role()]))[0].name, 'review')
+  // 重复 id 只留首个。
+  const duplicated = parseRoles(JSON.stringify([role({ name: '第一个' }), role({ name: '第二个' })]))
+  assert.equal(duplicated.length, 1)
+  assert.equal(duplicated[0].name, '第一个')
+  // 非对象 / id 不合法 / 职责为空 → 整项丢弃。
+  assert.deepEqual(parseRoles(JSON.stringify([
+    null, 'x', [], { id: 'Bad Id', responsibility: 'x' }, { id: 'no-body', responsibility: '   ' },
+  ])), [])
+  // worker 缺 model → 该项没有默认路由（保留职责）。
+  const noRoute = parseRoles(JSON.stringify([role({ worker: { provider: 'deepseek' } })]))[0]
+  assert.equal('worker' in noRoute, false)
+  assert.equal(noRoute.responsibility, '只找缺陷')
+  // 配置面：空白串归一成 ''；坏串按原样保留（不阻载，解析为空）。
+  assert.equal(loadConfig({ roles: '   ' }).roles, '')
+  assert.equal(loadConfig({}).roles, '')
+  assert.equal(loadConfig({ roles: '[bad' }).roles, '[bad')
+})
+
+test('专家角色库：配置了但 worker 形状非法的角色逐个 warn（带角色名 + 原因），保留职责只丢默认路由', () => {
+  const roles = JSON.stringify([
+    { id: 'review', name: '代码审查', responsibility: '只找缺陷', worker: { provider: 'deepseek' } },
+    { id: 'arch', name: '架构设计', responsibility: '只做架构', worker: { provider: 'fixture', model: 'm' } },
+  ])
+  const warnings = []
+  const config = loadConfig({ roles }, { onWarn: message => warnings.push(message) })
+  // 逐角色 warn：只有 review 的 worker 非法 → 1 条，带角色名与具体原因（缺 model）。
+  assert.equal(warnings.length, 1, `应只 warn 一次：${warnings.join(' / ')}`)
+  assert.match(warnings[0], /代码审查/)
+  assert.match(warnings[0], /缺 model/)
+  // ① 该角色职责仍在 ② 该角色无默认路由 ③ 另一个合法角色不受影响。
+  const [review, arch] = parseRoles(config.roles)
+  assert.equal(review.responsibility, '只找缺陷')
+  assert.equal('worker' in review, false)
+  assert.equal(arch.responsibility, '只做架构')
+  assert.deepEqual(arch.worker, { provider: 'fixture', model: 'm' })
+
+  // 两个角色都非法 → 两条 warn（与「整串解析失败只 warn 一次」可区分：warn 次数 = 非法角色数）。
+  const twoBad = JSON.stringify([
+    { id: 'a', name: '甲', responsibility: 'x', worker: { provider: '', model: 'm' } },
+    { id: 'b', name: '乙', responsibility: 'y', worker: { provider: 'p', model: 'm', junk: 1 } },
+  ])
+  const twoWarnings = []
+  loadConfig({ roles: twoBad }, { onWarn: message => twoWarnings.push(message) })
+  assert.equal(twoWarnings.length, 2)
+  assert.match(twoWarnings[0], /「甲」/)
+  assert.match(twoWarnings[0], /provider 必须是非空且无首尾空白的字符串/)
+  assert.match(twoWarnings[1], /「乙」/)
+  assert.match(twoWarnings[1], /不认识的键 junk/)
+
+  // 整串 JSON 坏：仍只 warn 一次（没有角色可逐个报）。
+  const broken = []
+  loadConfig({ roles: '{' }, { onWarn: message => broken.push(message) })
+  assert.equal(broken.length, 1)
+  assert.match(broken[0], /没有解析出任何专家角色/)
+
+  // 非字符串（如 YAML 列表）不静默归空：warn 一次并说明期望 JSON 字符串。
+  const wrongType = []
+  const listRoles = loadConfig({ roles: [{ id: 'review', responsibility: 'x' }] }, { onWarn: message => wrongType.push(message) })
+  assert.equal(listRoles.roles, '')
+  assert.equal(wrongType.length, 1)
+  assert.match(wrongType[0], /期望是 JSON 字符串/)
+  assert.match(wrongType[0], /array/)
 })
 
 test('loadConfig 覆盖合法值、忽略非法值', () => {

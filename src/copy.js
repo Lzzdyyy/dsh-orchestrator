@@ -481,6 +481,15 @@ export const WORKER_MEMORY_HINT = '收尾有值得复用的项目经验就用 me
 /** W1 段标题（渲染入口在 `src/prompt-layers.js` 的 `renderWorkerPolicy`）。 */
 export const WORKER_POLICY_HEADING = '回报与确认（任务子会话每回合都在，不必等 brief 再说）'
 
+/**
+ * 专家角色（R6）的静态壳文案（W1 职责段标题 / L1 角色目录说明，渲染入口在 `src/prompt-layers.js`）。
+ * 职责原文来自用户配置的 `roles`，不进这里（copy.js 只放插件自己的措辞）。
+ */
+export const ROLE_LINES = Object.freeze({
+  heading: '专家角色',
+  hint: '详见配置 roles',
+})
+
 /** W1 的固定句子：一句一件事，渲染顺序也在这里定。 */
 export const WORKER_POLICY_LINES = Object.freeze({
   detail: WORKER_DETAIL_HINT,

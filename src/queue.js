@@ -155,7 +155,10 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
           dispatchCwd = prepared.cwd ?? dispatchCwd
         }
         let member
-        const worker = task.brief?.worker
+        // 显式 worker 永远优先；没给（undefined）就用专家角色的默认路由（R6，同一份形状校验与授权链）。
+        // 用 !== undefined 而不是 ??：显式 null 是「给了但形状不对」，要交给派发期报 INVALID_WORKER，
+        // 不能当成「没传」静默回落到角色默认路由（那会让写错配置的人以为 pin 生效了）。
+        const worker = task.brief?.worker !== undefined ? task.brief.worker : task.brief?.role?.worker
         const canStart = () => {
           const current = getTask(db, id)
           return !stopped && current?.status === 'pending' && current.session_id === null

@@ -34,6 +34,7 @@ import {
 import { ensureArtifactDirectory, saveArtifactDocument } from './artifact-store.js'
 import { collectArtifactStage } from './artifact-stage.js'
 import { formatBytes, PREVIEW_CHARS, readLastMessage, resolveLastMessage } from './last-message.js'
+import { parseRoles } from './config.js'
 // P1 去重：正文类消息只存借条（digest + 摘要），正文按需从宿主会话日志冷读。
 import { compactMessage } from './message-body.js'
 import { HOST_LOG_MISSING, renderReportText } from './session-body.js'
@@ -1472,6 +1473,7 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         }),
         required: ['provider', 'model'],
       },
+      role: str('可选：专家角色 id（配置键 roles 定义；只给职责与默认路由，不是会话角色）'),
       constraints: strList('约束，可空'),
       acceptance: strList('验收标准，至少一条'),
       checks: {
@@ -1605,6 +1607,20 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         log('task.create.rejected', { agentId, detail: { reason: 'checks-readonly-conflict', callId } })
         return '只读任务不接受 checks：验收命令在插件宿主进程里执行（不是子会话沙箱），无法保证「只读」。'
           + '要跑测试/构建就别传 readOnly:true；真要只读核对，把结论写进 acceptance 由人看。'
+      }
+      // 专家角色（R6）：只查表 + 快照，不做路由/授权校验——唯一校验点仍是派发期 dispatch.validateWorker。
+      // 角色拼错（或被删）在创建期就拒建：建一条注定 failed 的任务只是把错误推给子会话。
+      const roleId = typeof args.role === 'string' ? args.role.trim() : ''
+      let roleEntry
+      if (roleId !== '') {
+        const roles = parseRoles(config?.roles)
+        roleEntry = roles.find(entry => entry.id === roleId)
+        if (roleEntry === undefined) {
+          log('task.create.rejected', { agentId, detail: { reason: 'role-unknown', role: roleId, callId } })
+          return roles.length === 0
+            ? `未知专家角色 "${roleId}"：当前配置「roles」里还没有配置任何角色。`
+            : `未知专家角色 "${roleId}"：当前配置「roles」里没有它；可用：${roles.map(entry => entry.id).join('、')}。`
+        }
       }
       // P2-4（D6）：可选关联官方 Team 板任务。**只读**校验（任务存在 + 当前 revision），不 claim、不改官方任务；
       // 关联只写进我们自己的台账（team_task_id / team_task_revision），确认交付时才按 CAS 反写 complete。
@@ -1832,6 +1848,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         // worker 原样进快照：形状/授权/路由的唯一校验点是派发期（dispatch.validateWorker），
         // 创建期不再预校验一遍（同一份数据验两次只换来一个更早的错误提示）。
         ...args,
+        // 专家角色快照（R6）：配置后来改删不影响存量任务；显式 worker 永远覆盖角色的默认路由。
+        role: roleEntry,
         // 清洗后的标题：brief_json 是 task_detail 的原文来源，不能让裸编号从这里回流出用户面。
         title,
         // 存规范化后的 spec（command 仍是 argv 数组 + 毫秒超时），不存原始入参：快照要稳定可重放。

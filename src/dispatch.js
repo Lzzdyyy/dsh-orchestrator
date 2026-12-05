@@ -6,7 +6,9 @@ import { join, resolve as resolvePath } from 'node:path'
 import { messageText } from './last-message.js'
 import { EXIT_PLAN_MODE_DENIAL } from './plan-mode.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
-import { parentRouteOf, preflightWorkerRoute, readAllowedRoutes, workerRouteAllowed } from './worker-authorizer.js'
+import {
+  WORKER_PIN_KEYS, parentRouteOf, pickWorkerPin, preflightWorkerRoute, readAllowedRoutes, workerRouteAllowed,
+} from './worker-authorizer.js'
 
 let counter = 0
 
@@ -68,19 +70,16 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     return backend
   }
   // 只做形状校验：键白名单 + provider/model 必填 + 非空且无首尾空白。
+  // 三键白名单与取值判据的单源在 worker-authorizer 的 WORKER_PIN_KEYS / pickWorkerPin（角色默认路由同一套）。
+  // 抛错条件与错误码逐字不变：非对象/数组/白名单外键 → INVALID_WORKER；pickWorkerPin 挑不出 → INVALID_WORKER。
   const validateWorkerShape = worker => {
     if (worker === null || typeof worker !== 'object' || Array.isArray(worker)
-      || Object.keys(worker).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
-      || !['provider', 'model'].every(key => Object.hasOwn(worker, key))
-      || Object.values(worker).some(value => typeof value !== 'string' || !value || value !== value.trim())) {
+      || Object.keys(worker).some(key => !WORKER_PIN_KEYS.includes(key))) {
       throw workerError('INVALID_WORKER')
     }
-    return {
-      provider: worker.provider,
-      model: worker.model,
-      // hasOwn 定「有没有这个键」，取值只看 worker 自己；值校验已过，键存在就必有非空字符串。
-      ...(Object.hasOwn(worker, 'reasoningEffort') ? { reasoningEffort: worker.reasoningEffort } : {}),
-    }
+    const pin = pickWorkerPin(worker)
+    if (pin === undefined) throw workerError('INVALID_WORKER')
+    return pin
   }
   // 派发期：宿主会话授权（读事件 + 同规判定）→ 宿主路由预检（llm.resolveCallConfig）。
   const validateWorker = async (worker, signal, parent) => {

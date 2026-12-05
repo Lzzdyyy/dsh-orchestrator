@@ -167,6 +167,10 @@ test('native worker pins survive the ledger, authorize from the session event, a
       assert.equal(rows().find(task => task.title === title).status, 'failed')
       assert.match(rows().find(task => task.title === title).error, /INVALID_WORKER/)
     }
+    // 显式 null 与「没传」不同：照样建任务，派发期 INVALID_WORKER（?? 会把它吞成没传）。
+    assert.match(await create('null worker', null), /INVALID_WORKER/)
+    assert.equal(rows().find(task => task.title === 'null worker').status, 'failed')
+    assert.match(rows().find(task => task.title === 'null worker').error, /INVALID_WORKER/)
     // 三次都止步于派发期校验：一个子会话都没起。
     assert.equal(specs.length, 3)
     // 授权与路由留在派发期：创建成功、派发失败。
@@ -174,7 +178,7 @@ test('native worker pins survive the ledger, authorize from the session event, a
     assert.match(rows().find(task => task.title === 'unknown effort').error, /WORKER_ROUTE_UNAVAILABLE/)
     await create('outside allowlist', { provider: 'fixture', model: 'outside' })
     assert.match(rows().find(task => task.title === 'outside allowlist').error, /WORKER_NOT_AUTHORIZED/)
-    assert.equal(rows().length, 8)
+    assert.equal(rows().length, 9)
 
     // 纯函数层：事件读取与授权判定的三条语义（无策略 = 只允许父路由）。
     assert.equal(readAllowedRoutes(parent.session).kind, 'present')
@@ -212,6 +216,102 @@ const call = (tools, name, args, exec) => {
   const resolved = MAIN_TOOLS.has(name) ? { agent: { id: 's-1' }, ...(exec ?? {}) } : exec
   return tools[name].execute(args, resolved)
 }
+
+test('task_create.role：角色快照进 brief（职责 + 默认路由），未知角色拒建不落库', async () => {
+  const roles = JSON.stringify([
+    { id: 'review', name: '代码审查', responsibility: '只找缺陷', worker: { provider: 'fixture', model: 'a' } },
+    { id: 'arch', responsibility: '只做架构' },
+  ])
+  const { db, tools } = await setup({ config: { roles } })
+  try {
+    await call(tools, 'task_create', sampleBrief({ title: '命中', role: 'review' }))
+    const hit = listTasks(db).find(task => task.title === '命中')
+    assert.deepEqual(hit.brief.role, {
+      id: 'review', name: '代码审查', responsibility: '只找缺陷', worker: { provider: 'fixture', model: 'a' },
+    })
+    // role + worker 同给：职责来自角色、路由来自显式 worker。
+    await call(tools, 'task_create', sampleBrief({ title: '覆盖', role: 'arch', worker: { provider: 'fixture', model: 'b' } }))
+    const overridden = listTasks(db).find(task => task.title === '覆盖')
+    assert.equal(overridden.brief.worker.provider, 'fixture')
+    assert.equal('worker' in overridden.brief.role, false)
+    // 未知角色：可读报错 + 候选 id，台账不多一条。
+    const before = listTasks(db).length
+    const text = await call(tools, 'task_create', sampleBrief({ title: '未知', role: 'nope' }))
+    assert.match(text, /未知专家角色/)
+    assert.match(text, /可用：review、arch/)
+    assert.equal(listTasks(db).length, before)
+  } finally {
+    db.close()
+  }
+})
+
+test('专家角色默认路由：走同一条授权链（越界/不可兑现照旧失败），显式 worker 覆盖', async () => {
+  const specs = []
+  const backend = { capabilities: { agentOptions: true } }
+  const policyEvent = {
+    type: 'subagent/model-selection-policy',
+    data: { allowedModels: [{ provider: 'fixture', model: 'a' }, { provider: 'fixture', model: 'b' }] },
+  }
+  const parent = {
+    id: 's-1',
+    options: { provider: 'fixture', model: 'a' },
+    session: {
+      id: 's-1',
+      header: {},
+      requestHeader: () => ({ config: { provider: 'fixture', model: 'a' } }),
+      ownEvents: () => [policyEvent],
+    },
+  }
+  const registry = {
+    async resolveCallConfig(pin) {
+      if (pin.reasoningEffort === 'invalid') throw new Error('private adapter error')
+      return pin
+    },
+  }
+  const dispatcher = createSubagentDispatcher({
+    agentById: () => parent,
+    llm: () => registry,
+    subagents: {
+      getProvider: () => backend,
+      async startActivation(spec) {
+        specs.push(spec)
+        return { childId: spec.childId, result: Promise.resolve({ stopReason: 'completed' }) }
+      },
+    },
+  })
+  const roles = JSON.stringify([
+    { id: 'review', name: '代码审查', responsibility: '只找缺陷', worker: { provider: 'fixture', model: 'a', reasoningEffort: 'low' } },
+    { id: 'arch', responsibility: '只做架构', worker: { provider: 'fixture', model: 'b' } },
+    { id: 'outside', responsibility: '白名单外', worker: { provider: 'fixture', model: 'outside' } },
+    { id: 'bad-effort', responsibility: '不可兑现', worker: { provider: 'fixture', model: 'a', reasoningEffort: 'invalid' } },
+  ])
+  const { db, tools, queue } = await setup({ dispatcher, config: { roles } })
+  try {
+    const create = (title, args) => tools.task_create.execute(
+      sampleBrief({ title, readOnly: true, ...args }), { agent: parent },
+    )
+    await create('plain', {})
+    await create('role review', { role: 'review' })
+    await create('role arch', { role: 'arch' })
+    await create('role + worker', { role: 'review', worker: { provider: 'fixture', model: 'b' } })
+    // 不 pin 回归：无 role 无 worker 仍是 undefined（不因角色库退化成 {} 或父路由）。
+    assert.deepEqual(specs.map(spec => spec.agentOptions), [
+      undefined,
+      { provider: 'fixture', model: 'a', reasoningEffort: 'low' },
+      { provider: 'fixture', model: 'b' },
+      { provider: 'fixture', model: 'b' },
+    ])
+    // 角色默认路由同样过授权链：白名单外 / effort 不可兑现都在派发期失败，不 spawn。
+    await create('role outside', { role: 'outside' })
+    assert.match(listTasks(db).find(task => task.title === 'role outside').error, /WORKER_NOT_AUTHORIZED/)
+    await create('role bad effort', { role: 'bad-effort' })
+    assert.match(listTasks(db).find(task => task.title === 'role bad effort').error, /WORKER_ROUTE_UNAVAILABLE/)
+    assert.equal(specs.length, 4)
+  } finally {
+    queue.stop()
+    db.close()
+  }
+})
 
 test('注册 12 个工具（P1-B 15 → 10，0.32.0 +capability_pack，遗忘并入 memory_note），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
   const { db, tools } = await setup()

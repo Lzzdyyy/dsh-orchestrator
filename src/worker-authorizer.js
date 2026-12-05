@@ -14,6 +14,48 @@ import { sessionEventsOf } from './session-events.js'
 /** 宿主在 agent/created 时写入的会话事件名。语义参照：model-selection-settings.ts:73。 */
 const WORKER_POLICY_EVENT = 'subagent/model-selection-policy'
 
+/** worker pin 的三个键：形状校验（dispatch）与角色默认路由（parseRoles）都从这里取，不再各写一份白名单。 */
+export const WORKER_PIN_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort'])
+
+/**
+ * 判「为什么不是合法 worker pin」：合法返回 `undefined`，否则返回一句可读原因。
+ * 判据与派发期形状校验同一套（dispatch.js 的 `validateWorkerShape`）：非对象/数组、白名单外键、
+ * provider/model 缺失、任一值不是「非空且无首尾空白的字符串」都不合法。
+ * 拆出来只为一件事：角色库要按角色逐个报原因（`parseRoles` 的 warn），而 dispatch 只需要布尔结果。
+ * @returns {string | undefined}
+ */
+export function workerPinProblem(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return '不是对象'
+  const unknown = Object.keys(value).find(key => !WORKER_PIN_KEYS.includes(key))
+  if (unknown !== undefined) return `含不认识的键 ${unknown}`
+  for (const key of ['provider', 'model']) {
+    if (!Object.hasOwn(value, key)) return `缺 ${key}`
+  }
+  for (const key of WORKER_PIN_KEYS) {
+    if (!Object.hasOwn(value, key)) continue
+    const text = value[key]
+    if (typeof text !== 'string' || text === '' || text !== text.trim()) {
+      return `${key} 必须是非空且无首尾空白的字符串`
+    }
+  }
+  return undefined
+}
+
+/**
+ * 从任意值里挑出 worker pin：判据见 {@link workerPinProblem}（合法才挑，形状非法返回 `undefined`）。
+ * **不抛错**——调用方自己决定是「拒」还是「忽略」（角色库的非法 worker 只丢默认路由）。
+ * @returns {{ provider: string, model: string, reasoningEffort?: string } | undefined}
+ */
+export function pickWorkerPin(value) {
+  if (workerPinProblem(value) !== undefined) return undefined
+  const pin = {}
+  for (const key of WORKER_PIN_KEYS) {
+    if (!Object.hasOwn(value, key)) continue
+    pin[key] = value[key]
+  }
+  return pin
+}
+
 const policyCache = new WeakMap()
 
 /**

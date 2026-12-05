@@ -46,7 +46,7 @@ import { ISOLATED_WORKTREE_STATES } from './write-guard.js'
 // C2-3b：L1 的任务链/并行策略两段只渲染判据一句，判据句同样单源在 copy.js（*_CRITERIA）。
 import {
   ADVANCE_LOOP_LINES, DECISION_FLOW_HEADING, DELIVERY_NOT_FINAL, PARALLEL_CRITERIA, PARALLEL_LINES,
-  PLAN_APPROVE_CALL, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES,
+  PLAN_APPROVE_CALL, ROLE_LINES, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES,
 } from './copy.js'
 // W1（任务子会话 per-turn policy）的句子只在 copy.js 定义一次，本模块只负责分层归属与渲染顺序。
 import {
@@ -179,12 +179,17 @@ ${PARALLEL_CRITERIA}。`
  *   - 固定八句：先读详情 / 动手前按任务类型加载技能（重构 → refactor，其余 → karpathy-guidelines）/ 改动范围 / 执行中上报 / 权限·环境失败必须写进回报 / 交付回报 / 主动读 context / 收尾沉淀项目经验；
  *   - 条件一句：worktree 装依赖，仅当台账 `worktree_state` 属于真隔离（requested/created/reused）。
  *
- * @param {{ worktreeState?: string }} [task]  台账任务的 `worktree_state`（可空）
+ * @param {{ worktreeState?: string, role?: { name?: string, responsibility?: string } }} [task]
+ *   台账任务的 `worktree_state`（可空）与 brief 里的专家角色快照（R6，可空）
  */
-export function renderWorkerPolicy({ worktreeState } = {}) {
+export function renderWorkerPolicy({ worktreeState, role } = {}) {
+  // 专家角色（R6）：职责原文来自用户配置，每回合注入——续派/多轮后不会被上下文挤掉。
+  const roleResponsibility = typeof role?.responsibility === 'string' ? role.responsibility.trim() : ''
+  const roleName = typeof role?.name === 'string' && role.name !== '' ? role.name : role?.id
   const lines = [
     `## ${WORKER_POLICY_HEADING}`,
     '',
+    ...(roleResponsibility === '' ? [] : [`## ${ROLE_LINES.heading}：${roleName ?? ''}`, '', roleResponsibility, '']),
     `- ${WORKER_POLICY_LINES.detail}`,
     `- ${WORKER_POLICY_LINES.skill}`,
     `- ${WORKER_POLICY_LINES.scope}`,
@@ -196,6 +201,16 @@ export function renderWorkerPolicy({ worktreeState } = {}) {
   ]
   if (ISOLATED_WORKTREE_STATES.includes(worktreeState)) lines.push(`- ${WORKER_POLICY_LINES.worktree}`)
   return lines.join('\n')
+}
+
+/**
+ * L1「专家角色」段（R6）：只列**可用的角色 id 目录**，不搬职责原文（职责归 W1 每回合注入）。
+ * 没配置角色时返回空串——`index.js` 会把空文本段整段丢弃，默认 policy 一个字符都不变。
+ * @param {{ id: string }[]} [roles] `config.roles` 的解析结果（parseRoles）
+ */
+export function renderRolesPolicy(roles = []) {
+  if (!Array.isArray(roles) || roles.length === 0) return ''
+  return `- ${ROLE_LINES.heading}（task_create.role）：${roles.map(role => role.id).join('、')}；${ROLE_LINES.hint}`
 }
 
 /**

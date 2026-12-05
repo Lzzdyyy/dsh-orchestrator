@@ -11,6 +11,7 @@ import { DEFAULT_STATE_TTL_DAYS, MAX_STATE_TTL_DAYS } from './memory.js'
 import {
   POLICY_MAX_CHARS_DEFAULT, POLICY_MAX_CHARS_MAX, POLICY_MAX_CHARS_MIN, POLICY_PROFILE_DEFAULT, POLICY_PROFILES,
 } from './prompt-layers.js'
+import { pickWorkerPin, workerPinProblem } from './worker-authorizer.js'
 
 /**
  * 已删除的配置键（P1-A 41 → 35、P2-2 35 → 28、0.25.0 29 → 22）→ 迁移提示。
@@ -100,6 +101,18 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
   // workerPreset 透传给子会话启动（dispatch 的 agentPreset 通道）；只认合法 preset id。
   const workerPreset = nonEmpty(raw?.workerPreset, DEFAULT_WORKER_PRESET)
   config.workerPreset = PRESET_ID.test(workerPreset) ? workerPreset : DEFAULT_WORKER_PRESET
+  // 专家角色库（R6）：存 JSON 字符串（不做列表 UI），解析归 parseRoles；坏配置不阻载——按「没有角色」运行。
+  config.roles = typeof raw?.roles === 'string' ? raw.roles.trim() : ''
+  // 非字符串（YAML 列表 / 数字 / 对象）不是可解析的表示：明确 warn 一次，不静默归空。
+  if (raw?.roles !== undefined && raw?.roles !== null && typeof raw.roles !== 'string' && typeof onWarn === 'function') {
+    onWarn(`dsh-orchestrator: 配置键 roles 期望是 JSON 字符串（如 '[{"id":"review","responsibility":"…"}]'），`
+      + `收到的是 ${Array.isArray(raw.roles) ? 'array' : typeof raw.roles}；已按「没有角色」运行`)
+  }
+  // 角色的 worker 形状非法时逐个 warn（带角色名与原因），整串解析不出任何角色时再 warn 一次。
+  const roles = parseRoles(config.roles, { onWarn })
+  if (config.roles !== '' && roles.length === 0 && typeof onWarn === 'function') {
+    onWarn('dsh-orchestrator: 配置键 roles 没有解析出任何专家角色（应为 JSON 数组，每项含 id 与 responsibility）；本次按「没有角色」运行')
+  }
   config.maxQueue = Number.isFinite(raw?.maxQueue) && raw.maxQueue >= 1 ? Math.floor(raw.maxQueue) : 50
   config.autoResumeQueue = raw?.autoResumeQueue !== false
   config.coordinatorSession = nonEmpty(raw?.coordinatorSession, undefined)
@@ -175,4 +188,55 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
   config.capabilityPacksPanel = raw?.capabilityPacksPanel !== false
   config.capabilityPacksAllowOnWeb = raw?.capabilityPacksAllowOnWeb === true
   return config
+}
+
+/**
+ * 解析「专家角色库」（配置键 `roles`，JSON 字符串）。不抛错；只有拿到 `onWarn` 时才写日志（load 期）。
+ *
+ * 形状：`[{ id, name?, responsibility, worker? }]`
+ *   - `id`：预设 id 规则（小写字母/数字/连字符，复用 PRESET_ID），重复 id 只留首个；
+ *   - `name`：可缺省，缺省 = id；
+ *   - `responsibility`：必填非空字符串（去首尾空白后）；
+ *   - `worker`：可选，只认 provider/model/reasoningEffort 三键、值必须非空且无首尾空白
+ *     （判据与派发期形状校验同源，见 worker-authorizer 的 workerPinProblem）；形状非法时**保留职责、
+ *     只丢默认路由**（等价于「没配 worker」），并按下述口径 warn，不静默。
+ * 非法项（非对象 / id 不合法 / 职责为空 / 重复 id）一律丢弃；整串解析不出角色时返回 `[]`。
+ * @param {unknown} text 配置里的 JSON 字符串。
+ * @param {{ onWarn?: (message: string) => void }} [options] 告警出口（load 期传 loadConfig 的 onWarn）
+ * @returns {{ id: string, name: string, responsibility: string,
+ *   worker?: { provider: string, model: string, reasoningEffort?: string } }[]}
+ */
+export function parseRoles(text, { onWarn } = {}) {
+  if (typeof text !== 'string' || text.trim() === '') return []
+  let parsed
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    return []
+  }
+  if (!Array.isArray(parsed)) return []
+  const roles = []
+  const seen = new Set()
+  for (const item of parsed) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    if (!PRESET_ID.test(id) || seen.has(id)) continue
+    const responsibility = typeof item.responsibility === 'string' ? item.responsibility.trim() : ''
+    if (responsibility === '') continue
+    seen.add(id)
+    const name = nonEmpty(item.name, id)
+    // worker 缺省 = 没钉路由（合法）；配了但形状非法 = 逐个 warn（带角色名 + 原因）后丢路由、保留职责。
+    const problem = item.worker === undefined ? undefined : workerPinProblem(item.worker)
+    if (problem !== undefined && typeof onWarn === 'function') {
+      onWarn(`dsh-orchestrator: 专家角色「${name}」的 worker 形状非法（${problem}）；已保留职责、忽略默认路由`)
+    }
+    const worker = problem === undefined && item.worker !== undefined ? pickWorkerPin(item.worker) : undefined
+    roles.push({
+      id,
+      name,
+      responsibility,
+      ...(worker === undefined ? {} : { worker }),
+    })
+  }
+  return roles
 }

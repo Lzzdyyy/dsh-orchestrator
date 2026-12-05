@@ -1,6 +1,6 @@
 // dsh-orchestrator：协调者会话 + 子任务。唯一写入是 $DSH_HOME/state/orchestrator。
 import { join } from 'node:path'
-import { loadConfig, DEFAULT_WORKER_PRESET } from './src/config.js'
+import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
 import { createHostCapabilities } from './src/host-capabilities.js'
 import { Config, unwrapVolatile } from './src/config-schema.js'
 import {
@@ -49,7 +49,8 @@ import {
 import { loadPreferences, migrateLegacyPreferences, renderPreferenceBlock } from './src/preferences.js'
 import {
   POLICY_DROP_ORDER, POLICY_MAX_CHARS_DEFAULT, POLICY_MINIMAL_SEGMENTS, POLICY_PROFILE_DEFAULT, POLICY_SEGMENT_NAMES,
-  PRESENT_LIMIT_TEXT, renderAdvanceLoopPolicy, renderDecisionPolicy, renderParallelPolicy, renderTaskChainPolicy, renderWorkerPolicy,
+  PRESENT_LIMIT_TEXT, renderAdvanceLoopPolicy, renderDecisionPolicy, renderParallelPolicy, renderRolesPolicy,
+  renderTaskChainPolicy, renderWorkerPolicy,
 } from './src/prompt-layers.js'
 // P1-C 文案单源：协调者 policy 里的计划/交付口径引用 src/copy.js，避免与 L2/L3 说法漂移。
 import { BLOCKER_RULE } from './src/copy.js'
@@ -199,11 +200,14 @@ export function renderCoordinatorPolicy(config = {}) {
     { id: 'parallel', text: renderParallelPolicy() },
     { id: 'worktree', text: renderWorktreePolicy(config) },
     { id: 'writeGuard', text: renderWriteGuardPolicy(config) },
+    { id: 'roles', text: renderRolesPolicy(parseRoles(config.roles)) },
   ]
+  // 空段整段丢弃（角色库没配时 roles 段是空串）：不留多余空行，默认 policy 与改前逐字一致。
+  const present = segments.filter(segment => segment.text !== '')
   const profile = config.promptProfile === 'minimal' ? 'minimal' : POLICY_PROFILE_DEFAULT
   const kept = profile === 'minimal'
-    ? segments.filter(segment => POLICY_MINIMAL_SEGMENTS.includes(segment.id))
-    : segments
+    ? present.filter(segment => POLICY_MINIMAL_SEGMENTS.includes(segment.id))
+    : present
   const budget = Number.isFinite(config.policyMaxChars) ? config.policyMaxChars : POLICY_MAX_CHARS_DEFAULT
   const dropped = new Set()
   const render = () => kept.filter(segment => !dropped.has(segment.id)).map(segment => segment.text).join('\n\n')
@@ -839,7 +843,7 @@ export async function apply(ctx, rawConfig = {}) {
       if (agentId === undefined || resolvedCoordinatorIds().includes(agentId)) return ''
       const task = workerTaskOf(agentId)
       if (task === undefined) return ''
-      return renderWorkerPolicy({ worktreeState: task.worktree_state })
+      return renderWorkerPolicy({ worktreeState: task.worktree_state, role: task.brief?.role })
     },
   })
 

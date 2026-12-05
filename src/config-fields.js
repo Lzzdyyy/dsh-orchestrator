@@ -60,6 +60,11 @@ export const CONFIG_FIELDS = Object.freeze([
     label: '子会话预设', hint: '只认小写字母/数字/连字符；非法值回落 dsh-orchestrator-worker',
   }),
   Object.freeze({
+    key: 'roles', group: 'dispatch', kind: 'string', default: '',
+    label: '专家角色库',
+    hint: 'JSON 数组字符串，每项 {id, name?, responsibility, worker?}；留空 = 没有角色（不做列表 UI）',
+  }),
+  Object.freeze({
     key: 'maxQueue', group: 'dispatch', kind: 'number', min: 1, max: 10000, integer: true, default: 50,
     label: '队列安全阀', hint: 'pending + waiting_dep 的上限',
   }),
