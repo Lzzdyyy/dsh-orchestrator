@@ -18,6 +18,7 @@ import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { formatBytes } from './last-message.js'
 import { isInside, isRegisteredPath, registeredMatch } from './artifact-location.js'
+import { text } from './util.js'
 
 // 包含性判定只有一份（artifact-location.js）：本模块历史上自己实现过一遍，
 // 与登记表判据放在同一个模块里才能保证「工作区 OR 已登记」用的是同一套包含性语义。
@@ -36,7 +37,6 @@ export const MAX_LINES = 2000
 /** 目录列表最多列多少条。 */
 export const MAX_ENTRIES = 200
 
-const text = value => typeof value === 'string' ? value.trim() : ''
 
 /**
  * 把调用方给的路径解析成可读的**真实路径**。

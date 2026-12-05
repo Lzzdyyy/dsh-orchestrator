@@ -21,8 +21,8 @@
 // 不碰台账结构、不改工具入参：登记表就是台账里已有的那一列。
 import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { text } from './util.js'
 
-const text = value => typeof value === 'string' ? value.trim() : ''
 
 /** 包含性判定：`path` 等于 `root` 或在 `root` 之下（两边都应是真实路径）。 */
 export function isInside(root, path) {

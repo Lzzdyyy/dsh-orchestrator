@@ -155,15 +155,3 @@ export function createPresetRegistry({ agentPresets = () => undefined, onWarn = 
   return { register, unregister, isRegistered, hostIds, runtimeAvailable, staticFallback }
 }
 
-/**
- * 能力包预设的静态兜底提示（面板/工具/文档共用一句）。
- * @param {object} definition
- */
-export function staticFallbackHint(definition) {
-  return [
-    `运行时注册不可用：把下面这段粘进当前 profile 的 cordis.patch.yml（顶层，与既有 insert 并列），然后彻底退出 DSH 再启动。`,
-    staticFallbackText(definition),
-  ].join('\n')
-}
-
-const staticFallbackText = definition => exportStaticPreset(definition)

@@ -24,6 +24,7 @@ import { taskTargetDir } from './write-guard.js'
 import { decideRegrant } from './write-gate.js'
 import { acquireWriteHold, releaseWriteHold, touchWriteHold } from './write-hold.js'
 import { notifyWorktreeOf } from './worktree-request.js'
+import { noticeIdentity } from './notify.js'
 
 /** 自动续跑预算：1 次（常量，不加配置键；用尽落 `waiting_user`，不判 failed）。 */
 export const AUTO_RESUME_LIMIT = 1
@@ -92,12 +93,8 @@ export function createAutoResumer({
     if (notifier === undefined) return
     try {
       notifier.push({
-        taskId: task.id,
+        ...noticeIdentity(task, labelOf(task)),
         ref: task.ref,
-        title: task.title,
-        displayName: labelOf(task),
-        readOnly: task.read_only === true,
-        access: task.access === 'full' ? 'full' : null,
         status,
         summary,
         artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],

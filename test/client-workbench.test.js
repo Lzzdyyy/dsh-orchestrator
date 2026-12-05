@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import {
   monthGrid, dateKeyOf, startOfMonth, planStampOnDay, planWhenLabel, clockOf,
   groupBoard, groupTasksOf, scheduleBucketOf, scheduleGroups, SCHEDULE_GROUP_LIMIT,
@@ -8,10 +7,12 @@ import {
   BRANCH_COLORS, elapsedTextOf,
 } from '../client/src/logic.js'
 import { BOARD_COLUMNS, WORKBENCH_PAGES, WORKBENCH_POLL_MS, DEFAULT_PLAN_HOUR, REVIEW_DAYS } from '../client/src/constants.js'
+import { clientComponent, clientSource, serverSource } from './helpers.js'
 
 // 工作台 v1（P11）：纯逻辑直接 import 断言；JSX 组件的结构用源码断言
 // （源码是 JSX，只有 vite 能编译，测试进程不能 import——与 test/client.test.js 的 dist vm 口径互补）。
-const source = name => readFileSync(new URL(`../client/src/${name}`, import.meta.url), 'utf8')
+// 源码断言一律扫 `client/src/**`（`clientSource()`）或按组件名取区域（`clientComponent()`），不钉文件名：
+// 组件拆到别的文件不会让这些断言变红。
 
 test('工作台页面表：五页 + 组工作台子页；独立数据源 15s 分频（不跟 2s 快照）', () => {
   assert.deepEqual(WORKBENCH_PAGES.map(([key]) => key), ['overview', 'groups', 'schedule', 'automations', 'review'])
@@ -151,7 +152,7 @@ test('排期页派生分组（方案 C）：待排期只认 waiting_dep/pending 
   assert.deepEqual(tasks.map(task => task.status), ['waiting_dep', 'pending', 'running', 'waiting_user', 'waiting_auth', 'delivered', 'pending', 'running', 'done', 'failed'])
   assert.equal(tasks[6].plannedAt, planned)
   // 组件层：右栏按派生分组分段，只有「待排期」是拖回清除的落点（清除落点不按状态过滤）。
-  const wb = source('workbench.js')
+  const wb = clientSource()
   assert.match(wb, /scheduleGroups\(tasks\)/)
   assert.match(wb, /group\.key === 'tray'/)
   assert.match(wb, /onClearPlan\(id\)/)
@@ -159,25 +160,20 @@ test('排期页派生分组（方案 C）：待排期只认 waiting_dep/pending 
 })
 
 test('dock 是只读的：源码里不出现输入框 / 发送按钮 / 提交动作（D3）', () => {
-  const text = source('workbench.js')
-  const start = text.indexOf('const Dock = (')
-  assert.ok(start > 0, '找不到 Dock 组件')
-  const end = text.indexOf('const GroupPage = (')
-  assert.ok(end > start, 'Dock 组件边界不清晰')
-  const dock = text.slice(start, end)
+  const dock = clientComponent('Dock')
   for (const forbidden of ['<input', '<textarea', '<form', 'onSubmit', 'sendMessage', 'endpoint: \'message\'']) {
     assert.equal(dock.includes(forbidden), false, `dock 里不该出现 ${forbidden}`)
   }
   // 显式写清边界（防止后续需求「顺手」把输入框加回来）。
   assert.match(dock, /只读/)
   // 拖拽载荷里不能出现 orch- 前缀（否则会被样式自检当成 class）。
-  const dragType = /export const DND_TYPE = '([^']+)'/.exec(text)
+  const dragType = /export const DND_TYPE = '([^']+)'/.exec(clientSource())
   assert.ok(dragType !== null, '缺少 DND_TYPE')
   assert.equal(dragType[1].includes('orch-'), false)
 })
 
 test('工作台只有三个写动作族 + 组/排期；客户端不提供派发、计划批准、追加消息（反例清单）', () => {
-  const api = source('api.js')
+  const api = clientSource()
   for (const endpoint of ['groups', 'group', 'calendar', 'automations', 'group-save', 'group-archive', 'plan-set', 'automation-toggle', 'automation-delete']) {
     assert.ok(api.includes(`'${endpoint}'`), `缺少端点 ${endpoint}`)
   }
@@ -196,13 +192,11 @@ test('工作台只有三个写动作族 + 组/排期；客户端不提供派发�
 })
 
 test('复盘页（P11 阶段 3）：导航第 6 项、7/30 天窗口、三态齐全、只读（不引图表库/不加写口）', () => {
-  const wb = source('workbench.js')
+  const wb = clientSource()
   // 导航与页面表同源：第 6 项是复盘，接在四个既有页之后（原 5 页不变）。
   assert.match(wb, /\['review', '复盘', null\]/, '一级导航要有复盘')
   assert.deepEqual(REVIEW_DAYS, [7, 30])
-  const start = wb.indexOf('const ReviewPage = (')
-  assert.ok(start > 0, '找不到 ReviewPage')
-  const page = wb.slice(start, wb.indexOf('return { PageNav', start))
+  const page = clientComponent('ReviewPage')
   // 三态：加载骨架 / 错误 Banner + 重试按钮 / 空态；数据来自 stats（只读）。
   for (const marker of ['SkeletonList', '<Banner', 'EmptyState', '重试', 'orch-wb-rstat', 'orch-wb-bartrack', 'orch-wb-autorow']) {
     assert.ok(page.includes(marker), `复盘页缺少 ${marker}`)
@@ -214,21 +208,21 @@ test('复盘页（P11 阶段 3）：导航第 6 项、7/30 天窗口、三态齐
     assert.equal(page.includes(forbidden), false, `复盘页不该出现 ${forbidden}`)
   }
   // 数据源与渲染都接上了 stats 端点，且窗口天数可切（7/30）。
-  assert.match(source('api.js'), /endpoint: 'stats'/)
-  assert.match(source('views.js'), /readStats\(/)
-  assert.match(source('views.js'), /page === 'review' \? reviewPage\(\)/)
-  assert.match(source('views.js'), /WORKBENCH_POLL_MS/)
+  assert.match(wb, /endpoint: 'stats'/)
+  assert.match(wb, /readStats\(/)
+  assert.match(wb, /page === 'review' \? reviewPage\(\)/)
+  assert.match(wb, /WORKBENCH_POLL_MS/)
 })
 
 test('面板没有第二个 main 槽位：工作台挂在同一个面板内部导航（不新增 main key）', () => {
-  const client = source('client.js')
+  const client = clientSource()
   const mainRegistrations = [...client.matchAll(/slots\.register\(\{\s*\n\s*name: 'main', key: ([A-Z_]+)/g)].map(match => match[1])
   // 0.32.0：能力包是独立 main panel（CAPABILITY_PACKS_PANEL_ID）；专家角色同理（ROLES_PANEL_ID）；
   // 工作台仍在 orchestrator 面板内部导航。
   assert.deepEqual(mainRegistrations, ['PANEL_ID', 'LAUNCHER_ID', 'CAPABILITY_PACKS_PANEL_ID', 'ROLES_PANEL_ID'],
     'main 槽位：任务面板 + 启动器 + 能力包 + 专家角色')
   // 页面状态持久化用 sessionStorage（产物预览会卸载面板，回来要复原）。
-  assert.match(source('views.js'), /WORKBENCH_STORAGE_KEY/)
+  assert.match(client, /WORKBENCH_STORAGE_KEY/)
 })
 
 // 0.33.0：自动化创建对齐官方「会话创建」。
@@ -236,9 +230,9 @@ test('面板没有第二个 main 槽位：工作台挂在同一个面板内部�
 //   ① 自定义表单里「任务组」实际不可选（groups 数据源只在任务组页加载）→ 整块表单删除，只剩「全部任务」语义；
 //   ② 「保存并启用」直接建任务 → 改为「创建自动化」按钮：打开主会话 + 预填提示词，由官方 schedule_create 建。
 test('自动化创建入口（0.33.0）：面板只剩一个按钮，提示词写死本会话/全部任务/先核对三条决策', () => {
-  const wb = source('workbench.js')
-  const views = source('views.js')
-  const constants = source('constants.js')
+  const wb = clientSource()
+  const views = wb
+  const constants = wb
   // 自定义表单与「保存并启用」整块删除，不再有绑定对象/触发方式选择器。
   assert.equal(wb.includes('保存并启用'), false, '不再有「保存并启用」按钮')
   assert.equal(wb.includes('AutomationForm'), false, '不再有自定义创建表单')
@@ -261,7 +255,7 @@ test('自动化创建入口（0.33.0）：面板只剩一个按钮，提示词�
   assert.match(constants, /全部任务（收件箱巡检）/)
   assert.match(constants, /先 task_list 核对再决定是否 task_create/)
   // 预填走官方草稿入口（client.js 注入），不是伪造 DOM / 不改 sessionStorage。
-  const client = source('client.js')
+  const client = wb
   assert.match(client, /requestDraftInitialization/)
   assert.match(client, /whenDraftExists: 'append'/)
   assert.match(client, /prefillDraft: prefillMainDraft/)
@@ -471,12 +465,10 @@ test('elapsedTextOf：耗时按 创建→交付/终态更新时间/当下 取，
 })
 
 test('服务端字段口径：关系图耗时用 createdAt(ms)，不再把 progressCount 当交互步数', () => {
-  const server = readFileSync(new URL('../src/workbench.js', import.meta.url), 'utf8')
+  const server = serverSource()
   assert.match(server, /createdAt: Number\.isFinite\(task\.created_at\)/)
   assert.match(server, /progressCount: Number\.isFinite\(task\.progress_count\)/)
-  const wb = source('workbench.js')
-  const start = wb.indexOf('const GraphView = (')
-  const view = wb.slice(start, wb.indexOf('const GroupPage = (', start))
+  const view = clientComponent('GraphView')
   assert.equal(view.includes('progressCount'), false, '关系图不应再展示 progressCount')
   assert.equal(view.includes(' 步'), false, '关系图不应再展示步数')
   assert.match(view, /\{external \? '' : elapsedTextOf\(task\)\}/, '关系图 meta 只保留耗时')
@@ -484,14 +476,12 @@ test('服务端字段口径：关系图耗时用 createdAt(ms)，不再把 progr
 
 // 组件层：第三个只读 tab（源码是 JSX，测试进程不能 import，用源码断言 + 纯函数断言互补）。
 test('关系图 tab（未发布）：第三个只读视图，节点/边只用 dependencyGraph，不引图表库、不发写请求', () => {
-  const wb = source('workbench.js')
+  const wb = clientSource()
   for (const marker of ["'看板'", '产物 ${artifacts.length}', "'关系图'", 'dependencyGraph(', 'aria-label="组关系图"', '<svg']) {
     assert.ok(wb.includes(marker), `关系图缺少 ${marker}`)
   }
   // 关系图组件边界：从 GraphView 到 GroupPage，必须只读（不拖拽、不写动作、无输入框）。
-  const start = wb.indexOf('const GraphView = (')
-  assert.ok(start > 0, '找不到 GraphView 组件')
-  const view = wb.slice(start, wb.indexOf('const GroupPage = (', start))
+  const view = clientComponent('GraphView')
   for (const forbidden of ['draggable', 'onDragStart', 'workbenchAction', 'clientRequestId', 'confirm: true', '<input', '<form', 'onSubmit']) {
     assert.equal(view.includes(forbidden), false, `关系图里不该出现 ${forbidden}`)
   }
@@ -503,10 +493,8 @@ test('关系图 tab（未发布）：第三个只读视图，节点/边只用 de
   // 点击节点只打开详情（既有只读通道），不做别的。
   assert.match(view, /onClick=\{\(\) => onOpenDetail\(task\.id\)\}/)
   // 不引第三方图表库（纯 SVG + React）。
-  for (const file of ['workbench.js', 'logic.js', 'views.js']) {
-    assert.doesNotMatch(source(file), /echarts|recharts|\bd3\b/i, `${file} 不该引图表库`)
-  }
+  assert.doesNotMatch(wb, /echarts|recharts|\bd3\b/i, '客户端不该引图表库')
   // 数据来自 group 投影的只读字段（客户端不合并快照、不加端点）。
   assert.match(wb, /state\.data\.graph\?\.external/)
-  assert.equal(source('api.js').includes("endpoint: 'graph'"), false, '不新增 graph 端点')
+  assert.equal(wb.includes("endpoint: 'graph'"), false, '不新增 graph 端点')
 })

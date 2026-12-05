@@ -15,6 +15,7 @@
 // `waiting_user`（下游保持 waiting_dep、不连坐，也不进 orphaned 汇总）；不适用才走原口径标 orphaned。
 import { getTask, listTasks, transition } from './ledger.js'
 import { statusesWith } from './status-facts.js'
+import { noticeIdentity } from './notify.js'
 
 // 活跃性对账只认 running：其余状态不是「正在跑却没人」。
 // delivered（已交付待确认）刻意不在扫描范围：它的成果已经落库，只等确认/超时，
@@ -188,11 +189,7 @@ export function createStartupReconciler({
   }
 
   const itemsOf = tasks => tasks.map(task => ({
-    taskId: task.id,
-    title: task.title,
-    displayName: typeof labelFor === 'function' ? labelFor(task) : task.title,
-    readOnly: task.read_only === true,
-    access: task.access === 'full' ? 'full' : null,
+    ...noticeIdentity(task, typeof labelFor === 'function' ? labelFor(task) : task.title),
     status: 'orphaned',
     summary: '启动对账发现子会话已不活跃，已标记会话丢失',
     system: true,

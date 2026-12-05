@@ -6,6 +6,7 @@ import {
 import { promoteDependents } from './deps.js'
 import { renderBriefForTask } from './brief.js'
 import { taskLabel } from './task-label.js'
+import { noticeIdentity } from './notify.js'
 import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree.js'
 import { resolveWorkerOf } from './roles.js'
 // 派发层拒绝码：写域被占 = 可重试冲突（占用方释放后就能派），与「内容/权限类」拒绝分开处理。
@@ -87,11 +88,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
 
   /** 写域类「卡住」通知（不判失败、不改状态）：spawn 推迟 / 晋升推迟 / 互推死锁共用一条形状。 */
   const pushStalled = (task, summary) => notifier?.push({
-    taskId: task.id,
-    title: task.title,
-    displayName: taskLabel(task, { all: listTasks(db) }),
-    readOnly: task.read_only === true,
-    access: task.access === 'full' ? 'full' : null,
+    ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
     status: 'stalled',
     summary,
     system: true,
@@ -238,11 +235,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
             dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
           } catch { /* 释放失败不影响失败通知 */ }
           notifier?.push({
-            taskId: id,
-            title: task.title,
-            displayName: taskLabel(task, { all: listTasks(db) }),
-            readOnly: task.read_only === true,
-            access: task.access === 'full' ? 'full' : null,
+            ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
             status: 'failed',
             summary: message,
             system: true,
@@ -267,11 +260,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
               dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
             } catch { /* 释放失败不影响失败通知 */ }
             notifier?.push({
-              taskId: id,
-              title: task.title,
-              displayName: taskLabel(task, { all: listTasks(db) }),
-              readOnly: task.read_only === true,
-              access: task.access === 'full' ? 'full' : null,
+              ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
               status: 'failed',
               summary: message,
               worktree: {
@@ -354,11 +343,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
           try { cleanupWorktree?.(getTask(db, id)) } catch { /* 清理失败只影响磁盘，不影响失败通知 */ }
           // 失败必须让主会话看见（不能静默 failed）；sender 缺失时由 index 用主会话自身投递。
           notifier?.push({
-            taskId: id,
-            title: task.title,
-            displayName: taskLabel(task, { all: listTasks(db) }),
-            readOnly: task.read_only === true,
-            access: task.access === 'full' ? 'full' : null,
+            ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
             status: 'failed',
             summary: message,
             system: true,

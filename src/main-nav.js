@@ -1,3 +1,5 @@
+import { text } from './util.js'
+
 // 主会话导航待办（压力提醒「新建协调者会话」确认之后的那一步）。
 //
 // 为什么要有这个模块（t-a79e12d8 真机证据）：服务端能 create + 切指针，但**跳转到新会话是
@@ -33,7 +35,6 @@ export const MAIN_NAV_TEXT = Object.freeze({
   evicted: () => '协调者名单已满，已让最早加入的协调者退出（会话保留，可随时再设为协调者）。',
 })
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * 把「代建结果」翻译成一条导航待办（纯函数，index.js 与单测共用）。

@@ -5,8 +5,8 @@
 // - 这里只做三件事：补活跃任务与 hold、补配置档位、把结果翻译成动作层能用的形状；
 // - 于是「新增动作忘了拼 tasks/holds」这种漏判**不可能发生**——调用点只需 `decideCreate` / `decideRegrant`。
 //
-// `WRITE_GRANT_ACTIONS` 是静态断言的登记表（`test/write-gate.test.js`）：任何给任务写权限的动作都必须
-// 在这里登记，且对应函数体里必须命中判定调用；新增动作不登记 → 测试红。
+// 「每个写权限动作都真的过了这道门」由行为用例守住（写域被占就拒绝、投递窗口内真的占住写域）：
+// 见 `test/write-guard.test.js` 与 `test/panel-actions.test.js` 的写域场景用例。
 import { getTask, listTasks } from './ledger.js'
 import {
   DEFAULT_SAME_DIR_GUARD, isolatedConflicts, isolatedTask, checkoutRejection, decideFollowupGuard, decideRegrantGuard,
@@ -16,25 +16,6 @@ import { activeWriteHolds, isWriteHeld } from './write-hold.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
 
 export { WRITE_DOMAIN_DENIED, isWriteHeld }
-
-/**
- * 给任务写权限的动作登记表（`file` + 函数名 + 该函数体内必须出现的调用）。
- *
- * - `calls`：函数体必须命中的门面/占位/沙箱调用（`test/write-gate.test.js` 静态断言）；
- * - `marker`：`task_create` 的实现在 `wrap('task_create', …)` 的内联回调里（没有函数名），
- *   所以用 marker 锚定回调起点、用 `calls` 断言它确实走了门面；
- * - **批准（approve）不登记**：批准只记账（`setPlanState` + 审计 + 清问题），不授予写权限；
- *   真正授予发生在下一次续派投递的 post-send（`dispatch.grantApprovedWrite`），那里由
- *   `dispatch.js` 的 `grantWritableRoot` chokepoint 再判一次写域。
- */
-export const WRITE_GRANT_ACTIONS = Object.freeze([
-  { file: 'src/tools/task-message.js', fn: 'messageTask', kind: 'followup', calls: ['decideFollowup', 'holdWriteDomain'] },
-  { file: 'src/tools/task-message.js', fn: 'resumeTask', kind: 'resume', calls: ['decideRegrant', 'holdWriteDomain'] },
-  { file: 'src/tools/task-message.js', fn: 'retryTask', kind: 'retry', calls: ['decideCreate'] },
-  { file: 'src/tools/task-create.js', fn: 'task_create', kind: 'create', calls: ['decideCreate'], marker: "wrap('task_create'" },
-  { file: 'src/panel-actions.js', fn: 'message', kind: 'followup', calls: ['decideFollowup', 'acquireWriteHold'] },
-  { file: 'src/panel-actions.js', fn: 'retry', kind: 'retry', calls: ['decideCreate'] },
-])
 
 const activeTasks = db => listTasks(db, { active: true })
 

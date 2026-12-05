@@ -16,6 +16,7 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
 // 计划文案单源（P1-C）：落盘后的「下一步」与 task_detail / 工具回执用同一句。
 import { planSavedNextStep } from './copy.js'
+import { text } from './util.js'
 
 /** 计划文档目录（相对主会话工作区）。 */
 export const PLAN_SUBDIR = join('reports', 'plans')
@@ -119,7 +120,6 @@ export function planFileName(title, { taken = [], maxSuffix = PLAN_SUFFIX_MAX } 
   return `${fallback}-${Date.now()}${PLAN_EXT}`
 }
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /** 逃逸判定用的相对路径检查：空、以 `..` 开头、绝对路径、跨目录，全算逃逸。 */
 export function escapesDir(dir, path) {

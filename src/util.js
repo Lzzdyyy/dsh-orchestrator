@@ -1,0 +1,13 @@
+// 跨模块共享的纯小工具（零依赖、零状态）。
+//
+// 只放「到处各写一份、语义逐字一致」的三条：`text` / `isObject` / `pad`。
+// 带业务语义的小工具（截断、摘要、标签）留在各自模块——那类一旦收口就会变成第二个语义源。
+
+/** 字符串去首尾空白；非字符串一律空串。 */
+export const text = value => (typeof value === 'string' ? value.trim() : '')
+
+/** 纯对象判定（排除 null 与数组）。 */
+export const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** 两位补零（日期 / 时刻拼串用）。 */
+export const pad = value => String(value).padStart(2, '0')

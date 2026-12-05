@@ -11,6 +11,7 @@ import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setTaskWorktree } from './ledger.js'
 import { WORKTREE_STATES, worktreeHasCap, worktreeStatesWith } from './worktree-facts.js'
+import { text as trim } from './util.js'
 
 /** 单条 git 命令的超时（宿主侧，探测/建树都在派发前，不能拖住派发）。 */
 export const GIT_TIMEOUT_MS = 5000
@@ -67,7 +68,6 @@ const failure = (code, message, extra = {}) => ({
   ...extra,
 })
 
-const trim = value => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * 跑一条 git 命令，永不抛：把「git 缺失 / 超时 / 非零退出」都归一成同一形状。
@@ -411,9 +411,6 @@ export function createWorktreeService({ exec = runGit, now = Date.now, recentDay
     targetInCheckout,
   }
 }
-
-/** 默认（真实）服务：宿主 execFile。 */
-export const defaultWorktreeService = createWorktreeService()
 
 /** 台账里「要不要走派发前准备」的状态：`requested`（真建检出）+ `reused`（只换算 target_dir）。
  *  与 write-guard 的隔离判定同源（worktree-request.js 的 WORKTREE_STATE_CAPS）：

@@ -8,9 +8,9 @@ import { PLAN_FIRST_DETAIL, UNAPPROVED_PLAN_STATES, isPlanTask, planStateOf, PLA
 import { ACCESS_FULL, PLAN_PHASE_HINT } from './copy.js'
 import { acceptanceDetailBlock, checksOf } from './acceptance.js'
 import { worktreeDetailLines, worktreeHasCap } from './worktree-request.js'
+import { text } from './util.js'
 import { failureRecordLines } from './failure-record.js'
 
-const text = value => typeof value === 'string' ? value.trim() : ''
 const single = value => text(value).replace(/[\r\n]+/g, ' ')
 const list = value => Array.isArray(value) ? value.map(text).filter(Boolean) : []
 

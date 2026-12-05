@@ -31,6 +31,20 @@ export function levelOf(status) {
   return LEVEL[status] ?? 'silent'
 }
 
+/**
+ * 通知条目的公共身份段（各推送点逐字一致）：编号 / 名称 / 只读 / 完整访问。
+ *
+ * 差异字段（`ref` / `status` / `summary` / `artifacts` / `worktree` / `sender` / `system`）由调用点自己给——
+ * 渲染层按「有没有这个键」决定要不要追加引用、产物与交付提示，所以这里**不能**替调用点补键。
+ */
+export const noticeIdentity = (task, displayName) => ({
+  taskId: task.id,
+  title: task.title,
+  displayName,
+  readOnly: task.read_only === true,
+  access: task.access === 'full' ? 'full' : null,
+})
+
 /** present 单次调用的产品上限（平台硬上限 8：reports/t0.1-probes.md D6）。 */
 const PRESENT_MAX_FILES = 4
 

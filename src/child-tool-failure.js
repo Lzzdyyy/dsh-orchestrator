@@ -27,6 +27,7 @@
 // 盲区：外部子会话（codex/claude code/ACP/DSH SDK）的工具事件不在本进程，见 docs/LIMITATIONS.md。
 import { statusesWith } from './status-facts.js'
 import { toolFailureNotice } from './copy.js'
+import { noticeIdentity } from './notify.js'
 
 /** 去重窗口（固定常量，不进配置面：它是降噪阈值，不是需要现场调参的策略）。 */
 export const TOOL_FAILURE_DEDUPE_MS = 10 * 60_000
@@ -368,11 +369,7 @@ export function createChildToolFailureWatcher({
     })
     // system:true 让 index 的 send 接受「没有子会话 sender」的系统通知（与看门狗/启动对账一致）。
     const item = {
-      taskId: task.id,
-      title: task.title,
-      displayName: label,
-      readOnly: task.read_only === true,
-      access: task.access === 'full' ? 'full' : null,
+      ...noticeIdentity(task, label),
       status: 'failed',
       system: true,
     }

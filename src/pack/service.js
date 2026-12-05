@@ -18,12 +18,11 @@ import { buildPackFromDraft, renderDryRun } from './generate.js'
 import { buildPresetDefinition } from './preset-template.js'
 import { capabilityPacksUsable } from './platform.js'
 import { envCommand, envSummary, executeSetx, hydrateDeclaredEnv } from './env.js'
+import { isObject, text } from '../util.js'
 import { checkPackHealth, healthLine } from './health.js'
 import { MEASURED_INSTALL } from './install.js'
 import { renderSmoke as renderSmokeCli } from './wenyan.js'
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
-const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** 把任意 payload 归一成稳定字符串（幂等键比对用；不参与落盘）。 */
 const stableStringify = value => {

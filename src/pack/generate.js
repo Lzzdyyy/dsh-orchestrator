@@ -10,12 +10,11 @@
 //   - 任何绝对路径 / `..`（相对路径校验）。
 
 import { normalizeRelativePath, relativePathProblem, skillRelPath, validateManifest } from './manifest.js'
+import { isObject, text } from '../util.js'
 
 /** 工厂生成的包默认版本（升级由用户改 draft.version）。 */
 export const FACTORY_DEFAULT_VERSION = '0.1.0'
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
-const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 /** 单条技能的默认骨架：draft 只给 name/description 时也能产出可用技能。 */
 export function defaultSkillBody({ name, description }) {

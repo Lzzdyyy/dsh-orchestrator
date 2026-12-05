@@ -18,6 +18,7 @@ import {
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { PACK_ID, normalizeRelativePath, relativePathProblem, validateManifest, validateSkillMarkdown } from './manifest.js'
 import { emptyRegistry, normalizeRegistry, touchOpened, upsertEntry } from './registry.js'
+import { isObject, text } from '../util.js'
 
 /** 包状态目录布局（append-only：只加字段，不改已有字段含义）。 */
 export function packPaths(stateDir) {
@@ -61,8 +62,6 @@ export function atomicWriteJson(file, value) {
   atomicWriteFile(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /** 同步小睡（Windows 上杀毒/索引器会短暂占用刚写完的目录，rename 会 transient EPERM）。 */
 const sleepSync = ms => {

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getTask, transition } from '../src/ledger.js'
@@ -8,6 +8,47 @@ import { createArtifactDelivery } from '../src/artifact-delivery.js'
 import { canTransition } from '../src/state.js'
 
 export const tempDir = () => mkdtempSync(join(tmpdir(), 'orchestrator-'))
+
+const sourceFilesOf = (base, extensions) => readdirSync(base, { recursive: true })
+  .map(name => String(name).replace(/\\/g, '/'))
+  .filter(name => extensions.some(extension => name.endsWith(extension)))
+  .sort()
+
+/**
+ * 客户端源码全文（`client/src/**`）：端点 / 常量 / 禁用词这类「整个客户端」的源码断言用它。
+ *
+ * 为什么不用 `readFileSync('client/src/xxx.js')`：那样断言会钉死文件名，组件一拆文件就红。
+ * 真正的渲染仍由 build 产物 + 浏览器冒烟覆盖（见 test/client.test.js 的 dist vm 口径）。
+ */
+export function clientSource() {
+  const base = new URL('../client/src/', import.meta.url)
+  return sourceFilesOf(base, ['.js', '.jsx']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
+}
+
+/** 服务端源码全文（`src/**`）：字段口径这类「整个服务端」的源码断言用它（拆文件后仍成立）。 */
+export function serverSource() {
+  const base = new URL('../src/', import.meta.url)
+  return sourceFilesOf(base, ['.js']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
+}
+
+/**
+ * 客户端组件区域：按名字找到声明所在文件，从声明切到下一个**同缩进**兄弟声明（没有就切到文件末尾）。
+ * 组件被搬到别的文件、邻居组件被挪走，都不会让「这个组件只读 / 不发写请求」这类断言变红。
+ */
+export function clientComponent(name) {
+  const base = new URL('../client/src/', import.meta.url)
+  const declaration = new RegExp(`^([ \\t]*)(?:export\\s+)?(?:const|function)\\s+${name}\\b`, 'm')
+  for (const file of sourceFilesOf(base, ['.js', '.jsx'])) {
+    const text = readFileSync(new URL(file, base), 'utf8')
+    const match = declaration.exec(text)
+    if (match === null) continue
+    const indent = match[1]
+    const rest = text.slice(match.index + match[0].length)
+    const sibling = new RegExp(`^${indent}(?:export\\s+)?(?:const|function)\\s+[A-Za-z_$][\\w$]*`, 'm').exec(rest)
+    return sibling === null ? text.slice(match.index) : text.slice(match.index, match.index + match[0].length + sibling.index)
+  }
+  throw new Error(`client/src 里找不到组件 ${name}`)
+}
 
 /** 既有场景显式模拟回合结束；artifact-delivery.test 验证结束前不交付。 */
 export function endReportedTurn(db, { taskId, notifier, dispatcher, queue, workspaceChanges, session, mainDir, goalBridge, sender } = {}) {

@@ -2,12 +2,12 @@
 // 只读目录、只新增快照，不改台账；失败由调用方降级成 warn，不能影响主流程。
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { pad } from './util.js'
 
 const SNAPSHOT_FILE = /^tasks-(\d{4})-(\d{2})-(\d{2})\.sqlite$/
 const DAY_MS = 86_400_000
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000
 
-const pad = value => String(value).padStart(2, '0')
 const dayKey = now => {
   const date = new Date(now)
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`

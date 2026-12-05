@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto'
 import { assessDuplicate, exactDuplicateKey, overlapOfTokenSets, topicTokens } from './fact-text.js'
 import { getSetting, setSetting } from './ledger.js'
 import { FACT_CORRECTION_MARKER, GLOBAL_PROJECT, MEMORY_LIVE_SQL, projectKeyOf } from './memory.js'
+import { text } from './util.js'
 
 /** settings 键（单键 JSON，与 workspace_repo_index 同一种存法）。 */
 export const PREFERENCES_KEY = 'orchestrator_preferences'
@@ -71,7 +72,6 @@ export const PRESET_PREFERENCES = Object.freeze([
   }),
 ])
 
-const text = value => typeof value === 'string' ? value.trim() : ''
 
 /**
  * 归一化偏好条目：坏数据一律**丢弃单条**，不炸整体（与 config 归一化同一种取向）。
@@ -307,22 +307,6 @@ export function renderTaskPreferenceBlock(items, { maxItems = WORKER_MAX_ITEMS, 
   }
   return render(kept, omitted)
 }
-
-/**
- * 偏好写入的路由规则（审计 §5.3 待定项 2 的「不双写」落实方式）。
- *
- * 一条事实只落**一处**，落哪儿由 scope 决定，不存在两份真相：
- *   - **全局偏好**（`project` 缺省 / `global`）= 协调者的行为取向 → 只写 `settings.orchestrator_preferences`，
- *     每回合注入 L1 提示词；它**不注入**子会话（`task_detail` 的快照只含项目偏好）。
- *     它**不写** memories（否则就是双写），所以 `context({ mode: 'history' })` 查不到它。
- *   - **项目偏好**（给了 `project`）= 项目约定 → 只写 memories，按任务的 target 目录匹配后随
- *     `task_detail` 注入子会话（`loadTaskPreferences`）；它不进协调者提示词
- *     （协调者没有单一项目上下文，项目多了会撑爆 policy）。
- *
- * 为什么不是「双写 + 渲染侧只读 settings」：那只是让两份数据不打架，不是单一事实源；
- * 用户改了一处、另一处还是旧值，排障时无法回答「偏好到底以哪份为准」。
- */
-export const PREFERENCE_SCOPE_GLOBAL = 'global'
 
 /** `memory_note` 的返回文案：说清这条偏好去了哪儿、会不会生效、预算多少，别让人以为「记了就生效」。 */
 export const preferenceSavedHint = title => `已保存为协调者偏好（${title ?? '全局'}）：`

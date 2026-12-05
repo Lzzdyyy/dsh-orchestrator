@@ -7,6 +7,7 @@
 // 本模块只放纯映射与文案，交给 tools.js（创建期）与 queue/worktree.js（派发期）共用，
 // 避免「工具层一套、派发层一套」两处口径（R11/R19 的来源）。
 import { branchNameLooksValid } from './worktree.js'
+import { text as trim } from './util.js'
 // 状态事实源在叶子模块（无依赖），这里 re-export 保持既有 import 路径可用。
 export {
   WORKTREE_STATES, WORKTREE_STATE_CAPS, WORKTREE_CAP_KEYS, WORKTREE_TRANSITIONS,
@@ -67,7 +68,6 @@ export const askBranchHint = days => `仓库里近 ${days} 天有多个活跃分
 /** 面板 / 任务卡小标：只有真的隔离了才出现。 */
 export const WORKTREE_LIST_MARKER = '隔离'
 
-const trim = value => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * 约定式分支名校验：返回 `''`（合法）或一句原因。
@@ -406,7 +406,3 @@ export function worktreeDetailLines(task = {}) {
   ]
 }
 
-/** 面板「决定者」短文案。 */
-export function decisionSourceLabel(source) {
-  return source === 'task' ? '协调者传字段' : (source === 'config' ? '配置兜底' : '都没说（不隔离）')
-}

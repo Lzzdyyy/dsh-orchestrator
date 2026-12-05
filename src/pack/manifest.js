@@ -14,6 +14,7 @@
 // 调用方只需把 `errors` 原样展示（中文、可操作），不要自行猜哪条能忽略。
 
 import { parseSkillMarkdown } from '../skill-markdown.js'
+import { isObject, text } from '../util.js'
 
 export const PACK_SCHEMA_VERSION = 2
 
@@ -39,8 +40,6 @@ export const PUBLISHERS = Object.freeze(['builtin', 'factory'])
 /** 内置公众号包的 CLI 标识（技能正文与安装器共用，避免两处写死字符串）。 */
 export const WENYAN_CLI_ID = 'wenyan'
 
-const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * 相对路径校验：返回中文问题描述，合法时 undefined。

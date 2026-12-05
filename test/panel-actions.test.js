@@ -6,7 +6,17 @@ import {
 } from '../src/ledger.js'
 import { createPanelActions } from '../src/panel-actions.js'
 import { resolveMessageBody } from '../src/message-body.js'
+import { __resetHolds, isWriteHeld } from '../src/write-hold.js'
 import { tempDir, sampleBrief, markDone } from './helpers.js'
+
+/** 等到条件成立（动作链路里有若干 await，setImmediate 轮询足够）。 */
+const waitFor = async (predicate, label) => {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (predicate()) return
+    await new Promise(resolve => { setImmediate(resolve) })
+  }
+  assert.fail(`等待超时：${label}`)
+}
 
 function setup(options = {}) {
   const calls = { stop: [], send: [], release: [] }
@@ -936,8 +946,8 @@ test('detail 旧 followup 无 meta：按失败行推断，只归给最近一条'
 // 两段式终态（delivered）：待确认 → 确认交付（close）/ 追问（message）。
 // 门控与按钮同源：detail 下发 canClose / canFollowup，前端只渲染。
 // ---------------------------------------------------------------------------
-const deliveredTask = (db, title = '待确认') => {
-  const task = runningTask(db, title)
+const deliveredTask = (db, title = '待确认', extra = {}) => {
+  const task = runningTask(db, title, extra)
   transition(db, task.id, 'delivered')
   return getTask(db, task.id)
 }
@@ -1022,6 +1032,59 @@ test('delivered 追问与工具层同口径：同目录被占着就拒绝（409�
   assert.equal(ok.ok, true)
   assert.equal(calls.send.length, 1)
   assert.equal(getTask(db, first.id).status, 'running')
+  db.close()
+})
+
+test('面板重派也过写域判定：同 target 被另一条活跃任务占着 → RETRY_WRITE_CONFLICT，不建新任务、不排队', async () => {
+  const env = setup()
+  const { db, actions, queue } = await env.init()
+  const target = tempDir()
+  const failed = createTask(db, { brief: sampleBrief({ title: '失败任务', goal: 'g1' }), coordinatorSession: 's-1', targetDir: target })
+  transition(db, failed.id, 'running', { sessionId: 'c-f', target: 'c-f' })
+  transition(db, failed.id, 'failed', { error: 'boom' })
+  const busy = runningTask(db, '占位任务', { targetDir: target })
+
+  const rejected = await actions.retry(failed.id)
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.code, 'RETRY_WRITE_CONFLICT')
+  assert.match(rejected.error, /未重派任务/)
+  assert.match(rejected.error, /占位任务/)
+  assert.equal(listTasks(db).filter(task => task.retry_of === failed.id).length, 0, '被拒的重派不能建新任务')
+  assert.equal(queue.pumped, 0, '被拒的重派不排队、不派发')
+  assert.equal(getTask(db, busy.id).status, 'running', '占用任务不受影响')
+  db.close()
+})
+
+test('面板追问在投递窗口占住写域：窗口内同目录的重派被拒（RETRY_WRITE_CONFLICT），投递结束后释放占位', async () => {
+  __resetHolds()
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  const env = setup({
+    makeDispatcher: () => ({
+      async sendReliable() { await blocked; return { messageId: 'm-1' } },
+      releaseWritableRoots() {},
+      async stop() {},
+    }),
+  })
+  const { db, actions } = await env.init()
+  const target = tempDir()
+  const delivered = deliveredTask(db, '待确认', { targetDir: target })
+  const failed = createTask(db, { brief: sampleBrief({ title: '失败任务', goal: 'g1' }), coordinatorSession: 's-1', targetDir: target })
+  transition(db, failed.id, 'running', { sessionId: 'c-f', target: 'c-f' })
+  transition(db, failed.id, 'failed', { error: 'boom' })
+
+  const pending = actions.message(delivered.id, '再补一份说明')
+  await waitFor(() => isWriteHeld(delivered.id), '面板追问投递前占住写域')
+  const denied = await actions.retry(failed.id)
+  assert.equal(denied.ok, false)
+  assert.equal(denied.code, 'RETRY_WRITE_CONFLICT')
+  assert.equal(listTasks(db).filter(task => task.retry_of === failed.id).length, 0)
+
+  release()
+  const ok = await pending
+  assert.equal(ok.ok, true)
+  assert.equal(isWriteHeld(delivered.id), false, '投递结束必须释放占位')
+  __resetHolds()
   db.close()
 })
 

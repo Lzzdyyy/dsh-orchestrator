@@ -9,10 +9,9 @@ import { ensureArtifactDirectory } from '../artifact-store.js'
 import { renderBriefForTask } from '../brief.js'
 import { CHANGE_REVIEW_FIELDS, DELIVERY_LINES, PLAN_MESSAGE_NOTES } from '../copy.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from '../delivered.js'
-import { dependencyState, validateDepends } from '../deps.js'
 import { normalizeMessageId } from '../dispatch.js'
 import { objectiveForMessage } from '../goal.js'
-import { addMessage, createTask, getTask, lastSentMessageId, listTasks, retryChainIds, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, markReportExpected, setPlanState } from '../ledger.js'
+import { addMessage, createTask, getTask, lastSentMessageId, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, markReportExpected, setPlanState } from '../ledger.js'
 import { compactMessage } from '../message-body.js'
 import { followupGate, stopIsIdempotent } from '../panel-gates.js'
 import { approvalNote, dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planApproveGate, planPhaseMode, planStateOf, PLAN_STATE_LABEL, recordApproval } from '../plan-mode.js'
@@ -21,11 +20,11 @@ import { canTransition, statusLabel } from '../state.js'
 import { taskLabelWithRef } from '../task-label.js'
 import { TASK_REF_UNKNOWN } from '../task-ref.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
-import { retryWorktreeOf } from '../worktree.js'
-import { decideCreate, decideFollowup, decideRegrant } from '../write-gate.js'
-import { checkoutRejection, taskTargetDir } from '../write-guard.js'
+import { decideFollowup, decideRegrant } from '../write-gate.js'
+import { planRetry } from '../task-actions.js'
+import { taskTargetDir } from '../write-guard.js'
 import { acquireWriteHold, releaseWriteHold, touchWriteHold } from '../write-hold.js'
-import { RESUME_STATUS, RETRYABLE_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
+import { RESUME_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
 
 const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
 
@@ -98,12 +97,18 @@ export function createTaskMessageTool(deps) {
   // 所以「同 fixture 同输出」可断言（见 test/tools.test.js 的等价用例）；旧名已删，调用时由
   // index.js 的执行层 guard 返回可读迁移提示（src/tool-migrations.js）。
 
+  // 六个 action 的统一前置（**唯一顺序**：协调者闸门 → 主会话未打开 → 解析任务引用）。
+  // 顺序与文案一个字不变，只是从六处抄写收成一处——漏一道闸门就是一次越权（model_routes 曾漏 requireMain）。
+  const mainTask = (exec, rawTaskId) => {
+    const denied = requireMain(exec)
+    if (denied !== undefined) return { ok: false, message: denied }
+    if (unbound()) return { ok: false, message: UNBOUND_HINT }
+    return findTaskInput(rawTaskId)
+  }
+
   // 追加消息（原 task_message 的实现，行为不变）。
   const messageTask = async (args, exec) => {
-    const denied = requireMain(exec)
-    if (denied !== undefined) return denied
-    if (unbound()) return UNBOUND_HINT
-    const found = findTaskInput(args.task_id)
+    const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
     // 与面板「追加」按钮同源（src/panel-gates.js）：终态/等前置/待派发/失败/无会话各自给可执行提示。
@@ -306,10 +311,7 @@ export function createTaskMessageTool(deps) {
   // 写权限在协调者下一步续派投递的 post-send 授予。已 approved 的重批 = **retry grant**（只重试授予，
   // 不重写审计、不投递）：底层 `dispatcher.retryPlanGrant` 不调 `sendMessage`，所以消息绝不重复。
   const approveTask = async (args, exec) => {
-    const denied = requireMain(exec)
-    if (denied !== undefined) return denied
-    if (unbound()) return UNBOUND_HINT
-    const found = findTaskInput(args.task_id)
+    const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
     const gate = planApproveGate(task)
@@ -342,10 +344,7 @@ export function createTaskMessageTool(deps) {
 
   // 停止（原 task_stop 的实现，行为不变）。
   const stopTask = async (args, exec) => {
-    const denied = requireMain(exec)
-    if (denied !== undefined) return denied
-    if (unbound()) return UNBOUND_HINT
-    const found = findTaskInput(args.task_id)
+    const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
     // 「已收尾」判据与面板 stop 同源（stopIsIdempotent = releases 能力）：done/failed/cancelled/orphaned
@@ -386,84 +385,36 @@ export function createTaskMessageTool(deps) {
 
   // 重派（原 task_retry 的实现，行为不变）。
   const retryTask = async (args, exec) => {
-    const denied = requireMain(exec)
-    if (denied !== undefined) return denied
-    if (unbound()) return UNBOUND_HINT
-    const found = findTaskInput(args.task_id)
+    const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
-    if (!RETRYABLE_STATUS.has(task.status)) {
-      return toolFailure('RETRY_NOT_ALLOWED', { label: labelFor(task), statusLabel: labelOf(task.status) })
+    // 判定序列与面板层同一份（src/task-actions.js）；工具层不判「主会话失效先拒绝」（保持历史行为：建完再标 failed）。
+    const plan = planRetry({
+      db,
+      task,
+      mode: config?.sameDirGuard,
+      defaultDir: defaultDir(),
+      labelFor,
+      statusLabelOf: labelOf,
+    })
+    if (plan.ok !== true) {
+      if (plan.log !== undefined) log('task.retry.rejected', { taskId: task.id, detail: { ...plan.log, callId: exec?.callId } })
+      return toolFailure(plan.code, plan.fields)
     }
-    // 幂等：同一失败任务已有活跃重派 → 直接返回那一条（与面板 retry 同一口径，双击不会建第二条）。
-    const existing = listTasks(db, { active: true }).find(item => item.retry_of === task.id)
-    if (existing !== undefined) {
-      return `任务「${labelFor(task)}」已有活跃重派「${taskLabelWithRef(existing)}」（${labelOf(existing.status)}），未重复重派。`
+    if (plan.existing !== undefined) {
+      return `任务「${labelFor(task)}」已有活跃重派「${taskLabelWithRef(plan.existing)}」（${labelOf(plan.existing.status)}），未重复重派。`
     }
-    // 排除自己 + `retry_of` 链上的祖先/子孙：`waiting_user` 也是活跃态，且链上旧尝试与当前任务
-    // title/goal 逐字相同（重派沿用原 brief）；只有**链外**的同名同目标活跃任务才算重复。
-    const chain = retryChainIds(db, task.id)
-    const duplicate = listTasks(db, { active: true })
-      .find(item => !chain.has(item.id) && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
-    if (duplicate !== undefined) {
-      return toolFailure('RETRY_DUPLICATE_ACTIVE', {
-        label: taskLabelWithRef(duplicate),
-        statusLabel: labelOf(duplicate.status),
+    if (plan.note !== '') {
+      log('task.retry.concurrent-write', {
+        taskId: task.id,
+        detail: { mode: plan.mode, targetDir: plan.retryTarget ?? null, callId: exec?.callId },
       })
     }
     const current = status()
-    const depends = validateDepends(db, task.depends_on)
-    if (depends.ok === false) return toolFailure('RETRY_DEPENDS_INVALID', { reason: depends.error })
-    const depState = dependencyState(db, { depends_on: depends.ids })
-    // P9：隔离任务重派复用原检出（目录还在就复用，被清理过按原基线重建）；普通任务零变化。
-    const retryWorktree = retryWorktreeOf(task)
-    const retryTarget = retryWorktree === null ? task.target_dir : (task.brief?.target ?? task.target_dir)
-    // P0-2：重派等于「给新任务写权限」，以前完全绕过写域判定（`decideWriteGuard` 只在 task_create 里）。
-    // 这里用**同一个门面**在同一个同步段里判完再建（中间没有 await，并发也不会一起通过）。
-    // 隔离任务（复用/新建检出）不占原 target → 跳过 target/写域判定，改成判它要复用的检出有没有被占。
-    const isolatedRetry = retryWorktree !== null
-    const retryGuard = decideCreate({
-      db,
-      // F：无 target 的老任务按协调者 cwd 归一（判定口径与派发一致）。
-      target: retryTarget ?? defaultDir(),
-      scopes: task.write_scopes,
-      dependsOn: depends.ids,
-      mode: config?.sameDirGuard,
-      skipChecks: isolatedRetry || task.read_only === true,
-    })
-    if (retryGuard.action === 'reject') {
-      log('task.retry.rejected', {
-        taskId: task.id,
-        detail: {
-          reason: retryGuard.targetConflicts.length > 0 ? 'same-dir' : 'write-scope',
-          mode: retryGuard.mode,
-          targetDir: retryTarget ?? null,
-          conflicts: [...retryGuard.targetConflicts, ...retryGuard.scopeConflicts].map(({ task: item }) => item.id),
-          callId: exec?.callId,
-        },
-      })
-      return toolFailure('RETRY_WRITE_CONFLICT', { label: labelFor(task), reason: retryGuard.text })
-    }
-    if (retryGuard.note !== '') {
-      log('task.retry.concurrent-write', {
-        taskId: task.id,
-        detail: { mode: retryGuard.mode, targetDir: retryTarget ?? null, callId: exec?.callId },
-      })
-    }
-    // 复用检出：同一份 worktree 被另一条活跃任务占着 → 两个子会话会互相踩 git 索引，必须拒。
-    if (isolatedRetry && retryWorktree.state === 'reused') {
-      const regrant = decideRegrant({ db, task, kind: 'retry', mode: config?.sameDirGuard, fallbackTarget: defaultDir() })
-      if (regrant.action === 'reject' && regrant.checkoutConflicts.length > 0) {
-        log('task.retry.rejected', {
-          taskId: task.id,
-          detail: { reason: 'checkout-busy', path: retryWorktree.path ?? null, conflicts: regrant.checkoutConflicts.map(({ task: item }) => item.id), callId: exec?.callId },
-        })
-        return toolFailure('RETRY_WRITE_CONFLICT', {
-          label: labelFor(task),
-          reason: checkoutRejection({ path: retryWorktree.path, conflicts: regrant.checkoutConflicts }),
-        })
-      }
-    }
+    const depends = plan.depends
+    const depState = plan.depState
+    const retryWorktree = plan.retryWorktree
+    const retryTarget = plan.retryTarget
     // G1：旧尝试的目标到此为止（failed/orphaned），清掉后再建新任务；新子会话派发时重新 create。
     void goalBridge?.clear?.(task.id, task.session_id)
     const retried = createTask(db, {
@@ -523,10 +474,7 @@ export function createTaskMessageTool(deps) {
   // retry = 新任务 + 新子会话（上下文污染、换检出/权限、会话不可达时用）。纪律（真机踩过的反面）：
   // 投递失败**绝不静默新建任务**——任务留在原状态，由协调者决定改派。
   const resumeTask = async (args, exec) => {
-    const denied = requireMain(exec)
-    if (denied !== undefined) return denied
-    if (unbound()) return UNBOUND_HINT
-    const found = findTaskInput(args.task_id)
+    const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
     const history = countTaskMessages(db, task.id)
@@ -639,10 +587,7 @@ export function createTaskMessageTool(deps) {
 
   // 确认交付（原 task_close 的实现，行为不变）。
   const closeTask = async (args, exec) => {
-    const denied = requireMain(exec)
-    if (denied !== undefined) return denied
-    if (unbound()) return UNBOUND_HINT
-    const found = findTaskInput(args.task_id)
+    const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
     const outcome = closeDelivered({

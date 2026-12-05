@@ -18,7 +18,17 @@ import {
 } from '../src/write-guard.js'
 import { loadConfig } from '../src/config.js'
 import { renderCoordinatorPolicy } from '../index.js'
+import { __resetHolds, isWriteHeld } from '../src/write-hold.js'
 import { tempDir, sampleBrief, endReportedTurn } from './helpers.js'
+
+/** 等到条件成立（工具链路里有若干 await，setImmediate 轮询足够）。 */
+const waitFor = async (predicate, label) => {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (predicate()) return
+    await new Promise(resolve => { setImmediate(resolve) })
+  }
+  assert.fail(`等待超时：${label}`)
+}
 
 // —— 一、纯函数 ——
 
@@ -725,6 +735,54 @@ test('重派（task_message action:retry）不受影响：失败任务腾出目�
   const retried = await call('task_message', { action: 'retry', task_id: task.id })
   assert.match(retried, /已重派/)
   assert.equal(listTasks(db, { active: true }).length, 1)
+  db.close()
+})
+
+test('重派也过写域判定：同 target 被另一条活跃任务占着 → 拒绝，台账不新增任务、不派发', async () => {
+  const { db, dispatcher, call } = await setup()
+  const target = tempDir()
+  await call('task_create', { ...sampleBrief({ title: '会失败', goal: 'g1' }), target })
+  const old = listTasks(db, { active: true })[0]
+  transition(db, old.id, 'failed', { error: 'boom' })
+  // 另一条任务占着同一个目录（title/goal 不同，避免撞「链外同名重复」那条判定）。
+  await call('task_create', { ...sampleBrief({ title: '占位任务', goal: 'g2' }), target })
+  const spawnsBefore = dispatcher.calls.filter(item => item[0] === 'spawn').length
+
+  const denied = await call('task_message', { action: 'retry', task_id: old.id })
+  assert.match(denied, /未重派任务/)
+  assert.match(denied, /占位任务/)
+  assert.equal(listTasks(db, { active: true }).length, 1, '被拒的重派不能建新任务')
+  assert.equal(listTasks(db).filter(task => task.retry_of === old.id).length, 0)
+  assert.equal(dispatcher.calls.filter(item => item[0] === 'spawn').length, spawnsBefore, '被拒的重派不能派发')
+  db.close()
+})
+
+test('投递窗口占位：追问在 await 投递期间占住写域，同目录并发 task_create 被拒；投递结束后释放', async () => {
+  __resetHolds()
+  const { db, dispatcher, call } = await setup()
+  const target = tempDir()
+  await call('task_create', { ...sampleBrief({ title: '待确认任务', goal: 'g1' }), target })
+  const first = listTasks(db, { active: true })[0]
+  await call('task_report', { task_id: first.id, status: 'done', summary: '完成' }, { agent: { id: first.session_id } })
+  assert.equal(getTask(db, first.id).status, 'delivered')
+
+  // 把投递卡在 await 窗口里：这时写域必须已经被占住，否则并发 task_create 能通过判定。
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  const original = dispatcher.sendReliable.bind(dispatcher)
+  dispatcher.sendReliable = async (...args) => { await blocked; return original(...args) }
+
+  const pending = call('task_message', { task_id: first.id, message: '再补一份说明' })
+  await waitFor(() => isWriteHeld(first.id), '追问投递前占住写域')
+  const denied = await call('task_create', { ...sampleBrief({ title: '并发新任务', goal: 'g2' }), target })
+  assert.match(denied, /未创建任务/)
+  assert.equal(listTasks(db, { active: true }).length, 1)
+
+  release()
+  const ok = await pending
+  assert.match(ok, /已把消息追加给任务/)
+  assert.equal(isWriteHeld(first.id), false, '投递结束必须释放占位')
+  __resetHolds()
   db.close()
 })
 

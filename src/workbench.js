@@ -20,6 +20,7 @@ import {
 import { statusLabel } from './state.js'
 import { statusesWith } from './status-facts.js'
 import { taskLabel, taskLabelWithRef } from './task-label.js'
+import { pad, text } from './util.js'
 import { taskRefTokenOfAny } from './task-ref.js'
 
 /** 工作台投影的硬上限（防止一个大组/一个长窗口把面板拖死）。 */
@@ -38,8 +39,7 @@ export const WORKBENCH_LIMITS = Object.freeze({
   graphExternalDeps: 60,
 })
 
-/** 组名 / 自动化标题 / 话术的长度上限（标题跟宿主 `title ≤ 120` 对齐）。 */
-export const GROUP_NAME_MAX = 40
+/** 自动化标题 / 话术的长度上限（标题跟宿主 `title ≤ 120` 对齐）。 */
 export const AUTOMATION_TITLE_MAX = 120
 export const AUTOMATION_PROMPT_MAX = 2000
 
@@ -47,8 +47,6 @@ const ACTIVE_FOR_GROUP = statusesWith('active')
 const DAY_MS = 24 * 60 * 60 * 1000
 const PLAN_WINDOW_MS = 366 * DAY_MS * 2
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
-const pad = value => String(value).padStart(2, '0')
 
 /** 本地时区名（宿主没有 zone 服务；与日报 `digest.js` 同口径，取系统时区）。 */
 export function localZone() {

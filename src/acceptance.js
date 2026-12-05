@@ -15,6 +15,7 @@
 import { spawn as spawnProcess } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { planCheckSpawn, searchedText } from './check-command.js'
+import { text } from './util.js'
 
 /** 单任务最多几条检查（再多就该拆任务了，也避免交付时长时间阻塞）。 */
 export const MAX_CHECKS = 5
@@ -36,7 +37,6 @@ export const FAILURE_OUTPUT_LINES = 10
 const MAX_NAME_CHARS = 80
 const CHECK_FIELDS = new Set(['name', 'command', 'timeoutMs', 'skipIfMissing'])
 
-const text = value => typeof value === 'string' ? value.trim() : ''
 const isPlainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 
 // argv 里的普通参数直接展示；含空白或 shell 元字符的用 JSON 引号包起来，和终端里看到的接近。

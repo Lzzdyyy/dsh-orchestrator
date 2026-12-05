@@ -15,16 +15,15 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { cliEnvironment } from './install.js'
+import { text } from '../util.js'
 
-/** 文颜默认主题/高亮（技能与确认卡文案共用）。 */
+/** 文颜默认主题（技能与确认卡文案共用）。 */
 export const DEFAULT_THEME = 'default'
-export const DEFAULT_HIGHLIGHT = 'solarized-light'
 
 /** 草稿记录文件名（相对工作目录）。 */
 export const DRAFT_RECORD = join('out', 'draft.json')
 
 const TAIL = 8 * 1024
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /**
  * 从 install.json 解析可执行调用。

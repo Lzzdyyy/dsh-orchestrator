@@ -287,10 +287,6 @@ export const CHAIN_AUTO_TOOL_DESC = '链式自动放行：参数只接受 "auto"
 
 /** task_create 回执的补充行：让协调者在建链那一刻就知道这条链不会再卡在确认上。 */
 
-/** task_report done 的回执（替代 deliveredReceiptNote）：子会话拿到的是「已自动放行」而不是「等确认」。 */
-export const CHAIN_AUTO_RECEIPT_NOTE = '交付即自动放行（有下游在等）：本任务已自动确认完成并唤醒下游；'
-  + 'done 不能追问；要改请 resume 续跑原会话（写域判定仍生效）或重派。'
-
 /** 通知正文追加句（结算与 task_report 两条交付路径共用）：协调者看到的是「已完成」，不再被要求去 close。 */
 export const CHAIN_AUTO_NOTICE = '链式自动放行（有下游在等）：已自动确认完成并唤醒下游；'
   + 'done 不能追问，要改请 resume 续跑原会话或 retry 新任务'

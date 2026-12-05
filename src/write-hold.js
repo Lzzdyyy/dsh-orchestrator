@@ -17,6 +17,7 @@
 // 展开成「虚拟任务」后交给 write-guard 的既有谓词（`occupiesTarget` / `occupiesCheckout` 等），
 // 所以判定函数一行都不用改：hold 的 status 固定 `running`（活跃且未交付），read_only=false。
 import { resolve, sep } from 'node:path'
+import { text } from './util.js'
 
 export const DEFAULT_WRITE_HOLD_TTL_MS = 120_000
 
@@ -31,7 +32,6 @@ const log = (event, fields) => {
   try { logSink(event, fields) } catch { /* 日志失败不影响占位 */ }
 }
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 // 与 write-guard 的 `normalizePath` / `pathsOverlap` 同口径（write-guard 依赖本模块的 heldTaskView，
 // 反向 import 会成环，所以这里保留一份最小实现；口径变化时两处一起改）。

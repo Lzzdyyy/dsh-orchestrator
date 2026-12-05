@@ -3,6 +3,7 @@
 // 为什么不直接存 classifyToolFailure 的 hit：`exitCode` / `sandboxMode` 是 watcher 的内部形态，
 // 落库与工具回执需要稳定、可版本化的字段；也不接受模型随手编的自由对象（只认明确信号）。
 import { TOOL_FAILURE_HEAD_MAX, redactHomePath } from './child-tool-failure.js'
+import { text } from './util.js'
 
 export const FAILURE_RECORD_VERSION = 1
 
@@ -29,7 +30,6 @@ const ACTION_TEXT = Object.freeze({
 
 const CATEGORY = /^[a-z][a-z0-9_]{0,63}$/
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 const identifier = (value, max = 64) => {
   const raw = text(value)

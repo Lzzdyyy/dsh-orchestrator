@@ -21,6 +21,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { text } from '../util.js'
 
 /** 安装确认卡上的实测数据（来源：reports/pack-spike.md §4；改数据必须重测并更新报告）。 */
 export const MEASURED_INSTALL = Object.freeze({
@@ -39,7 +40,6 @@ export const INSTALL_TIMEOUT_MS = 10 * 60 * 1000
 /** 尾部日志上限（`install.json` 里只留这么多，避免把状态文件撑爆）。 */
 export const TAIL_BYTES = 8 * 1024
 
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /** 取 node 候选：`DSH_NODE_EXECUTABLE` → 宿主 primary runtime → 当前 execPath → PATH。 */
 export function resolveNodeCandidates({ env = process.env, exists = existsSync, execPath = process.execPath } = {}) {

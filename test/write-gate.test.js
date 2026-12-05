@@ -11,7 +11,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openLedger, createTask, setTaskWorktree, transition } from '../src/ledger.js'
-import { decideCreate, decideDispatchGrant, WRITE_GRANT_ACTIONS } from '../src/write-gate.js'
+import { decideCreate, decideDispatchGrant } from '../src/write-gate.js'
 import { acquireWriteHold, __resetHolds } from '../src/write-hold.js'
 import { tempDir, sampleBrief } from './helpers.js'
 
@@ -65,40 +65,16 @@ test("S1：`registerWritableRoot(` 在 src/** 只出现 1 次，且在 dispatch.
   assert.equal(ensure.includes('grantWritableRoot('), true)
 })
 
-test('S2/S5：WRITE_GRANT_ACTIONS 覆盖六个写权限动作、approve 不登记、每个函数体命中判定调用', () => {
-  const expected = [
-    'src/panel-actions.js:message',
-    'src/panel-actions.js:retry',
-    'src/tools/task-message.js:messageTask',
-    'src/tools/task-message.js:resumeTask',
-    'src/tools/task-message.js:retryTask',
-    'src/tools/task-create.js:task_create',
-  ]
-  const actual = WRITE_GRANT_ACTIONS.map(entry => `${entry.file}:${entry.fn}`)
-  assert.deepEqual(actual.sort(), expected.sort())
-  // 批准只记账：登记表里不能有 approve 类动作（写权限在 post-send 的 grantWritableRoot chokepoint）。
-  assert.equal(WRITE_GRANT_ACTIONS.some(entry => entry.kind === 'approve'), false)
-  const anchors = {
-    messageTask: 'const messageTask = async ',
-    resumeTask: 'const resumeTask = async ',
-    retryTask: 'const retryTask = async ',
-    message: 'const message = async (taskId',
-    retry: 'const retry = async taskId',
-    task_create: "wrap('task_create'",
-  }
-  for (const entry of WRITE_GRANT_ACTIONS) {
-    const source = read(entry.file)
-    const anchor = anchors[entry.fn]
-    const body = fnBody(source, anchor, entry.fn === 'task_create' ? { arrow: true } : {})
-    for (const call of entry.calls) {
-      assert.equal(body.includes(`${call}(`), true, `${entry.file} 的 ${entry.fn} 必须命中 ${call}`)
-    }
-    // 占位原语可以收在同一个文件的 helper 里（`holdWriteDomain`），但它必须真的 acquire（不许只判不占）。
-    if (entry.calls.includes('holdWriteDomain')) {
-      assert.equal(fnBody(source, 'const holdWriteDomain = ', { arrow: true }).includes('acquireWriteHold('), true, `${entry.file} 的 holdWriteDomain 必须 acquireWriteHold`)
-    }
-  }
-})
+// S2/S5（源码文本断言，审计后删）：原用例靠 `WRITE_GRANT_ACTIONS` 登记表 + `fnBody` 断言「六个写权限动作的函数体里
+// 命中了判定调用」，与实现写法强绑定（提取共享函数 / 拆文件就红），且只能证明「写了调用」而不是「真的拦得住」。
+// 现在改用行为断言——写域被占就拒绝、投递窗口内真的占住写域：
+//   - test/write-guard.test.js：'重派也过写域判定：同 target 被另一条活跃任务占着 → 拒绝，台账不新增任务、不派发'、
+//     '投递窗口占位：追问在 await 投递期间占住写域，同目录并发 task_create 被拒；投递结束后释放'；
+//   - test/panel-actions.test.js：'面板重派也过写域判定：… → RETRY_WRITE_CONFLICT，不建新任务、不排队'、
+//     '面板追问在投递窗口占住写域：窗口内同目录的重派被拒（RETRY_WRITE_CONFLICT），投递结束后释放占位'。
+// 「批准（approve）只记账、不授予写权限」同理改由行为守住：test/plan-mode.test.js 的
+// 'P0-4 approve：首批准 = 纯记账（plan_state=approved + accepted_kind=plan，不投递、不调 dispatcher）'，
+// 以及本文件 decideDispatchGrant 的派发 chokepoint 用例（真正授予发生在 post-send，那里再判一次写域）。
 
 test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFollowupGuard/decideRegrantGuard）", () => {
   const banned = ['decideWriteGuard', 'decideFollowupGuard', 'decideRegrantGuard']
@@ -135,13 +111,12 @@ test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 
   }
 })
 
-test('S6：stop/close/终态命中 releaseWriteHold；approve 不在登记表', () => {
+test('S6：stop/close/终态命中 releaseWriteHold', () => {
   assert.equal(fnBody(read('src/tools/task-message.js'), 'const stopTask = async ').includes('releaseWriteHold('), true)
   assert.equal(fnBody(read('src/delivered.js'), 'export function closeDelivered(', { params: true }).includes('releaseWriteHold('), true)
   const index = read('index.js')
   const onTerminal = index.slice(index.indexOf('onTerminal: ('), index.indexOf('onTerminal: (') + 1200)
   assert.equal(onTerminal.includes('releaseWriteHold('), true)
-  assert.equal(WRITE_GRANT_ACTIONS.some(entry => entry.kind === 'approve'), false)
 })
 
 test("S8'：已删符号零出现（src/** 与 test/**，含注释）", () => {

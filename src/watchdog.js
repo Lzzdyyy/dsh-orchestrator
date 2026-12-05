@@ -9,6 +9,7 @@
 //   - 关闭：idleWatchdog:false 时不装定时器、scan 直接返回 skipped:'disabled'。
 import { listTasks } from './ledger.js'
 import { statusesWith } from './status-facts.js'
+import { noticeIdentity } from './notify.js'
 
 // 只看 running（`watchdog` 能力）：waiting_user / waiting_auth 是故意停下的，终态不在巡检范围。
 export const WATCHDOG_STATUSES = new Set(statusesWith('watchdog'))
@@ -125,11 +126,7 @@ export function createIdleWatchdog({
   }
 
   const itemsOf = entries => entries.map(({ task, idleMs }) => ({
-    taskId: task.id,
-    title: task.title,
-    displayName: typeof labelFor === 'function' ? labelFor(task) : task.title,
-    readOnly: task.read_only === true,
-    access: task.access === 'full' ? 'full' : null,
+    ...noticeIdentity(task, typeof labelFor === 'function' ? labelFor(task) : task.title),
     status: 'stalled',
     summary: `running 已 ${minutesOf(idleMs)} 分钟没有心跳/消息/状态变化，可能卡住（看门狗只告警，不改状态）`,
     // system:true 让 index 的 send 接受「没有子会话 sender」的系统通知（与启动对账一致）。

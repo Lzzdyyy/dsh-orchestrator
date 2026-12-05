@@ -350,9 +350,6 @@ export const LAYER_NAME = Object.freeze(Object.fromEntries(PROMPT_LAYERS.map(lay
  * P1-C：句子本体已收口到 `src/copy.js`（这里只做分层出口，避免「同一句话两处定义」）。
  */
 
-/** 子会话问不了用户（平台约束，W1 的 BLOCKED_HINT / CONFIRM_HINT 已含此事实）。 */
-export const WORKER_CANNOT_ASK = '子会话调 ask_user_question 会被平台拒（DELEGATED_CALLER）'
-
 /** present 的产品上限（L1 规则与通知 hint 共用）。 */
 export const PRESENT_MAX_FILES = 4
 export const PRESENT_LIMIT_TEXT = `1-${PRESENT_MAX_FILES} 个最关键的`

@@ -10,7 +10,6 @@
 // 安装确认卡与面板同源（`MEASURED_INSTALL` 来自 reports/pack-spike.md 的实测），默认建议是「取消」。
 
 import { MEASURED_INSTALL } from './install.js'
-import { envSummary } from './env.js'
 
 export const CAPABILITY_PACK_ACTIONS = Object.freeze([
   'list', 'describe', 'create', 'update', 'delete', 'open', 'install', 'uninstall', 'health', 'export-static',
@@ -220,7 +219,3 @@ export function createCapabilityPackTool({ packs, wrap, schema }) {
   })
 }
 
-/** 面板用环境变量视图（只读；`envSummary` 是唯一实现，避免两处各拼一份）。 */
-export function packEnvView(manifest, env = process.env) {
-  return envSummary(manifest, env)
-}

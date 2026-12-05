@@ -39,8 +39,6 @@ import { onboardingKey } from './onboarding.js'
 import { isInside } from './artifact-location.js'
 
 export const PRESET_ID = 'dsh-orchestrator-coordinator'
-export const WORKER_PRESET_ID = 'dsh-orchestrator-worker'
-export const MAIN_SESSION_HINT = '尚未打开主会话，请先从面板「打开主会话」。'
 // C（主会话权限徽标一致性）：协调者会话的权限预设钉成宿主的出厂只读预设
 // （`read-only` = 沙箱 read-only + 审批 ask）。理由：协调者预设里没有 read/write/bash，
 // 而宿主给新会话的默认预设是 `workspace-write`，输入区徽标就显示「工作区写入」——徽标说能写、

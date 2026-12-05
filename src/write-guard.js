@@ -35,12 +35,12 @@ import { statusLabel } from './state.js'
 import { hasCap } from './status-facts.js'
 // 写域瞬时占位：追问/续跑/批准在「guard 通过 → 真正投递」之间先占住目标（内存 hold，不动状态机）。
 import { heldTaskView } from './write-hold.js'
+import { text as trim } from './util.js'
 
 /** 防护档位：require（默认，拒绝）/ warn（只警告）/ off（关闭）。 */
 export const SAME_DIR_GUARD_MODES = Object.freeze(['require', 'warn', 'off'])
 export const DEFAULT_SAME_DIR_GUARD = 'require'
 
-const trim = value => (typeof value === 'string' ? value.trim() : '')
 
 /** 路径归一：解析成绝对路径、去尾部分隔符；Windows 大小写不敏感。空值返回 ''。 */
 export function normalizePath(value) {

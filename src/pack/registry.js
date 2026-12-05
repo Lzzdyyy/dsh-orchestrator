@@ -1,3 +1,5 @@
+import { isObject, text } from '../util.js'
+
 // 能力包 registry：`$DSH_HOME/state/orchestrator/capability-packs/registry.json` 的纯模型。
 //
 // 为什么 registry 不直接扫目录：目录是「文件事实」，registry 是「插件承诺」——预设注册过、
@@ -9,8 +11,6 @@
 
 export const REGISTRY_SCHEMA_VERSION = 1
 
-const isObject = value => typeof value === 'object' && value !== null && !Array.isArray(value)
-const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /** 空 registry（新装/文件缺失时的唯一形态）。 */
 export function emptyRegistry() {
@@ -41,34 +41,10 @@ export function normalizeRegistry(raw) {
   return { schemaVersion: REGISTRY_SCHEMA_VERSION, packages }
 }
 
-/** 从 manifest 生成 registry 条目（dir 是包根绝对路径）。 */
-export function entryFromManifest(manifest, { dir, now = Date.now, previous } = {}) {
-  return {
-    id: manifest.id,
-    name: manifest.name,
-    publisher: manifest.publisher,
-    version: manifest.version,
-    presetId: manifest.preset.id,
-    dir,
-    createdAt: Number.isFinite(previous?.createdAt) ? previous.createdAt : now,
-    updatedAt: now,
-    lastOpenedAt: Number.isFinite(previous?.lastOpenedAt) ? previous.lastOpenedAt : null,
-  }
-}
-
 /** upsert：返回**新** registry（不原地改，方便调用方拿前后两份做 diff/回滚）。 */
 export function upsertEntry(registry, entry) {
   const base = normalizeRegistry(registry)
   return { ...base, packages: { ...base.packages, [entry.id]: entry } }
-}
-
-/** 删除条目：返回新 registry；不存在时原样返回等价新对象。 */
-export function removeEntry(registry, id) {
-  const base = normalizeRegistry(registry)
-  if (base.packages[id] === undefined) return base
-  const packages = { ...base.packages }
-  delete packages[id]
-  return { ...base, packages }
 }
 
 /** 只更新「上次打开时间」；条目不存在返回 undefined（不凭空造条目）。 */
@@ -79,8 +55,3 @@ export function touchOpened(registry, id, now = Date.now) {
   return { ...base, packages: { ...base.packages, [id]: { ...entry, lastOpenedAt: now } } }
 }
 
-/** 列表视图（按名称排序，面板直接吃）。 */
-export function listEntries(registry) {
-  const base = normalizeRegistry(registry)
-  return Object.values(base.packages).sort((left, right) => left.name.localeCompare(right.name, 'zh-Hans-CN'))
-}

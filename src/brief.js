@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 // P1-C 文案单源：访问级别这一行与 task_detail / 工具回执 / 状态行是同一句（src/copy.js）。
 import { ACCESS_FULL } from './copy.js'
+import { text } from './util.js'
 // 兼容出口：这些常量曾经分别住在 brief.js / prompt-layers.js，外部按旧路径 import 仍然可用。
 import { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, WORKTREE_INSTALL_HINT } from './copy.js'
 
@@ -21,7 +22,6 @@ export { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, WORKTREE_INSTALL_HINT }
 // 版本 B《ID 出口网关》：brief 写**任务引用**（tk-xxxxxx），不写台账内部编号——子会话手里没有
 // t-xxxx，也就抄不进它给用户的回复（这是「结构性去 id」的第一层）。
 
-const text = value => typeof value === 'string' ? value.trim() : ''
 const single = value => text(value).replace(/[\r\n]+/g, ' ')
 const list = value => Array.isArray(value) ? value.map(text).filter(Boolean) : []
 

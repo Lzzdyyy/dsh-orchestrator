@@ -8,9 +8,6 @@
 // 这个模块是纯函数：不知道配置在哪、不写盘、不发请求。落盘口径（只存自定义角色 + 改动过的内置覆盖）
 // 在 `storedRolesOf`，生效口径（补齐内置）在 `completeRoleTable`。
 
-/** 内置角色的固定顺序（UI 列表 / L1 目录 / task_create 可用清单都按这个顺序）。 */
-export const BUILTIN_ROLE_IDS = Object.freeze(['plan', 'research', 'implement', 'fix', 'refactor', 'review'])
-
 /** 偏重推理的档位序列：计划/调研/修复/复核要先想清楚。 */
 const EFFORT_DELIBERATE = Object.freeze(['high', 'max', 'medium', 'low'])
 /** 偏重执行的档位序列：实现/重构以中等强度为主。 */

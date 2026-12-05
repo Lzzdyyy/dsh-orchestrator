@@ -10,11 +10,6 @@
 //   2. 台账/日志/handoff JSONL 不清洗（那里必须保留 id：排障与审计的索引键）。
 //   3. 只处理「任务编号」这一种标识；会话 id 属于平台标识，回执里按用户拍板**保留**。
 //   4. 不做 HTML/Markdown 转义（清洗只换值，不动结构）。
-import { TASK_ID_RE } from './task-ref.js'
-
-/** 全串形态判定：整个字段就是一个编号（`task_create.title` 这种短字段的快速路径）。 */
-export const isTaskIdText = value => typeof value === 'string' && TASK_ID_RE.test(value.trim())
-
 // 只扫描「像任务编号」的片段，命中后再查台账确认（不做模糊/前缀匹配）。
 const ID_IN_TEXT = /\bt-[0-9a-z]{4,32}\b/g
 
@@ -51,9 +46,3 @@ export function sanitizeUserFacing(text, { refOf, onHit } = {}) {
   return createUserFacingSanitizer({ refOf, onHit })(text)
 }
 
-/** 清洗一组字符串（选项列表这种）：空值/非字符串原样丢弃，不做占位。 */
-export function sanitizeUserFacingList(values, options) {
-  if (!Array.isArray(values)) return []
-  const sanitize = createUserFacingSanitizer(options)
-  return values.map(value => sanitize(value))
-}

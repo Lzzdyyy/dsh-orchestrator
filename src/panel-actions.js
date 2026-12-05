@@ -9,38 +9,36 @@ import {
   addMessage, clearTaskQuestion, createTask, deleteTask, findRecentDeliveredFollowup, getTask, listTasks,
   recentMessages, retryChainIds, setMessageDelivery, setTaskError, transition, touchTask, incrementAttempts, markReportExpected,
 } from './ledger.js'
-import { dependencyState, validateDepends } from './deps.js'
-import { taskLabel, taskLabelWithRef } from './task-label.js'
+import { taskLabel } from './task-label.js'
 import { refsInText, taskRefInfo, taskRefTokenOfAny } from './task-ref.js'
 import { ensureArtifactDirectory } from './artifact-store.js'
 import { statusLabel } from './state.js'
 import { panelFailure } from './action-errors.js'
 // P0-2/P0-3：面板「追加」与 task_message 同口径——判定走 write-gate 门面（共用同一份判定 + 内存占位），
 // 面板重派（retry）同样必须在建任务前判写域（以前这里完全绕过）。
-import { decideCreate, decideFollowup, decideRegrant } from './write-gate.js'
+import { decideFollowup } from './write-gate.js'
 import { acquireWriteHold, releaseWriteHold, touchWriteHold } from './write-hold.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
-import { checkoutRejection, taskTargetDir } from './write-guard.js'
+import { taskTargetDir } from './write-guard.js'
 import { objectiveForMessage } from './goal.js'
 // P0-4：面板**没有**批准入口（plan-approve 仍是 UNKNOWN_ENDPOINT 的反例清单），message 只记讨论/修订。
 // 已批准计划任务的写入意图走 `send(..., { planApproved:true })`（授权在 post-send），面板不再有切沙箱前置。
 import { dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planPhaseMode, planStateOf } from './plan-mode.js'
 import { normalizeMessageId } from './dispatch.js'
 import { PLAN_MESSAGE_NOTES } from './copy.js'
-import { retryWorktreeOf } from './worktree.js'
 import {
-  ACTIVE_STATUSES, RETRYABLE_STATUSES, TERMINAL_STATUSES, canClose, canDelete, canFollowup,
+  ACTIVE_STATUSES, TERMINAL_STATUSES, canClose, canDelete, canFollowup,
   closeGate, deleteGate, followupGate, stopIsIdempotent,
 } from './panel-gates.js'
 import { statusesWith } from './status-facts.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from './delivered.js'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from './handoff.js'
+import { planRetry } from './task-actions.js'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
 const TERMINAL = new Set(TERMINAL_STATUSES)
 const ACTIVE = new Set(ACTIVE_STATUSES)
-const RETRYABLE = new Set(RETRYABLE_STATUSES)
 const WAITING = new Set(statusesWith('waiting'))
 // 可续派（追问）的状态：投递成功后从这些状态回到 running（running 上续派不改状态，所以不是它）。
 const RESUMABLE = new Set(statusesWith('resumable'))
@@ -411,72 +409,32 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
   const retry = async taskId => {
     const task = getTask(db, String(taskId ?? ''))
     if (task === undefined) return panelFailure('TASK_NOT_FOUND', { taskId })
-    // 门控：只允许能力表标了 retryable 的状态（failed / orphaned / waiting_user）；
-    // running / 排队 / waiting_dep / 终态都不给重派。
-    if (!RETRYABLE.has(task.status)) {
-      return panelFailure('RETRY_NOT_ALLOWED', { label: taskLabel(task), statusLabel: statusLabel(task.status) })
-    }
-    // 幂等：同一失败任务已有活跃重派（pending/running/等待依赖/等待用户）→ 直接返回那一条，
-    // 双击或两个面板同时点「重派」不会建出第二条。
-    const existing = listTasks(db, { active: true }).find(item => item.retry_of === task.id)
-    if (existing !== undefined) {
-      return { ok: true, taskId: existing.id, status: existing.status, already: true, retryOf: task.id }
-    }
-    // 排除自己 + `retry_of` 链上的祖先/子孙：waiting_user 也是活跃态，且链上旧尝试与当前任务
-    // title/goal 逐字相同（重派沿用原 brief）；只有**链外**的同名同目标活跃任务才算重复。
-    const chain = retryChainIds(db, task.id)
-    const duplicate = listTasks(db, { active: true })
-      .find(item => !chain.has(item.id) && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
-    if (duplicate !== undefined) {
-      return panelFailure('RETRY_DUPLICATE_ACTIVE', { label: taskLabelWithRef(duplicate), statusLabel: statusLabel(duplicate.status) })
-    }
-    const depends = validateDepends(db, task.depends_on)
-    if (depends.ok === false) return panelFailure('RETRY_DEPENDS_INVALID', { reason: depends.error })
     const status = current()
-    // 与工具层重派（task_message action:retry）的口径差异：面板在主会话失效时先拒绝，避免建一条必失败的 ghost；
-    // 工具层保持历史行为（创建后标 failed 再抛错），两边错误码/文案仍共用 action-errors。
-    if (status.live === false) return panelFailure('MAIN_SESSION_UNAVAILABLE')
-    const depState = dependencyState(db, { depends_on: depends.ids })
-    // P9：隔离任务重派复用原检出（与工具层重派同一口径，见 worktree.js retryWorktreeOf）。
-    const retryWorktree = retryWorktreeOf(task)
-    const retryTarget = retryWorktree === null ? task.target_dir : (task.brief?.target ?? task.target_dir)
-    // P0-2：面板「重派」等于给新任务写权限——以前完全绕过判定（工具层那侧也只有 task_create 判）。
-    // 与工具层同一条门面、同一个同步段（判定 + createTask 之间没有 await）。
-    const isolatedRetry = retryWorktree !== null
-    const retryGuard = decideCreate({
+    // 判定序列与工具层同一份（src/task-actions.js）：门控 / 幂等 / 链外重复 / 依赖 / 写域 / 复用检出占用。
+    // 面板与工具层的差异只有两处：这里多判一次「主会话失效先拒绝」（live），以及建任务时的产物根与归属。
+    const plan = planRetry({
       db,
-      // F：无 target 的老任务按协调者 cwd 归一（与工具层重派同口径）。
-      target: retryTarget ?? defaultDir(),
-      scopes: task.write_scopes,
-      dependsOn: depends.ids,
+      task,
       mode: config?.sameDirGuard,
-      skipChecks: isolatedRetry || task.read_only === true,
+      defaultDir: defaultDir(),
+      labelFor: taskLabel,
+      statusLabelOf: statusLabel,
+      live: status.live,
     })
-    if (retryGuard.action === 'reject') {
-      log('ui.retry.rejected', {
-        taskId: task.id,
-        detail: {
-          reason: retryGuard.targetConflicts.length > 0 ? 'same-dir' : 'write-scope',
-          mode: retryGuard.mode,
-          targetDir: retryTarget ?? null,
-          conflicts: [...retryGuard.targetConflicts, ...retryGuard.scopeConflicts].map(({ task: item }) => item.id),
-        },
-      })
-      return panelFailure('RETRY_WRITE_CONFLICT', { label: taskLabel(task), reason: retryGuard.text })
+    if (plan.ok !== true) {
+      if (plan.log !== undefined) log('ui.retry.rejected', { taskId: task.id, detail: plan.log })
+      return panelFailure(plan.code, plan.fields)
     }
-    if (retryGuard.note !== '') {
-      log('ui.retry.concurrent-write', { taskId: task.id, detail: { mode: retryGuard.mode, targetDir: retryTarget ?? null } })
+    if (plan.existing !== undefined) {
+      return { ok: true, taskId: plan.existing.id, status: plan.existing.status, already: true, retryOf: task.id }
     }
-    // 复用检出被另一条活跃任务占着 → 拒绝（两个子会话会互相踩 git 索引）。
-    if (isolatedRetry && retryWorktree.state === 'reused') {
-      const regrant = decideRegrant({ db, task, kind: 'retry', mode: config?.sameDirGuard, fallbackTarget: defaultDir() })
-      if (regrant.action === 'reject' && regrant.checkoutConflicts.length > 0) {
-        return panelFailure('RETRY_WRITE_CONFLICT', {
-          label: taskLabel(task),
-          reason: checkoutRejection({ path: retryWorktree.path, conflicts: regrant.checkoutConflicts }),
-        })
-      }
+    if (plan.note !== '') {
+      log('ui.retry.concurrent-write', { taskId: task.id, detail: { mode: plan.mode, targetDir: plan.retryTarget ?? null } })
     }
+    const depends = plan.depends
+    const depState = plan.depState
+    const retryWorktree = plan.retryWorktree
+    const retryTarget = plan.retryTarget
     // G1：旧尝试进入终态，清掉平台 goal；新任务派发时会重新 create+disarm。
     void goalBridge?.clear?.(task.id, task.session_id)
     let retried

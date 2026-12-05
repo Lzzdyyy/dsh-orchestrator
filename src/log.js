@@ -4,9 +4,9 @@
 // 写失败只 warn 一次，不影响主流程。
 import { appendFileSync, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
+import { pad } from './util.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
-const pad = value => String(value).padStart(2, '0')
 const dateKey = ms => {
   const date = new Date(ms)
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`

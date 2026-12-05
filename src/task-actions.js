@@ -1,0 +1,105 @@
+// 任务动作的**判定序列**（工具层 `task_message` 与面板动作共用）。
+//
+// 为什么只抽判定、不抽投递：两层的差异全是**刻意的**（面板在主会话失效时先拒绝、工具层建完再标 failed；
+// 产物根、归属会话、日志事件名、返回形状都不同），把投递也合并就会把差异抹平。
+// 但「能不能重派 / 会不会撞写域 / 复用检出有没有被占」这串判定必须只有一份——两份已经各漏过一次闸门。
+//
+// 本模块只读台账与写域门面，不建任务、不投递、不写日志（拒绝时把日志细节交给调用方自己记）。
+import { listTasks, retryChainIds } from './ledger.js'
+import { dependencyState, validateDepends } from './deps.js'
+import { retryWorktreeOf } from './worktree.js'
+import { decideCreate, decideRegrant } from './write-gate.js'
+import { checkoutRejection } from './write-guard.js'
+import { taskLabelWithRef } from './task-label.js'
+import { statusesWith } from './status-facts.js'
+
+const RETRYABLE = new Set(statusesWith('retryable'))
+
+/**
+ * 重派判定（工具层与面板层同一份）。
+ *
+ * 顺序固定：门控 → 已有活跃重派（幂等）→ 链外同名重复 → 依赖校验 →（面板）主会话是否还在
+ * → 写域 → 复用检出是否被占。全部是纯读，调用方在同一个同步段里接着 `createTask`（中间不许 await）。
+ *
+ * @param {object} options
+ * @param {object} options.db
+ * @param {object} options.task - 台账任务行
+ * @param {string} options.mode - `config.sameDirGuard`
+ * @param {string|undefined} options.defaultDir - 无 target 的老任务按协调者 cwd 归一
+ * @param {(task: object) => string} options.labelFor - 显示名（两层各自的算式）
+ * @param {(status: string) => string} options.statusLabelOf
+ * @param {boolean} [options.live] - 传了才判「主会话失效先拒绝」（只有面板层这样判）
+ * @returns {{ok: true, existing?: object, depends?: object, depState?: object, retryWorktree?: object|null,
+ *   retryTarget?: string|null, note?: string, mode?: string}
+ *   | {ok: false, code: string, fields: object, log?: object}}
+ */
+export function planRetry({ db, task, mode, defaultDir, labelFor, statusLabelOf, live }) {
+  // 门控：只允许能力表标了 retryable 的状态（failed / orphaned / waiting_user）。
+  if (!RETRYABLE.has(task.status)) {
+    return { ok: false, code: 'RETRY_NOT_ALLOWED', fields: { label: labelFor(task), statusLabel: statusLabelOf(task.status) } }
+  }
+  // 幂等：同一失败任务已有活跃重派 → 直接返回那一条，双击不会建第二条。
+  const existing = listTasks(db, { active: true }).find(item => item.retry_of === task.id)
+  if (existing !== undefined) return { ok: true, existing }
+  // 排除自己 + `retry_of` 链上的祖先/子孙：链上旧尝试与当前任务 title/goal 逐字相同，只有链外的才算重复。
+  const chain = retryChainIds(db, task.id)
+  const duplicate = listTasks(db, { active: true })
+    .find(item => !chain.has(item.id) && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
+  if (duplicate !== undefined) {
+    return {
+      ok: false,
+      code: 'RETRY_DUPLICATE_ACTIVE',
+      fields: { label: taskLabelWithRef(duplicate), statusLabel: statusLabelOf(duplicate.status) },
+    }
+  }
+  const depends = validateDepends(db, task.depends_on)
+  if (depends.ok === false) return { ok: false, code: 'RETRY_DEPENDS_INVALID', fields: { reason: depends.error } }
+  // 与工具层重派的口径差异：面板在主会话失效时先拒绝，避免建一条必失败的 ghost；
+  // 工具层保持历史行为（创建后标 failed 再抛错），所以只有传了 `live` 才判。
+  if (live === false) return { ok: false, code: 'MAIN_SESSION_UNAVAILABLE', fields: {} }
+  const depState = dependencyState(db, { depends_on: depends.ids })
+  // P9：隔离任务重派复用原检出（目录还在就复用，被清理过按原基线重建）；普通任务零变化。
+  const retryWorktree = retryWorktreeOf(task)
+  const retryTarget = retryWorktree === null ? task.target_dir : (task.brief?.target ?? task.target_dir)
+  // P0-2：重派等于给新任务写权限，必须在建任务前判（同一个同步段，中间没有 await）。
+  // 隔离任务不占原 target → 跳过 target/写域判定，改判它要复用的检出有没有被占。
+  const isolatedRetry = retryWorktree !== null
+  const guard = decideCreate({
+    db,
+    target: retryTarget ?? defaultDir,
+    scopes: task.write_scopes,
+    dependsOn: depends.ids,
+    mode,
+    skipChecks: isolatedRetry || task.read_only === true,
+  })
+  if (guard.action === 'reject') {
+    return {
+      ok: false,
+      code: 'RETRY_WRITE_CONFLICT',
+      fields: { label: labelFor(task), reason: guard.text },
+      log: {
+        reason: guard.targetConflicts.length > 0 ? 'same-dir' : 'write-scope',
+        mode: guard.mode,
+        targetDir: retryTarget ?? null,
+        conflicts: [...guard.targetConflicts, ...guard.scopeConflicts].map(({ task: item }) => item.id),
+      },
+    }
+  }
+  // 复用检出被另一条活跃任务占着 → 拒绝（两个子会话会互相踩 git 索引）。
+  if (isolatedRetry && retryWorktree.state === 'reused') {
+    const regrant = decideRegrant({ db, task, kind: 'retry', mode, fallbackTarget: defaultDir })
+    if (regrant.action === 'reject' && regrant.checkoutConflicts.length > 0) {
+      return {
+        ok: false,
+        code: 'RETRY_WRITE_CONFLICT',
+        fields: { label: labelFor(task), reason: checkoutRejection({ path: retryWorktree.path, conflicts: regrant.checkoutConflicts }) },
+        log: {
+          reason: 'checkout-busy',
+          path: retryWorktree.path ?? null,
+          conflicts: regrant.checkoutConflicts.map(({ task: item }) => item.id),
+        },
+      }
+    }
+  }
+  return { ok: true, depends, depState, retryWorktree, retryTarget, note: guard.note, mode: guard.mode }
+}

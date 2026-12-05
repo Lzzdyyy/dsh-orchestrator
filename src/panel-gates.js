@@ -128,8 +128,6 @@ export function stopGate(task) {
   return { ok: true, already: stopIsIdempotent(task), reason: null }
 }
 
-export const canStop = task => stopGate(task).ok
-
 /** 状态的全集与入边来源（面板「详情」与测试核对用，避免各自遍历本地表）。 */
 export { STATUSES, sourcesOf }
 
@@ -162,8 +160,6 @@ export function groupSaveGate(group, { name, exists = true } = {}) {
   return { ok: true, reason: null }
 }
 
-export const canSaveGroup = (group, context) => groupSaveGate(group, context).ok
-
 /**
  * 归档门控：归档是软删（任务不受影响），必须二次确认。
  * @returns {{ok: boolean, reason: null|'not_found'|'not_confirmed'}}
@@ -188,4 +184,3 @@ export function automationGate({ available = true, confirmed = true, exists = tr
   return { ok: true, reason: null }
 }
 
-export const canAutomate = context => automationGate(context).ok
