@@ -1,8 +1,9 @@
 /**
  * 右侧详情抽屉（按视图拆出）：加载态 / 错误态 / 十一个区块 / 底部动作条。
  *
- * 抽屉的数据与三态（detail / detailError / detailLoading）都在 store；「关抽屉 / 重新加载 / 复制路径 /
- * 右侧栏预览 / 面板动作 / 打开会话」由根组件按组件嵌套传进来。
+ * 抽屉的数据与错误态（detail / detailError）都在 store，加载态由 `detailLoadingOf` 从
+ * detail + detailError + detailTaskId 派生；「关抽屉 / 重新加载 / 复制路径 / 右侧栏预览 / 面板动作 /
+ * 打开会话」由根组件按组件嵌套传进来。
  */
 import {
   DELIVERY_LABEL, DELIVERY_TONE, GOAL_ACTIVATION_LABEL, GOAL_PHASE_LABEL, MESSAGE_KIND_LABEL,
@@ -15,13 +16,15 @@ import { DotRow, KvRows, RefText, statusBadge } from '../primitives.js'
 import { act, closeControl, deleteControl, openControl, retryControl, stopControl } from './controls.js'
 import { detailSection } from './sections.js'
 import { detailTaskOf, drawerTitleOf, tasksOf } from './selectors.js'
-import { usePanel } from './store.js'
+import { detailLoadingOf, usePanel } from './store.js'
 
   // ---- 第三段：右侧抽屉详情 ----
 export function Drawer({ actions }) {
+  const panel = usePanel()
   const {
-    snapshot, detail, detailError, detailLoading, detailTaskId, focusNotice,
-  } = usePanel()
+    snapshot, detail, detailError, detailTaskId, focusNotice,
+  } = panel
+  const detailLoading = detailLoadingOf(panel)
   const { runPanel, open, openDetail, closeDetail, copyPath, previewInSidebar } = actions
   const tasks = tasksOf(snapshot)
   const detailTask = detailTaskOf(detail)

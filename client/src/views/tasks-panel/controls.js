@@ -5,7 +5,7 @@
  * 嵌套传进来——按钮自己不再闭包宿主 props，拆成视图后谁渲染谁传。
  */
 import { Icon } from '../../ui.js'
-import { panelStore, setCollapsedSections, setConfirmClose, setConfirmDelete, setConfirmStop, setExpanded } from './store.js'
+import { panelStore, setCollapsedSections, setConfirm, setExpanded } from './store.js'
 
 /** 在途动作键（形如 `stop:tk-1`）；按钮渲染时现读，不进闭包。 */
 const busyOf = () => panelStore.getState().busy
@@ -36,7 +36,7 @@ export const stopControl = task => {
       key="stop" type="button" className="orch-btn orch-btn--sm orch-btn--danger"
       title="停止子会话（需要二次确认）"
       disabled={busy === `stop:${task.id}`}
-      onClick={act(() => setConfirmStop(task.id))}
+      onClick={act(() => setConfirm({ kind: 'stop', taskId: task.id }))}
     >
       <Icon name="stop" />
       {busy === `stop:${task.id}` ? '停止中…' : '停止'}
@@ -74,7 +74,7 @@ export const closeControl = task => {
       key="close" type="button" className="orch-btn orch-btn--sm"
       title="确认这条已交付任务完成（done，不可逆）"
       disabled={busy === `close:${task.id}`}
-      onClick={act(() => setConfirmClose(task.id))}
+      onClick={act(() => setConfirm({ kind: 'close', taskId: task.id }))}
     >
       <Icon name="check" />
       {'确认交付'}
@@ -93,7 +93,7 @@ export const deleteControl = task => {
       key="delete" type="button" className="orch-btn orch-btn--sm orch-btn--danger"
       title="从任务记录里删除这条任务与它的消息/通知（需要二次确认）"
       disabled={busy === `delete:${task.id}`}
-      onClick={act(() => setConfirmDelete(task.id))}
+      onClick={act(() => setConfirm({ kind: 'delete', taskId: task.id }))}
     >
       <Icon name="trash" />
       {'删除'}

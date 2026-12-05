@@ -932,9 +932,11 @@ test('U2 交互：hover / 过渡动画 / 骨架加载态 / 空态 / 错误态 / 
   assert.match(source, /orch-empty/)
   assert.match(source, /orch-banner--error/)
   assert.match(source, /重新加载/)
-  // 破坏性动作二次确认（停止 → 确认停止 / 取消）
-  assert.match(source, /confirmStop/)
-  assert.match(source, /确认停止/)
+  // 破坏性动作二次确认（停止 → 确认停止 / 取消）：主按钮文案是契约；弹层的状态字段名是实现细节
+  // （四个确认标志收成一个 confirm 对象后不再断言字段名，改名/收字段不该让这条红）。
+  for (const label of ['确认停止', '确认交付', '确认删除', '确认退出']) {
+    assert.match(source, new RegExp(label), `确认弹层缺少主按钮文案「${label}」`)
+  }
   assert.match(source, /取消/)
   // 折叠展开：区块标题是 button，带 aria-expanded（S6：detailSection 迁成 JSX，断言跟着源码形态走；
   // 仍然是布尔 `!isCollapsed`，只是属性写法从对象键变成 JSX attribute——形状跟随，不是放宽）。
@@ -1237,9 +1239,9 @@ test('按钮门控：「追加」已移除；删除只给终态任务（读快�
   assert.equal(doneBlocked.includes('删除'), false, '还有活跃下游依赖的终态任务也不能删（服务端 canDelete=false）')
   assert.ok(failed.includes('重派'))
   assert.ok(failed.includes('删除'))
-  // 源码层：显示条件只认下发字段，且复用 stop 的内联二次确认样式。
+  // 源码层：显示条件只认下发字段，删除走与停止同一套二次确认弹层。
+  // （不再断言弹层的状态字段名——四个确认标志已收成一个 confirm 对象，字段名是实现细节。）
   assert.match(source, /task\.canDelete === true/)
-  assert.match(source, /confirmDelete/)
   assert.match(source, /确认删除/)
   // 追加消息的 UI 路径已删除（window.prompt / messageControl / sendMessage 都不在了）。
   assert.doesNotMatch(source, /messageControl/)

@@ -42,18 +42,15 @@ export const initialPanelState = () => {
     expanded: [],
     filter: 'all',
     query: '',
-    // 右侧抽屉：detail 是数据；detailLoading/detailError 是抽屉自己的加载/错误态；
-    // detailTaskId 让「已点开、正文还在路上」的抽屉也有标题。
+    // 右侧抽屉：detail 是数据；detailError 是抽屉自己的错误态；detailTaskId 让「已点开、正文还在路上」
+    // 的抽屉也有标题。加载态**不落库**——由 `detailLoadingOf` 从这三个字段派生（见文件末尾）。
     detail: null,
     detailError: null,
-    detailLoading: false,
     detailTaskId: null,
     collapsedSections: [],
-    // 破坏性动作二次确认：null 或待确认的任务 id（不再用 window.confirm，样式与宿主一致）。
-    confirmStop: null,
-    confirmClose: null,
-    confirmDelete: null,
-    confirmLeave: false,
+    // 破坏性动作二次确认：null 或 { kind, taskId }（不再用 window.confirm，样式与宿主一致）。
+    // 一个字段而不是四个标志：同一时刻只该有一个弹层，四份状态要各自清空、还可能同时为真。
+    confirm: null,
     // 产物库（A4）：数据 / 加载态 / 分组方式 / 行内预览。
     artifactData: null,
     artifactError: null,
@@ -64,14 +61,16 @@ export const initialPanelState = () => {
     // 同一 (动作, 任务) 只允许一个请求在途：值形如 `stop:tk-1`。
     busy: null,
     focusNotice: null,
-    // 工作台 v1（P11）：页面 + 五份独立数据源（组 / 组详情 / 日历 / 自动化 / 复盘）。
+    // 工作台 v1（P11）：页面 + 五份独立数据源（组 / 组详情 / 日历 / 自动化 / 复盘），形状统一 { data, error }。
     page: WORKBENCH_PAGES.some(([key]) => key === stored?.page) ? stored.page : 'overview',
     groupId: typeof stored?.groupId === 'string' ? stored.groupId : null,
-    groupsState: { data: null, error: null },
-    groupState: { data: null, error: null },
-    calendarState: { data: null, error: null },
-    automationState: { data: null, error: null },
-    reviewState: { data: null, error: null },
+    resources: {
+      groups: { data: null, error: null },
+      group: { data: null, error: null },
+      calendar: { data: null, error: null },
+      automation: { data: null, error: null },
+      review: { data: null, error: null },
+    },
     reviewDays: 7,
     monthAnchor: startOfMonth(Date.now()),
     wbBusy: false,
@@ -101,13 +100,9 @@ export const setFilter = value => update('filter', value)
 export const setQuery = value => update('query', value)
 export const setDetail = value => update('detail', value)
 export const setDetailError = value => update('detailError', value)
-export const setDetailLoading = value => update('detailLoading', value)
 export const setDetailTaskId = value => update('detailTaskId', value)
 export const setCollapsedSections = value => update('collapsedSections', value)
-export const setConfirmStop = value => update('confirmStop', value)
-export const setConfirmClose = value => update('confirmClose', value)
-export const setConfirmDelete = value => update('confirmDelete', value)
-export const setConfirmLeave = value => update('confirmLeave', value)
+export const setConfirm = value => update('confirm', value)
 export const setArtifactData = value => update('artifactData', value)
 export const setArtifactError = value => update('artifactError', value)
 export const setArtifactLoading = value => update('artifactLoading', value)
@@ -118,11 +113,21 @@ export const setBusy = value => update('busy', value)
 export const setFocusNotice = value => update('focusNotice', value)
 export const setPage = value => update('page', value)
 export const setGroupId = value => update('groupId', value)
-export const setGroupsState = value => update('groupsState', value)
-export const setGroupState = value => update('groupState', value)
-export const setCalendarState = value => update('calendarState', value)
-export const setAutomationState = value => update('automationState', value)
-export const setReviewState = value => update('reviewState', value)
+/** 工作台五份数据源之一（`resources[key]`）：支持函数式更新（失败时保留旧 data 只换 error）。 */
+export const setResource = (key, value) => update('resources', current => ({
+  ...current,
+  [key]: typeof value === 'function' ? value(current[key]) : value,
+}))
 export const setReviewDays = value => update('reviewDays', value)
 export const setMonthAnchor = value => update('monthAnchor', value)
 export const setWbBusy = value => update('wbBusy', value)
+
+/**
+ * 抽屉加载态（派生，不落库）：「点了某个任务、正文还在路上、也没报错」。
+ *
+ * 三个字段已经足够表达它——`openDetail` 先写 detailTaskId 并清空 detail/detailError，成功写 detail、
+ * 失败写 detailError、关抽屉把三者都清掉。单独存一个 `detailLoading` 只会多出四处必须同步的写入点。
+ */
+export const detailLoadingOf = state => state.detailTaskId !== null
+  && state.detail === null
+  && state.detailError === null

@@ -24,10 +24,9 @@ import { PanelConfirm } from './tasks-panel/confirm.js'
 import { Drawer } from './tasks-panel/drawer.js'
 import { tasksOf } from './tasks-panel/selectors.js'
 import {
-  setActionError, setActionNotice, setBusy, setConfirmClose, setConfirmDelete, setConfirmLeave,
-  setConfirmStop, setCopyNotice, setDetail, setDetailError, setDetailLoading, setDetailTaskId,
-  setFocusNotice, setGroupId, setGroupState, setOpenedMain, setOpeningMain, setPage, setPreview,
-  setRefreshing, setSnapshot, setSnapshotError, setWbBusy, usePanel,
+  detailLoadingOf, setActionError, setActionNotice, setBusy, setConfirm, setCopyNotice, setDetail,
+  setDetailError, setDetailTaskId, setFocusNotice, setGroupId, setOpenedMain, setOpeningMain, setPage,
+  setPreview, setRefreshing, setResource, setSnapshot, setSnapshotError, setWbBusy, usePanel,
 } from './tasks-panel/store.js'
 // 副作用隔离：轮询 / 拉取 / 存储 / 事件监听 / 外部订阅都在 hooks 里，组件体只管渲染与派发回调。
 import { useArtifacts } from './tasks-panel/use-artifacts.js'
@@ -38,10 +37,13 @@ import { WorkbenchNav, WorkbenchPage } from './tasks-panel/workbench-pages.js'
 
 export function TasksPanel({ openSession, openArtifactPreview, focus, notice, prefillDraft, openSchedules, readSessionId, readPanelSource, dropCoordinator }) {
   // 状态单源在 tasks-panel/store.js（拆视图后顶栏 / 列表 / 抽屉 / 弹层都要读同一份）。
+  const panel = usePanel()
   const {
-    snapshot, filter, detail, detailTaskId, detailLoading, detailError, preview,
+    snapshot, filter, detail, detailTaskId, detailError, preview,
     page, groupId, monthAnchor, openingMain, wbBusy, artifactData,
-  } = usePanel()
+  } = panel
+  // 抽屉加载态是派生态（有任务 id、无正文、无错误），不单独存一份再各处同步。
+  const detailLoading = detailLoadingOf(panel)
   // 当前会话 id（0.36.0 列出「本会话是否协调者」需要）：宿主没注入 readSessionId 时按未知处理。
   const sessionIdNow = () => (typeof readSessionId === 'function' ? readSessionId() : undefined)
   // 同一 (动作, 任务) 只允许一个请求在途：双击不会发两条 stop/retry/message。
@@ -166,7 +168,7 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
 
   const openGroup = id => {
     setGroupId(id)
-    setGroupState({ data: null, error: null })
+    setResource('group', { data: null, error: null })
     setPage('group')
   }
 
@@ -234,7 +236,7 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     if (typeof sessionId !== 'string' || sessionId === '') return setActionError('读不到当前会话：刷新后重试。')
     try {
       await dropCoordinator(sessionId)
-      setConfirmLeave(false)
+      setConfirm(null)
       setActionError(null)
       setActionNotice('本会话已退出协调者名单（任务与记录不受影响）')
       await refresh()
@@ -250,11 +252,8 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     setDetailTaskId(id)
     setDetail(null)
     setDetailError(null)
-    setDetailLoading(true)
     setCopyNotice(null)
-    setConfirmStop(null)
-    setConfirmClose(null)
-    setConfirmDelete(null)
+    setConfirm(null)
     try {
       const body = await readDetail(id)
       if (turn !== detailSeq.current) return
@@ -262,8 +261,6 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     } catch (failure) {
       if (turn !== detailSeq.current) return
       setDetailError(`详情加载失败：${String((failure && failure.message) || failure)}`)
-    } finally {
-      if (turn === detailSeq.current) setDetailLoading(false)
     }
   }
 
@@ -271,12 +268,9 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     detailSeq.current += 1
     setDetail(null)
     setDetailError(null)
-    setDetailLoading(false)
     setDetailTaskId(null)
     setCopyNotice(null)
-    setConfirmStop(null)
-    setConfirmClose(null)
-    setConfirmDelete(null)
+    setConfirm(null)
     // 降级提示只属于这一次「chip 点击 → 抽屉」，关掉抽屉就该收走（见下面的 focusNotice）。
     setFocusNotice(null)
   }
@@ -293,7 +287,7 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     // 工作台 v1：chip 只带任务 id，有 groupId 上下文时直接落到组工作台（而不是总览列表）。
     if (context !== null && typeof context === 'object' && typeof context.groupId === 'string' && context.groupId !== '') {
       setGroupId(context.groupId)
-      setGroupState({ data: null, error: null })
+      setResource('group', { data: null, error: null })
       setPage('group')
     }
     if (typeof id === 'string' && id !== '') void openDetail(id)
@@ -399,9 +393,7 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     setBusy(key)
     setActionError(null)
     setActionNotice(null)
-    setConfirmStop(null)
-    setConfirmClose(null)
-    setConfirmDelete(null)
+    setConfirm(null)
     try {
       const result = await panelAction(endpoint, id, extra)
       // 幂等命中：stop 已结束 / retry 已有活跃重派 / message 重复投递 / close 已完成，都按提示处理而不是报错。

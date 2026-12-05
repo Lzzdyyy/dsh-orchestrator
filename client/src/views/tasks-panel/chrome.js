@@ -8,7 +8,7 @@ import { FILTERS, METRICS } from '../../constants.js'
 import { Banner, Icon } from '../../ui.js'
 import { act } from './controls.js'
 import { coordinatorsOf, countsOf, inboxCountOf, mainSessionOf, mainStateOf, tasksOf } from './selectors.js'
-import { setActionNotice, setConfirmLeave, setCopyNotice, setFilter, setQuery, usePanel } from './store.js'
+import { setActionNotice, setConfirm, setCopyNotice, setFilter, setQuery, usePanel } from './store.js'
 
 // ---- 第一段：顶部命令栏 + 概览卡 ----
 export function Topbar({ actions }) {
@@ -38,7 +38,7 @@ export function Topbar({ actions }) {
             type="button"
             className="orch-btn orch-btn--ghost orch-btn--sm"
             title="从协调者名单移除本会话（不影响任务记录；删首位则下一位升主）"
-            onClick={act(() => setConfirmLeave(true))}
+            onClick={act(() => setConfirm({ kind: 'leave' }))}
           >{'退出协调者'}</button>
         )
         : null}

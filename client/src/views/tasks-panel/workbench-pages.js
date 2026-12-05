@@ -11,16 +11,19 @@ import {
 import { ArtifactView } from './artifacts.js'
 import { Metrics, Rail } from './chrome.js'
 import { inboxCountOf, tasksOf } from './selectors.js'
-import { setGroupId, setGroupState, setMonthAnchor, setPage, setReviewDays, usePanel } from './store.js'
+import { setGroupId, setMonthAnchor, setPage, setResource, setReviewDays, usePanel } from './store.js'
 import { BoardView, ListView } from './task-list.js'
 
   // ---- 工作台 v1（P11）：五页渲染 ----
   // 总览沿用旧的「指标卡 + 筛选轨 + 列表 / 产物库」，把它们收进一页，行为与改版前一致。
 export function WorkbenchPage({ actions }) {
   const {
-    snapshot, page, filter, groupId, detail, groupsState, groupState, calendarState, automationState,
-    reviewState, reviewDays, monthAnchor, wbBusy,
+    snapshot, page, filter, groupId, detail, resources, reviewDays, monthAnchor, wbBusy,
   } = usePanel()
+  const {
+    groups: groupsState, group: groupState, calendar: calendarState,
+    automation: automationState, review: reviewState,
+  } = resources
   const {
     open, openDetail, handleOpenMain, openGroup, renameGroup, setGroupArchived, planTask,
     previewInSidebar, copyPath, openSchedules, createAutomationEntry, switchAutomation, removeAutomation,
@@ -145,7 +148,8 @@ export function WorkbenchPage({ actions }) {
 
 /** 顶部页签：当前页 + 三个计数（收件箱 / 组 / 自动化）。 */
 export function WorkbenchNav() {
-  const { snapshot, page, groupsState, automationState } = usePanel()
+  const { snapshot, page, resources } = usePanel()
+  const { groups: groupsState, automation: automationState } = resources
   const workbenchGroups = groupsState.data?.groups ?? []
   const inboxCount = inboxCountOf(snapshot)
   return (
@@ -154,7 +158,7 @@ export function WorkbenchNav() {
       onPage={next => {
         if (next === 'groups') {
           setGroupId(null)
-          setGroupState({ data: null, error: null })
+          setResource('group', { data: null, error: null })
         }
         setPage(next)
       }}

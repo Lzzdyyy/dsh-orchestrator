@@ -10,9 +10,7 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { readAutomations, readCalendar, readGroup, readGroups, readStats } from '../../api.js'
 import { WORKBENCH_POLL_MS, WORKBENCH_STORAGE_KEY } from '../../constants.js'
 import { monthGridRange } from '../primitives.js'
-import {
-  setAutomationState, setCalendarState, setGroupState, setGroupsState, setReviewState, usePanel,
-} from './store.js'
+import { setResource, usePanel } from './store.js'
 
 export function useWorkbenchData() {
   const storage = useMemo(() => {
@@ -27,48 +25,27 @@ export function useWorkbenchData() {
     } catch { /* 隐私模式/配额满：记忆失败不影响使用 */ }
   }, [storage, page, groupId])
 
-  const loadGroups = useCallback(async signal => {
+  // 五份数据源的写入形状完全一样（成功换 data、失败保留旧 data 只写 error、abort 不写），收成一个 loader。
+  const load = useCallback(async (key, run, signal) => {
     try {
-      const data = await readGroups(signal)
-      setGroupsState({ data, error: null })
+      const data = await run(signal)
+      setResource(key, { data, error: null })
     } catch (failure) {
-      if (signal === undefined || !signal.aborted) setGroupsState(current => ({ data: current.data, error: String((failure && failure.message) || failure) }))
+      if (signal === undefined || !signal.aborted) {
+        setResource(key, current => ({ data: current.data, error: String((failure && failure.message) || failure) }))
+      }
     }
   }, [])
-  const loadGroup = useCallback(async (id, signal) => {
-    if (typeof id !== 'string' || id === '') return
-    try {
-      const data = await readGroup(id, signal)
-      setGroupState({ data, error: null })
-    } catch (failure) {
-      if (signal === undefined || !signal.aborted) setGroupState(current => ({ data: current.data, error: String((failure && failure.message) || failure) }))
-    }
-  }, [])
-  const loadCalendar = useCallback(async (anchor, signal) => {
+  const loadGroups = useCallback(signal => load('groups', readGroups, signal), [load])
+  const loadGroup = useCallback((id, signal) => (
+    typeof id === 'string' && id !== '' ? load('group', next => readGroup(id, next), signal) : undefined
+  ), [load])
+  const loadCalendar = useCallback((anchor, signal) => {
     const grid = monthGridRange(anchor)
-    try {
-      const data = await readCalendar(grid.from, grid.to, signal)
-      setCalendarState({ data, error: null })
-    } catch (failure) {
-      if (signal === undefined || !signal.aborted) setCalendarState(current => ({ data: current.data, error: String((failure && failure.message) || failure) }))
-    }
-  }, [])
-  const loadAutomations = useCallback(async signal => {
-    try {
-      const data = await readAutomations(signal)
-      setAutomationState({ data, error: null })
-    } catch (failure) {
-      if (signal === undefined || !signal.aborted) setAutomationState(current => ({ data: current.data, error: String((failure && failure.message) || failure) }))
-    }
-  }, [])
-  const loadReview = useCallback(async (days, signal) => {
-    try {
-      const data = await readStats(days, signal)
-      setReviewState({ data, error: null })
-    } catch (failure) {
-      if (signal === undefined || !signal.aborted) setReviewState(current => ({ data: current.data, error: String((failure && failure.message) || failure) }))
-    }
-  }, [])
+    return load('calendar', next => readCalendar(grid.from, grid.to, next), signal)
+  }, [load])
+  const loadAutomations = useCallback(signal => load('automation', readAutomations, signal), [load])
+  const loadReview = useCallback((days, signal) => load('review', next => readStats(days, next), signal), [load])
 
   // 轮询壳：页面不可见时只续排程、不打请求（宿主没有 visibility 事件 API，靠 document 判断）。
   const pollWhileVisible = useCallback((run, intervalMs) => {

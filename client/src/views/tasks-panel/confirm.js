@@ -3,31 +3,37 @@
  */
 import { CONFIRM_COPY } from '../confirm-copy.js'
 import { ConfirmDialog } from '../confirm-dialog.js'
-import { setConfirmClose, setConfirmDelete, setConfirmLeave, setConfirmStop, usePanel } from './store.js'
+import { setConfirm, usePanel } from './store.js'
+
+/** 弹层主按钮文案（kind → 按钮字样）。 */
+const CONFIRM_LABEL = Object.freeze({
+  stop: '确认停止',
+  close: '确认交付',
+  delete: '确认删除',
+  leave: '确认退出',
+})
 
 // 统一确认弹层：状态在面板这一层（四类任务动作），渲染在 shell 根上（居中、盖住抽屉与列表）。
 export function PanelConfirm({ actions }) {
-  const { busy, confirmStop, confirmClose, confirmDelete, confirmLeave } = usePanel()
+  const { busy, confirm } = usePanel()
   const { runPanel, leaveCoordinator } = actions
-  const pick = (open, kind, label, actionId, done) => {
-    if (open === null || open === false) return null
-    const [title, note] = CONFIRM_COPY[kind]
-    const id = typeof open === 'string' ? open : null
-    const busyNow = id !== null && busy === `${actionId}:${id}`
-    return (
-      <ConfirmDialog
-        title={title}
-        note={note}
-        confirmLabel={busyNow ? '处理中…' : label}
-        danger={kind !== 'leave' && kind !== 'close'}
-        busy={busyNow}
-        onConfirm={() => { if (done !== undefined) done() }}
-        onCancel={() => { if (kind === 'leave') setConfirmLeave(false); else if (kind === 'stop') setConfirmStop(null); else if (kind === 'close') setConfirmClose(null); else setConfirmDelete(null) }}
-      />
-    )
-  }
-  return pick(confirmStop, 'stop', '确认停止', 'stop', () => void runPanel('stop', confirmStop))
-    ?? pick(confirmClose, 'close', '确认交付', 'close', () => void runPanel('close', confirmClose))
-    ?? pick(confirmDelete, 'delete', '确认删除', 'delete', () => void runPanel('delete', confirmDelete))
-    ?? pick(confirmLeave, 'leave', '确认退出', 'leave', () => void leaveCoordinator())
+  if (confirm === null) return null
+  const { kind, taskId = null } = confirm
+  const [title, note] = CONFIRM_COPY[kind]
+  // 三类任务动作的 actionId 就是 kind（`busy` 形如 `stop:tk-1`）；退出协调者没有在途动作。
+  const busyNow = taskId !== null && busy === `${kind}:${taskId}`
+  return (
+    <ConfirmDialog
+      title={title}
+      note={note}
+      confirmLabel={busyNow ? '处理中…' : CONFIRM_LABEL[kind]}
+      danger={kind !== 'leave' && kind !== 'close'}
+      busy={busyNow}
+      onConfirm={() => {
+        if (kind === 'leave') void leaveCoordinator()
+        else void runPanel(kind, taskId)
+      }}
+      onCancel={() => setConfirm(null)}
+    />
+  )
 }
