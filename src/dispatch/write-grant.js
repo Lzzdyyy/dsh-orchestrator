@@ -2,8 +2,7 @@
 // 这里的授予是所有派发路径的唯一 chokepoint；失败只返回结果，不向调用方抛。
 import { join } from 'node:path'
 import { WRITE_DOMAIN_DENIED } from '../action-errors.js'
-
-const errorText = error => `${error?.code === undefined ? '' : `[${error.code}] `}${error?.message ?? error}`
+import { errorText } from '../util.js'
 
 /**
  * @param {object} options

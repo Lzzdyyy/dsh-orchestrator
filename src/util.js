@@ -11,3 +11,6 @@ export const isObject = value => typeof value === 'object' && value !== null && 
 
 /** 两位补零（日期 / 时刻拼串用）。 */
 export const pad = value => String(value).padStart(2, '0')
+
+/** 错误转可读文本：带 `code` 的前缀成 `[code] message`（派发层告警/事件统一口径）。 */
+export const errorText = error => `${error?.code === undefined ? '' : `[${error.code}] `}${error?.message ?? error}`

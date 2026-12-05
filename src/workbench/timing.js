@@ -9,12 +9,6 @@ export function localZone() {
   }
 }
 
-/** 本地日键 `YYYY-MM-DD`（日历格与「今日」判定都用它，跨时区不漂）。 */
-export function dayKeyOf(ms) {
-  const date = new Date(Number.isFinite(ms) ? ms : Date.now())
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
-
 /** `HH:MM` / `HH:MM:SS` → 宿主要求的 `HH:MM:SS.SSS`；非法返回 null。 */
 export function normalizeTime(value) {
   const match = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/.exec(text(value))

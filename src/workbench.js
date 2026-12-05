@@ -31,8 +31,9 @@ import {
 
 // 投影与时间工具按职责拆在 src/workbench/*.js；本文件保留对外门面与动作工厂，调用方 import 路径不变。
 export { AUTOMATION_PROMPT_MAX, AUTOMATION_TITLE_MAX, WORKBENCH_LIMITS } from './workbench/limits.js'
+export { dayKeyOf } from './workbench/date.js'
 export {
-  dayKeyOf, defaultPrompt, localZone, normalizeTime, normalizeTiming, timingText,
+  defaultPrompt, localZone, normalizeTime, normalizeTiming, timingText,
 } from './workbench/timing.js'
 export {
   artifactKindOf, calendarWindow, failureReasonOf, groupRollups, nextPlanned, reviewStats, UNGROUPED_KEY,

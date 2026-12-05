@@ -1,8 +1,7 @@
 // 计划模式控制：planMode 服务解析、进入/退出、exit_plan_mode guard 与降级告警。
 // 只负责「软引导」；仓库是否可写仍由 dispatch 的可写根授予决定。
 import { EXIT_PLAN_MODE_DENIAL } from '../plan-mode.js'
-
-const errorText = error => `${error?.code === undefined ? '' : `[${error.code}] `}${error?.message ?? error}`
+import { errorText } from '../util.js'
 
 /**
  * @param {object} options

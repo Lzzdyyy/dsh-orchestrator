@@ -2,7 +2,8 @@ import { getGroupMeta, getTask } from '../ledger.js'
 import { statusesWith } from '../status-facts.js'
 import { text } from '../util.js'
 import { DAY_MS, WORKBENCH_LIMITS } from './limits.js'
-import { dayKeyOf, timingText } from './timing.js'
+import { dayKeyOf } from './date.js'
+import { timingText } from './timing.js'
 
 export const ACTIVE_FOR_GROUP = statusesWith('active')
 

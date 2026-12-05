@@ -2,7 +2,11 @@
 import { constants, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { artifactStoreRootOf, getSetting, getTask, setSetting, setTaskArtifacts } from '../ledger.js'
+// 直接取台账的域模块（不走 ../ledger.js 门面）：ledger/create.js 要调本模块的 ensureArtifactDirectory，
+// 走门面会形成 ledger.js ↔ artifact/store.js 的环。
+import { artifactStoreRootOf } from '../ledger/db.js'
+import { getSetting, setSetting } from '../ledger/settings.js'
+import { getTask, setTaskArtifacts } from '../ledger/tasks.js'
 import { isInside } from './location.js'
 import { sanitizePlanStem, MAX_PLAN_CHARS } from '../plan-doc.js'
 

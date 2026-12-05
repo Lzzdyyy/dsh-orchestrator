@@ -9,22 +9,8 @@
  */
 // 打开「刚创建出来的会话」的等待/重试（与开包会话同一条路；宿主 retain 只认已进会话目录的 id）。
 import { openSessionWhenReady } from './open-session.js'
-
-// 标签单源：表里没有就退化原始值，空值兜底成 fallback。替掉各处 `X_LABEL[v] || v || '未知'`。
-const labelOf = (table, value, fallback = '未知') => (
-  value === null || value === undefined || value === '' ? fallback : (table[value] ?? value)
-)
-// 语义色单源：契约/口径表里没有的 tone 一律走 muted，不猜。
-const toneOf = (table, value, fallback = 'muted') => (
-  value !== null && value !== undefined && Object.hasOwn(table, value) ? table[value] : fallback
-)
-// 官方 Team 板状态 → 徽标 tone（只读展示用；插件不改官方状态）。
-const BOARD_TONE = { completed: 'good', in_progress: 'info', pending: 'muted', deleted: 'muted' }
-// 交接「确认方式」文案：与 src/handoff.js 的 acceptedByLabel 同源（客户端不能 import 服务端模块，
-// 改一处要改两处）；快照里的 handoff 自带 acceptedByLabel，详情里的只有 acceptedBy。
-const ACCEPTED_BY_LABEL = { coordinator: '协调者确认', panel: '面板确认', timeout: '超时自动完成', chain: '链式自动放行' }
-// 主区「官方 Team（只读）」折叠区的状态键（与抽屉区块共用 collapsedSections）。
-const BOARD_SECTION = 'board'
+// 标签/语义色单源与三张口径表（views/labels.js）。
+import { ACCEPTED_BY_LABEL, BOARD_SECTION, BOARD_TONE, labelOf, toneOf } from './views/labels.js'
 
 export function createViews({
   React, h,

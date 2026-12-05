@@ -1,15 +1,26 @@
 // 派发层：把「建子会话 / 投递 / 停止」收成一个窄接口。
 // 后端：subagent（唯一实现，直连 ctx.subagents）。旧的 team 后端与 `backend` 配置键已删除
 // （P0-1 删实现，P1-A 删键与占位派发器）。
+//
+// 子模块（各自一个工厂，状态与判定不外泄）：
+//   parent.js      协调者（parent）解析：按任务自己的 coordinator_session 取
+//   worker.js      worker 钉的形状/路由校验
+//   children.js    子会话登记簿：沙箱档位 / live activation / 投递幂等缓存
+//   sandbox.js     子会话服务读取 + 沙箱模式注入
+//   activation.js  activation 结算跟踪（settled / failed 事件）
+//   plan-mode.js   计划模式控制（软引导）
+//   write-grant.js 可写根授权（唯一 chokepoint）
 import { randomUUID } from 'node:crypto'
 import { resolve as resolvePath } from 'node:path'
+import { createActivationTracker } from './dispatch/activation.js'
+import { createChildRegistry } from './dispatch/children.js'
+import { createParentResolver } from './dispatch/parent.js'
 import { createPlanModeControl } from './dispatch/plan-mode.js'
+import { createSandboxControl } from './dispatch/sandbox.js'
+import { createWorkerGuard, workerError } from './dispatch/worker.js'
 import { createWriteGrant } from './dispatch/write-grant.js'
-import { messageText } from './last-message.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
-import {
-  pickWorkerPin, workerRouteProblem,
-} from './worker-authorizer.js'
+import { errorText } from './util.js'
 
 let counter = 0
 
@@ -25,9 +36,6 @@ function slugify(title) {
 const sleep = ms => ms <= 0 ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms))
 const noop = () => {}
 
-const errorText = error => `${error?.code === undefined ? '' : `[${error.code}] `}${error?.message ?? error}`
-const workerError = code => Object.assign(new Error(code), { code })
-
 /**
  * `sendMessage` 返回值归一（X4）：`{messageId}` / `{id}` / 裸字符串都收成 `string | undefined`。
  * 归一后的 string 才进计划写入意图的 `messageId` / `sentCache` / followup 行 `meta.messageId`（幂等链的同一口径）。
@@ -36,18 +44,6 @@ export const normalizeMessageId = raw => {
   if (typeof raw === 'string') return raw === '' ? undefined : raw
   const value = raw?.messageId ?? raw?.id
   return typeof value === 'string' && value !== '' ? value : undefined
-}
-
-// 结算事件带一段可读输出（与平台 SubagentResult.output 同形），供台账记「死因」用。
-const settleOutput = (output, max = 240) => {
-  const blocks = Array.isArray(output) ? output : []
-  const text = blocks
-    .filter(block => block?.type === 'text' && typeof block.text === 'string')
-    .map(block => block.text)
-    .join(' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return text === '' ? '' : (text.length > max ? `${text.slice(0, max)}…` : text)
 }
 
 /** 两个目录是否同一个：Windows 大小写不敏感；解析失败就按原串比较。 */
@@ -63,105 +59,15 @@ export function sameDirectory(left, right) {
 }
 
 export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
-  const nativeWorkerProvider = () => {
-    const backend = provider === 'spawn' ? subagents.getProvider?.(provider) : undefined
-    if (backend?.capabilities?.agentOptions !== true) {
-      throw workerError('WORKER_UNSUPPORTED')
-    }
-    return backend
-  }
-  // 只做形状校验：判据单源在 worker-authorizer 的 `pickWorkerPin`（角色默认路由同一套）。
-  // 抛错条件与错误码逐字不变：非对象/数组/白名单外键/缺 provider·model/空值或带首尾空白 → INVALID_WORKER。
-  const validateWorkerShape = worker => {
-    const pin = pickWorkerPin(worker)
-    if (pin === undefined) throw workerError('INVALID_WORKER')
-    return pin
-  }
-  // 派发期：路由校验的单点在 worker-authorizer 的 `workerRouteProblem`（读策略 + 判定 + 预检 + 拒派码）。
-  // 这里只留 backend 能力检查、abort 透传与「解析期间 backend 被换掉」的复查。
-  const validateWorker = async (worker, signal, parent) => {
-    const pin = validateWorkerShape(worker)
-    const backend = nativeWorkerProvider()
-    const problem = await workerRouteProblem({ session: parent.session, parent, pin, registry: llm?.(), signal })
-    if (problem !== undefined) throw workerError(problem)
-    signal?.throwIfAborted()
-    // backend 在解析期间被换掉：解析结果不再对应现行后端，按不可兑现处理。
-    if (nativeWorkerProvider() !== backend) {
-      throw workerError('WORKER_UNSUPPORTED')
-    }
-    return pin
-  }
-  const currentAgent = () => getAgent === undefined ? agent : getAgent()
-  // 0.36.0（多协调者）：派发的 parent 必须是**任务自己的协调者**（task.coordinator_session）。
-  // 之前只有唯一主会话，所以 `getAgent()` 一个就够；现在按 id 取，取不到就是「创建者没打开」。
-  const agentOf = id => {
-    if (typeof id !== 'string' || id === '') return undefined
-    try {
-      const found = typeof agentById === 'function' ? agentById(id) : undefined
-      if (found !== undefined) return found
-    } catch { /* 取不到按离线处理 */ }
-    try { return (typeof agents === 'function' ? agents() : agents)?.get?.(id) } catch { return undefined }
-  }
-  /** 创建者协调者会话没打开：**直接失败**（用户拍板：不回落主协调者派发），文案给可读出路。 */
-  const coordinatorOffline = id => {
-    const error = new Error(`创建这条任务的协调者会话（${id}）当前没打开：请先在左侧会话列表打开它，或把任务重派给当前协调者。`)
-    error.code = 'COORDINATOR_OFFLINE'
-    return error
-  }
-  /**
-   * 取派发/投递/停止要用的 parent agent。
-   * @param {string} [coordinatorSessionId] 任务台账里的 coordinator_session；缺省回落当前主协调者（兼容旧调用方）
-   */
-  const requireAgent = coordinatorSessionId => {
-    const wanted = typeof coordinatorSessionId === 'string' && coordinatorSessionId !== '' ? coordinatorSessionId : undefined
-    if (wanted !== undefined) {
-      const found = agentOf(wanted)
-      if (found === undefined) throw coordinatorOffline(wanted)
-      return found
-    }
-    const current = currentAgent()
-    if (current === undefined) throw new Error('未找到协调者会话：请配置 coordinatorSession（协调者会话 id），并确保该会话已加载')
-    return current
-  }
-  // rc.3 改名 listDescendants ; rc.1 是 listChildren。按服务方法探测，不按版本号猜。
-  const listChildren = (parentId, signal) => typeof subagents.listDescendants === 'function'
-    ? subagents.listDescendants(parentId, signal)
-    : subagents.listChildren(parentId, signal)
-  const parentSessionId = coordinatorSessionId => {
-    const current = requireAgent(coordinatorSessionId)
-    return current.session?.id ?? current.id
-  }
-  const live = new Map()
-  // 只读子任务：派发时把 childId 记下来，agent/created 一到就设沙箱（压首回合窗口）。
-  const readOnlyChildren = new Set()
-  // per-task 完整访问（access:'full'）：同一机制、同一条注入路径，只是模式换成 danger-full-access。
-  // 只按 childId 记，绝不写全局默认/父会话，也不从配置或 brief 继承——漏传就什么都没发生。
-  const fullAccessChildren = new Set()
-  // P8 计划任务：同样在派发前登记，agent/created 一到就设 workspace-write + 置 plan mode + 装 exit_plan_mode guard。
-  // 注意：计划阶段的「仓库只读」不是靠 mode，而是靠**不注册 target 可写根**（见 spawn 的 ensureWritableRoot 条件）。
-  const planChildren = new Set()
-  // C（主会话钉只读）配套：普通任务子会话显式钉 workspace-write。
-  // 为什么必须显式写：宿主把**父会话的显式 sandbox/mode 覆盖**按 `source:'delegation'` 种进每个
-  // 子会话（@deepseek-ai/dsh-subagent 的 appendDelegatedPolicyOverrides）。主会话钉成 read-only
-  // 以后，不清回来就会让所有普通子任务跟着只读、写不了文件。只写我们派出的 childId。
-  const defaultChildren = new Set()
-  // 投递幂等：attemptKey → messageId。同一逻辑投递（同一 followup 行 / 同一续派）重放时不再 sendMessage。
-  const sentCache = new Map()
-  const SENT_CACHE_LIMIT = 1000
-  /** 任务结束时清掉该任务的幂等缓存（attemptKey 形如 `followup:<taskId>:<seq>`，按 taskId 段匹配）。 */
-  const clearSentCacheFor = taskId => {
-    if (typeof taskId !== 'string' || taskId === '') return
-    const marker = `:${taskId}:`
-    for (const key of [...sentCache.keys()]) {
-      if (key.includes(marker)) sentCache.delete(key)
-    }
-  }
-  const trimSentCache = () => {
-    while (sentCache.size > SENT_CACHE_LIMIT) {
-      const oldest = sentCache.keys().next().value
-      sentCache.delete(oldest)
-    }
-  }
+  // 协调者解析（parent.js）与 worker 钉校验（worker.js）：判定都在子模块里，这里只装配。
+  const { requireAgent, parentSessionId, listChildren } = createParentResolver({ agent, getAgent, agentById, agents, subagents })
+  const { validateWorker } = createWorkerGuard({ subagents, provider, llm })
+  // 子会话登记簿（children.js）：沙箱档位 / live activation / 投递幂等缓存。
+  const registry = createChildRegistry()
+  const {
+    live, readOnlyChildren, fullAccessChildren, planChildren, defaultChildren,
+    sentCache, clearSentCacheFor, trimSentCache, forgetChild,
+  } = registry
   /** 审计事件出口：任何阶段都不能让事件消费方把投递/授予带崩。 */
   const safeEvent = (event, fields) => {
     try {
@@ -169,62 +75,11 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     } catch { /* 审计事件失败不能外溢 */ }
   }
 
-  // 服务按调用时惰性取：插件加载顺序不保证 agents/sessions/sandboxPolicy 已就绪。
-  const serviceOf = value => typeof value === 'function' ? value() : value
-  const childSessionOf = childId => {
-    const childAgent = serviceOf(agents)?.get?.(childId)
-    if (childAgent?.session !== undefined) return childAgent.session
-    return serviceOf(sessions)?.get?.(childId)
-  }
-  // 沙箱模式注入：平台唯一写入口就是 session.append('sandbox/mode', { mode })
-  // （导出的 setSandboxMode 只是它的薄包装）。只写目标 child session，不动全局默认与父会话。
-  // 投影已有同一模式时跳过：续派/重启 replay 都会保留，不需要重复 append。
-  // 完整访问带 source:'delegation'（与平台把父会话覆盖种进子会话时的事件形状一致，见
-  // @deepseek-ai/dsh-subagent 的 appendDelegatedPolicyOverrides），计划阶段的 workspace-write 同形状
-  // （与普通任务一致），只有 read-only 保持历史形状不变。
-  const SANDBOX_LABEL = { 'read-only': '只读', 'workspace-write': '可写', 'danger-full-access': '完整访问' }
-  const SANDBOX_EVENT = {
-    'read-only': 'subagent.read-only',
-    'workspace-write': 'subagent.workspace-write',
-    'danger-full-access': 'subagent.full-access',
-  }
-  const ensureSandboxMode = (childId, mode, sessionHint) => {
-    try {
-      const session = sessionHint ?? childSessionOf(childId)
-      if (session === undefined) return false
-      const policy = serviceOf(sandboxPolicy)
-      if (policy?.overrideOf?.(session) === mode) return false
-      if (typeof session.append !== 'function') return false
-      const payload = mode === 'read-only' ? { mode } : { mode, source: 'delegation' }
-      session.append('sandbox/mode', payload)
-      onEvent(SANDBOX_EVENT[mode] ?? 'subagent.sandbox', {
-        sessionId: childId,
-        detail: { sessionId: session.id ?? childId, mode },
-      })
-      return true
-    } catch (error) {
-      onWarn(`dsh-orchestrator: 设置${SANDBOX_LABEL[mode] ?? mode}沙箱失败：${errorText(error)}`)
-      return false
-    }
-  }
-  const ensureReadOnly = (childId, sessionHint) => ensureSandboxMode(childId, 'read-only', sessionHint)
-  // 该 childId 应注入的沙箱模式（只读优先；计划阶段给可写模式但仓库不可写；完整访问其次；普通任务钉
-  // workspace-write；未登记返回 undefined = 什么都不动）。
-  const sandboxModeFor = childId => {
-    if (readOnlyChildren.has(childId)) return 'read-only'
-    // P8 计划阶段（批准前）：**模式**给 workspace-write —— 宿主的可写面固定是
-    // workspaceRoot + 登记的可写根 + /tmp + os.tmpdir()，所以 $TMPDIR/scratch 天然可写；
-    // **授权**仍然为零（target 不注册可写根）⇒ 仓库物理不可写。两件事正交，别再合并回一个布尔。
-    if (planChildren.has(childId)) return 'workspace-write'
-    if (fullAccessChildren.has(childId)) return 'danger-full-access'
-    if (defaultChildren.has(childId)) return 'workspace-write'
-    return undefined
-  }
-  // agent/created 监听器在下方（grant chokepoint 定义之后）注册：approved 分支要先于
-  // sandboxModeFor / `mode===undefined` 的提前 return 生效，且整段 try/catch、绝不抛错、返回恒 undefined。
-
-  // P8：取子 agent。
-  const childAgentOf = (childId, hint) => hint ?? serviceOf(agents)?.get?.(childId)
+  // 子会话服务读取 + 沙箱模式注入（sandbox.js）；计划模式控制（plan-mode.js）。
+  const {
+    childSessionOf, childAgentOf, sandboxPolicyOf, ensureSandboxMode, ensureReadOnly, sandboxModeFor,
+    resolveChildSession, ensureModeReady, ensureReadOnlyReady, ensurePlanReady,
+  } = createSandboxControl({ registry, agents, sessions, sandboxPolicy, onSessionCreated, sessionWaitMs, onWarn, onEvent })
   const planMode = createPlanModeControl({ childAgentOf, onWarn })
 
   /** 任务终态/停止：guard + 计划登记一起收口（不再在后续 agent/created 里重新进入计划模式）。 */
@@ -235,59 +90,11 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     writeGrant.releaseApproval(childId)
     clearSentCacheFor(childId)
   }
-  // 激活返回时子 Session 可能还没进表：等一次 session/created 再设只读，不阻塞派发。
-  const ensureModeReady = (childId, mode) => {
-    const apply = session => ensureSandboxMode(childId, mode, session)
-    if (childSessionOf(childId) !== undefined || typeof onSessionCreated !== 'function') {
-      apply(childSessionOf(childId))
-      return
-    }
-    const label = SANDBOX_LABEL[mode] ?? mode
-    void resolveChildSession(childId).then(session => {
-      if (session === undefined) {
-        onWarn(`dsh-orchestrator: 未拿到子会话 ${childId}，${label}沙箱未设置`)
-        return
-      }
-      apply(session)
-    }).catch(error => onWarn(`dsh-orchestrator: 设置${label}沙箱失败：${errorText(error)}`))
-  }
-  const ensureReadOnlyReady = childId => ensureModeReady(childId, 'read-only')
-  // 计划阶段（批准前）用同一入口、模式换成 workspace-write：只放行 $TMPDIR/scratch，
-  // 仓库可写与否仍由「有没有注册 target 可写根」决定（本阶段一行都不注册）。
-  const ensurePlanReady = childId => ensureModeReady(childId, 'workspace-write')
-  // activation 返回时子 Session 可能还没进会话表：挂一次 session/created 等同一个 childId；
-  // 超时只 warn、不重试，也不阻塞派发。判同只看 id，不看 header.cwd（那正是坏的字段）。
-  const resolveChildSession = childId => {
-    const found = childSessionOf(childId)
-    if (found !== undefined) return Promise.resolve(found)
-    if (typeof onSessionCreated !== 'function') return Promise.resolve(undefined)
-    return new Promise(resolveChild => {
-      let done = false
-      let unsubscribe
-      let timer
-      const finish = session => {
-        if (done) return
-        done = true
-        clearTimeout(timer)
-        try { unsubscribe?.() } catch { /* 取消订阅失败不影响结果 */ }
-        resolveChild(session)
-      }
-      timer = setTimeout(() => finish(undefined), sessionWaitMs)
-      try {
-        unsubscribe = onSessionCreated(event => {
-          if (event?.id !== childId) return
-          finish(childSessionOf(childId) ?? event)
-        })
-      } catch {
-        finish(undefined)
-      }
-    })
-  }
   const writeGrant = createWriteGrant({
     childSessionOf,
     resolveChildSession,
     ensureSandboxMode,
-    sandboxPolicyOf: () => serviceOf(sandboxPolicy),
+    sandboxPolicyOf,
     artifactProtectionJudge,
     artifactDirectoryOf,
     writableRootJudge,
@@ -309,6 +116,9 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
   const replayGrant = (target, facts) => writeGrant.replayGrant(target, facts)
 
   // agent/created 早于首个模型请求，能压掉「首回合还没设只读/可写」的窗口。
+  //
+  // 监听器在 grant chokepoint 定义之后注册：approved 分支要先于 `sandboxModeFor` / `mode===undefined`
+  // 的提前 return 生效，且整段 try/catch、绝不抛错、返回恒 undefined。
   //
   // 宿主事实（H1）：`agent/created` 是 cordis serial —— 逐条 await、不吞错；任一监听器 throw 都会让
   // `announce` reject → `submitMaterialized` 不执行 → **投递不发生**。所以我们的监听器：
@@ -351,55 +161,8 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     }
   }
 
-  // 起过又必须收掉的子会话：登记表 + 本地的只读/计划/完整访问/普通标记一起清（别攒废弃 UUID）。
-  const forgetChild = childId => {
-    readOnlyChildren.delete(childId)
-    fullAccessChildren.delete(childId)
-    planChildren.delete(childId)
-    defaultChildren.delete(childId)
-    live.delete(childId)
-  }
-
-  // delivery: 'caller' 时没人 await 会变成未处理拒绝，这里必须挂上；同时把 settle 抛给上层驱动队列。
-  // 回调里的异常（日志/事件消费方抛错）也不能变成宿主层面的未处理拒绝。
-  // 注意：settle 只是这一轮结束（continuable 会话还会续派），**不释放**可写根；释放留给 stop/终态清理。
-  const track = activation => {
-    live.set(activation.childId, activation)
-    activation.result.then(
-      result => {
-        try {
-          live.delete(activation.childId)
-          readOnlyChildren.delete(activation.childId)
-          fullAccessChildren.delete(activation.childId)
-          defaultChildren.delete(activation.childId)
-          planMode.releaseGuard(activation.childId)
-          onEvent('subagent.settled', {
-            taskId: activation.taskId,
-            sessionId: activation.childId,
-            detail: { stopReason: result?.stopReason ?? null, output: settleOutput(result?.output) },
-            // 非日志字段（logger 只取 detail）：完整返回消息交给结算上报器持久化（B1），
-            // 超 64KB 由结算侧写 reports 文件，日志里仍只留 240 字摘要。
-            lastMessage: messageText(result?.output),
-          })
-        } catch { /* 结算事件失败不能外溢 */ }
-      },
-      error => {
-        try {
-          live.delete(activation.childId)
-          readOnlyChildren.delete(activation.childId)
-          fullAccessChildren.delete(activation.childId)
-          defaultChildren.delete(activation.childId)
-          planMode.releaseGuard(activation.childId)
-          onEvent('subagent.failed', {
-            taskId: activation.taskId,
-            sessionId: activation.childId,
-            detail: { error: errorText(error) },
-          })
-        } catch { /* 结算事件失败不能外溢 */ }
-      },
-    ).catch(() => {})
-    return activation
-  }
+  // activation 结算跟踪（activation.js）：settled / failed 事件与登记簿清理都在那里。
+  const { track } = createActivationTracker({ registry, planMode, onEvent })
 
   return {
     slug(title) {

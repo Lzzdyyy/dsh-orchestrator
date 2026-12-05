@@ -6,9 +6,11 @@
 import {
   CHIP_ACTIVE_STATUSES, CHIP_MAX, CHIP_RECENT_MS, CHIP_STATE_OF, CHIP_STATE_VIEW, STATUS_LABEL,
 } from './constants.js'
+import { dayKeyOf as dateKeyOf } from '../../src/workbench/date.js'
 import { pad, text as textOf } from '../../src/util.js'
 
-export { textOf }
+// 日期口径与服务端同源（src/workbench/date.js）：`dateKeyOf` 就是那边的 `dayKeyOf`。
+export { dateKeyOf, textOf }
 
 // 面板对外只用显示名：重名才附**任务引用**后缀（tk-xxxxxx，与工具层同口径）。
 // 版本 B《ID 出口网关》：界面上不出现 t-xxxx 这类内部编号；拿不到引用时退回 4 位短后缀
@@ -496,12 +498,6 @@ export const createFocusRequest = () => {
 // 工作台 v1（P11）纯逻辑：日历格 / 看板列 / 排期桶 / 文案
 // 与 React 无关，单测经 __test 直接断言（见 test/client-workbench.test.js）。
 // ---------------------------------------------------------------------------
-
-/** 本地日键 `YYYY-MM-DD`（与 src/workbench.js 的 dayKeyOf 同口径）。 */
-export const dateKeyOf = ms => {
-  const date = new Date(Number.isFinite(ms) ? ms : Date.now())
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-}
 
 /** 本地零点（日历格里「拖到某天」的基准）。 */
 export const startOfDay = ms => {
