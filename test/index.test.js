@@ -6,7 +6,7 @@ import { join, sep } from 'node:path'
 import { apply, inject, name, COORDINATOR_DENY } from '../index.js'
 import { resetDeprecatedKeyWarnings } from '../src/config.js'
 import { openLedger, listTasks } from '../src/ledger.js'
-import { waitUntil } from './helpers.js'
+import { pluginSource, waitUntil } from './helpers.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -1602,62 +1602,58 @@ test('S1：waiting_user 任务收到 settle 不改状态（子任务自己报了
   await disposers.at(-1)?.()
 }))
 
-test('P2-2 续跑委托宿主 goals：goalRounds=0（默认）create 后立刻 disarm，不订阅 turn-stopping', withHome(async home => {
-  const s1 = makeAgent('s-1')
-  const goals = fakeGoalService()
-  const f = fakeCtx({ agents: [s1], goals })
-  await apply(f.ctx, { coordinatorSession: 's-1', autoResumeQueue: false })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-  await byName.task_create.execute({ title: '不续跑', goal: 'g', acceptance: ['a'], group: '测试' }, { agent: s1 })
-  const child = { id: 'm-1', session: { id: 'm-1', header: {} } }
-  f.live.set('m-1', child)
-  f.listeners.get('agent/created')({ agent: child })
-  await wait(20)
-  // 默认 0 = 与 P2-2 之前完全一致：create 后**立刻** disarm，create 也不带 maxGoalRounds。
-  assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'create', 'disarm'])
-  assert.equal(goals.calls[1][3], null, 'goalRounds=0 时不该传 maxGoalRounds')
-  assert.equal(goals.state.view.activation, 'disarmed')
-  // 自建续跑器已删除：插件不再订阅 agent/turn-stopping，也没有 keepalive 审计消息。
-  assert.equal(f.listeners.has('agent/turn-stopping'), false, 'P2-2 后不应再订阅 agent/turn-stopping')
-  const check = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = listTasks(check).find(item => item.title === '不续跑')
-  assert.equal(task.goal_rounds, 0)
-  assert.equal(task.keep_alive_rounds, 0, '旧列停写，恒为 0')
-  assert.equal(check.prepare("SELECT count(*) AS n FROM messages WHERE kind = 'keepalive'").get().n, 0)
-  check.close()
-  await f.disposers.at(-1)?.()
-}))
+test('P2-2 续跑委托宿主 goals：0 立即 disarm，>0 保持 armed 并显示轮次', withHome(async home => {
+  const runCase = async ({ goalRounds, title }) => {
+    const s1 = makeAgent('s-1')
+    const goals = fakeGoalService()
+    const f = fakeCtx({ agents: [s1], goals })
+    await apply(f.ctx, { coordinatorSession: 's-1', autoResumeQueue: false })
+    const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
+    const args = { title, goal: 'g', acceptance: ['a'], group: '测试' }
+    if (goalRounds !== undefined) args.goalRounds = goalRounds
+    const created = await byName.task_create.execute(args, { agent: s1 })
+    const child = { id: 'm-1', session: { id: 'm-1', header: {} } }
+    f.live.set('m-1', child)
+    f.listeners.get('agent/created')({ agent: child })
+    await wait(20)
+    const calls = goals.calls.map(call => call[0])
+    const maxGoalRounds = goals.calls[1]?.[3] ?? null
+    const activation = goals.state.view.activation
+    const goalMax = goals.state.view.maxGoalRounds ?? null
+    const hasTurnStopping = f.listeners.has('agent/turn-stopping')
+    const check = await openLedger(join(home, 'state', 'orchestrator'))
+    const task = listTasks(check).find(item => item.title === title)
+    const status = await byName.task_status.execute({ task_id: task.id }, { agent: s1 })
+    const keepalive = check.prepare("SELECT count(*) AS n FROM messages WHERE kind = 'keepalive'").get().n
+    await byName.task_message.execute({ task_id: task.id, action: 'stop' }, { agent: s1 })
+    check.close()
+    await f.disposers.at(-1)?.()
+    return { created, calls, maxGoalRounds, activation, goalMax, hasTurnStopping, task, status, keepalive }
+  }
 
-test('P2-2 续跑委托宿主 goals：goalRounds=3 时 create 带 maxGoalRounds 且保持 armed', withHome(async home => {
-  const s1 = makeAgent('s-1')
-  const goals = fakeGoalService()
-  const f = fakeCtx({ agents: [s1], goals })
-  await apply(f.ctx, { coordinatorSession: 's-1', autoResumeQueue: false })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-  const created = await byName.task_create.execute(
-    { title: '续跑', goal: 'g', acceptance: ['a'], goalRounds: 3, group: '测试' },
-    { agent: s1 },
-  )
-  assert.match(created, /续跑：goalRounds=3/)
-  const child = { id: 'm-1', session: { id: 'm-1', header: {} } }
-  f.live.set('m-1', child)
-  f.listeners.get('agent/created')({ agent: child })
-  await wait(20)
+  const defaults = await runCase({ title: '不续跑' })
+  // 默认 0 = 与 P2-2 之前完全一致：create 后**立刻** disarm，create 也不带 maxGoalRounds。
+  assert.deepEqual(defaults.calls, ['get', 'create', 'disarm'])
+  assert.equal(defaults.maxGoalRounds, null, 'goalRounds=0 时不该传 maxGoalRounds')
+  assert.equal(defaults.activation, 'disarmed')
+  // 自建续跑器已删除：插件不再订阅 agent/turn-stopping，也没有 keepalive 审计消息。
+  assert.equal(defaults.hasTurnStopping, false, 'P2-2 后不应再订阅 agent/turn-stopping')
+  assert.equal(defaults.task.goal_rounds, 0)
+  assert.equal(defaults.task.keep_alive_rounds, 0, '旧列停写，恒为 0')
+  assert.equal(defaults.keepalive, 0)
+
+  const armed = await runCase({ goalRounds: 3, title: '续跑' })
+  assert.match(armed.created, /续跑：goalRounds=3/)
   // >0：create 带 maxGoalRounds 且**不** disarm —— 轮次交给宿主 dsh-goal-round-driver。
-  assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'create'])
-  assert.equal(goals.calls[1][3], 3, 'create 应带 maxGoalRounds=3')
-  assert.equal(goals.state.view.activation, 'armed')
-  assert.equal(goals.state.view.maxGoalRounds, 3)
-  const check = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = listTasks(check).find(item => item.title === '续跑')
-  assert.equal(task.goal_rounds, 3)
-  assert.equal(task.goal_state.activation, 'armed')
+  assert.deepEqual(armed.calls, ['get', 'create'])
+  assert.equal(armed.maxGoalRounds, 3, 'create 应带 maxGoalRounds=3')
+  assert.equal(armed.activation, 'armed')
+  assert.equal(armed.goalMax, 3)
+  assert.equal(armed.task.goal_rounds, 3)
+  assert.equal(armed.task.goal_state.activation, 'armed')
   // task_status 显示平台 goal 的轮次（真源是 goal，不是插件自建预算）。
-  const status = await byName.task_status.execute({ task_id: task.id }, { agent: s1 })
-  assert.match(status, /目标状态：进行中｜自动续轮（宿主 goal 轮次驱动）/)
-  assert.match(status, /目标轮次：0\/3（续跑中）/)
-  check.close()
-  await f.disposers.at(-1)?.()
+  assert.match(armed.status, /目标状态：进行中｜自动续轮（宿主 goal 轮次驱动）/)
+  assert.match(armed.status, /目标轮次：0\/3（续跑中）/)
 }))
 
 test('S1 结算：只写一条 settle；重复 subagent/end 只补消息不重复结算', withHome(async home => {
@@ -1972,7 +1968,7 @@ test('派发失败给主会话发一条带原因的通知（无 sender 也能投
 }))
 
 test('index 装配主会话预设守护（selectPreset/guardPreset）', () => {
-  const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const source = pluginSource()
   assert.match(source, /selectPreset:/)
   assert.match(source, /guardPreset/)
 })
@@ -1990,40 +1986,31 @@ function recordingSubagents(spawned) {
   }
 }
 
-test('D1：config.workerPreset 透传到子会话 startActivation 的 agentPreset', withHome(async () => {
-  const s1 = makeAgent('s-1')
-  const spawned = []
-  const { ctx, registered, disposers } = fakeCtx({ agents: [s1], subagents: recordingSubagents(spawned) })
-  await apply(ctx, { coordinatorSession: 's-1', workerPreset: 'orch-debug' })
-  const create = registered.find(tool => tool.name === 'task_create')
-  await create.execute({ title: '调试子任务', goal: 'g', acceptance: ['a'], group: '测试' }, { agent: s1 })
-  assert.equal(spawned.length, 1)
-  assert.equal(spawned[0].agentPreset, 'orch-debug')
-  assert.equal(spawned[0].provider, 'spawn')
-  await disposers.at(-1)?.()
-}))
+test('D1：workerPreset 显式值透传，缺省与非法值回落默认 worker 预设', withHome(async () => {
+  const runCase = async ({ config = {}, title }) => {
+    const s1 = makeAgent('s-1')
+    const spawned = []
+    const { ctx, registered, warnings, disposers } = fakeCtx({ agents: [s1], subagents: recordingSubagents(spawned) })
+    await apply(ctx, { coordinatorSession: 's-1', ...config })
+    const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+    const created = await byName.task_create.execute({ title, goal: 'g', acceptance: ['a'], group: '测试' }, { agent: s1 })
+    const taskRef = created.match(/（(tk-[0-9a-z]{6})）/)[1]
+    await byName.task_message.execute({ task_id: taskRef, action: 'stop' }, { agent: s1 })
+    await disposers.at(-1)?.()
+    return { spawned, warnings }
+  }
 
-test('D1：不配 workerPreset 时子会话仍用默认 worker 预设（行为不变）', withHome(async () => {
-  const s1 = makeAgent('s-1')
-  const spawned = []
-  const { ctx, registered, disposers } = fakeCtx({ agents: [s1], subagents: recordingSubagents(spawned) })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const create = registered.find(tool => tool.name === 'task_create')
-  await create.execute({ title: '普通任务', goal: 'g', acceptance: ['a'], group: '测试' }, { agent: s1 })
-  assert.equal(spawned[0].agentPreset, 'dsh-orchestrator-worker')
-  await disposers.at(-1)?.()
-}))
+  const custom = await runCase({ config: { workerPreset: 'orch-debug' }, title: '调试子任务' })
+  assert.equal(custom.spawned.length, 1)
+  assert.equal(custom.spawned[0].agentPreset, 'orch-debug')
+  assert.equal(custom.spawned[0].provider, 'spawn')
 
-test('D1：workerPreset 写成非法 id 时回落默认并 warn', withHome(async () => {
-  const s1 = makeAgent('s-1')
-  const spawned = []
-  const { ctx, registered, warnings, disposers } = fakeCtx({ agents: [s1], subagents: recordingSubagents(spawned) })
-  await apply(ctx, { coordinatorSession: 's-1', workerPreset: 'Orch Debug' })
-  assert.ok(warnings.some(message => /workerPreset/.test(message)), warnings.join(' | '))
-  const create = registered.find(tool => tool.name === 'task_create')
-  await create.execute({ title: '非法预设', goal: 'g', acceptance: ['a'], group: '测试' }, { agent: s1 })
-  assert.equal(spawned[0].agentPreset, 'dsh-orchestrator-worker')
-  await disposers.at(-1)?.()
+  const fallback = await runCase({ title: '普通任务' })
+  assert.equal(fallback.spawned[0].agentPreset, 'dsh-orchestrator-worker')
+
+  const invalid = await runCase({ config: { workerPreset: 'Orch Debug' }, title: '非法预设' })
+  assert.ok(invalid.warnings.some(message => /workerPreset/.test(message)), invalid.warnings.join(' | '))
+  assert.equal(invalid.spawned[0].agentPreset, 'dsh-orchestrator-worker')
 }))
 
 test('W1 空闲看门狗接入：启动即巡检空闲 running 任务、只告警不改状态，卸载时停掉', withHome(async home => {

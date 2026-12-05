@@ -21,49 +21,10 @@ const sourceFiles = () => readdirSync(join(root, 'src'), { recursive: true })
   .filter(name => String(name).endsWith('.js'))
   .map(name => String(name).replace(/\\/g, '/'))
 
-/** 从声明起点做括号匹配，取出函数体（只用于静态断言，注释里的花括号可能让它偏一点，断言仍可判）。 */
-const fnBody = (source, anchor, { arrow = false, params = false } = {}) => {
-  const start = source.indexOf(anchor)
-  assert.notEqual(start, -1, `源码里找不到锚点：${anchor}`)
-  let open
-  if (arrow === true) {
-    const at = source.indexOf('=>', start)
-    assert.notEqual(at, -1, `锚点后没有箭头函数：${anchor}`)
-    open = source.indexOf('{', at)
-  } else if (params === true) {
-    const at = source.indexOf(') {', start)
-    assert.notEqual(at, -1, `锚点后没有函数体：${anchor}`)
-    open = at + 2
-  } else {
-    open = source.indexOf('{', start)
-  }
-  assert.notEqual(open, -1, `锚点后没有函数体：${anchor}`)
-  let depth = 0
-  for (let index = open; index < source.length; index += 1) {
-    const char = source[index]
-    if (char === '{') depth += 1
-    else if (char === '}') {
-      depth -= 1
-      if (depth === 0) return source.slice(start, index + 1)
-    }
-  }
-  return source.slice(start)
-}
-
 // —— 静态断言 ——
-
-test("S1：`registerWritableRoot(` 在 src/** 只出现 1 次，且在 dispatch.js 的 grantWritableRoot 里", () => {
-  const hits = sourceFiles().filter(file => read(`src/${file}`).includes('registerWritableRoot('))
-  assert.deepEqual(hits, ['dispatch.js'])
-  const dispatch = read('src/dispatch.js')
-  assert.equal((dispatch.match(/registerWritableRoot\(/g) ?? []).length, 1)
-  const grant = fnBody(dispatch, 'const grantWritableRoot = ')
-  assert.equal(grant.includes('registerWritableRoot('), true)
-  // ensureWritableRoot 只调 grantWritableRoot（不再自己 register）。
-  const ensure = fnBody(dispatch, 'const ensureWritableRoot = async ', { arrow: true })
-  assert.equal(ensure.includes('registerWritableRoot('), false)
-  assert.equal(ensure.includes('grantWritableRoot('), true)
-})
+// S1（唯一 register 点）已由行为覆盖：同 session+目录重复投递只注册一次、只读/计划未批准不注册、
+// resume 后按新 session 对象补注册、终态释放新旧 disposer，见 test/dispatch.test.js 与 test/plan-mode.test.js。
+// 拆 dispatch.js 不应要求测试跟着改文件名或函数名。
 
 // S2/S5（源码文本断言，审计后删）：原用例靠 `WRITE_GRANT_ACTIONS` 登记表 + `fnBody` 断言「六个写权限动作的函数体里
 // 命中了判定调用」，与实现写法强绑定（提取共享函数 / 拆文件就红），且只能证明「写了调用」而不是「真的拦得住」。
@@ -111,13 +72,8 @@ test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 
   }
 })
 
-test('S6：stop/close/终态命中 releaseWriteHold', () => {
-  assert.equal(fnBody(read('src/tools/task-message.js'), 'const stopTask = async ').includes('releaseWriteHold('), true)
-  assert.equal(fnBody(read('src/delivered.js'), 'export function closeDelivered(', { params: true }).includes('releaseWriteHold('), true)
-  const index = read('index.js')
-  const onTerminal = index.slice(index.indexOf('onTerminal: ('), index.indexOf('onTerminal: (') + 1200)
-  assert.equal(onTerminal.includes('releaseWriteHold('), true)
-})
+// S6（stop/close/终态释放）已由行为覆盖：stop 后同目录可重建、close 幂等、真终态释放可写根，
+// 见 test/tools.test.js、test/delivered.test.js、test/settlement.test.js。
 
 test("S8'：已删符号零出现（src/** 与 test/**，含注释）", () => {
   // 用拼接构造，避免本文件自己成为命中项（扫描范围包含 test/**）。

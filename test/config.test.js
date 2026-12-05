@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import { loadConfig, parseRoles } from '../src/config.js'
 import { BUNDLED_SKILL_NAMES } from '../src/skill-bundled.js'
+import { pluginSource } from './helpers.js'
 
 test('loadConfig 填默认值', () => {
   const config = loadConfig({})
@@ -331,7 +332,7 @@ test('worker 预设不再遮 memory_note（keep-only）：context/task_detail/ta
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
   const coordinatorTools = coordinator.rows.find(row => row.id === 'preset-tools')
   assert.match(coordinatorTools.lines.join('\n'), /^\s+- memory_note\s*$/m)
-  const index = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  const index = pluginSource()
   assert.match(index, /createTools\(\{[\s\S]{0,1200}?\.map\(tool => ctx\.tools\.register\(tool\)\)/,
     'task_detail 与其它 task_* 一样走全局注册')
   // 归属解析复用 W1 的同一份（首回合台账 session_id 还没回写也能认出子会话的任务）。

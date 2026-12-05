@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import vm from 'node:vm'
+import { clientComponent, clientSource } from './helpers.js'
 
 // P7 / T7.2：UI 源码在 `client/src/**`（ESM），平台加载的是 vite 产物 `dist/client.js`（classic script）。
 // - 行为断言跑**产物**：`vm.runInNewContext` 按 <script> 解析执行，与平台加载方式一致；
@@ -157,7 +158,8 @@ test('经典脚本：能被 <script> 解析，无顶层 import/export，id 等�
 // 那意味着有人退回了手写 createElement，或把 JSX 运行时改成了自动运行时（双 React 会废 hooks）。
 // 这条守卫同时钉三件事：构建配置没被改回去、ui.js 真的是 JSX、源码后缀仍是 .js。
 test('JSX 迁移：构建链用经典运行时 h，产物不得出现 React.createElement', () => {
-  const uiFile = readFileSync(new URL('../client/src/ui.js', import.meta.url), 'utf8')
+  // 按组件名取区域（不钉文件名）：ui.js 被拆到别的文件也不会红。
+  const uiFile = clientComponent('createUi')
   // ui.js 全部展示件已写成 JSX（有标签，不再有 h('div') 这种手写调用）。
   assert.match(uiFile, /export function createUi\(h\)/, 'h 仍从工厂参数拿，源码不许 import react')
   assert.match(uiFile, /<svg[\s\S]*?<\/svg>/, 'Icon 应写成 JSX')
@@ -728,8 +730,8 @@ test('任务入口对齐：按钮与图标块 flex 居中、字号/间距固定�
 // （实测数值见 reports/sidebar-nav-alignment/measurements.md）。这条用例钉住三件事：
 // 图标得是「按宿主 size 画的正方形 SVG」、不能再出现字符字形规则、产物里真的带上了新字形。
 test('侧栏入口图标：按宿主 size 画 size×size SVG（不再用行盒里的字符字形）', () => {
-  const views = readFileSync(new URL('../client/src/views.js', import.meta.url), 'utf8')
-  const packs = readFileSync(new URL('../client/src/capability-packs.js', import.meta.url), 'utf8')
+  const launcher = clientComponent('LauncherIcon')
+  const packsIcon = clientComponent('CapabilityPacksIcon')
   const expectIcon = (file, text, name) => {
     // 取 props.size 兜底 16，交给统一的 Icon（24 单位 viewBox，stroke/线宽与官方图标同款）。
     assert.match(
@@ -739,10 +741,10 @@ test('侧栏入口图标：按宿主 size 画 size×size SVG（不再用行盒�
     )
     assert.doesNotMatch(text, /orch-launcher-icon/, `${file} 不应再用字符字形图标（.orch-launcher-icon 已删）`)
   }
-  expectIcon('views.js', views, 'navMain')
-  expectIcon('capability-packs.js', packs, 'navPacks')
+  expectIcon('LauncherIcon', launcher, 'navMain')
+  expectIcon('CapabilityPacksIcon', packsIcon, 'navPacks')
   // 字形在 ui.js 的图标表里（两条路径都关于 12,12 对称 → 墨迹重心落在盒子中心）。
-  const ui = readFileSync(new URL('../client/src/ui.js', import.meta.url), 'utf8')
+  const ui = clientComponent('createUi')
   assert.match(ui, /\n    navMain: \[/, 'ui.js 缺 navMain 字形')
   assert.match(ui, /\n    navPacks: \[/, 'ui.js 缺 navPacks 字形')
   // 图标块样式：块级落位、不参与行盒基线、不被压扁；旧的字符字形规则必须删干净。
@@ -1905,24 +1907,7 @@ test('chip 渲染与空状态：无关联/非主会话/非最新一轮都不渲�
   assert.equal(more.props['aria-label'], '还有 2 个关联任务')
 })
 
-// 2026-11-22（P1 回归）：闸门快照从布尔改成角色（'main' | 'adopt' | 'hidden'）后，chip 行仍按
-// `=== true` 判断 → 主会话恒假、chip 永不渲染。这条用例把三种角色钉死，防止再退回布尔比较。
-test('chip 角色门控：主会话 main 渲染；子智能体 hidden、能力包会话（普通根会话 adopt）都不渲染', () => {
-  const snapshot = { tasks: [chipTask('t-run', 'running', { title: '跑测试' })] }
-  const withRole = role => renderChipRow({
-    useMainView: selector => selector(role),
-    chips: { getSnapshot: () => snapshot, subscribe: () => () => {} },
-  })
-  const main = withRole('main')
-  assert.equal(main.tree.props['data-orch-chip-row'], 'true', '主会话必须渲染 chip 行')
-  assert.equal(collect(main.tree, node => node.type === 'button').length, 1, '关联任务出 chip')
-  // 能力包会话是普通根会话（宿主 origin 不是 subagent）→ 'adopt'：不是主会话，不显示 chip。
-  assert.equal(withRole('adopt').tree, null, '普通根会话（含能力包会话）不渲染 chip')
-  // 子智能体会话 → 'hidden'：两个入口不渲染，chip 同样不渲染。
-  assert.equal(withRole('hidden').tree, null, '子智能体会话不渲染 chip')
-})
-
-test('chip 交互（有子会话）：点击直接跳该子会话，不切面板、不吃 focus 请求', () => {
+test('chip 交互：有子会话直接跳，无子会话/宿主拒绝降级到任务详情', () => {
   const now = Date.now()
   const snapshot = {
     tasks: [chipTask('t-run', 'running', { title: '跑测试', childSessionId: 'c-run-1', lastEventAt: now, updatedAt: now })],
@@ -1939,25 +1924,25 @@ test('chip 交互（有子会话）：点击直接跳该子会话，不切面板
   assert.deepEqual(env.selected, [], '跳会话不需要先切任务面板')
   const focus = env.panel.spec.inject().focus
   assert.equal(focus.peek(), null, '能跳会话时不留 focus 请求（不会下次开面板还弹详情）')
-})
 
-test('chip 交互（无子会话/宿主拒绝）：降级打开任务面板 + 详情，并带可见提示', () => {
-  const now = Date.now()
   // 降级 1：台账里就没有子会话 id（待派发/等前置）。
-  const snapshot = { tasks: [chipTask('t-run', 'running', { title: '跑测试', lastEventAt: now, updatedAt: now })] }
-  const env = renderChipRow({ chips: { getSnapshot: () => snapshot, subscribe: () => () => {} } })
-  const buttons = collect(env.tree, node => node.type === 'button')
-  assert.equal(buttons.length, 1)
-  assert.equal(buttons[0].props['data-orch-chip-open'], 'detail')
-  assert.equal(typeof buttons[0].props.onClick, 'function')
-  buttons[0].props.onClick()
-  assert.deepEqual(env.opened, [], '没有子会话就不许调宿主打开会话')
-  assert.deepEqual(env.selected, ['orchestrator'], '降级：切到任务面板')
+  const fallback = renderChipRow({
+    chips: {
+      getSnapshot: () => ({ tasks: [chipTask('t-run', 'running', { title: '跑测试', lastEventAt: now, updatedAt: now })] }),
+      subscribe: () => () => {},
+    },
+  })
+  const fallbackButton = collect(fallback.tree, node => node.type === 'button')[0]
+  assert.equal(fallbackButton.props['data-orch-chip-open'], 'detail')
+  assert.equal(typeof fallbackButton.props.onClick, 'function')
+  fallbackButton.props.onClick()
+  assert.deepEqual(fallback.opened, [], '没有子会话就不许调宿主打开会话')
+  assert.deepEqual(fallback.selected, ['orchestrator'], '降级：切到任务面板')
   // 面板拿到的是同一份 focus 请求：取走即清空（第二次 take 为 null，用户自己再开面板不会弹旧抽屉）。
-  const focus = env.panel.spec.inject().focus
-  assert.equal(focus.take(), 't-run')
-  assert.equal(focus.take(), null)
-  assert.equal(focus.takeNotice(), null, '这条降级不需要额外提示：tooltip 已经写明「无子会话」')
+  const fallbackFocus = fallback.panel.spec.inject().focus
+  assert.equal(fallbackFocus.take(), 't-run')
+  assert.equal(fallbackFocus.take(), null)
+  assert.equal(fallbackFocus.takeNotice(), null, '这条降级不需要额外提示：tooltip 已经写明「无子会话」')
 
   // 降级 2：有 id 但宿主不认（会话目录被清理 / 已归档 → sessions.retain: unknown session）。
   const stale = renderChipRow({
@@ -2751,9 +2736,9 @@ test('面板跳转：来源 → 运行中最多（并列按最近活动）→ �
   // 名单外的会话不参与（已不是主会话）；全 0 → null。
   assert.equal(mostActiveCoordinatorOf([{ status: 'running', coordinatorSession: 's-x' }], ids), null)
   // 源码：键名、写入点（打开面板时）、面板与启动器的新装配。
-  const constants = readFileSync(new URL('../client/src/constants.js', import.meta.url), 'utf8')
-  const client = readFileSync(new URL('../client/src/client.js', import.meta.url), 'utf8')
-  const views = readFileSync(new URL('../client/src/views.js', import.meta.url), 'utf8')
+  const constants = clientSource()
+  const client = constants
+  const views = constants
   assert.match(constants, /PANEL_SOURCE_KEY = 'dsh-orchestrator:panel-source'/)
   assert.match(client, /rememberPanelSource\(readSessionId\(\)\)/)
   assert.match(client, /readPanelSource/)

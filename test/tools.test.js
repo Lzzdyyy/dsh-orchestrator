@@ -560,49 +560,36 @@ test('并发 12 个 task_create：全部落库，各 spawn 一次', async () => 
   db.close()
 })
 
-test('task_create：同 title+goal 的活跃任务视为重复，返回已有任务', async () => {
+test('task_create 去重：活跃与等待态复用，终态可重建，并发同目标只建一条', async () => {
   const { db, dispatcher, tools } = await setup()
-  await call(tools, 'task_create', sampleBrief({ title: '甲', goal: '同一个活' }))
-  const text = await call(tools, 'task_create', sampleBrief({ title: '甲', goal: '同一个活' }))
-  assert.match(text, /已存在任务「.*（tk-[0-9a-z]{6}）/)
-  assert.match(text, /未重复创建/)
+  const duplicateBrief = sampleBrief({ title: '甲', goal: '同一个活' })
+  await call(tools, 'task_create', duplicateBrief)
+  const duplicate = await call(tools, 'task_create', duplicateBrief)
+  assert.match(duplicate, /已存在任务「.*（tk-[0-9a-z]{6}）/)
+  assert.match(duplicate, /未重复创建/)
   assert.equal(listTasks(db).length, 1)
   assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 1)
-  db.close()
-})
 
-test('task_create：等待态也参与去重', async () => {
-  const { db, tools } = await setup()
-  await call(tools, 'task_create', sampleBrief({ title: '甲', goal: '等用户' }))
   const task = listTasks(db)[0]
   transition(db, task.id, 'waiting_user')
-  const text = await call(tools, 'task_create', sampleBrief({ title: '甲', goal: '等用户' }))
-  assert.match(text, /已存在任务/)
-  assert.match(text, /等你确认/)
+  const waiting = await call(tools, 'task_create', duplicateBrief)
+  assert.match(waiting, /已存在任务/)
+  assert.match(waiting, /等你确认/)
   assert.equal(listTasks(db).length, 1)
-  db.close()
-})
 
-test('task_create：done 后同 title+goal 允许重新创建', async () => {
-  const { db, dispatcher, tools } = await setup()
-  await call(tools, 'task_create', sampleBrief({ title: '甲', goal: '再跑一遍' }))
-  const task = listTasks(db)[0]
   markDone(db, task.id)
-  const text = await call(tools, 'task_create', sampleBrief({ title: '甲', goal: '再跑一遍' }))
-  assert.match(text, /已派发/)
+  const recreated = await call(tools, 'task_create', duplicateBrief)
+  assert.match(recreated, /已派发/)
   assert.equal(listTasks(db).length, 2)
   assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 2)
-  db.close()
-})
 
-test('task_create：并发同目标只建一条', async () => {
-  const { db, dispatcher, tools } = await setup()
+  const spawnsBefore = dispatcher.calls.filter(call => call[0] === 'spawn').length
   const results = await Promise.all(Array.from({ length: 12 }, () =>
-    call(tools, 'task_create', sampleBrief({ title: '同一个活', goal: '并发' }))))
+    call(tools, 'task_create', sampleBrief({ title: '并发去重', goal: '并发' }))))
   assert.equal(results.filter(text => /已派发/.test(text)).length, 1)
   assert.equal(results.filter(text => /已存在任务/.test(text)).length, 11)
-  assert.equal(listTasks(db).length, 1)
-  assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 1)
+  assert.equal(listTasks(db).filter(item => item.title === '并发去重').length, 1)
+  assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, spawnsBefore + 1)
   db.close()
 })
 
@@ -940,40 +927,30 @@ test('task_message：续派把 target_dir 传给 sendReliable（续派前补注�
   db.close()
 })
 
-test('task_message：无子会话与不存在 id 给可读提示', async () => {
+test('task_message 门控：不存在、无子会话、终态与失败任务都拒绝且不投递', async () => {
   const { db, dispatcher, tools } = await setup()
   const missing = await call(tools, 'task_message', { task_id: 't-nope', message: 'x' })
   assert.match(missing, /找不到这个任务引用/)
-  const created = await call(tools, 'task_create', sampleBrief({ title: '甲' }))
-  assert.match(created, /已派发/)
-  const task = listTasks(db)[0]
-  db.prepare('UPDATE tasks SET target = NULL WHERE id = ?').run(task.id)
-  const text = await call(tools, 'task_message', { task_id: task.id, message: 'x' })
-  assert.match(text, /还没有子会话/)
-  assert.equal(dispatcher.calls.filter(call => call[0] === 'sendReliable').length, 0)
-  db.close()
-})
 
-test('task_message：终态任务拒绝续派', async () => {
-  const { db, tools } = await setup()
-  await call(tools, 'task_create', sampleBrief({ title: '甲' }))
-  const task = listTasks(db)[0]
-  markDone(db, task.id)
-  const text = await call(tools, 'task_message', { task_id: task.id, message: 'x' })
-  assert.match(text, /已结束/)
-  db.close()
-})
+  await call(tools, 'task_create', sampleBrief({ title: '无会话' }))
+  const detached = listTasks(db).find(task => task.title === '无会话')
+  db.prepare('UPDATE tasks SET target = NULL WHERE id = ?').run(detached.id)
+  const noSession = await call(tools, 'task_message', { task_id: detached.id, message: 'x' })
+  assert.match(noSession, /还没有子会话/)
 
-// 面板优化：门控与面板按钮同源（panel-gates.followupGate）——失败任务改用 action:retry，不再续派。
-test('task_message：失败任务拒绝续派，提示改用 action:retry', async () => {
-  const { db, dispatcher, tools } = await setup()
+  await call(tools, 'task_create', sampleBrief({ title: '终态' }))
+  const finished = listTasks(db).find(task => task.title === '终态')
+  markDone(db, finished.id)
+  const terminal = await call(tools, 'task_message', { task_id: finished.id, message: 'x' })
+  assert.match(terminal, /已结束/)
+
   await call(tools, 'task_create', sampleBrief({ title: '失败任务' }))
-  const task = listTasks(db)[0]
-  transition(db, task.id, 'failed', { error: 'boom' })
+  const failed = listTasks(db).find(task => task.title === '失败任务')
+  transition(db, failed.id, 'failed', { error: 'boom' })
   const before = db.prepare('SELECT count(*) AS n FROM messages').get().n
-  const text = await call(tools, 'task_message', { task_id: task.id, message: '继续' })
-  assert.match(text, /不能续派/)
-  assert.match(text, /action: 'retry'/)
+  const retryOnly = await call(tools, 'task_message', { task_id: failed.id, message: '继续' })
+  assert.match(retryOnly, /不能续派/)
+  assert.match(retryOnly, /action: 'retry'/)
   assert.equal(db.prepare('SELECT count(*) AS n FROM messages').get().n, before)
   assert.equal(dispatcher.calls.filter(call => call[0] === 'sendReliable').length, 0)
   db.close()
@@ -1402,87 +1379,64 @@ test('task_create.goalRounds：默认 0、只认 0–50 整数、与 planFirst �
 })
 
 
-test('不传 target：唯一命中工作区 → target_dir 落工作区目录，详情里能看到工作目录', async () => {
-  const target = tempDir()
-  const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: target }] }
-  const { db, dispatcher, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '公众号文章选题整理', goal: '给下一篇做准备', acceptance: ['a'], group: '测试' })
-  assert.match(result, /已派发/)
-  assert.match(result, /目标目录按工作区推断/)
-  const task = listTasks(db)[0]
-  assert.equal(task.target_dir, target)
-  assert.equal(task.brief.target, target)
+test('target 推断：唯一命中、多命中、无命中、空白、显式优先与服务缺失', async () => {
+  const inferredDir = tempDir()
+  let workspaceList = [{ id: 'w1', title: '公众号文章', path: inferredDir }]
+  const { db, dispatcher, tools } = await setup({ workspaces: { list: () => workspaceList } })
+
+  const unique = await call(tools, 'task_create', { title: '公众号文章选题整理', goal: '给下一篇做准备', acceptance: ['a'], group: '测试' })
+  assert.match(unique, /已派发/)
+  assert.match(unique, /目标目录按工作区推断/)
+  const inferred = listTasks(db)[0]
+  assert.equal(inferred.target_dir, inferredDir)
+  assert.equal(inferred.brief.target, inferredDir)
   const brief = db.prepare("SELECT rendered FROM messages WHERE kind = 'brief' ORDER BY rowid DESC LIMIT 1").get()
   assert.match(brief.rendered, /task_detail/)
   assert.equal(brief.rendered.includes('【工作目录】'), false)
-  const detail = await call(tools, 'task_detail', { task_id: task.id }, { agent: { id: task.session_id } })
-  assert.equal(detail.includes(`工作目录：${target}`), true)
-  assert.equal(dispatcher.calls.length, 1)
-  db.close()
-})
+  const detail = await call(tools, 'task_detail', { task_id: inferred.id }, { agent: { id: inferred.session_id } })
+  assert.equal(detail.includes(`工作目录：${inferredDir}`), true)
+  assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 1)
 
-test('不传 target：多命中工作区 → 列候选、不建任务、不派发', async () => {
-  const workspaces = {
-    list: () => [
-      { id: 'a', title: '项目甲', path: tempDir() },
-      { id: 'b', title: '项目乙', path: tempDir() },
-    ],
-  }
-  const { db, dispatcher, tools } = await setup({ workspaces })
+  workspaceList = [
+    { id: 'a', title: '项目甲', path: tempDir() },
+    { id: 'b', title: '项目乙', path: tempDir() },
+  ]
   const result = await call(tools, 'task_create', { title: '项目甲和项目乙的对比', goal: 'g', acceptance: ['a'], group: '测试' })
   assert.match(result, /匹配到多个工作区/)
   assert.match(result, /项目甲/)
   assert.match(result, /项目乙/)
-  assert.equal(listTasks(db).length, 0)
-  assert.equal(dispatcher.calls.length, 0)
-  db.close()
-})
+  assert.equal(listTasks(db).length, 1)
+  assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 1)
 
-test('不传 target：无命中 → 不写 target_dir，行为与旧版一致', async () => {
-  const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: tempDir() }] }
-  const { db, dispatcher, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '评审 Rust 文章', goal: '找错', acceptance: ['a'], group: '测试' })
-  assert.match(result, /已派发/)
-  assert.doesNotMatch(result, /按工作区推断/)
-  assert.equal(listTasks(db)[0].target_dir, null)
-  assert.equal(dispatcher.calls[0][4], undefined)
-  db.close()
-})
+  workspaceList = [{ id: 'w1', title: '公众号文章', path: inferredDir }]
+  const noMatch = await call(tools, 'task_create', { title: '评审 Rust 文章', goal: '找错', acceptance: ['a'], group: '测试' })
+  assert.match(noMatch, /已派发/)
+  assert.doesNotMatch(noMatch, /按工作区推断/)
+  assert.equal(listTasks(db).find(task => task.title === '评审 Rust 文章').target_dir, null)
+  assert.equal(dispatcher.calls.at(-1)[4], undefined)
 
-test('target 为空串/全空白与不传等价：走推断、不写空串', async () => {
-  const inferredDir = tempDir()
-  const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: inferredDir }] }
-  const { db, dispatcher, tools } = await setup({ workspaces })
-  const first = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: '', group: '测试' })
-  assert.match(first, /已派发/)
-  assert.equal(listTasks(db)[0].target_dir, inferredDir)
-  const second = await call(tools, 'task_create', { title: '无关任务', goal: 'g', acceptance: ['a'], target: '   ', group: '测试' })
-  assert.match(second, /已派发/)
-  const other = listTasks(db).find(task => task.title === '无关任务')
-  assert.equal(other.target_dir, null)
-  // 空串/全空白都不能把 '' 传给 spawn 的 cwd。
-  assert.equal(dispatcher.calls[0][4], inferredDir)
-  assert.equal(dispatcher.calls[1][4], undefined)
-  db.close()
-})
+  const emptyTarget = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: '', group: '测试' })
+  assert.match(emptyTarget, /已派发/)
+  assert.equal(listTasks(db).find(task => task.title === '公众号文章选题').target_dir, inferredDir)
+  assert.equal(dispatcher.calls.at(-1)[4], inferredDir)
 
-test('显式 target 优先于工作区推断，且不受标题命中影响', async () => {
+  const blankTarget = await call(tools, 'task_create', { title: '无关任务', goal: 'g', acceptance: ['a'], target: '   ', group: '测试' })
+  assert.match(blankTarget, /已派发/)
+  assert.equal(listTasks(db).find(task => task.title === '无关任务').target_dir, null)
+  assert.equal(dispatcher.calls.at(-1)[4], undefined)
+
   const explicit = tempDir()
-  const workspaces = { list: () => [{ id: 'w1', title: '公众号文章', path: tempDir() }] }
-  const { db, tools } = await setup({ workspaces })
-  const result = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: explicit, group: '测试' })
-  assert.match(result, /已派发/)
-  assert.doesNotMatch(result, /按工作区推断/)
-  assert.equal(listTasks(db)[0].target_dir, explicit)
+  const explicitResult = await call(tools, 'task_create', { title: '公众号文章选题', goal: '显式目录', acceptance: ['a'], target: explicit, group: '测试' })
+  assert.match(explicitResult, /已派发/)
+  assert.doesNotMatch(explicitResult, /按工作区推断/)
+  assert.equal(listTasks(db).find(task => task.brief.goal === '显式目录').target_dir, explicit)
   db.close()
-})
 
-test('workspaces 服务缺失时按无工作区降级，不崩', async () => {
-  const { db, tools } = await setup()
-  const result = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], group: '测试' })
-  assert.match(result, /已派发/)
-  assert.equal(listTasks(db)[0].target_dir, null)
-  db.close()
+  const fallback = await setup()
+  const noService = await call(fallback.tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], group: '测试' })
+  assert.match(noService, /已派发/)
+  assert.equal(listTasks(fallback.db)[0].target_dir, null)
+  fallback.db.close()
 })
 
 
@@ -1643,76 +1597,50 @@ test('多次回报的产物累积合并，不互相覆盖；同路径后报覆�
   assert.equal(saved.some(item => item.path === join(target, 'a.md')), false)
 })
 
-test('task_message action:retry：failed 任务用原 brief 新建一次尝试，旧任务保留审计', async () => {
-  const { db, tools } = await setup()
-  const old = createTask(db, { brief: sampleBrief({ title: '要重试的任务', goal: '修好' }), coordinatorSession: 's-1' })
-  transition(db, old.id, 'failed', { error: '子会话创建失败' })
-  const text = await call(tools, 'task_message', { action: 'retry', task_id: old.id })
-  assert.match(text, /已重派/)
-  const retried = listTasks(db).find(task => task.retry_of === old.id)
-  assert.ok(retried, '新任务要记录 retry_of')
-  assert.equal(retried.status, 'running')
-  assert.equal(getTask(db, old.id).status, 'failed')
-  const spawned = listTasks(db).find(task => task.id === retried.id)
-  assert.equal(spawned.title, '要重试的任务')
-})
-
-test('task_message action:retry 只接受 failed/orphaned；其他状态不新建', async () => {
+test('task_message 重派：状态门控、waiting_user、幂等链与链外冲突', async () => {
   const { db, tools } = await setup()
   const running = createTask(db, { brief: sampleBrief({ title: '在跑' }), coordinatorSession: 's-1' })
   transition(db, running.id, 'running', { sessionId: 'c-1', target: 'c-1' })
   const before = listTasks(db).length
-  const text = await call(tools, 'task_message', { action: 'retry', task_id: running.id })
-  assert.match(text, /不能重派|只有失败/)
+  const rejected = await call(tools, 'task_message', { action: 'retry', task_id: running.id })
+  assert.match(rejected, /不能重派|只有失败/)
   assert.equal(listTasks(db).length, before)
-})
 
-test('task_message action:retry 也接受 waiting_user（落点给的 retry 选项要能执行）', async () => {
-  const { db, tools } = await setup()
   const waiting = createTask(db, { brief: sampleBrief({ title: '等你决定', goal: '做同一件事' }), coordinatorSession: 's-1' })
   transition(db, waiting.id, 'running', { sessionId: 'c-1', target: 'c-1' })
   transition(db, waiting.id, 'waiting_user')
-  const text = await call(tools, 'task_message', { action: 'retry', task_id: waiting.id })
-  assert.match(text, /已重派/)
-  const retried = listTasks(db).find(task => task.retry_of === waiting.id)
-  assert.ok(retried, '新任务要记录 retry_of')
+  const first = await call(tools, 'task_message', { action: 'retry', task_id: waiting.id })
+  assert.match(first, /已重派/)
+  const second = listTasks(db).find(task => task.retry_of === waiting.id)
+  assert.ok(second, '新任务要记录 retry_of')
+  assert.equal(second.status, 'running')
+  assert.equal(second.title, '等你决定')
   assert.equal(getTask(db, waiting.id).status, 'waiting_user', '旧任务仍等人决定')
-})
 
-test('task_message action:retry：retry_of 链上的旧尝试不算重复活跃（含三连重派）', async () => {
-  const { db, tools } = await setup()
-  const first = createTask(db, { brief: sampleBrief({ title: '链式重派', goal: '做同一件事' }), coordinatorSession: 's-1' })
-  transition(db, first.id, 'running', { sessionId: 'c-1', target: 'c-1' })
-  transition(db, first.id, 'waiting_user')
-  const r1 = await call(tools, 'task_message', { action: 'retry', task_id: first.id })
-  assert.match(r1, /已重派/)
-  const second = listTasks(db).find(task => task.retry_of === first.id)
-  // 再点一次：幂等返回那条活跃重派（不建第二条），文案点名它。
-  const again = await call(tools, 'task_message', { action: 'retry', task_id: first.id })
+  const again = await call(tools, 'task_message', { action: 'retry', task_id: waiting.id })
   assert.match(again, /已有活跃重派/)
   assert.ok(again.includes(second.ref), again)
-  assert.equal(listTasks(db).filter(task => task.retry_of === first.id).length, 1)
-  // 第二代失败 → 重派第二代（第一代仍停在 waiting_user）
+  assert.equal(listTasks(db).filter(task => task.retry_of === waiting.id).length, 1)
+
   transition(db, second.id, 'failed', { error: 'boom' })
   const r2 = await call(tools, 'task_message', { action: 'retry', task_id: second.id })
   assert.match(r2, /已重派/)
   const third = listTasks(db).find(task => task.retry_of === second.id)
+  assert.equal(third.status, 'running')
+  assert.equal(getTask(db, second.id).status, 'failed', '旧尝试保留审计')
   transition(db, third.id, 'failed', { error: 'boom' })
   const r3 = await call(tools, 'task_message', { action: 'retry', task_id: third.id })
   assert.match(r3, /已重派/)
   const fourth = listTasks(db).find(task => task.retry_of === third.id)
   assert.ok(fourth, '三连重派要能建出第四代')
-  assert.equal(getTask(db, first.id).status, 'waiting_user', '旧尝试仍留审计')
-})
+  assert.equal(getTask(db, waiting.id).status, 'waiting_user', '旧尝试仍留审计')
 
-test('task_message action:retry：链外的同名同目标活跃任务仍拒，文案点名占位任务引用', async () => {
-  const { db, tools } = await setup()
   const old = createTask(db, { brief: sampleBrief({ title: '同名同目标', goal: '做同一件事' }), coordinatorSession: 's-1' })
   transition(db, old.id, 'failed', { error: 'boom' })
   const other = createTask(db, { brief: sampleBrief({ title: '同名同目标', goal: '做同一件事' }), coordinatorSession: 's-1' })
-  const text = await call(tools, 'task_message', { action: 'retry', task_id: old.id })
-  assert.match(text, /已存在同名同目标的另一条活跃任务/)
-  assert.ok(text.includes(other.ref), text)
+  const conflict = await call(tools, 'task_message', { action: 'retry', task_id: old.id })
+  assert.match(conflict, /已存在同名同目标的另一条活跃任务/)
+  assert.ok(conflict.includes(other.ref), conflict)
   assert.equal(listTasks(db).filter(task => task.retry_of === old.id).length, 0)
 })
 

@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { Config, unwrapVolatile, configSchemaAvailable } from '../src/config-schema.js'
 import { loadConfig, DEPRECATED_KEYS } from '../src/config.js'
 import { CONFIG_FIELDS, FIELD_KEYS, FIELD_BY_KEY, FIELDS_BY_GROUP, FIELD_GROUPS, EDITABLE_KEYS } from '../src/config-fields.js'
@@ -9,6 +8,7 @@ import {
 } from '../src/main-context.js'
 import { SAME_DIR_GUARD_MODES } from '../src/write-guard.js'
 import { WORKTREE_POLICIES } from '../src/worktree-request.js'
+import { serverSource } from './helpers.js'
 
 // 宿主侧配置 schema：只守「对外契约」，不测内部实现细节。
 // 每条用例都对应一个真实会坏掉的东西；四个 P0 各自有反向验证（见报告）。
@@ -217,7 +217,7 @@ test('记忆生命周期 1 键：memoryStateTtlDays（0–365，默认 7，0=关
 test('P0-4 schemastery 缺失时降级而非崩溃（Config 可为 undefined）', () => {
   // 静态 import 解析失败 = 模块加载失败 = 任务面板与工具一起消失。
   // 契约：用 createRequire + try/catch 同步降级；宿主 resolveConfig 遇空 Config 跳过校验。
-  const source = readFileSync(new URL('../src/config-schema.js', import.meta.url), 'utf8')
+  const source = serverSource()
   assert.ok(!/^import\s+z\s+from\s+['"]@deepseek-ai\/schemastery['"]/m.test(source), '不许静态 import schemastery')
   assert.match(source, /createRequire/)
   assert.match(source, /try\s*\{/)

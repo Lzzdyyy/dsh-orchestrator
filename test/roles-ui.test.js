@@ -4,13 +4,12 @@
 // 载荷一律由 client/src/role-payload.js（编辑器真正用的构建函数）算出，所以 B1 回归时这里会红。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { openLedger } from '../src/ledger.js'
 import { completeRoleTable } from '../src/builtin-roles.js'
 import { createHostRoute } from '../src/host-route.js'
 import { createRoleWriteGuard, listRoles, roleCatalog, saveRoleTable } from '../src/role-service.js'
 import { editableRoleOf, tableWithRole, tableWithoutRole } from '../client/src/role-payload.js'
-import { tempDir } from './helpers.js'
+import { clientSource, clientStyles, pluginSource, tempDir } from './helpers.js'
 
 const POLICY_EVENT = 'subagent/model-selection-policy'
 const ROUTE = ['deepseek-account', 'deepseek-v4-pro']
@@ -245,9 +244,10 @@ test('B2 闭环：保存响应回 revision，同一页面用响应里的版本�
 })
 
 // 下面两条读源码（.js 里的 JSX 只有 vite 能编译，node --test 不能 import）：守的是「UI 侧契约」。
-const editorSource = readFileSync(new URL('../client/src/roles-editor.js', import.meta.url), 'utf8')
-const stylesSource = readFileSync(new URL('../client/src/styles.css', import.meta.url), 'utf8')
-const indexSource = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+// 断言扫整个客户端 / 插件装配源码（不钉文件名）：角色编辑器被拆到别的文件也不会红。
+const editorSource = clientSource()
+const stylesSource = clientStyles()
+const indexSource = pluginSource()
 
 test('reload-required：UI 不重读快照（服务端已留住待生效表），并把控件禁用', () => {
   assert.doesNotMatch(editorSource, /applied === 'reload-required'[\s\S]{0,60}read\(\)/,

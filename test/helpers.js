@@ -31,6 +31,17 @@ export function serverSource() {
   return sourceFilesOf(base, ['.js']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
 }
 
+/** 客户端样式全文（`client/src` 下所有 `.css`）：样式规则断言用它（CSS 拆文件后仍成立）。 */
+export function clientStyles() {
+  const base = new URL('../client/src/', import.meta.url)
+  return sourceFilesOf(base, ['.css']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
+}
+
+/** 插件装配源码全文（`index.js` + `src/**`）：注册/装配类断言用它（拆 `index.js` 后仍成立）。 */
+export function pluginSource() {
+  return `${readFileSync(new URL('../index.js', import.meta.url), 'utf8')}\n${serverSource()}`
+}
+
 /**
  * 客户端组件区域：按名字找到声明所在文件，从声明切到下一个**同缩进**兄弟声明（没有就切到文件末尾）。
  * 组件被搬到别的文件、邻居组件被挪走，都不会让「这个组件只读 / 不发写请求」这类断言变红。
@@ -48,6 +59,25 @@ export function clientComponent(name) {
     return sibling === null ? text.slice(match.index) : text.slice(match.index, match.index + match[0].length + sibling.index)
   }
   throw new Error(`client/src 里找不到组件 ${name}`)
+}
+
+/** 服务端函数区域：同 `clientComponent`，但扫 `index.js` + `src/**`（`const X = ` / `function X(` / `X: (`）。 */
+export function serverFunction(name) {
+  const files = [
+    { text: readFileSync(new URL('../index.js', import.meta.url), 'utf8') },
+    ...sourceFilesOf(new URL('../src/', import.meta.url), ['.js'])
+      .map(file => ({ text: readFileSync(new URL(file, new URL('../src/', import.meta.url)), 'utf8') })),
+  ]
+  const declaration = new RegExp(`^([ \\t]*)(?:export\\s+)?(?:async\\s+)?(?:const|function)\\s+${name}\\b`, 'm')
+  for (const { text } of files) {
+    const match = declaration.exec(text)
+    if (match === null) continue
+    const indent = match[1]
+    const rest = text.slice(match.index + match[0].length)
+    const sibling = new RegExp(`^${indent}(?:export\\s+)?(?:async\\s+)?(?:const|function)\\s+[A-Za-z_$][\\w$]*`, 'm').exec(rest)
+    return sibling === null ? text.slice(match.index) : text.slice(match.index, match.index + match[0].length + sibling.index)
+  }
+  throw new Error(`index.js / src/** 里找不到函数 ${name}`)
 }
 
 /** 既有场景显式模拟回合结束；artifact-delivery.test 验证结束前不交付。 */

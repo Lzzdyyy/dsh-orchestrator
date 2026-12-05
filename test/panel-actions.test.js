@@ -290,11 +290,12 @@ test('preview 只读台账里登记过的产物：文本 / 二进制 / 目录 / 
   db.close()
 })
 
-test('stop 幂等：重复 stop 返回 already，不再中断子会话', async () => {
+test('stop：中断子会话；重复、终态与并发双击都保持幂等', async () => {
   const env = setup()
   const { db, actions, calls } = await env.init()
   const task = runningTask(db, '重复停止')
   const first = await actions.stop(task.id)
+  const stopCalls = calls.stop.length
   const second = await actions.stop(task.id)
   assert.equal(first.ok, true)
   assert.equal(first.already, undefined)
@@ -303,69 +304,59 @@ test('stop 幂等：重复 stop 返回 already，不再中断子会话', async (
   assert.equal(second.status, 'cancelled')
   assert.equal(getTask(db, task.id).status, 'cancelled')
   assert.deepEqual(calls.stop, [`c-${task.id}`])
-  db.close()
-})
+  assert.equal(calls.stop.length, stopCalls, '重复 stop 不再中断子会话')
 
-test('stop 对已完成/已丢失任务返回 already，不报错', async () => {
-  const env = setup()
-  const { db, actions, calls } = await env.init()
   const done = createTask(db, { brief: sampleBrief({ title: '已完成' }), coordinatorSession: 's-1', status: 'done' })
   const orphaned = createTask(db, { brief: sampleBrief({ title: '已丢失' }), coordinatorSession: 's-1', status: 'orphaned' })
+  const terminalStopCalls = calls.stop.length
   for (const task of [done, orphaned]) {
     const result = await actions.stop(task.id)
     assert.equal(result.ok, true)
     assert.equal(result.already, true)
     assert.equal(result.status, task.status)
   }
-  assert.deepEqual(calls.stop, [])
+  assert.equal(calls.stop.length, terminalStopCalls, '终态任务不再中断子会话')
+
+  const concurrent = runningTask(db, '并发停止')
+  const [left, right] = await Promise.all([actions.stop(concurrent.id), actions.stop(concurrent.id)])
+  assert.equal(left.ok, true)
+  assert.equal(right.ok, true)
+  assert.equal([left.already === true, right.already === true].filter(Boolean).length, 1)
+  assert.equal(getTask(db, concurrent.id).status, 'cancelled')
   db.close()
 })
 
-test('stop 并发双击只迁移一次，另一次按 already 成功', async () => {
-  const env = setup()
-  const { db, actions } = await env.init()
-  const task = runningTask(db, '并发停止')
-  const [a, b] = await Promise.all([actions.stop(task.id), actions.stop(task.id)])
-  assert.equal(a.ok, true)
-  assert.equal(b.ok, true)
-  assert.equal([a.already === true, b.already === true].filter(Boolean).length, 1)
-  assert.equal(getTask(db, task.id).status, 'cancelled')
-  db.close()
-})
+test('stop 失败：迁移失败报 STOP_FAILED，收子会话失败只降级为警告', async () => {
+  const migration = setup()
+  const migrationEnv = await migration.init()
+  const task = runningTask(migrationEnv.db, '迁移失败')
+  migrationEnv.db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run('weird', task.id)
+  const failed = await migrationEnv.actions.stop(task.id)
+  assert.equal(failed.ok, false)
+  assert.equal(failed.code, 'STOP_FAILED')
+  assert.match(failed.error, /停止失败/)
+  assert.equal(failed.taskId, task.id)
+  migrationEnv.db.close()
 
-test('stop 迁移失败返回 STOP_FAILED 错误码', async () => {
-  const env = setup()
-  const { db, actions } = await env.init()
-  const task = runningTask(db, '迁移失败')
-  db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run('weird', task.id)
-  const result = await actions.stop(task.id)
-  assert.equal(result.ok, false)
-  assert.equal(result.code, 'STOP_FAILED')
-  assert.match(result.error, /停止失败/)
-  assert.equal(result.taskId, task.id)
-  db.close()
-})
-
-test('stop 收子会话失败不阻断取消，返回 STOP_DISPATCH_FAILED 警告', async () => {
-  const env = setup({
+  const interrupted = setup({
     makeDispatcher: () => ({
       async stop() { throw new Error('interrupt boom') },
       releaseWritableRoots() {},
       async sendReliable() { return { messageId: 'm-1' } },
     }),
   })
-  const { db, actions } = await env.init()
-  const task = runningTask(db, '中断失败')
-  const result = await actions.stop(task.id)
+  const { db, actions } = await interrupted.init()
+  const running = runningTask(db, '中断失败')
+  const result = await actions.stop(running.id)
   assert.equal(result.ok, true)
   assert.equal(result.status, 'cancelled')
   assert.equal(result.warnings[0].code, 'STOP_DISPATCH_FAILED')
   assert.match(result.warnings[0].error, /interrupt boom/)
-  assert.equal(getTask(db, task.id).status, 'cancelled')
+  assert.equal(getTask(db, running.id).status, 'cancelled')
   db.close()
 })
 
-test('retry 门控：只有 failed/orphaned/waiting_user 能重派', async () => {
+test('retry 门控：拒绝其他状态，failed/orphaned/waiting_user 可重派', async () => {
   const env = setup()
   const { db, actions, queue } = await env.init()
   const blocked = ['pending', 'running', 'waiting_dep', 'waiting_auth', 'done', 'cancelled']
@@ -377,25 +368,24 @@ test('retry 门控：只有 failed/orphaned/waiting_user 能重派', async () =>
   }
   assert.equal(listTasks(db).length, blocked.length)
   assert.equal(queue.pumped, 0)
-  db.close()
-})
 
-test('retry waiting_user：落点选项里的「重派新任务」真能执行（不拿自己当重复活跃任务）', async () => {
-  const env = setup()
-  const { db, actions, queue } = await env.init()
-  const blocked = createTask(db, {
+  const waiting = createTask(db, {
     brief: sampleBrief({ title: '等你决定', goal: '做同一件事' }), coordinatorSession: 's-1', status: 'waiting_user',
   })
-  const result = await actions.retry(blocked.id)
-  assert.equal(result.ok, true)
-  const retried = getTask(db, result.taskId)
-  assert.equal(retried.retry_of, blocked.id)
-  assert.equal(getTask(db, blocked.id).status, 'waiting_user', '旧任务仍留给人决定（重派不吞掉问题）')
+  const waitingRetry = await actions.retry(waiting.id)
+  assert.equal(waitingRetry.ok, true)
+  assert.equal(getTask(db, waitingRetry.taskId).retry_of, waiting.id)
+  assert.equal(getTask(db, waiting.id).status, 'waiting_user', '旧任务仍留给人决定（重派不吞掉问题）')
   assert.equal(queue.pumped, 1)
+
+  const orphaned = createTask(db, { brief: sampleBrief({ title: '丢失重派' }), coordinatorSession: 's-1', status: 'orphaned' })
+  const orphanedRetry = await actions.retry(orphaned.id)
+  assert.equal(orphanedRetry.ok, true)
+  assert.equal(getTask(db, orphanedRetry.taskId).retry_of, orphaned.id)
   db.close()
 })
 
-test('retry 幂等：重复点击返回同一条活跃重派任务', async () => {
+test('retry 幂等：重复点击与并发双击都返回同一条活跃重派任务', async () => {
   const env = setup()
   const { db, actions, queue } = await env.init()
   const old = runningTask(db, '重复重派')
@@ -409,34 +399,19 @@ test('retry 幂等：重复点击返回同一条活跃重派任务', async () =>
   assert.equal(second.retryOf, old.id)
   assert.equal(listTasks(db).length, 2)
   assert.equal(queue.pumped, 1)
+
+  const concurrent = runningTask(db, '并发重派')
+  transition(db, concurrent.id, 'failed', { error: 'boom' })
+  const [left, right] = await Promise.all([actions.retry(concurrent.id), actions.retry(concurrent.id)])
+  assert.equal(left.ok, true)
+  assert.equal(right.ok, true)
+  assert.equal(left.taskId, right.taskId)
+  assert.equal(listTasks(db, { active: true }).filter(task => task.retry_of === concurrent.id).length, 1)
+  assert.equal(listTasks(db).length, 4)
   db.close()
 })
 
-test('retry 并发双击只建一条重派任务', async () => {
-  const env = setup()
-  const { db, actions } = await env.init()
-  const old = runningTask(db, '并发重派')
-  transition(db, old.id, 'failed', { error: 'boom' })
-  const [a, b] = await Promise.all([actions.retry(old.id), actions.retry(old.id)])
-  assert.equal(a.ok, true)
-  assert.equal(b.ok, true)
-  assert.equal(a.taskId, b.taskId)
-  assert.equal(listTasks(db, { active: true }).filter(task => task.retry_of === old.id).length, 1)
-  assert.equal(listTasks(db).length, 2)
-  db.close()
-})
-
-test('retry orphaned 任务允许重派', async () => {
-  const env = setup()
-  const { db, actions } = await env.init()
-  const old = createTask(db, { brief: sampleBrief({ title: '丢失重派' }), coordinatorSession: 's-1', status: 'orphaned' })
-  const result = await actions.retry(old.id)
-  assert.equal(result.ok, true)
-  assert.equal(getTask(db, result.taskId).retry_of, old.id)
-  db.close()
-})
-
-test('retry 已有活跃同目标任务返回 RETRY_DUPLICATE_ACTIVE', async () => {
+test('retry 重复检测：链外同名同目标拒绝，retry_of 链内三连重派放行', async () => {
   const env = setup()
   const { db, actions } = await env.init()
   const old = createTask(db, {
@@ -449,12 +424,7 @@ test('retry 已有活跃同目标任务返回 RETRY_DUPLICATE_ACTIVE', async () 
   // P3：文案要点名「真正占位的那条」（带引用），不再含糊成「未重复重派」。
   assert.match(result.error, /已存在同名同目标的另一条活跃任务/)
   assert.ok(result.error.includes(other.ref), result.error)
-  db.close()
-})
 
-test('retry 链式重派：retry_of 链上的旧尝试不算重复活跃（含三连重派）', async () => {
-  const env = setup()
-  const { db, actions } = await env.init()
   const first = createTask(db, {
     brief: sampleBrief({ title: '链式重派', goal: '做同一件事' }), coordinatorSession: 's-1', status: 'waiting_user',
   })
@@ -477,32 +447,30 @@ test('retry 链式重派：retry_of 链上的旧尝试不算重复活跃（含�
   db.close()
 })
 
-test('retry 依赖无效返回 RETRY_DEPENDS_INVALID', async () => {
-  const env = setup()
-  const { db, actions } = await env.init()
-  const old = createTask(db, {
+test('retry 错误码：坏依赖、主会话失效、派发失败各自可读', async () => {
+  const invalidDependency = setup()
+  const dependencyEnv = await invalidDependency.init()
+  const badDependency = createTask(dependencyEnv.db, {
     brief: sampleBrief({ title: '坏依赖' }), coordinatorSession: 's-1', status: 'failed', dependsOn: ['t-missing'],
   })
-  const result = await actions.retry(old.id)
-  assert.equal(result.ok, false)
-  assert.equal(result.code, 'RETRY_DEPENDS_INVALID')
-  assert.match(result.error, /不能重派/)
-  db.close()
-})
+  const badDependencyResult = await dependencyEnv.actions.retry(badDependency.id)
+  assert.equal(badDependencyResult.ok, false)
+  assert.equal(badDependencyResult.code, 'RETRY_DEPENDS_INVALID')
+  assert.match(badDependencyResult.error, /不能重派/)
+  dependencyEnv.db.close()
 
-test('retry 主会话失效返回 MAIN_SESSION_UNAVAILABLE', async () => {
-  const env = setup({ coordinatorStatus: () => ({ id: 's-1', live: false }) })
-  const { db, actions } = await env.init()
-  const old = createTask(db, { brief: sampleBrief({ title: '主会话失效' }), coordinatorSession: 's-1', status: 'failed' })
-  const result = await actions.retry(old.id)
-  assert.equal(result.ok, false)
-  assert.equal(result.code, 'MAIN_SESSION_UNAVAILABLE')
-  assert.equal(listTasks(db).length, 1)
-  db.close()
-})
+  const missingCoordinator = setup({ coordinatorStatus: () => ({ id: 's-1', live: false }) })
+  const coordinatorEnv = await missingCoordinator.init()
+  const orphaned = createTask(coordinatorEnv.db, {
+    brief: sampleBrief({ title: '主会话失效' }), coordinatorSession: 's-1', status: 'failed',
+  })
+  const missingResult = await coordinatorEnv.actions.retry(orphaned.id)
+  assert.equal(missingResult.ok, false)
+  assert.equal(missingResult.code, 'MAIN_SESSION_UNAVAILABLE')
+  assert.equal(listTasks(coordinatorEnv.db).length, 1)
+  coordinatorEnv.db.close()
 
-test('retry 派发失败返回 RETRY_FAILED，并带新任务 id', async () => {
-  const env = setup({
+  const dispatchFailure = setup({
     makeQueue: getDb => ({
       remove() {},
       pump() {},
@@ -513,13 +481,13 @@ test('retry 派发失败返回 RETRY_FAILED，并带新任务 id', async () => {
       },
     }),
   })
-  const { db, actions } = await env.init()
-  const old = createTask(db, { brief: sampleBrief({ title: '派发失败' }), coordinatorSession: 's-1', status: 'failed' })
-  const result = await actions.retry(old.id)
-  assert.equal(result.ok, false)
-  assert.equal(result.code, 'RETRY_FAILED')
-  assert.equal(result.error, 'spawn boom')
-  assert.equal(typeof result.taskId, 'string')
+  const { db, actions } = await dispatchFailure.init()
+  const failed = createTask(db, { brief: sampleBrief({ title: '派发失败' }), coordinatorSession: 's-1', status: 'failed' })
+  const dispatchResult = await actions.retry(failed.id)
+  assert.equal(dispatchResult.ok, false)
+  assert.equal(dispatchResult.code, 'RETRY_FAILED')
+  assert.equal(dispatchResult.error, 'spawn boom')
+  assert.equal(typeof dispatchResult.taskId, 'string')
   db.close()
 })
 

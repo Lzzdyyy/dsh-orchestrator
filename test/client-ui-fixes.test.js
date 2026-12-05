@@ -10,11 +10,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { clientComponent, clientSource, clientStyles } from './helpers.js'
 
-const styles = readFileSync(new URL('../client/src/styles.css', import.meta.url), 'utf8')
-const workbench = readFileSync(new URL('../client/src/workbench.js', import.meta.url), 'utf8')
-const views = readFileSync(new URL('../client/src/views.js', import.meta.url), 'utf8')
-const packs = readFileSync(new URL('../client/src/capability-packs.js', import.meta.url), 'utf8')
+// 源码断言扫 `client/src` 全体 / 按组件名取区域（不钉文件名）：组件拆文件后仍成立。
+const styles = clientStyles()
+const workbench = clientComponent('createWorkbench')
+const views = clientSource()
+const packs = views
 const artifact = readFileSync(new URL('../dist/client.js', import.meta.url), 'utf8')
 
 const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -74,8 +76,8 @@ test('弹窗层级：产物 dist/client.js 已同步（改源码没重建会被�
 })
 
 test('弹窗层级：组卡里的确认弹层提到页面层（卡是 role=button，且已归档卡 opacity 0.6）', () => {
-  const card = workbench.slice(workbench.indexOf('const GroupCard ='), workbench.indexOf('const GroupsPage ='))
-  const page = workbench.slice(workbench.indexOf('const GroupsPage ='), workbench.indexOf('const PlanControl ='))
+  const card = clientComponent('GroupCard')
+  const page = clientComponent('GroupsPage')
   assert.equal((card.match(/<ConfirmDialog/g) ?? []).length, 0,
     '组卡里不许再挂弹层：卡是 role=button（点弹窗会冒泡成「打开这个组」），已归档卡 opacity 0.6 还会把弹窗一起压暗')
   assert.equal((page.match(/<ConfirmDialog/g) ?? []).length, 1, '归档确认应渲染在任务组页的页面根上')
@@ -124,10 +126,10 @@ test('排期月份切换：上个月用左箭头、下个月用右箭头，不�
 })
 
 test('自动化页头工具区：刷新与官方页并排，不再单独挂在卡尾', () => {
-  const pageStart = workbench.indexOf('const AutomationsPage =')
-  assert.ok(pageStart !== -1, '自动化页没找到')
-  const start = workbench.indexOf('<header className="orch-wb-cardhead">', pageStart)
-  const header = workbench.slice(start, workbench.indexOf('</header>', start))
+  const page = clientComponent('AutomationsPage')
+  const start = page.indexOf('<header className="orch-wb-cardhead">')
+  assert.ok(start !== -1, '自动化页没找到')
+  const header = page.slice(start, page.indexOf('</header>', start))
   assert.match(header, /className="orch-btn orch-btn--ghost orch-btn--sm orch-wb-refresh"[\s\S]{0,180}<Icon name="refresh"/,
     '刷新应是带刷新图标的描边按钮')
   assert.match(header, /className="orch-btn orch-btn--ghost orch-btn--sm orch-wb-official"[\s\S]{0,220}<Icon name="external"/,
@@ -177,9 +179,7 @@ test('自动化到期话术：22 高 ghost 折叠按钮，统一 chevron，开�
 })
 
 test('自动化行：可直接打开绑定的目标会话', () => {
-  const pageStart = workbench.indexOf('const AutomationsPage =')
-  assert.ok(pageStart !== -1, '自动化页没找到')
-  const page = workbench.slice(pageStart, workbench.indexOf('const ReviewPage =', pageStart))
+  const page = clientComponent('AutomationsPage')
   assert.match(page, /onOpenSession\(row\.targetSession\)/, '「打开」按钮应把目标会话交给宿主打开')
   assert.match(page, /title="打开这条自动化绑定的会话"/, '「打开」按钮要有明确说明')
   assert.match(page, /<Icon name="external" size=\{12\} \/>[\s\S]{0,80}<span>\{'打开'\}<\/span>/,
