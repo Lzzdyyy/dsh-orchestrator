@@ -1,13 +1,19 @@
 /**
- * 插件页配置卡里的**专家角色编辑器**（列表 + 新增/编辑表单 + 删除）。
+ * 侧栏「专家角色」面板的**角色编辑器**（列表 + 新增/编辑表单 + 删除/恢复默认）。
  *
  * 数据通路（不新增第二份存储）：
- *   读 `roles-snapshot`：服务端读投影 = 当前 `roles` 配置 + 本会话可派路由 + 每行「是否可派发」；
- *   写 `roles-save`：服务端整表校验（形状/重复/白名单/effort）→ `src/roles.js#saveRoles`
+ *   读 `roles-snapshot`：服务端读投影 = 生效表（内置六角色 + 自定义）+ 本会话可派路由 + 每行「是否可派发」；
+ *   写 `roles-save`：服务端整表校验（形状/重复/宿主目录）→ `src/roles.js#saveRoles`
  *     → 宿主 `configEditor.edit`。页面**不直写配置**，也不自己判定授权。
  *
- * 模型与 effort 下拉来自客户端 `modelCatalog`（宿主 llm 注册表的运行时投影，与派发期同一注册表）。
- * 取不到目录时降级成手填 + 保存时校验（服务端仍按白名单/目录判，越界回可派路由与可用档位）。
+ * 页面外壳 / 页头 / 卡片一律复用能力包那套 class（`.orch-body--packs` › `.orch-packs-shell` ›
+ * `.orch-packs-head` / `.orch-card.orch-pack`），角色只在卡片里多一段「默认路由」；表单是卡内的
+ * `.orch-pack-panel`，和能力包的行内确认面板同一个位置感。
+ *
+ * 模型与 effort 下拉来自服务端 `roles-catalog`（宿主 llm 注册表的运行时投影，与保存期校验同一注册表），
+ * **再按本会话可派路由（快照下发的 `allowedRoutes`）过滤**：下拉里只出现真能派出去的 provider/model，
+ * 角色已钉但本会话不可派的路由仍保留在选项里（标「本会话不可派」），不让编辑时把旧值悄悄吞掉。
+ * 取不到目录时降级成手填，保存时仍由服务端按宿主目录校验。
  */
 import { tableWithRole, tableWithoutRole } from './role-payload.js'
 
@@ -16,28 +22,21 @@ const idOf = field => `role-editor-${field === 'responsibility' ? 'resp' : field
 
 /** 控件类名：同一个字符串写九遍会吃满体积预算，样式仍在 styles.css 的 `.orch-cfg-input`。 */
 const INPUT_CLASS = 'orch-cfg-input'
+/** 已钉但本会话不可派的路由：保留在选项里并标注（不让编辑时把旧值悄悄吞掉）。 */
+const NOT_DISPATCHABLE = '（本会话不可派）'
 
 /**
  * 角色编辑器的 props（普通对象解构；将来换 TSX 时直接对得上接口）。
  * @typedef {object} RolesEditorProps
- * @property {boolean} writable 配置卡是否可写（只读 profile 下整段只提示、不给控件）
  * @property {() => Promise<{roles?: object[], allowedRoutes?: object[], revision?: string}>} read 读角色投影（roles-snapshot）
  * @property {(roles: object[], revision: string) => Promise<object>} save 整表保存（roles-save；带快照 revision 做乐观并发）
- * @property {() => Promise<{groups?: object[]}|undefined>} loadModels 读客户端 modelCatalog（取不到 → undefined）
+ * @property {() => Promise<{groups?: object[]}|undefined>} loadModels 读服务端 roles-catalog（取不到 → undefined）
  */
-export function createRolesEditor({ React, h, EmptyState }) {
-  /** 路由摘要：没钉路由时说清「用协调者默认 worker」，而不是留空让人猜。 */
+export function createRolesEditor({ React, h, Icon, Badge, Banner, EmptyState, SkeletonList }) {
+  /** 路由摘要：没指定路由时说清「默认继承 worker」，而不是留空让人猜。 */
   const routeTextOf = worker => (worker === null || worker === undefined
-    ? '不钉路由（用协调者默认 worker）'
+    ? '默认继承 worker'
     : `${worker.provider}/${worker.model}${worker.reasoningEffort === undefined ? '' : ` · ${worker.reasoningEffort}`}`)
-
-  /** 职责摘要：列表里只给一行，全文留在 title 与编辑表单里。 */
-  const summaryOf = text => {
-    const value = typeof text === 'string' ? text.trim() : ''
-    return value.length <= 40 ? value : `${value.slice(0, 40)}…`
-  }
-
-  const routeListText = routes => routes.map(route => `${route.provider}/${route.model}`).join('、')
 
   /** 一个字段：可见 label + 控件 + 说明 + 内联错误（错误在控件正下方，不只弹 toast）。 */
   const Field = ({ id, label, hint, error, children }) => (
@@ -52,11 +51,16 @@ export function createRolesEditor({ React, h, EmptyState }) {
   )
 
   /** @param {RolesEditorProps} props */
-  return function RolesEditor({ writable, read, save, loadModels }) {
+  return function RolesEditor({ read, save, loadModels, openPlugins }) {
     const [phase, setPhase] = React.useState('loading') // loading | ready | failed
     const [failure, setFailure] = React.useState('')
     const [rows, setRows] = React.useState([])
     const [allowed, setAllowed] = React.useState([])
+    // 本会话授权策略读数（present / none / invalid / unreadable）：决定下拉能列什么、提示怎么说。
+    const [policyKind, setPolicyKind] = React.useState('')
+    // 可写 / 待重载都来自快照（服务端判定）：只读 profile 不给控件；reload-required 之后不再接受写入。
+    const [writable, setWritable] = React.useState(true)
+    const [reloadRequired, setReloadRequired] = React.useState(false)
     // 整表版本：保存时原样回传，服务端与当前表不一致就 409（不静默覆盖别的页面）。
     const revision = React.useRef('')
     const [form, setForm] = React.useState(null)
@@ -72,21 +76,19 @@ export function createRolesEditor({ React, h, EmptyState }) {
     // 保存失败后要聚焦的控件 id（等错误渲染出来再移焦，键盘用户不必自己找）。
     const pendingFocus = React.useRef('')
 
-    // 首次挂载读一次（保存成功后用回执里的表刷新，不轮询：角色只在保存时变）。
-    React.useEffect(() => {
-      let alive = true
+    // 首帧读一次（保存成功后用回执里的表刷新，不轮询：角色只在保存时变）；「刷新」按钮走同一个 load。
+    const load = React.useCallback(async () => {
       setPhase('loading')
-      read().then(result => {
-        if (!alive) return
-        applySnapshot(result)
+      try {
+        applySnapshot(await read())
         setPhase('ready')
-      }, error => {
-        if (!alive) return
+      } catch (error) {
         setFailure(String(error?.message ?? error))
         setPhase('failed')
-      })
-      return () => { alive = false }
+      }
     }, [read])
+
+    React.useEffect(() => { void load() }, [load])
 
     // 保存失败：等错误渲染出来再把焦点移到首个出错的控件（键盘用户不必自己找）。
     React.useEffect(() => {
@@ -126,6 +128,17 @@ export function createRolesEditor({ React, h, EmptyState }) {
       setConfirming('')
     }
 
+    /** 手动重读（别的页面 / `role_manage` 可能刚改过表）：收掉表单与提示，避免基于旧表继续编辑。 */
+    const refresh = () => {
+      setForm(null)
+      setErrors({})
+      setLineProblems([])
+      setFormError('')
+      setReceipt('')
+      setConfirming('')
+      void load()
+    }
+
     const change = (field, value) => setForm(current => {
       if (current === null) return current
       if (field === 'provider') return { ...current, provider: value, model: '', effort: '' }
@@ -138,12 +151,15 @@ export function createRolesEditor({ React, h, EmptyState }) {
       // 两个端点都必带 roles/allowedRoutes 数组与 revision 字符串：缺了按空处理，形状判断不在这里重复。
       setRows(result?.roles ?? [])
       setAllowed(result?.allowedRoutes ?? [])
+      setPolicyKind(typeof result?.policy?.kind === 'string' ? result.policy.kind : '')
       revision.current = result?.revision ?? ''
+      setWritable(result?.writable !== false)
+      setReloadRequired(result?.reloadRequired === true)
     }
 
     /**
      * 整表保存（新增/编辑/删除共用）：失败时把服务端 `problems` 按行/字段内联，
-     * 其余行的问题列在表单里，并把服务端给的 `allowedRoutes` 一起展示。
+     * 其余行的问题列在表单里（服务端按行给 `index` + `field`）。
      */
     const persist = async (nextRows, formIndex, verb) => {
       setSaving(true)
@@ -152,10 +168,9 @@ export function createRolesEditor({ React, h, EmptyState }) {
       setLineProblems([])
       try {
         const result = await save(nextRows, revision.current)
-        // reload-required：本进程读回的还是旧表，回执里的列表与服务端不一致（刷新会“变回旧表”）：
-        // 主动重读一次快照对齐显示，同时把 revision 换成本进程真正认的那份，下一次保存才不会 409。
-        // 重读失败不影响「已保存」这件事：退回保存回执（回执文案另说需重载）。
-        applySnapshot(result.applied === 'reload-required' ? await read().catch(() => result) : result)
+        // reload-required：**不重读**（本进程读回的还是旧表，重读会把刚保存的结果显示回旧值）。
+        // 服务端此时把已写入的生效表留在快照里并挡住后续写入，页面照回执显示 + 控件禁用即可。
+        applySnapshot(result)
         setReceipt(`${verb} ${result.count} 个角色；applied: ${result.applied}（${result.note}）`)
         setForm(null)
         setErrors({})
@@ -178,8 +193,6 @@ export function createRolesEditor({ React, h, EmptyState }) {
         setLineProblems(rest)
         const firstFieldKey = Object.keys(inline)[0]
         if (firstFieldKey !== undefined) pendingFocus.current = idOf(firstFieldKey)
-        // 服务端带回的可派路由比页面上保存的那份更新：失败时也用它刷新「可改用下面之一」。
-        if (Array.isArray(error?.allowedRoutes) && error.allowedRoutes.length > 0) setAllowed(error.allowedRoutes)
         // 409：另一个页面先保存过。重读最新列表并收掉表单（旧输入基于旧表，继续保存会覆盖别人的改动）。
         if (error?.code === 'ROLES_CONFLICT') {
           try {
@@ -187,6 +200,8 @@ export function createRolesEditor({ React, h, EmptyState }) {
             setForm(null)
           } catch { /* 重读失败：只留提示，页面刷新后恢复 */ }
         }
+        // 待重载闸门：服务端已挡住后续写入，页面同步禁用控件（不重读、不覆盖刚保存的表）。
+        if (error?.code === 'ROLES_RELOAD_REQUIRED') setReloadRequired(true)
         setFormError(String(error?.message ?? error))
       } finally {
         setSaving(false)
@@ -203,7 +218,7 @@ export function createRolesEditor({ React, h, EmptyState }) {
       const provider = form.provider.trim()
       const model = form.model.trim()
       if ((provider === '') !== (model === '')) {
-        nextErrors[provider === '' ? 'provider' : 'model'] = 'provider 与 model 要么都填（钉路由），要么都留空（不钉路由）'
+        nextErrors[provider === '' ? 'provider' : 'model'] = 'provider 与 model 要么都填，要么都留空（默认继承 worker）'
       }
       setErrors(nextErrors)
       setFormError('')
@@ -227,191 +242,241 @@ export function createRolesEditor({ React, h, EmptyState }) {
 
     const remove = async id => {
       setConfirming('')
-      await persist(tableWithoutRole(rows, id), undefined, '已删除，剩余')
+      const row = rows.find(item => item.id === id)
+      await persist(tableWithoutRole(rows, id), undefined, row?.builtin === true ? '已恢复默认，当前' : '已删除，剩余')
     }
 
-    const providerOptions = catalog.state === 'ready'
-      ? catalog.groups.map(group => ({ value: group.id, label: group.name ?? group.id }))
+    /** 目录里没有当前值时补一条（保留已保存但本会话不可派 / 目录里暂时没有的路由，不让下拉把旧值吞掉）。 */
+    const withCurrent = (options, value, label) => (value === '' || options.some(option => option.value === value)
+      ? options
+      : [...options, { value, label }])
+    /** 本会话可派判定：快照下发的 allowedRoutes（策略白名单 / 只父路由 / 读不到时空）。 */
+    const dispatchable = (provider, model) => allowed.some(route => route?.provider === provider && route?.model === model)
+    // 下拉数据源 = 目录 ∩ 本会话可派；一个可派模型都没有的 provider 整组不出现。
+    const groups = catalog.state === 'ready'
+      ? catalog.groups
+        .map(group => ({ id: group.id, name: group.name, models: group.models.filter(model => dispatchable(group.id, model.id)) }))
+        .filter(group => group.models.length > 0)
       : []
-    if (form !== null && form.provider !== '' && !providerOptions.some(option => option.value === form.provider)) {
-      providerOptions.push({ value: form.provider, label: `${form.provider}（不在当前目录）` })
-    }
-    const group = form === null ? undefined : catalog.groups.find(item => item.id === form.provider)
-    const modelOptions = group === undefined ? [] : group.models.map(model => ({ value: model.id, label: model.name ?? model.id }))
-    if (form !== null && form.model !== '' && !modelOptions.some(option => option.value === form.model)) {
-      modelOptions.push({ value: form.model, label: `${form.model}（不在当前目录）` })
-    }
-    const selectedModel = group === undefined ? undefined : group.models.find(model => model.id === form?.model)
-    const effortOptions = selectedModel === undefined || !Array.isArray(selectedModel.reasoning?.efforts)
-      ? []
-      : selectedModel.reasoning.efforts.map(item => ({ value: item.id, label: item.name ?? item.id }))
-    if (form !== null && form.effort !== '' && !effortOptions.some(option => option.value === form.effort)) {
-      effortOptions.push({ value: form.effort, label: `${form.effort}（未在目录里列出）` })
-    }
+    const providerOptions = withCurrent(
+      groups.map(group => ({ value: group.id, label: group.name ?? group.id })),
+      form?.provider ?? '',
+      `${form?.provider}${NOT_DISPATCHABLE}`,
+    )
+    const group = form === null ? undefined : groups.find(item => item.id === form.provider)
+    const modelOptions = withCurrent(
+      group === undefined ? [] : group.models.map(model => ({ value: model.id, label: model.name ?? model.id })),
+      form?.model ?? '',
+      `${form?.model}${NOT_DISPATCHABLE}`,
+    )
+    // effort 档位按**目录原样**取：已钉但本会话不可派的路由也要能改档位，不能因为被过滤就退化成手填。
+    const catalogGroup = form === null ? undefined : catalog.groups.find(item => item.id === form.provider)
+    const selectedModel = catalogGroup === undefined ? undefined : catalogGroup.models.find(model => model.id === form?.model)
+    const effortOptions = withCurrent(
+      selectedModel === undefined || !Array.isArray(selectedModel.reasoning?.efforts)
+        ? []
+        : selectedModel.reasoning.efforts.map(item => ({ value: item.id, label: item.name ?? item.id })),
+      form?.effort ?? '',
+      `${form?.effort}（未在目录里列出）`,
+    )
     const useSelect = catalog.state === 'ready' && providerOptions.length > 0
-    const routeHint = allowed.length === 0 ? '' : `可派路由：${routeListText(allowed)}`
+    /** 派发受子智能体插件配置限制的显眼提示：下拉只列可派路由，去哪增删授权。 */
+    const policyOk = policyKind === 'present' && allowed.length > 0
+    const policyNote = policyOk
+      ? `下拉只列本会话可派发的 ${allowed.length} 条路由；增删：插件 → 子智能体 → 模型选择（新会话生效）。`
+      : policyKind === 'present' || policyKind === 'none'
+        ? '子智能体模型选择未开启：只有协调者当前模型可派。开启：插件 → 子智能体 → 模型选择 →「允许 Agent 为子智能体选择模型」（新会话生效）。'
+        : '读不到模型授权策略：派发期会拒派。检查：插件 → 子智能体 → 模型选择，或重开会话。'
+    /** 可编辑 = 配置卡可写 且 没有待重载的写入（服务端已挡住后续写入）。 */
+    const editable = writable && !reloadRequired
     /** 内联错误 → 控件的 aria-invalid / aria-describedby（错误节点 id 由 Field 按下发 id 生成）。 */
     const ariaOf = field => (errors[field] === undefined
       ? {}
       : { 'aria-invalid': true, 'aria-describedby': `${idOf(field)}-error` })
+    /** 路由三字段共用的控件：有候选就下拉，没有就手填（目录读不到 / 上一级还没选时）。 */
+    const Choice = ({ field, empty, options }) => {
+      const common = {
+        id: idOf(field),
+        className: INPUT_CLASS,
+        value: form[field],
+        disabled: saving,
+        ...ariaOf(field),
+        onChange: event => change(field, event.target.value),
+      }
+      return options.length === 0
+        ? <input {...common} autoComplete="off" />
+        : (
+          <select {...common}>
+            <option value="">{empty}</option>
+            {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        )
+    }
+
+    /** 表单（卡内行内面板）：新增挂在列表顶上的那张卡里，编辑挂在被编辑的那张卡里。 */
+    const formPanel = form === null ? null : (
+      <form className="orch-pack-panel orch-role-form" onSubmit={event => { event.preventDefault(); void submit() }}>
+        <div className="orch-pack-sectionhead">
+          <span className="orch-pack-sectiontitle">{form.index === -1 ? '新增角色' : `编辑角色 · ${rows[form.index]?.id ?? form.id}`}</span>
+        </div>
+        <Field id="role-editor-id" label="角色 id" hint="小写字母/数字/连字符，例如 review；保存后 task_create 用它引用" error={errors.id}>
+          <input
+            id="role-editor-id" className={INPUT_CLASS} value={form.id} autoComplete="off"
+            readOnly={form.index !== -1} disabled={saving} autoFocus
+            {...ariaOf('id')}
+            onChange={event => change('id', event.target.value)}
+          />
+        </Field>
+        <Field id="role-editor-name" label="显示名" hint="可留空；留空 = id" error={errors.name}>
+          <input
+            id="role-editor-name" className={INPUT_CLASS} value={form.name} autoComplete="off" disabled={saving}
+            {...ariaOf('name')}
+            onChange={event => change('name', event.target.value)}
+          />
+        </Field>
+        <Field id="role-editor-resp" label="职责" error={errors.responsibility}>
+          <textarea
+            id="role-editor-resp" className={`${INPUT_CLASS} orch-role-textarea`} rows={2} value={form.responsibility} disabled={saving}
+            {...ariaOf('responsibility')}
+            onChange={event => change('responsibility', event.target.value)}
+          />
+        </Field>
+
+        <fieldset className="orch-role-pin">
+          <legend className="orch-role-label">默认路由（可选）</legend>
+          <p className="orch-cfg-hint">留空 = 默认继承 worker（跟随协调者当前 provider/model）。下拉只列本会话可派发的路由；已指定但本会话不可派的会保留并标注。</p>
+          {catalog.state === 'unavailable'
+            ? <p className="orch-cfg-hint orch-cfg-hint--warn">读不到宿主模型目录：请手填 provider/model/effort，保存时仍按宿主目录校验。</p>
+            : null}
+          <Field id="role-editor-provider" label="provider" error={errors.provider}>
+            <Choice field="provider" empty="（默认继承 worker）" options={useSelect ? providerOptions : []} />
+          </Field>
+          <Field id="role-editor-model" label="model" error={errors.model}>
+            <Choice field="model" empty="（未选）" options={useSelect && form.provider !== '' ? modelOptions : []} />
+          </Field>
+          <Field id="role-editor-effort" label="reasoningEffort" hint="不填 = 用模型默认档位" error={errors.effort}>
+            <Choice field="effort" empty="（模型默认）" options={effortOptions} />
+          </Field>
+        </fieldset>
+
+        {lineProblems.length === 0 ? null : (
+          <div className="orch-role-problems">
+            {lineProblems.map((problem, index) => (
+              <div key={index} className="orch-role-error">{`第 ${(problem.index ?? 0) + 1} 个角色${problem.field === undefined ? '' : `（${problem.field}）`}：${problem.message}`}</div>
+            ))}
+          </div>
+        )}
+
+        <div className="orch-card-actions">
+          <button type="button" className="orch-btn" disabled={saving} onClick={() => setForm(null)}>取消</button>
+          <button type="submit" className="orch-btn orch-btn--primary" disabled={saving}>{saving ? '保存中…' : '保存角色'}</button>
+        </div>
+      </form>
+    )
 
     return (
-      <div className="orch-roles" data-orchestrator-roles="true">
-        <div className="orch-roles-head">
-          <div className="orch-roles-headtext">
-            <div className="orch-cfg-title">专家角色</div>
-            <p className="orch-cfg-hint">角色 = 一份职责 + 可选默认路由；`task_create` 传 role 引用它。保存由服务端校验本会话白名单与 effort 档位。</p>
-          </div>
-          {writable && form === null
-            ? <button type="button" className="orch-btn orch-btn--ghost" onClick={() => openForm(-1)}>新增角色</button>
+      <div className="orch-body orch-body--packs">
+        <main className="orch-main orch-packs-shell" data-orchestrator-roles="true">
+          <header className="orch-packs-head">
+            <span className="orch-packs-mark" aria-hidden="true"><Icon name="navRoles" size={16} /></span>
+            <div className="orch-packs-headtext">
+              <div className="orch-packs-title">专家角色</div>
+              <div className="orch-packs-subtitle">一份职责 + 可选默认路由；协调者用 task_create 的 role 引用它。</div>
+            </div>
+            <button
+              type="button" className="orch-btn orch-btn--ghost orch-btn--sm orch-packs-refresh"
+              onClick={refresh} disabled={phase === 'loading'} title="重新读取角色列表"
+            >
+              <Icon name="refresh" size={12} />
+              <span>刷新</span>
+            </button>
+            {editable && form === null
+              ? (
+                <button type="button" className="orch-btn orch-btn--primary orch-btn--sm" onClick={() => openForm(-1)}>
+                  <Icon name="plus" size={12} />
+                  <span>新增角色</span>
+                </button>
+              )
+              : null}
+          </header>
+
+          {writable ? null : h(Banner, { tone: 'info' }, '只读：本 profile 的配置卡片不允许写入，角色编辑不可用。')}
+          {h(Banner, {
+            tone: policyOk ? 'info' : 'notice',
+            action: openPlugins === undefined ? undefined : (
+              <button type="button" className="orch-btn orch-btn--sm" onClick={openPlugins}>打开插件页</button>
+            ),
+          }, policyNote)}
+          {reloadRequired ? h(Banner, { tone: 'notice' }, '已写入配置但本进程未生效：重载插件后才能继续修改。') : null}
+          {receipt === '' ? null : <div className="orch-banner orch-banner--info" role="status">{receipt}</div>}
+          {formError === '' ? null : <div className="orch-banner orch-banner--error" role="alert">{formError}</div>}
+          {phase === 'failed' ? <div className="orch-banner orch-banner--error" role="alert">{`读取角色失败：${failure}`}</div> : null}
+          {phase === 'loading' && rows.length === 0 ? <SkeletonList rows={3} /> : null}
+          {phase === 'ready' && rows.length === 0 && form === null
+            ? h(EmptyState, {
+              icon: 'inbox',
+              title: '还没有角色',
+              hint: '新增一个角色后，协调者可以用 task_create({ role: "<id>" }) 引用它；不填路由则默认继承 worker。',
+            })
             : null}
-        </div>
 
-        {writable ? null : <p className="orch-cfg-hint">只读：本 profile 的配置卡片不允许写入，角色编辑不可用。</p>}
-        {receipt === '' ? null : <div className="orch-banner orch-banner--info" role="status">{receipt}</div>}
-        {formError === '' ? null : <div className="orch-banner orch-banner--error" role="alert">{formError}</div>}
+          {form !== null && form.index === -1 ? <section className="orch-card orch-pack">{formPanel}</section> : null}
 
-        {phase === 'loading' ? <p className="orch-cfg-hint">正在读取角色…</p> : null}
-        {phase === 'failed' ? <div className="orch-banner orch-banner--error" role="alert">{`读取角色失败：${failure}`}</div> : null}
-        {phase === 'ready' && rows.length === 0 && form === null
-          ? h(EmptyState, {
-            icon: 'inbox',
-            title: '还没有角色',
-            hint: '新增一个角色后，协调者可以用 task_create({ role: "<id>" }) 引用它；不钉路由则用协调者默认 worker。',
-          })
-          : null}
-
-        <div className="orch-roles-list">
           {rows.map((role, index) => (
-            <div className="orch-role-row" key={role.id}>
-              <div className="orch-role-ident">
-                <span className="orch-role-name">{role.name}</span>
-                <span className="orch-role-id">{role.id}</span>
-              </div>
-              <div className="orch-role-resp" title={role.responsibility}>{summaryOf(role.responsibility)}</div>
-              <div className="orch-role-route" title={routeTextOf(role.worker)}>{routeTextOf(role.worker)}</div>
-              <div className="orch-role-actions">
-                <span
-                  className={role.dispatchable === false ? 'orch-role-flag orch-role-flag--bad' : 'orch-role-flag'}
-                  title={role.reason ?? role.note ?? ''}
-                >
-                  {role.dispatchable === false ? '不可派发' : '可派发'}
+            <section className="orch-card orch-pack" key={role.id} aria-label={role.name}>
+              <header className="orch-pack-head">
+                <span className="orch-pack-mark" aria-hidden="true"><Icon name="navRoles" size={15} /></span>
+                <div className="orch-pack-ident">
+                  <div className="orch-pack-titleline">
+                    <span className="orch-pack-name">{role.name}</span>
+                    {role.builtin === true
+                      ? <Badge tone="info" title="内置角色：可覆盖，删除 = 恢复默认">{role.overridden === true ? '内置 · 已覆盖' : '内置'}</Badge>
+                      : <Badge tone="muted">自定义</Badge>}
+                    <span className="orch-pack-version">{role.id}</span>
+                  </div>
+                  <p className="orch-pack-desc">{role.responsibility}</p>
+                </div>
+                <span className="orch-pack-health">
+                  <Badge tone={role.dispatchable === false ? 'warn' : 'good'} title={role.reason ?? role.note ?? ''}>
+                    <span className="orch-pack-health-dot" aria-hidden="true" />
+                    {role.dispatchable === false ? '不可派发' : '可派发'}
+                  </Badge>
                 </span>
-                {writable ? (confirming === role.id
-                  ? [
-                    <button key="confirm" type="button" className="orch-btn orch-btn--danger" disabled={saving} onClick={() => void remove(role.id)}>
-                      {saving ? '删除中…' : '确认删除'}
-                    </button>,
-                    <button key="cancel" type="button" className="orch-btn" onClick={() => setConfirming('')}>取消</button>,
-                  ]
-                  : [
-                    <button key="edit" type="button" className="orch-btn" onClick={() => openForm(index)}>编辑</button>,
-                    <button key="delete" type="button" className="orch-btn orch-btn--quiet" onClick={() => { setConfirming(role.id); setFormError(''); setReceipt('') }}>删除</button>,
-                  ])
+              </header>
+              <div className="orch-pack-spec">
+                <div className="orch-pack-kv">
+                  <span>默认路由</span>
+                  <b className={role.worker === null || role.worker === undefined ? 'orch-pack-none' : 'orch-pack-mono'}>
+                    {routeTextOf(role.worker)}
+                  </b>
+                </div>
+              </div>
+              <footer className={role.reason ? 'orch-pack-foot' : 'orch-pack-foot orch-pack-foot--bare'}>
+                {role.reason
+                  ? <span className="orch-pack-footnote" data-tone={role.dispatchable === false ? 'warn' : undefined}>{role.reason}</span>
                   : null}
-              </div>
-            </div>
+                {editable ? (
+                  <div className="orch-card-actions orch-pack-actions">
+                    {confirming === role.id
+                      ? [
+                        <button key="confirm" type="button" className="orch-btn orch-btn--danger orch-btn--sm" disabled={saving} onClick={() => void remove(role.id)}>
+                          {saving ? '处理中…' : (role.builtin === true ? '确认恢复默认' : '确认删除')}
+                        </button>,
+                        <button key="cancel" type="button" className="orch-btn orch-btn--sm" onClick={() => setConfirming('')}>取消</button>,
+                      ]
+                      : [
+                        <button key="edit" type="button" className="orch-btn orch-btn--ghost orch-btn--sm" onClick={() => openForm(index)}>编辑</button>,
+                        <button key="delete" type="button" className="orch-btn orch-btn--ghost orch-btn--sm" onClick={() => { setConfirming(role.id); setFormError(''); setReceipt('') }}>
+                          {role.builtin === true ? '恢复默认' : '删除'}
+                        </button>,
+                      ]}
+                  </div>
+                ) : null}
+              </footer>
+              {form !== null && form.index === index ? formPanel : null}
+            </section>
           ))}
-        </div>
-
-        {form === null ? null : (
-          <form className="orch-role-form" onSubmit={event => { event.preventDefault(); void submit() }}>
-            <div className="orch-role-formtitle">{form.index === -1 ? '新增角色' : `编辑角色 · ${rows[form.index]?.id ?? form.id}`}</div>
-            <Field id="role-editor-id" label="角色 id" hint="小写字母/数字/连字符，例如 review；保存后 task_create 用它引用" error={errors.id}>
-              <input
-                id="role-editor-id" className={INPUT_CLASS} value={form.id} autoComplete="off"
-                readOnly={form.index !== -1} disabled={saving} autoFocus
-                {...ariaOf('id')}
-                onChange={event => change('id', event.target.value)}
-              />
-            </Field>
-            <Field id="role-editor-name" label="显示名" hint="可留空；留空 = id" error={errors.name}>
-              <input
-                id="role-editor-name" className={INPUT_CLASS} value={form.name} autoComplete="off" disabled={saving}
-                {...ariaOf('name')}
-                onChange={event => change('name', event.target.value)}
-              />
-            </Field>
-            <Field id="role-editor-resp" label="职责" error={errors.responsibility}>
-              <textarea
-                id="role-editor-resp" className={`${INPUT_CLASS} orch-role-textarea`} rows={2} value={form.responsibility} disabled={saving}
-                {...ariaOf('responsibility')}
-                onChange={event => change('responsibility', event.target.value)}
-              />
-            </Field>
-
-            <fieldset className="orch-role-pin">
-              <legend className="orch-role-label">默认路由（可选）</legend>
-              <p className="orch-cfg-hint">不填 = 不钉路由，派发用协调者默认 worker。填了 provider 与 model 必填，且须在本会话白名单内（保存时校验）。</p>
-              {catalog.state === 'unavailable'
-                ? <p className="orch-cfg-hint orch-cfg-hint--warn">读不到宿主模型目录：请手填 provider/model/effort，保存时仍按白名单与目录校验。</p>
-                : null}
-              <Field id="role-editor-provider" label="provider" error={errors.provider}>
-                {useSelect
-                  ? (
-                    <select id="role-editor-provider" className={INPUT_CLASS} value={form.provider} disabled={saving}
-                      {...ariaOf('provider')}
-                      onChange={event => change('provider', event.target.value)}>
-                      <option value="">（不钉路由）</option>
-                      {providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                  )
-                  : (
-                    <input id="role-editor-provider" className={INPUT_CLASS} value={form.provider} autoComplete="off" disabled={saving}
-                      {...ariaOf('provider')}
-                      onChange={event => change('provider', event.target.value)} />
-                  )}
-              </Field>
-              {errors.provider === undefined || routeHint === '' ? null : <div className="orch-role-routes">{routeHint}</div>}
-              <Field id="role-editor-model" label="model" error={errors.model}>
-                {useSelect && form.provider !== ''
-                  ? (
-                    <select id="role-editor-model" className={INPUT_CLASS} value={form.model} disabled={saving}
-                      {...ariaOf('model')}
-                      onChange={event => change('model', event.target.value)}>
-                      <option value="">（未选）</option>
-                      {modelOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                  )
-                  : (
-                    <input id="role-editor-model" className={INPUT_CLASS} value={form.model} autoComplete="off" disabled={saving}
-                      {...ariaOf('model')}
-                      onChange={event => change('model', event.target.value)} />
-                  )}
-              </Field>
-              <Field id="role-editor-effort" label="reasoningEffort" hint="不填 = 用模型默认档位" error={errors.effort}>
-                {effortOptions.length === 0
-                  ? (
-                    <input id="role-editor-effort" className={INPUT_CLASS} value={form.effort} autoComplete="off" disabled={saving}
-                      {...ariaOf('effort')}
-                      onChange={event => change('effort', event.target.value)} />
-                  )
-                  : (
-                    <select id="role-editor-effort" className={INPUT_CLASS} value={form.effort} disabled={saving}
-                      {...ariaOf('effort')}
-                      onChange={event => change('effort', event.target.value)}>
-                      <option value="">（模型默认）</option>
-                      {effortOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                    </select>
-                  )}
-              </Field>
-            </fieldset>
-
-            {lineProblems.length === 0 ? null : (
-              <div className="orch-role-problems">
-                {lineProblems.map((problem, index) => (
-                  <div key={index} className="orch-role-error">{`第 ${(problem.index ?? 0) + 1} 个角色${problem.field === undefined ? '' : `（${problem.field}）`}：${problem.message}`}</div>
-                ))}
-                {routeHint === '' ? null : <div className="orch-role-routes">{routeHint}</div>}
-              </div>
-            )}
-
-            <div className="orch-cfg-actions">
-              <button type="submit" className="orch-btn orch-btn--primary" disabled={saving}>{saving ? '保存中…' : '保存角色'}</button>
-              <button type="button" className="orch-btn" disabled={saving} onClick={() => setForm(null)}>取消</button>
-            </div>
-          </form>
-        )}
+        </main>
       </div>
     )
   }

@@ -30,7 +30,10 @@ const FINGERPRINTS = {
   artifact_save: 'c1fff54d3edec71f961b0908b84561cea87f88b679c977b0e019e50905f34931',
   capability_pack: '5a0e7412c544e15d53e2df3218f35ead656a1dc592b402bc149b523ee15dab5c',
   model_routes: '5e9f3a66bbbcb56e99f4c57bbe70582e3ec05cba58d1a84d61feb94339c6c559',
-  role_manage: 'bff9030a8c026d486e74b6f57297da852f2bdf7242e3d194b42528b2164cc756',
+  // 2026-12-05 内置角色 + 目录校验：描述改为「内置六角色 + 自定义角色 / 宿主目录校验 / save·delete 必带 revision」，
+  // 并新增 `revision` 参数（整表乐观并发，与面板同一份判据）。
+  // 2026-12-06 文案去工程术语：`worker` 描述里的「不钉路由」改成「默认继承 worker」，只改描述文本，参数名/类型未动。
+  role_manage: '20de9511905d94c4df58a6064ff96cb11a7605d3573bafc7597b5e1a1b8c5d9a',
 }
 
 const fingerprintOf = parameters => createHash('sha256').update(JSON.stringify(parameters)).digest('hex')

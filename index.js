@@ -3,8 +3,10 @@ import { join } from 'node:path'
 import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
 // 角色库唯一读入口（Step 5）：L1 角色目录、W1 职责段都从这里取；配置串只在该模块解析一次。
 import { roleOfTask, rolesOf, saveRoles } from './src/roles.js'
-// 角色库的读取投影 + 整表保存：`role_manage` 与插件页角色编辑器（roles-snapshot / roles-save）共用。
-import { listRoles, saveRoleTable } from './src/role-service.js'
+// 角色库的读取投影 + 整表保存：`role_manage` 与侧栏「专家角色」面板（roles-snapshot / roles-save）共用。
+import { createRoleWriteGuard, listRoles, roleCatalog, saveRoleTable } from './src/role-service.js'
+// 内置六角色（模板 + 可覆盖）：生效表 = 内置 + 自定义；落盘只存自定义与改动过的内置覆盖。
+import { completeRoleTable } from './src/builtin-roles.js'
 import { createHostCapabilities } from './src/host-capabilities.js'
 import { Config, unwrapVolatile } from './src/config-schema.js'
 import {
@@ -279,7 +281,9 @@ export async function apply(ctx, rawConfig = {}) {
       : rolesRef
     return typeof value === 'string' ? value.trim() : ''
   }
-  const currentRoles = () => parseRoles(rolesText())
+  // 生效表 = 内置六角色 + 配置里的自定义/覆盖行（`completeRoleTable`）：L1 目录、role_manage、面板、
+  // task_create 查表看到的都是这一份；配置串只存「自定义角色 + 改动过的内置覆盖」。
+  const currentRoles = () => completeRoleTable(parseRoles(rolesText()))
   // 已删除的配置键（P1-A 41 → 35）在加载时各 warn 一次：旧 profile 不用改也能跑，但用户能看见哪个键失效了。
   const config = loadConfig(flatConfig, { onWarn: warnings })
   // P0-2b：宿主耦合统一走访问层（10 类）。首片接线「日志路径 + 版本自检」，P2-4 接线 `agentTeams`
@@ -843,7 +847,7 @@ export async function apply(ctx, rawConfig = {}) {
           maxChars: config.preferencesMaxChars,
         })
       // roles 传运行时视图：`role_manage` 保存后 L1 角色目录下一回合就能看到新 id（默认无角色时逐字不变）。
-      return [renderCoordinatorPolicy({ ...config, roles: currentRoles() }), preferences, capability]
+      return [renderCoordinatorPolicy({ ...config, roles: effectiveRoles() }), preferences, capability]
         .filter(part => part !== '')
         .join('\n\n')
     },
@@ -1178,21 +1182,35 @@ export async function apply(ctx, rawConfig = {}) {
   const llmService = () => ctx.get?.('llm')
   // 相对产物/项目上下文默认跟主会话目录；主会话重建后 getter 自动取到新目录。
   const coordinatorCwd = () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace')
-  // 角色库写入口：`role_manage` 与将来的角色 UI 共用（→ src/roles.js#saveRoles → configEditor.edit）。
+  // 角色库写入口：`role_manage` 与侧栏「专家角色」面板共用（→ src/roles.js#saveRoles → configEditor.edit）。
   const persistRoles = nextRoles => saveRoles({ editor: ctx.get?.('configEditor'), entry: ctx.fiber?.entry, nextRoles })
-  // 插件页角色编辑器：读 = 当前角色表 + 本会话可派路由；写 = 整表校验后走同一个 persistRoles。
-  // 会话 id 由页面带（配置卡可能不在会话视图里）：能取到活 agent 就用它读白名单，否则回落主协调者。
-  const roleAgentOf = sessionId => (typeof sessionId === 'string' && resolvedCoordinatorIds().includes(sessionId)
-    ? coordinatorAgentOf(sessionId)
-    : undefined) ?? resolveCoordinator()
-  const readRoles = ({ sessionId }) => listRoles(currentRoles, roleAgentOf(sessionId))
-  const writeRoles = ({ sessionId, roles, revision }) => saveRoleTable({
+  // 写闸门：`reload-required` 之后读回待生效表、后续写入全部拒绝（见 src/role-service.js#createRoleWriteGuard）。
+  const roleGuard = createRoleWriteGuard()
+  // **生效表的唯一读口**：有待重载的写入时回闸门记住的那份（= 已写进配置的新表），否则回运行时配置。
+  // 面板 / role_manage / task_create / L1 角色目录都走它——否则会出现「面板显示新角色、派活仍用旧路由」。
+  const effectiveRoles = () => roleGuard.rolesOf(currentRoles)
+  // 角色面板/端点只对协调者开放：会话 id 由页面带，取不到就回落主协调者；带了但不在协调者名单里 → 403。
+  const roleAgentOf = sessionId => {
+    if (typeof sessionId !== 'string' || sessionId === '') return resolveCoordinator()
+    if (!resolvedCoordinatorIds().includes(sessionId)) return undefined
+    return coordinatorAgentOf(sessionId) ?? resolveCoordinator()
+  }
+  const roleAccessOf = sessionId => (typeof sessionId === 'string' && sessionId !== '' && !resolvedCoordinatorIds().includes(sessionId)
+    ? { ok: false, code: 'ROLES_MAIN_ONLY', error: '专家角色库只对协调者会话开放：请从协调者会话打开面板' }
+    : undefined)
+  const rolesWritable = () => typeof ctx.get?.('configEditor')?.edit === 'function'
+  const readRoles = ({ sessionId }) => roleAccessOf(sessionId)
+    ?? listRoles(currentRoles, roleAgentOf(sessionId), { guard: roleGuard, writable: rolesWritable() })
+  // 路由下拉目录：宿主 llm 注册表（magpie / deepseek 账号等 provider 都在里面），与保存期校验同一份。
+  const readRolesCatalog = ({ sessionId }) => roleAccessOf(sessionId) ?? roleCatalog(llmService())
+  const writeRoles = ({ sessionId, roles, revision }) => roleAccessOf(sessionId) ?? saveRoleTable({
     roles: currentRoles,
     nextRoles: roles,
     revision,
     persistRoles,
     llm: llmService(),
     agent: roleAgentOf(sessionId),
+    guard: roleGuard,
   })
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
@@ -1220,9 +1238,10 @@ export async function apply(ctx, rawConfig = {}) {
     // 0.32.0：能力包工厂工具（capability_pack）。
     capabilityPacks: packService,
     llm: llmService,
-    // 角色库管理（role_manage）：运行时角色视图 + 唯一写入口（保存后不重启即生效）。
-    roles: currentRoles,
+    // 角色库管理（role_manage）+ task_create 查表：都读生效表（待重载时 = 已写入配置的新表，不拿旧表派活）。
+    roles: effectiveRoles,
     persistRoles,
+    roleGuard,
   }).map(tool => ctx.tools.register(tool))
 
   // task_report done 所在回合的 workspace/changes 事件在 turn stopping 时才追加：
@@ -1278,9 +1297,10 @@ export async function apply(ctx, rawConfig = {}) {
       workbench,
       // 0.32.0：能力包面板（只读快照 + 窄写口；confirm/planHash 在 service 层再判）。
       packs: packPanel,
-      // 插件页角色编辑器（只读投影 + 整表写口）：写入口仍是 src/roles.js#saveRoles。
+      // 侧栏「专家角色」面板（只读投影 + 整表写口）：写入口仍是 src/roles.js#saveRoles。
       rolesRead: readRoles,
       rolesSave: writeRoles,
+      rolesCatalog: readRolesCatalog,
       // P2-4（D6）：官方 Team 板只读快照（服务缺失/未开启/读失败都在 handler 里降级）。
       teamBoard: () => teamBoard.read(resolveCoordinator()),
       // 0.25.0：上下文观测缓存（只读诊断；面板不常驻渲染压力）。

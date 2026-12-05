@@ -12,9 +12,8 @@
 import { fileURLToPath } from 'node:url'
 import { specOf } from './acceptance.js'
 import {
-  ACCESS_FULL, CHAIN_AUTO_CREATE_NOTE, TASK_CHAIN_WAITING_NOTE, planCreateReceipt,
+  ACCESS_FULL, TASK_CHAIN_WAITING_NOTE, planCreateReceipt,
 } from './copy.js'
-import { CHAIN_AUTO, CHAIN_AUTO_FIELD } from './delivered.js'
 
 /**
  * 任务 brief 快照（台账 `brief_json` 的原文来源；子会话只能读到它，不能改它）。
@@ -39,8 +38,6 @@ export function briefOf({ args, draft, experience, workspaceIndexEntries }) {
     checks: draft.checks.length > 0 ? specOf(draft.checks) : undefined,
     // dependsOn 归一成台账 id（入参可以是 tk- 引用；brief 里存的是可执行的 id 口径）。
     ...(draft.depends.ids.length === 0 ? {} : { dependsOn: draft.depends.ids }),
-    // 链式自动放行标记只进 brief 快照（不加 DB 列、不做迁移）：读侧一律 task.brief.chain。
-    ...(draft.chainAuto ? { [CHAIN_AUTO_FIELD]: CHAIN_AUTO } : {}),
     target: draft.effectiveTarget,
     // F：无 target 的任务在 brief 快照里记「继承协调者 cwd」——写域判定与 task_detail 都按它归一。
     ...(draft.effectiveTarget === undefined && typeof draft.guardTarget === 'string' && draft.guardTarget.trim() !== ''
@@ -64,7 +61,6 @@ const NOTE_TEXT = {
   invalidHint: ({ notes }) => notes.invalidHint,
   // —— 从 draft 直接算出来的 ——
   waitingHint: () => TASK_CHAIN_WAITING_NOTE,
-  chain: ({ draft }) => (draft.chainAuto ? CHAIN_AUTO_CREATE_NOTE : ''),
   checks: ({ draft }) => (draft.checks.length === 0
     ? ''
     : `验收：已配置 ${draft.checks.length} 条可执行检查（交付前在任务目录自动执行；未通过则拒绝交付、任务保持进行中）。`),
@@ -82,9 +78,9 @@ const NOTE_TEXT = {
 /** 两个阶段各自的 note 顺序（**逐位保真**：两份成员相同、顺序不同）。 */
 const NOTE_ORDER = {
   // :2004：等待前置
-  waiting: ['dependency', 'waitingHint', 'chain', 'checks', 'goalRounds', 'teamTask', 'access', 'conflict', 'worktree'],
+  waiting: ['dependency', 'waitingHint', 'checks', 'goalRounds', 'teamTask', 'access', 'conflict', 'worktree'],
   // :2021：已派发 / 排队
-  dispatched: ['invalidHint', 'inferred', 'plan', 'chain', 'checks', 'goalRounds', 'teamTask', 'access', 'worktree', 'conflict', 'dependency'],
+  dispatched: ['invalidHint', 'inferred', 'plan', 'checks', 'goalRounds', 'teamTask', 'access', 'worktree', 'conflict', 'dependency'],
 }
 
 /**

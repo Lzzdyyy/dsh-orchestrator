@@ -137,11 +137,10 @@ test('回执全序：worktree 降级（降级说明出现且只出现一次，�
   assert.equal(normalize(text).split('目标不是 git 仓库，隔离已降级为普通模式').length - 1, 1)
 })
 
-test('回执全序：chain:auto 追加链式放行说明', async () => {
+test('回执全序：chain:"auto"（兼容参数）不再给回执加任何一行', async () => {
   const [text] = await receiptsOf([{ title: '链', goal: 'g', chain: 'auto' }])
-  assert.equal(normalize(text), '任务「链（tk-REF）」已派发，子会话 c-N。'
-    + '\n链式自动放行：本任务交付时若仍有下游在等，插件会自动确认完成（不必再等 close）；'
-    + '没有下游时仍停在「已交付待确认」。')
+  assert.equal(normalize(text), '任务「链（tk-REF）」已派发，子会话 c-N。',
+    '传与不传 chain 行为完全一样：回执里不该再有链式放行那一行')
 })
 
 test('回执全序：goalRounds + teamTaskId（两条 note 的相对顺序）', async () => {

@@ -1,25 +1,25 @@
 // 协调者专用工具 `role_manage`（list / save / delete）：编辑并持久化配置键 `roles`。
 //
 // 写入只有一条通道：校验完整角色表 → 注入的 `persistRoles` → `src/roles.js#saveRoles`
-// → 宿主 `configEditor.edit`（与将来的角色 UI 同一入口）。工具不另写文件/配置。
+// → 宿主 `configEditor.edit`（与侧栏「专家角色」面板同一入口）。工具不另写文件/配置。
 //
-// 保存后是否「立即生效」由调用方回读当前配置判定（volatile 引用 + `.get()`）：读回来不是新值
-// 就如实回 `applied:'reload-required'`，不静默假装成功。
+// 三个动作都归约成「算好整张生效表 → 一次写」：save / delete 走 `saveRoleTable`（与面板同一份校验、
+// 同一份乐观并发 revision、同一份落盘口径），工具里不再有第二套校验。
 //
-// 保存时校验（都是纯内存，不预检网络）：
+// 角色表 = **内置六角色（plan/research/implement/fix/refactor/review）+ 自定义角色**：
+//   - 内置角色永远存在，同 id 的 save 是「覆盖」，delete 是「恢复默认」（未改动过的内置角色删了不写配置）；
+//   - 落盘只存自定义角色与改动过的内置覆盖。
+//
+// 保存时校验：
 //   - `id` 匹配 `^[a-z0-9][a-z0-9-]*$`、`responsibility` 非空；
 //   - `worker` 形状（`workerPinProblem` / `pickWorkerPin`：与派发期形状校验同一实现）；
-//   - `worker.provider/model` 必须在本会话冻结白名单内（`policyCodeOf` + `workerRouteAllowed`，
-//     与派发期 `workerRouteProblem` 同一判据），越界回可派路由；
-//   - `reasoningEffort` 模型明确不支持 → 拒并给档位；目录/模型未列 effort → 警告但放行
-//     （宿主注释明确模型目录成员资格是建议性信息）。
+//   - `worker.provider/model/reasoningEffort` 必须在**宿主模型目录**里存在（跨会话资产，不看本会话白名单）；
+//     本会话能不能派由 list 的 `dispatchable` 如实标出。
 //
 // 角色库是授权面（worker 决定以后任务用哪个模型、responsibility 进别人的提示词），
 // 所以执行层 `requireMain` 只放行协调者名单成员；预设层再 deny 一次（纵深防御）。
 import { pickWorkerPin, workerPinProblem } from '../worker-authorizer.js'
-import {
-  APPLIED_NOTE, ROLE_ID_PATTERN, appliedOf, effortProblemOf, invalid, listRoles, routeProblemOf,
-} from '../role-service.js'
+import { ROLE_ID_PATTERN, invalid, listRoles, saveRoleTable } from '../role-service.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
@@ -67,80 +67,86 @@ function mergeRole(args, base) {
   }
 }
 
-async function executeSave(args, { roles, persistRoles, llm, agent, signal }) {
+/** `saveRoleTable` 的失败形状（`{ok:false, code, error, problems}`）转成工具侧的 `{ok:false, code, message, problems}`。 */
+const failureOf = result => invalid(result.code ?? 'ROLES_SAVE_FAILED', result.error ?? '保存失败', {
+  ...(result.problems === undefined ? {} : { problems: result.problems }),
+})
+
+async function executeSave(args, { roles, persistRoles, llm, agent, signal, guard }) {
   const existing = roles()
   const index = existing.findIndex(role => role.id === (typeof args.id === 'string' ? args.id.trim() : ''))
   const merged = mergeRole(args, index === -1 ? undefined : existing[index])
   if (merged.role === undefined) {
     return invalid('ROLES_INVALID', '角色参数不合法，未保存', { problems: merged.problems })
   }
-  const role = merged.role
-  const warnings = []
-  if (role.worker !== undefined) {
-    const routeProblem = routeProblemOf(agent, role.worker)
-    if (routeProblem !== undefined) return routeProblem
-    const effort = await effortProblemOf(llm, role.worker, signal)
-    if (effort !== undefined && effort.ok === false) return effort
-    if (effort?.warning !== undefined) warnings.push(effort.warning)
-  }
-  const nextRoles = index === -1 ? [...existing, role] : existing.map((item, at) => at === index ? role : item)
-  const saved = await persistRoles(nextRoles)
-  if (saved?.ok === false) return invalid(saved.code ?? 'ROLES_SAVE_FAILED', saved.message ?? '保存失败', { retryable: saved.retryable })
-  const applied = appliedOf(roles, nextRoles)
+  const nextRoles = index === -1 ? [...existing, merged.role] : existing.map((item, at) => at === index ? merged.role : item)
+  const result = await saveRoleTable({
+    roles, nextRoles, revision: args.revision, persistRoles, llm, agent, signal, guard,
+  })
+  if (result.ok !== true) return failureOf(result)
   return {
     ok: true,
     action: 'save',
     outcome: index === -1 ? 'created' : 'updated',
-    applied,
-    note: APPLIED_NOTE[applied],
-    role,
-    count: nextRoles.length,
-    ids: nextRoles.map(item => item.id),
-    ...(warnings.length === 0 ? {} : { warnings }),
+    applied: result.applied,
+    reloadRequired: result.reloadRequired,
+    note: result.note,
+    role: merged.role,
+    revision: result.revision,
+    count: result.count,
+    ids: result.roles.map(item => item.id),
   }
 }
 
-async function executeDelete(args, { roles, persistRoles }) {
+async function executeDelete(args, { roles, persistRoles, llm, agent, signal, guard }) {
   const id = typeof args.id === 'string' ? args.id.trim() : ''
   if (id === '') return invalid('ROLES_INVALID', 'delete 需要 id', { problems: [{ field: 'id', code: 'ROLE_ID_REQUIRED', message: 'delete 需要 id' }] })
   const existing = roles()
-  const nextRoles = existing.filter(role => role.id !== id)
-  if (nextRoles.length === existing.length) {
+  if (!existing.some(role => role.id === id)) {
     return invalid('ROLE_NOT_FOUND', `没有 id 为 "${id}" 的角色`, { available: existing.map(role => role.id) })
   }
-  const saved = await persistRoles(nextRoles)
-  if (saved?.ok === false) return invalid(saved.code ?? 'ROLES_SAVE_FAILED', saved.message ?? '保存失败', { retryable: saved.retryable })
-  const applied = appliedOf(roles, nextRoles)
+  // 内置角色删不掉：`completeRoleTable` 会把默认行补回来（= 恢复默认）；自定义角色才是真删。
+  const nextRoles = existing.filter(role => role.id !== id)
+  const result = await saveRoleTable({
+    roles, nextRoles, revision: args.revision, persistRoles, llm, agent, signal, guard,
+  })
+  if (result.ok !== true) return failureOf(result)
   return {
     ok: true,
     action: 'delete',
-    applied,
-    note: APPLIED_NOTE[applied],
+    applied: result.applied,
+    reloadRequired: result.reloadRequired,
+    note: result.note,
     deleted: id,
-    count: nextRoles.length,
-    ids: nextRoles.map(role => role.id),
+    revision: result.revision,
+    count: result.count,
+    ids: result.roles.map(role => role.id),
   }
 }
 
 /** 首句说清「做什么 + 写哪」；三个 action 都归约到「算好整张表 → 一次写」。 */
 export const ROLE_MANAGE_TOOL_DESC = '管理专家角色库（配置键 roles；协调者专用）：单工具三动作 list / save / delete，'
   + '写入统一走 plugins 配置编辑（不写第二份存储、不碰 profile YAML）。'
-  + 'list 返回全部角色（id/name/responsibility/worker + 是否可派发 dispatchable）；'
+  + '角色表 = 六个内置角色（plan/research/implement/fix/refactor/review）+ 自定义角色：内置永远存在，'
+  + '同 id 的 save 是覆盖、delete 是恢复默认（内置删不掉）。'
+  + 'list 返回全部角色（id/name/responsibility/worker + 是否本会话可派发 dispatchable + 是否内置/已覆盖）；'
   + 'save 按 id 新增或更新（更新时未给的字段沿用原值）：id 必须匹配 ^[a-z0-9][a-z0-9-]*$、responsibility 必填，'
-  + 'worker.provider/model 必须在**本会话冻结白名单**内（越界拒绝并给可派路由 allowedRoutes），'
-  + 'reasoningEffort 模型明确不支持则拒绝（给 efforts），模型/目录没列档位则警告但放行；'
-  + 'delete 按 id 删除，不存在时回可用 id。保存后回读当前配置：新值读得回来是 applied:"immediate"（不重启即生效），'
-  + '读回来仍是旧值则是 "reload-required"（别当成已生效）。'
+  + 'worker.provider/model/reasoningEffort 必须在宿主模型目录里存在（跨会话资产，不看本会话白名单）；'
+  + 'delete 按 id 删除（内置 = 恢复默认），不存在时回可用 id。'
+  + 'save/delete 必须带 list 下发的 revision（整表乐观并发，不一致就拒绝、不静默覆盖别的页面）。'
+  + '保存后回读当前配置：新值读得回来是 applied:"immediate"（不重启即生效），读回来仍是旧值则是 "reload-required"'
+  + '（需重载插件，且重载前不再接受新的写入）。'
 
 /**
  * @param {object} deps 统一工具上下文（见 src/tools/deps.js）
- * @param {() => object[]} [deps.roles] 当前角色表（运行时视图；不传则按 config.roles 解析）
+ * @param {() => object[]} [deps.roles] 当前生效角色表（运行时视图；不传则按 config.roles 解析）
  * @param {(nextRoles: object[]) => Promise<object>} [deps.persistRoles] 写入口（index 注入 saveRoles）
- * @param {() => object} [deps.llm] 宿主 llm 服务（惰性取；用于校验 effort）
+ * @param {() => object} [deps.llm] 宿主 llm 服务（惰性取；校验 provider/model/effort）
+ * @param {object} [deps.roleGuard] 写闸门（createRoleWriteGuard；reload-required 之后挡写入）
  * @param {(exec: object) => string | undefined} [deps.requireMain] 协调者闸门
  */
 export function createRoleManageTool(deps) {
-  const { roles, persistRoles, llm, requireMain } = deps
+  const { roles, persistRoles, llm, requireMain, roleGuard } = deps
   return wrap(ROLE_MANAGE_TOOL, ROLE_MANAGE_TOOL_DESC, objectSchema({
     action: {
       type: 'string',
@@ -158,8 +164,9 @@ export function createRoleManageTool(deps) {
         reasoningEffort: str('可选：reasoning effort 档位'),
       },
       additionalProperties: false,
-      description: '可选：角色默认路由。不传 = 不钉路由，派发时用协调者默认 worker；更新时不传则保留原值',
+      description: '可选：角色默认路由。不传 = 默认继承 worker（内置角色动态跟随协调者当前 provider/model）；更新时不传则保留原值',
     },
+    revision: str('list 下发的整表版本（save/delete 必填）：与当前表不一致就拒绝，不静默覆盖'),
   }), async (args, exec) => {
     const denied = typeof requireMain === 'function' ? requireMain(exec) : undefined
     if (denied !== undefined) return denied
@@ -172,10 +179,10 @@ export function createRoleManageTool(deps) {
       ? persistRoles
       : async () => ({ ok: false, code: 'CONFIG_EDITOR_UNAVAILABLE', message: '插件没有装配角色写入口（configEditor 不可用）' })
     const result = action === 'list'
-      ? listRoles(current, exec?.agent)
+      ? listRoles(current, exec?.agent, { guard: roleGuard })
       : action === 'save'
-        ? await executeSave(args, { roles: current, persistRoles: persist, llm: llm?.(), agent: exec?.agent, signal: exec?.signal })
-        : await executeDelete(args, { roles: current, persistRoles: persist })
+        ? await executeSave(args, { roles: current, persistRoles: persist, llm: llm?.(), agent: exec?.agent, signal: exec?.signal, guard: roleGuard })
+        : await executeDelete(args, { roles: current, persistRoles: persist, llm: llm?.(), agent: exec?.agent, signal: exec?.signal, guard: roleGuard })
     return JSON.stringify(result, null, 2)
   })
 }

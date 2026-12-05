@@ -12,6 +12,7 @@ import { DELIVERED_HINT } from '../src/copy.js'
 import { createQueue } from '../src/queue.js'
 import { createSubagentDispatcher } from '../src/dispatch.js'
 import { readAllowedRoutes, workerRouteAllowed } from '../src/worker-authorizer.js'
+import { completeRoleTable } from '../src/builtin-roles.js'
 import { captureLastMessage } from '../src/last-message.js'
 import { resolveMessageBody } from '../src/message-body.js'
 import { createBodySource } from '../src/session-body.js'
@@ -82,6 +83,9 @@ async function setup(options = {}) {
     stateDir: options.stateDir,
     // P2-4（D6）：官方 Team 板关联（不传 = 未装配，task_create.teamTaskId 会明确拒绝）。
     teamBoard: options.teamBoard,
+    // 角色表运行时视图（index.js 传生效表；不传则 task_create 按 config.roles 解析）。
+    ...(options.roles === undefined ? {} : { roles: options.roles }),
+    ...(options.llm === undefined ? {} : { llm: options.llm }),
     // P0-1 用例注入验收执行器（避免依赖沙箱里的 spawn 能力）。
     ...(options.runAcceptance === undefined ? {} : { runAcceptance: options.runAcceptance }),
   }).map(tool => [tool.name, tool]))
@@ -223,20 +227,32 @@ test('task_create.role：角色快照进 brief（职责 + 默认路由），未�
     { id: 'arch', responsibility: '只做架构' },
   ])
   const { db, tools } = await setup({ config: { roles } })
+  // 角色钉了路由 → 创建期就要过本会话授权（早拒，不建注定 failed 的任务）：给一份含 fixture/a 的冻结策略。
+  const agent = {
+    id: 's-1',
+    session: {
+      id: 's-1',
+      requestHeader: () => ({ config: { provider: 'fixture', model: 'a' } }),
+      ownEvents: () => [{
+        type: 'subagent/model-selection-policy',
+        data: { allowedModels: [{ provider: 'fixture', model: 'a' }, { provider: 'fixture', model: 'b' }] },
+      }],
+    },
+  }
   try {
-    await call(tools, 'task_create', sampleBrief({ title: '命中', role: 'review' }))
+    await call(tools, 'task_create', sampleBrief({ title: '命中', role: 'review' }), { agent })
     const hit = listTasks(db).find(task => task.title === '命中')
     assert.deepEqual(hit.brief.role, {
       id: 'review', name: '代码审查', responsibility: '只找缺陷', worker: { provider: 'fixture', model: 'a' },
     })
     // role + worker 同给：职责来自角色、路由来自显式 worker。
-    await call(tools, 'task_create', sampleBrief({ title: '覆盖', role: 'arch', worker: { provider: 'fixture', model: 'b' } }))
+    await call(tools, 'task_create', sampleBrief({ title: '覆盖', role: 'arch', worker: { provider: 'fixture', model: 'b' } }), { agent })
     const overridden = listTasks(db).find(task => task.title === '覆盖')
     assert.equal(overridden.brief.worker.provider, 'fixture')
     assert.equal('worker' in overridden.brief.role, false)
     // 未知角色：可读报错 + 候选 id，台账不多一条。
     const before = listTasks(db).length
-    const text = await call(tools, 'task_create', sampleBrief({ title: '未知', role: 'nope' }))
+    const text = await call(tools, 'task_create', sampleBrief({ title: '未知', role: 'nope' }), { agent })
     assert.match(text, /未知专家角色/)
     assert.match(text, /可用：review、arch/)
     assert.equal(listTasks(db).length, before)
@@ -301,12 +317,70 @@ test('专家角色默认路由：走同一条授权链（越界/不可兑现照�
       { provider: 'fixture', model: 'b' },
       { provider: 'fixture', model: 'b' },
     ])
-    // 角色默认路由同样过授权链：白名单外 / effort 不可兑现都在派发期失败，不 spawn。
+    // 角色默认路由同样过授权链：白名单外 → **创建期早拒**（不建注定 failed 的任务）；
+    // effort 不可兑现（白名单内）→ 仍在派发期失败，不 spawn。
     await create('role outside', { role: 'outside' })
-    assert.match(listTasks(db).find(task => task.title === 'role outside').error, /WORKER_NOT_AUTHORIZED/)
+    assert.equal(listTasks(db).some(task => task.title === 'role outside'), false, '白名单外的角色路由不建任务')
     await create('role bad effort', { role: 'bad-effort' })
     assert.match(listTasks(db).find(task => task.title === 'role bad effort').error, /WORKER_ROUTE_UNAVAILABLE/)
     assert.equal(specs.length, 4)
+  } finally {
+    queue.stop()
+    db.close()
+  }
+})
+
+test('内置角色默认路由：动态继承协调者当前 provider/model 与偏好 effort（不是启动时冻结的默认值）', async () => {
+  const specs = []
+  const backend = { capabilities: { agentOptions: true } }
+  const policyEvent = {
+    type: 'subagent/model-selection-policy',
+    data: { allowedModels: [{ provider: 'fixture', model: 'a' }, { provider: 'fixture', model: 'b' }] },
+  }
+  const parent = {
+    id: 's-1',
+    options: { provider: 'fixture', model: 'a' },
+    session: {
+      id: 's-1',
+      header: {},
+      requestHeader: () => ({ config: { provider: 'fixture', model: 'a' } }),
+      ownEvents: () => [policyEvent],
+    },
+  }
+  const registry = { async resolveCallConfig(pin) { return pin } }
+  const dispatcher = createSubagentDispatcher({
+    agentById: () => parent,
+    llm: () => registry,
+    subagents: {
+      getProvider: () => backend,
+      async startActivation(spec) {
+        specs.push(spec)
+        return { childId: spec.childId, result: Promise.resolve({ stopReason: 'completed' }) }
+      },
+    },
+  })
+  // 宿主目录：该模型只支持 low / high（内置 plan 的偏好序列 high → max → medium → low 取 high）。
+  const llm = { async resolveModelInfo() { return { reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } } } }
+  const { db, tools, queue } = await setup({
+    dispatcher,
+    roles: () => completeRoleTable([]),
+    llm: () => llm,
+  })
+  try {
+    const create = (title, args) => tools.task_create.execute(sampleBrief({ title, readOnly: true, ...args }), { agent: parent })
+    await create('内置计划', { role: 'plan' })
+    assert.deepEqual(specs.at(-1).agentOptions, { provider: 'fixture', model: 'a', reasoningEffort: 'high' },
+      '没钉路由的内置角色继承协调者当前路由 + 偏好 effort')
+    const task = listTasks(db).find(row => row.title === '内置计划')
+    assert.equal(task.brief.role.id, 'plan')
+    assert.deepEqual(task.brief.role.worker, { provider: 'fixture', model: 'a', reasoningEffort: 'high' },
+      '解析出的路由快照进 brief（配置后来改不影响存量任务）')
+
+    // 协调者换路由后同一角色跟着换（不是启动时冻结的默认值）；实现类角色的偏好序列是 medium → high → low → max。
+    parent.session.requestHeader = () => ({ config: { provider: 'fixture', model: 'b' } })
+    await create('内置实现', { role: 'implement' })
+    assert.deepEqual(specs.at(-1).agentOptions, { provider: 'fixture', model: 'b', reasoningEffort: 'high' },
+      '继承协调者**当前**路由；implement 的偏好序列（medium → high → low → max）命中 high')
   } finally {
     queue.stop()
     db.close()

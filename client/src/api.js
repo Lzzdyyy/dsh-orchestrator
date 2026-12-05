@@ -230,17 +230,22 @@ export const setPackEnv = (id, ref, value) => postEndpoint({
 // ---------------------------------------------------------------------------
 // 插件页角色编辑器：一个只读投影（当前角色 + 可派路由）+ 一个窄写口（整表保存）。
 // 写口只能走 `roles-save`（服务端 → src/roles.js#saveRoles）；页面不直写配置。
-// 失败时把 `problems`/`allowedRoutes`/`efforts` 挂到 Error 上，供字段下内联报错。
+// 失败时把 `problems`/`efforts` 挂到 Error 上，供字段下内联报错。
 // ---------------------------------------------------------------------------
 const withRoleProblems = (body, failure) => {
   if (Array.isArray(body?.problems)) failure.problems = body.problems
-  if (Array.isArray(body?.allowedRoutes)) failure.allowedRoutes = body.allowedRoutes
   if (Array.isArray(body?.efforts)) failure.efforts = body.efforts
   return failure
 }
 
 export const readRolesSnapshot = sessionId => postEndpoint({
   endpoint: 'roles-snapshot',
+  ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
+})
+
+// 路由下拉目录（provider → model → reasoning 档位）：服务端读宿主 llm 注册表，与保存期校验同一份。
+export const readRolesCatalog = sessionId => postEndpoint({
+  endpoint: 'roles-catalog',
   ...(typeof sessionId === 'string' && sessionId !== '' ? { sessionId } : {}),
 })
 

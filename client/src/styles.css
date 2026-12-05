@@ -685,65 +685,18 @@ textarea.orch-input { height: auto; padding: 6px 8px; resize: vertical; }
 /* 分组标题的静态版（角色编辑器那段不可折叠）：复用同一套排版，只去掉指针与折叠暗示。 */
 .orch-cfg-group-header--static { cursor: default; }
 
-/* ── 插件页配置卡片里的角色编辑器 ──────────────────────────────────────
-   同样渲染在 bundle 页面（不在本插件面板内）：只用局部类 + 宿主 token，不依赖 .orch-shell。
-   交互控件一律 ≥44px 高（配置页上的独立编辑区按触控尺寸给，比普通表单行松一档）。 */
-.orch-roles {
-  /* 角色区的次要文字统一走这一档：tertiary（#81858c）在卡片底上只有 3.5:1，不够正文 4.5:1。 */
-  --role-muted: var(--dsw-alias-label-secondary, #55585f);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
+/* ── 专家角色面板的表单 ────────────────────────────────────────────────
+   外壳、页头、卡片全部走能力包那套（`.orch-body--packs` / `.orch-packs-*` / `.orch-card.orch-pack`），
+   表单本身是卡内的 `.orch-pack-panel`；这里只补能力包没有的三件：字段栈、说明文字对比度、内联错误。 */
+/* 表单字段不铺满整张卡：id / 名称这类短值给到阅读宽度就够；路由三选一的模型名较长，保持整行。 */
+.orch-role-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 560px; }
+.orch-role-pin .orch-role-field { max-width: none; }
+/* 没有说明文字的卡片不画底部分隔线，避免动作行左边留一条空带。 */
+.orch-pack-foot--bare { padding-top: 0; border-top: 0; }
+.orch-role-label { font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary, #55585f); }
 /* 告警态（读不到宿主模型目录）不走 muted：`:not` 让全局 `.orch-cfg-hint--warn` 的警示色生效。 */
-.orch-roles .orch-cfg-hint:not(.orch-cfg-hint--warn) { color: var(--role-muted); }
-.orch-roles-head { display: flex; align-items: flex-start; gap: 10px; }
-.orch-roles-headtext { display: flex; flex: 1 1 auto; flex-direction: column; gap: 2px; min-width: 0; }
-.orch-roles .orch-btn { min-height: 44px; }
-.orch-roles-list { display: flex; flex-direction: column; gap: 8px; }
-.orch-role-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) minmax(0, 1fr) auto;
-  gap: 8px 12px;
-  align-items: center;
-  padding: 8px 10px;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.1));
-  border-radius: var(--dsw-radius-sm, 8px);
-  background: var(--dsw-alias-card-fill, #f7f8fa);
-}
-.orch-role-ident { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.orch-role-name { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary, #1c1e24); overflow-wrap: anywhere; }
-.orch-role-id { font-family: var(--dsw-font-family-code, ui-monospace, monospace); font-size: 11px; color: var(--role-muted); }
-.orch-role-resp { font-size: 12px; color: var(--role-muted); overflow-wrap: anywhere; }
-.orch-role-route { font-size: 12px; color: var(--role-muted); overflow-wrap: anywhere; }
-.orch-role-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
-.orch-role-flag {
-  padding: 0 6px;
-  border-radius: 4px;
-  font-size: 11px;
-  line-height: 18px;
-  /* 对比度：状态色本身（#22c55e on 12% 绿底 = 1.95:1）不够正文 4.5:1，文字用 label-primary，
-     深浅两套主题都达标；状态由文案（可派发/不可派发）与底色表达。 */
-  color: var(--dsw-alias-label-primary, #1c1e24);
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #01a241) 12%, transparent);
-}
-.orch-role-flag--bad {
-  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f59f0a) 14%, transparent);
-}
-.orch-role-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.12));
-  border-radius: var(--dsw-radius-md, 12px);
-  background: var(--dsw-alias-bg-base, #fff);
-}
-.orch-role-formtitle { font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary, #1c1e24); }
-.orch-role-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.orch-role-label { font-size: 12px; font-weight: 500; color: var(--role-muted); }
-.orch-role-form .orch-cfg-input { min-height: 44px; padding: 8px 10px; font-size: 13px; }
-.orch-role-textarea { min-height: 60px; resize: vertical; }
+.orch-role-form .orch-cfg-hint:not(.orch-cfg-hint--warn) { color: var(--dsw-alias-label-secondary, #55585f); }
+.orch-role-textarea { min-height: 56px; resize: vertical; }
 .orch-role-form .orch-cfg-input:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe));
   outline-offset: 1px;
@@ -753,13 +706,12 @@ textarea.orch-input { height: auto; padding: 6px 8px; resize: vertical; }
   flex-direction: column;
   gap: 8px;
   margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.06));
+  padding: 8px 10px;
+  border: 1px solid var(--orch-line);
   border-radius: var(--dsw-radius-sm, 8px);
 }
 .orch-role-pin legend { padding: 0 4px; }
 .orch-role-error { font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary, #ec1313); overflow-wrap: anywhere; }
-.orch-role-routes { font-size: 12px; line-height: 18px; color: var(--role-muted); overflow-wrap: anywhere; }
 .orch-role-problems { display: flex; flex-direction: column; gap: 4px; }
 
 /* ── 能力包面板（0.32.0 / P4；0.37.1 视觉收敛）─────────────────────────────

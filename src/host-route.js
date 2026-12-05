@@ -29,9 +29,9 @@ const WORKBENCH_WRITES = new Set([
 // 环境变量 / 删除用户包」，每个写动作都要宿主侧 confirm（面板按钮不是授权）。
 const PACK_READS = new Set(['pack-snapshot', 'pack-describe'])
 const PACK_WRITES = new Set(['pack-open', 'pack-install', 'pack-uninstall', 'pack-delete', 'pack-env-copy', 'pack-env-set'])
-// 插件页角色编辑器：一个只读投影（当前角色 + 本会话可派路由）+ 一个窄写口（整表保存）。
+// 侧栏「专家角色」面板：两个只读投影（生效角色表 + 本会话可派路由 / 路由下拉目录）+ 一个窄写口（整表保存）。
 // 写入只能经 `roles-save` → `src/roles.js#saveRoles`（与 role_manage 同一入口），页面不直写配置。
-const ROLES_READS = new Set(['roles-snapshot'])
+const ROLES_READS = new Set(['roles-snapshot', 'roles-catalog'])
 const ROLES_WRITES = new Set(['roles-save'])
 
 /** 能力包动作的 HTTP 状态：确认缺失/计划过期用 409（客户端可据 code 给二次确认），其余 400/500。 */
@@ -42,9 +42,11 @@ const packHttpStatus = code => {
   if (code === 'BUILTIN_READONLY' || code === 'PACK_EXISTS' || code === 'DRAFT_INVALID' || code === 'ENV_NOT_DECLARED') return 409
   return 500
 }
-/** 角色端点的 HTTP 状态：校验类 400、授权/冲突 409、装配缺失 500（与 `panelHttpStatus` 同取向）。 */
+/** 角色端点的 HTTP 状态：校验类 400、冲突/待重载 409、只对协调者 403、目录读不到 503、装配缺失 500。 */
 const rolesHttpStatus = code => {
-  if (code === 'ROLE_ID_DUP' || code === 'ROLE_ROUTE_NOT_AUTHORIZED' || code === 'ROLES_POLICY_UNREADABLE' || code === 'ROLES_CONFLICT') return 409
+  if (code === 'ROLES_MAIN_ONLY') return 403
+  if (code === 'ROLES_CATALOG_UNAVAILABLE') return 503
+  if (code === 'ROLE_ID_DUP' || code === 'ROLES_CONFLICT' || code === 'ROLES_RELOAD_REQUIRED') return 409
   if (code === 'CONFIG_EDITOR_UNAVAILABLE' || code === 'ROLES_SAVE_FAILED' || code === 'ROLES_UNAVAILABLE') return 500
   return 400
 }
@@ -58,7 +60,7 @@ const json = (value, status) => new Response(JSON.stringify(value), {
   headers: { 'content-type': 'application/json' },
 })
 
-export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession, dropCoordinator, mainNav, contextSnapshot, panel, workbench, teamBoard, packs, rolesRead, rolesSave, staleMinutes = 30, limit = 200, now = Date.now }) {
+export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession, dropCoordinator, mainNav, contextSnapshot, panel, workbench, teamBoard, packs, rolesRead, rolesSave, rolesCatalog, staleMinutes = 30, limit = 200, now = Date.now }) {
   // message 请求级幂等：按 (taskId, clientRequestId) 去重，只在进程内（重启失效，见 request-dedupe.js）。
   const dedupe = createRequestDedupe({ max: 200 })
   // 工作台写动作的请求级幂等（同一个 endpoint + 目标 id + clientRequestId 只执行一次）。
@@ -399,7 +401,8 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
     }
     if (ROLES_READS.has(endpoint) || ROLES_WRITES.has(endpoint)) {
       // 只读投影不写配置；写口先校验整张表（形状/白名单/effort）再一次写，失败带 problems 供行内报错。
-      const handler = ROLES_READS.has(endpoint) ? rolesRead : rolesSave
+      // 目录与快照都是只读投影：目录走 rolesCatalog（宿主 llm 注册表），其余读走 rolesRead。
+      const handler = endpoint === 'roles-catalog' ? rolesCatalog : (ROLES_READS.has(endpoint) ? rolesRead : rolesSave)
       if (typeof handler !== 'function') {
         return json({ ok: false, code: 'ROLES_UNAVAILABLE', error: '角色库端点未装配（插件装配不完整）' }, 500)
       }

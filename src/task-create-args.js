@@ -176,16 +176,15 @@ export function normalizeTaskCreate(args, ctx) {
     return reject('goal-rounds-plan-conflict', '计划模式（planFirst）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
       + '先 planFirst 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。')
   }
-  // 链式自动放行（用户 2026-11-23 拍板的名字 chain:'auto'）：只认显式 'auto'，
-  // 其余值明确拒绝、不静默降级成「不自动放行」（用户以为放开了、实际还卡在确认，最难排）。
+  // 链式自动放行（用户 2026-11-23 拍板的名字 chain:'auto'）：2026-12-05 起是**默认行为**，
+  // 参数只作兼容保留——传不传行为完全一样，所以只做形状校验（其余值明确拒绝），不进 draft/brief/日志/回执。
   const rawChain = args.chain
   const chainText = typeof rawChain === 'string' ? rawChain.trim() : String(rawChain ?? '').trim()
-  const chainAuto = chainText === CHAIN_AUTO
-  if (chainText !== '' && !chainAuto) {
-    return reject('chain-invalid', `chain 只接受 "${CHAIN_AUTO}"（链式自动放行：交付时若仍有下游在等就自动确认完成）；`
-      + `不传就完全不自动放行。收到的是 ${JSON.stringify(rawChain)}。`, { value: rawChain ?? null })
+  if (chainText !== '' && chainText !== CHAIN_AUTO) {
+    return reject('chain-invalid', `chain 只接受 "${CHAIN_AUTO}"（兼容保留：传与不传行为完全一样——交付时若仍有下游在等就自动确认完成）；`
+      + `收到的是 ${JSON.stringify(rawChain)}。`, { value: rawChain ?? null })
   }
-  log('task.create.requested', { agentId, detail: { title: args.title, goal: args.goal, readOnly, planFirst, access: fullAccess ? 'full' : null, goalRounds, chain: chainAuto ? CHAIN_AUTO : null, callId } })
+  log('task.create.requested', { agentId, detail: { title: args.title, goal: args.goal, readOnly, planFirst, access: fullAccess ? 'full' : null, goalRounds, callId } })
   const errors = validateBrief(args)
   if (errors.length > 0) {
     return reject('validation', `任务描述不完整：${errors.join('；')}。补齐后再派。`, { message: errors.join('；') })
@@ -286,7 +285,7 @@ export function normalizeTaskCreate(args, ctx) {
   return {
     ok: true,
     draft: {
-      readOnly, planFirst, fullAccess, goalRounds, chainAuto, checks, roleEntry,
+      readOnly, planFirst, fullAccess, goalRounds, checks, roleEntry,
       teamTask, teamTaskNote, effectiveTarget, guardTarget, inferred,
       title, goal, depends, groupId, writeScopes, priority,
     },

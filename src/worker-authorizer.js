@@ -135,7 +135,9 @@ export function readAllowedRoutes(session) {
       : { kind: 'invalid' }
   }
   // 策略一旦写下就不再变（宿主只在 agent/created 写一次），按会话对象缓存。
-  policyCache.set(session, result)
+  // **不缓存 `none`**：会话刚建、策略事件还没落地时读到的是「无策略」，缓存下来会把这一档钉死，
+  // 之后事件到了也看不见（表现为新会话里钉了路由的角色一直显示不可派发）。只有事件已在的两态才稳定。
+  if (result.kind !== 'none') policyCache.set(session, result)
   return result
 }
 

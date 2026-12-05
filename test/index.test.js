@@ -256,17 +256,24 @@ test('role_manage：volatile 引用 + .get() 让保存后的角色在同一进�
   f.ctx.fiber = { entry: { options: { id: 'dsh-orchestrator' } } }
   await apply(f.ctx, { coordinatorSession: 's-1', roles: rolesWrapper })
   const roleTool = f.registered.find(tool => tool.name === 'role_manage')
-  const saved = JSON.parse(await roleTool.execute({ action: 'save', id: 'review', responsibility: '审查代码' }, { agent: f.agent }))
+  const before = JSON.parse(await roleTool.execute({ action: 'list' }, { agent: f.agent }))
+  assert.deepEqual(before.roles.map(role => role.id),
+    ['plan', 'research', 'implement', 'fix', 'refactor', 'review'], '没配角色时也看得到内置六角色')
+  const saved = JSON.parse(await roleTool.execute({
+    action: 'save', id: 'ops', responsibility: '排查告警', revision: before.revision,
+  }, { agent: f.agent }))
   assert.equal(saved.ok, true)
   assert.equal(saved.applied, 'immediate', '回读拿到新值 = 不重启即生效')
-  assert.equal(roleState.text.includes('"review"'), true, '写入走 configEditor.edit，roles 落回配置串')
+  assert.equal(roleState.text.includes('"ops"'), true, '写入走 configEditor.edit，roles 落回配置串')
+  assert.equal(roleState.text.includes('"plan"'), false, '未改动的内置角色不占配置')
   const listed = JSON.parse(await roleTool.execute({ action: 'list' }, { agent: f.agent }))
-  assert.deepEqual(listed.roles.map(role => role.id), ['review'])
+  assert.deepEqual(listed.roles.map(role => role.id),
+    ['plan', 'research', 'implement', 'fix', 'refactor', 'review', 'ops'])
   // L1 角色目录与 task_create 的角色查表读同一份运行时视图。
   const l1 = f.promptContexts.find(entry => entry.name === 'orchestrator:coordinator-policy')
-  assert.match(l1.text({ agent: f.agent }), /review/)
+  assert.match(l1.text({ agent: f.agent }), /ops/)
   const create = f.registered.find(tool => tool.name === 'task_create')
-  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'review', readOnly: true, group: '测试' }, { agent: f.agent })
+  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', readOnly: true, group: '测试' }, { agent: f.agent })
   assert.match(created, /已创建|任务/)
 }))
 

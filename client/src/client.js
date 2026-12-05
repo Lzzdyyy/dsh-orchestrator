@@ -7,7 +7,7 @@
  */
 import {
   PANEL_ID, LAUNCHER_ID, ROUTE, TONE_COLOR, CHIP_ID,
-  CAPABILITY_PACKS_PANEL_ID,
+  CAPABILITY_PACKS_PANEL_ID, ROLES_PANEL_ID,
   FILTERS, METRICS, POLL_MS, POLL_BACKOFF_MS,
   STATUS_LABEL, STATUS_TONE, MESSAGE_KIND_LABEL, DELIVERY_LABEL, DELIVERY_TONE,
   GOAL_PHASE_LABEL, GOAL_ACTIVATION_LABEL, PLAN_STATE_LABEL,
@@ -27,7 +27,7 @@ import {
   readSnapshot, readArtifacts, readDetail, readPreview, panelAction, openMainOnce, adoptCoordinator, dropCoordinator,
   readGroups, readGroup, readCalendar, readAutomations, readStats,
   saveGroup, archiveGroup, setPlan, toggleAutomation, deleteAutomation,
-  readRolesSnapshot, saveRolesTable,
+  readRolesSnapshot, readRolesCatalog, saveRolesTable,
   readMainNav, ackMainNav,
 } from './api.js'
 import { createMainNavPoller, createNavNotice } from './nav.js'
@@ -40,6 +40,8 @@ import { createWorkbench } from './workbench.js'
 import { createConfigCard, CONFIG_ENTRY_ID, CONFIG_SLOT_KEY } from './config-form.js'
 // 0.32.0 能力包面板（P4）：独立 main panel + 侧栏入口；数据/写口见 client/src/api.js。
 import { createCapabilityPacksPanel } from './capability-packs.js'
+// 专家角色面板：独立 main panel + 侧栏入口（放在「能力包」上方）；数据/写口见 client/src/api.js。
+import { createExpertRolesPanel } from './expert-roles.js'
 
 export const createClient = (req) => {
   const React = req('react')
@@ -51,26 +53,31 @@ export const createClient = (req) => {
   const inject = ['slots', 'layout', 'uiWorkspace']
 
   const { Icon, Badge, Chip, EmptyState, Banner, SkeletonList } = createUi(h)
-  // 插件页配置卡片组件（P10）：只吃 props，自己订阅 ConfigForm。
-  // 角色编辑器要现取「当前会话 id」与宿主 `remote`（服务比插件晚就绪）：apply 里登记读取器。
-  const configRuntime = { sessionId: () => undefined }
-  const OrchestratorConfigCard = createConfigCard({
+  // 插件页配置卡片组件（P10）：只吃 props，自己订阅 ConfigForm（角色编辑已移到侧栏面板）。
+  const OrchestratorConfigCard = createConfigCard({ React, h, Icon })
+  // 专家角色面板要现取「当前会话 id」（服务比插件晚就绪）：apply 里登记读取器。
+  const rolesRuntime = { sessionId: () => undefined, openPlugins: () => false }
+  // 模型目录 = 服务端 `roles-catalog`（宿主 llm 注册表的投影：magpie / deepseek 账号等 provider 都在里面），
+  // 与保存期校验读同一份注册表；读不到（503/非协调者）就降级手填。
+  const loadModelCatalog = async () => {
+    try {
+      return await readRolesCatalog(rolesRuntime.sessionId())
+    } catch { return undefined }
+  }
+  const { ExpertRolesPanel, ExpertRolesIcon } = createExpertRolesPanel({
     React,
     h,
     Icon,
+    Badge,
+    Banner,
     EmptyState,
-    readRoles: () => readRolesSnapshot(configRuntime.sessionId()),
+    SkeletonList,
+    readRoles: () => readRolesSnapshot(rolesRuntime.sessionId()),
     // 保存带快照下发的 revision（整表乐观并发）：不一致服务端回 409，页面重读后再存。
-    saveRoles: (roles, revision) => saveRolesTable({ roles, revision, sessionId: configRuntime.sessionId() }),
-    // 模型目录 = 客户端 modelCatalog（宿主 llm 注册表的运行时投影）；取不到就降级手填。
-    loadModelCatalog: async () => {
-      const remote = configRuntime.remote?.()
-      if (typeof remote?.session?.modelCatalog !== 'function') return undefined
-      try {
-        const response = await remote.session.modelCatalog()
-        return response?.ok === true ? response.value : undefined
-      } catch { return undefined }
-    },
+    saveRoles: (roles, revision) => saveRolesTable({ roles, revision, sessionId: rolesRuntime.sessionId() }),
+    loadModelCatalog,
+    // 「打开插件页」：子智能体的模型授权配置在插件页的子智能体卡片里；宿主没有该面板时返回 false（按钮收掉）。
+    openPluginsPanel: () => rolesRuntime.openPlugins(),
   })
   const { CapabilityPacksPanel, CapabilityPacksIcon } = createCapabilityPacksPanel({
     React, h, Icon, Badge, Chip, EmptyState, Banner, SkeletonList,
@@ -172,9 +179,11 @@ export const createClient = (req) => {
       } catch { /* 同上 */ }
       return undefined
     }
-    // 配置卡片里的角色编辑器用这两个读取器（惰性取，服务晚就绪也能拿到）。
-    configRuntime.sessionId = readSessionId
-    configRuntime.remote = () => serviceOf('remote')
+    // 专家角色面板用这个读取器（惰性取，服务晚就绪也能拿到）。
+    rolesRuntime.sessionId = readSessionId
+    rolesRuntime.openPlugins = () => {
+      try { ctx.layout.selectPanel('plugins'); return true } catch { return false }
+    }
     // 面板来源会话（用户 2026-12-05 拍板）：从某个会话打开任务面板时记住它，「打开主会话」
     // 优先回到这里；只存会话 id，localStorage 不可用（隐私模式/配额）就静默降级为「记不住」。
     const panelSourceStore = () => {
@@ -407,6 +416,15 @@ export const createClient = (req) => {
     ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
       name: 'sidebar.panellist', id: CAPABILITY_PACKS_PANEL_ID, order: 15, label: () => '能力包',
     }, CapabilityPacksIcon))
+
+    // 专家角色：独立 main panel + 侧栏入口，order 12 夹在「主会话」(5) 与「能力包」(15) 之间。
+    ctx.slots.inject('main', () => ctx.slots.register({
+      name: 'main', key: ROLES_PANEL_ID,
+      inject: () => ({}),
+    }, ExpertRolesPanel))
+    ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+      name: 'sidebar.panellist', id: ROLES_PANEL_ID, order: 12, label: () => '专家角色',
+    }, ExpertRolesIcon))
 
     // 会话头「任务」入口：hooks.mainView 是任务入口闸门（角色 'main' | 'adopt' | 'hidden'）；
     // 非 'main' 时组件按角色渲染「设为协调者」或不渲染（子智能体/token 判定不出来）。

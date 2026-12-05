@@ -137,8 +137,6 @@ export function closeDelivered({
  * 只在落 delivered 的两处（settlement 的 completed 分支、task_report 的 done 分支）调用。
  */
 export const CHAIN_AUTO = 'auto'
-/** 标记落在 `brief` 快照的键名（不加 DB 列：`brief_json` 里存 `chain: 'auto'`）。 */
-export const CHAIN_AUTO_FIELD = 'chain'
 
 /**
  * 自动放行门控（纯读，不写库）。判据只看**客观事实**：产物阶段完整 / 已交付 / 仍有下游在等——

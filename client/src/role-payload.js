@@ -1,7 +1,8 @@
 /**
  * 角色编辑器的**保存载荷**（纯函数，不进 React）：
- * `roles-snapshot` 的每一行是「可编辑四键 + 只读投影」（`dispatchable` / `note` / `reason`，
- * 未钉路由时 `worker: null`）；`roles-save` 只认 id/name/responsibility/worker 四个键。
+ * `roles-snapshot` 的每一行是「可编辑四键 + 只读投影」（`dispatchable` / `note` / `reason` /
+ * `builtin` / `overridden` / `effortPreference` / `taskMode`，未钉路由时 `worker: null`）；
+ * `roles-save` 只认 id/name/responsibility/worker 四个键。
  * 所以整表回传前必须过这一层：投影字段丢掉、`worker: null` 直接省略（形状校验只认对象）。
  * 回归会用 test/roles-ui.test.js 的载荷断言变红。
  * @param {object} row 快照里的角色行

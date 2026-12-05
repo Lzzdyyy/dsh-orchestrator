@@ -48,6 +48,8 @@ export function createUi(h) {
     // 墨迹重心正好落在 viewBox 中心。
     navMain: ['M12 3l9 9-9 9-9-9z', 'M12 8.4l3.6 3.6-3.6 3.6-3.6-3.6z'],
     navPacks: ['M5 4h14v16H5z', 'M12 4v16'],
+    // 侧栏「专家角色」入口：一个人形轮廓（同一条细线语言，关于 12,12 对称）。
+    navRoles: ['M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z', 'M5 20a7 7 0 0 1 14 0'],
   }
   const Icon = ({ name, size = 14, className }) => (
     <svg

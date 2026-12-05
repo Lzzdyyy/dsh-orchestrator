@@ -4,11 +4,11 @@
 
 import { toolFailure } from '../action-errors.js'
 import { renderBriefForTask } from '../brief.js'
-import { CHAIN_AUTO } from '../delivered.js'
 import { dependencyState, validateDepends } from '../deps.js'
 import { addMessage, createTask, getTask, listTasks, setTaskWorktree, transition } from '../ledger.js'
 import { buildLessonBlock, projectKeyOf } from '../memory.js'
 import { compactMessage } from '../message-body.js'
+import { resolveRoleWorker, routeProblemOf } from '../role-service.js'
 import { normalizeTaskCreate, TASK_CREATE_SCHEMA } from '../task-create-args.js'
 import { briefOf, receiptOf } from '../task-create-receipt.js'
 import { taskLabelWithRef } from '../task-label.js'
@@ -25,7 +25,7 @@ import { labelOf } from './shared.js'
 export function createTaskCreateTool(deps) {
   const {
     db, config, log, sanitizeFacing, defaultDir, roles, queue, status, coordinatorSession, worktreeService,
-    stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard,
+    stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard, llm,
   } = deps
 
   const sameScope = (left, right) => left === right
@@ -73,8 +73,32 @@ export function createTaskCreateTool(deps) {
         if (normalized.conflict === true) throw new TaskCreatePermissionConflict(normalized.text)
         return normalized.text
       }
+      // 角色默认路由在**创建期**解析并快照（配置后来改不影响存量任务）：
+      // 内置角色没钉路由 → 动态继承协调者当前 provider/model（+ 偏好 effort 档位）；
+      // 显式传了 task_create.worker 时不解析——brief.worker 在派发期永远优先。
+      // 解析出的路由本会话不可派就**早拒**（不建一条注定 failed 的任务）；派发期仍是硬闸门。
+      if (normalized.draft.roleEntry !== undefined && args.worker === undefined) {
+        const roleWorker = await resolveRoleWorker({
+          role: normalized.draft.roleEntry,
+          agent: exec?.agent,
+          llm: llm?.(),
+          signal: exec?.signal,
+        })
+        if (roleWorker !== undefined) {
+          const problem = routeProblemOf(exec?.agent, roleWorker)
+          if (problem !== undefined) {
+            log('task.create.rejected', {
+              agentId,
+              detail: { reason: 'role-route', role: normalized.draft.roleEntry.id, code: problem.code, callId },
+            })
+            return `角色「${normalized.draft.roleEntry.id}」的默认路由本会话不可派：${problem.message}。`
+              + '改用本会话可派路由（model_routes），或显式传 task_create.worker。'
+          }
+          normalized.draft.roleEntry = { ...normalized.draft.roleEntry, worker: roleWorker }
+        }
+      }
       const {
-        readOnly, planFirst, fullAccess, goalRounds, chainAuto, checks,
+        readOnly, planFirst, fullAccess, goalRounds, checks,
         teamTask, effectiveTarget, guardTarget,
         title, goal, depends, groupId, writeScopes, priority,
       } = normalized.draft
@@ -322,8 +346,6 @@ export function createTaskCreateTool(deps) {
           worktreeSource: worktreeRecord?.source ?? null,
           checks: checks.length,
           goalRounds,
-          // 链式自动放行：只在显式传了才多这个字段（没传与旧日志逐字一致）。
-          chain: chainAuto ? CHAIN_AUTO : null,
           // P2-4：关联了官方板任务才多这个字段（没关联与旧日志逐字一致）。
           ...(teamTask === null ? {} : { teamTaskId: teamTask.id, teamTaskRevision: teamTask.revision }),
         },

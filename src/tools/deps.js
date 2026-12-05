@@ -13,7 +13,7 @@
 // deps 键清单与使用方（工具文件里的 `const { … } = deps` 必须与这张表一致）：
 //   - 原始注入（原样透传）：db / dispatcher / queue / notifier / config / logger / workspaces / defaultCwd /
 //     artifactCwd / sessionQuery / sessions / bodySource / workspaceChanges / goalBridge / teamBoard / stateDir /
-//     worktree / cleanupWorktree / taskOfAgent / capabilityPacks / llm / roles / persistRoles / runAcceptance
+//     worktree / cleanupWorktree / taskOfAgent / capabilityPacks / llm / roles / persistRoles / roleGuard / runAcceptance
 //   - 派生 helper：log / labelFor / findTaskInput / sanitizeFacing / status / coordinatorIds / invalidHint /
 //     unbound / UNBOUND_HINT / MAIN_ONLY_HINT / requireMain / attributorOf / workspaceList / defaultDir /
 //     workspaceRoot / workspaceForPath / resolveProjectHint
@@ -21,7 +21,7 @@
 //
 // | 工具文件 | 用到的 deps |
 // | --- | --- |
-// | task-create.js | db, config, log, sanitizeFacing, defaultDir, roles, queue, status, coordinatorSession, worktreeService, stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard |
+// | task-create.js | db, config, log, sanitizeFacing, defaultDir, roles, llm, queue, status, coordinatorSession, worktreeService, stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard |
 // | task-list.js | db, staleMinutes, requireMain |
 // | task-status.js | db, config, findTaskInput, requireMain, bodySource |
 // | task-detail.js | db, findTaskInput, log |
@@ -34,7 +34,7 @@
 // | artifact-save.js | db, workspaceRoot, findTaskInput |
 // | capability-pack.js | capabilityPacks |
 // | model-routes.js | llm, requireMain |
-// | role-manage.js | roles, persistRoles, llm, requireMain |
+// | role-manage.js | roles, persistRoles, llm, roleGuard, requireMain |
 //
 // 没用到的键不出现（14 个工厂各自解构最小的面）：例如 task_list 只拿 db + staleMinutes + requireMain；
 // 只读的 read_workspace 不拿 dispatcher/queue/goalBridge；plan_save/artifact_save 不拿 worktree/teamBoard；
@@ -54,7 +54,7 @@ import { runChecks } from '../acceptance.js'
 export function createToolDeps({
   db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd,
   sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree,
-  taskOfAgent, capabilityPacks, llm, roles, persistRoles, runAcceptance = runChecks,
+  taskOfAgent, capabilityPacks, llm, roles, persistRoles, roleGuard, runAcceptance = runChecks,
 } = {}) {
 
   const staleMinutes = config?.staleMinutes ?? 30
@@ -203,7 +203,7 @@ export function createToolDeps({
     // 原始注入（按需透传给工具；工具文件只解构自己要的键）。
     db, dispatcher, queue, notifier, config, logger, workspaces, defaultCwd, artifactCwd, sessionQuery,
     sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree,
-    taskOfAgent, capabilityPacks, llm, roles, persistRoles, runAcceptance,
+    taskOfAgent, capabilityPacks, llm, roles, persistRoles, roleGuard, runAcceptance,
     // 派生 helper（原 createTools 闭包里的同一份实现）。
     staleMinutes, coordinatorSession, worktreeService, log, labelFor, findTaskInput, sanitizeFacing,
     status, lessonStateDir, coordinatorIds, invalidHint, unbound, UNBOUND_HINT, MAIN_ONLY_HINT, requireMain,
