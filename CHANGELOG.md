@@ -8,6 +8,9 @@
 - **C · 写域占用转等待**：晋升前判写域（`promoteDependents` 新增可选的 `canPromote`），被占就留在 `waiting_dep`（日志 `task.dep.deferred`）；spawn 前 preflight 的 `WRITE_DOMAIN_DENIED` 不再标 `failed`，留在 `pending` 按 **12 × 30 秒**（常量 `WRITE_DEFER_MAX` / `WRITE_DEFER_DELAY_MS`）自动重试，首次与到上限各推一条 `stalled` 通知，到上限**只通知、不判死、不丢任务**；非写域拒绝仍判 `failed`。不传 `canPromote` = 旧行为。
 - **D · orphaned 也自动续跑**：重启对账（`reconcileOrphans` / `createStartupReconciler`）注入同一个 `autoResume`——「`running` 但子会话不 live」先冷恢复原会话 1 次（任务 id 不变、日志 `task.reconciled{autoResumed,waitingUser}`），成功不进 orphaned 汇总；预算用尽落 `waiting_user`（下游保持 `waiting_dep`）；无会话 / 检出已清 / 已交付待收集仍标 `orphaned`。
 
+- **worktree 能力表收敛**：`WORKTREE_STATE_CAPS` 删掉 `showsBadge` / `notifyIsolated`，新增 `liveCheckout`（检出目录真的还在：只有 `created` / `reused`）与 `isolationTracked`（这条任务走过隔离流程：`none` / `rejected` 不算）；7 份本地状态列表全部改成查这张表，`src/notify.js` 的 `worktreeBlock` 与 `src/worktree/request.js` 里重复的 `worktreeNotifyLine` 收成一份。**行为零变化。**
+- **面板状态收敛**：四个确认标志（`confirmStop` / `confirmClose` / `confirmDelete` / `confirmLeave`）收成一个 `confirm: { kind, taskId } | null`（同一时刻只有一个弹层）；`detailLoading` 不再落库，改由 `detail` + `detailError` + `detailTaskId` 派生；工作台五份 `{ data, error }` 收进 `resources` 一个 map + `setResource(key, value)`，五个 loader 收成一个 `load(key, run, signal)`。**行为零变化。**
+
 ## 0.51.0（2026-12-05）—— `task_create` 新增 `worker`：按任务钉住原生 worker 的 provider/model（fail closed）
 
 **一句话**：给协调者一个 opt-in 入口，按任务指定子会话用的原生 provider/model（可选 `reasoningEffort`）；不传时行为与现在完全一致。**形状、授权与路由统一在派发期判**（坏形状 `INVALID_WORKER`，建任务时不预校验）：pin 必须落在宿主写进协调者会话的授权集合内（`subagent/model-selection-policy`；该设置关闭、或会话建立于开启之前时，只能等于父 Agent 当前路由），再由宿主 `llm.resolveCallConfig` 解析——任一步对不上就**拒绝派发**（`INVALID_WORKER` / `WORKER_NOT_AUTHORIZED` / `WORKER_ROUTE_UNAVAILABLE` / `WORKER_UNSUPPORTED` / `WORKER_START_CANCELLED` / `WORKER_START_FAILED`），**不回退默认 worker**——宁可这张卡不派，也不错派。
