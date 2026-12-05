@@ -6,6 +6,7 @@ import { join, resolve as resolvePath } from 'node:path'
 import { messageText } from './last-message.js'
 import { EXIT_PLAN_MODE_DENIAL } from './plan-mode.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
+import { parentRouteOf, preflightWorkerRoute, readAllowedRoutes, workerRouteAllowed } from './worker-authorizer.js'
 
 let counter = 0
 
@@ -61,41 +62,48 @@ export function sameDirectory(left, right) {
 export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
   const nativeWorkerProvider = () => {
     const backend = provider === 'spawn' ? subagents.getProvider?.(provider) : undefined
-    if (backend?.capabilities?.agentOptions !== true || typeof backend.prepareContinuable !== 'function') {
+    if (backend?.capabilities?.agentOptions !== true) {
       throw workerError('WORKER_UNSUPPORTED')
     }
     return backend
   }
-  const validateWorker = async (worker, signal) => {
+  // 只做形状校验（创建期用）：键白名单 + provider/model 必填 + 非空且无首尾空白。
+  const validateWorkerShape = worker => {
     if (worker === null || typeof worker !== 'object' || Array.isArray(worker)
       || Object.keys(worker).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
       || !['provider', 'model'].every(key => Object.hasOwn(worker, key))
       || Object.values(worker).some(value => typeof value !== 'string' || !value || value !== value.trim())) {
       throw workerError('INVALID_WORKER')
     }
-    const { provider, model } = worker
-    const reasoningEffort = Object.hasOwn(worker, 'reasoningEffort') ? worker.reasoningEffort : undefined
-    const pin = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
+    return {
+      provider: worker.provider,
+      model: worker.model,
+      // hasOwn 定「有没有这个键」，取值只看 worker 自己；值校验已过，键存在就必有非空字符串。
+      ...(Object.hasOwn(worker, 'reasoningEffort') ? { reasoningEffort: worker.reasoningEffort } : {}),
+    }
+  }
+  // 派发期：宿主会话授权（读事件 + 同规判定）→ 宿主路由预检（llm.resolveCallConfig）。
+  const validateWorker = async (worker, signal, parent) => {
+    const pin = validateWorkerShape(worker)
     const backend = nativeWorkerProvider()
     const registry = llm?.()
-    if (typeof registry?.listModels !== 'function' || typeof registry.resolveCallConfig !== 'function') {
-      throw workerError('WORKER_UNSUPPORTED')
+    if (typeof registry?.resolveCallConfig !== 'function') throw workerError('WORKER_UNSUPPORTED')
+    const read = readAllowedRoutes(parent.session)
+    if (read.kind === 'unreadable') throw workerError('WORKER_UNSUPPORTED')
+    if (read.kind === 'invalid') throw workerError('WORKER_NOT_AUTHORIZED')
+    if (!workerRouteAllowed(read.routes, parentRouteOf(parent), pin)) {
+      throw workerError('WORKER_NOT_AUTHORIZED')
     }
-    signal?.throwIfAborted()
-    let resolved
     try {
-      const models = await registry.listModels(provider)
-      signal?.throwIfAborted()
-      if (models.some(entry => entry.id === model)) resolved = await registry.resolveCallConfig({ ...pin }, signal)
-    } catch {
-      signal?.throwIfAborted()
+      await preflightWorkerRoute(registry, pin, signal)
+    } catch (error) {
+      if (signal?.aborted === true) throw error
       throw workerError('WORKER_ROUTE_UNAVAILABLE')
     }
     signal?.throwIfAborted()
-    if (llm?.() !== registry || nativeWorkerProvider() !== backend
-      || resolved?.provider !== provider || resolved?.model !== model
-      || (reasoningEffort !== undefined && resolved.reasoningEffort !== reasoningEffort)) {
-      throw workerError('WORKER_ROUTE_UNAVAILABLE')
+    // backend 在解析期间被换掉：解析结果不再对应现行后端，按不可兑现处理。
+    if (nativeWorkerProvider() !== backend) {
+      throw workerError('WORKER_UNSUPPORTED')
     }
     return pin
   }
@@ -829,7 +837,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
   }
 
   return {
-    validateWorker,
+    validateWorkerShape,
     slug(title) {
       return slugify(title)
     },
@@ -842,7 +850,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         throw new Error('协调者会话尚未就绪（agent.session 为空），稍后重试')
       }
       if (parent.id === undefined) throw new Error('协调者会话缺少 id，稍后重试')
-      const agentOptions = worker === undefined ? undefined : await validateWorker(worker, signal)
+      const agentOptions = worker === undefined ? undefined : await validateWorker(worker, signal, parent)
       if (worker !== undefined) {
         signal?.throwIfAborted()
         if (canStart?.() === false || requireAgent(coordinatorSession) !== parent) throw workerError('WORKER_START_CANCELLED')

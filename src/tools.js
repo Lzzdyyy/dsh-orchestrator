@@ -1564,13 +1564,11 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       }
       let worker
       if (args.worker !== undefined) {
-        if (typeof dispatcher.validateWorker !== 'function') return 'WORKER_UNSUPPORTED'
+        if (typeof dispatcher.validateWorkerShape !== 'function') return 'WORKER_UNSUPPORTED'
         try {
-          worker = await dispatcher.validateWorker(args.worker, exec?.signal)
-          exec?.signal?.throwIfAborted()
-        } catch (error) {
-          if (exec?.signal?.aborted) throw error
-          return ['INVALID_WORKER', 'WORKER_ROUTE_UNAVAILABLE'].includes(error?.code) ? error.code : 'WORKER_UNSUPPORTED'
+          worker = dispatcher.validateWorkerShape(args.worker)
+        } catch {
+          return 'INVALID_WORKER'
         }
       }
       // P2-2：续跑轮次预算。只认 0–50 的整数；非法值明确拒绝，不静默降级成 0

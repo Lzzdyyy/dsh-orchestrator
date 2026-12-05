@@ -11,6 +11,7 @@ import { createNotifier } from '../src/notify.js'
 import { DELIVERED_HINT } from '../src/copy.js'
 import { createQueue } from '../src/queue.js'
 import { createSubagentDispatcher } from '../src/dispatch.js'
+import { readAllowedRoutes, workerRouteAllowed } from '../src/worker-authorizer.js'
 import { captureLastMessage } from '../src/last-message.js'
 import { resolveMessageBody } from '../src/message-body.js'
 import { createBodySource } from '../src/session-body.js'
@@ -104,14 +105,27 @@ const MAIN_TOOLS = new Set([
   'task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace',
 ])
 
-test('native worker pins survive the ledger and fail closed before activation', async () => {
+test('native worker pins survive the ledger, authorize from the session event, and fail closed before activation', async () => {
   const specs = []
-  const backend = { capabilities: { agentOptions: true }, prepareContinuable() {} }
-  const parent = { id: 's-1', session: { id: 's-1', header: {} } }
+  const backend = { capabilities: { agentOptions: true } }
+  // 协调者会话：宿主写下的授权事件 + 父路由（读法与 src/session-events.js 同口径）。
+  const policyEvent = {
+    type: 'subagent/model-selection-policy',
+    data: { allowedModels: [{ provider: 'fixture', model: 'a' }, { provider: 'fixture', model: 'b' }] },
+  }
+  const parent = {
+    id: 's-1',
+    options: { provider: 'fixture', model: 'a' },
+    session: {
+      id: 's-1',
+      header: {},
+      requestHeader: () => ({ config: { provider: 'fixture', model: 'a' } }),
+      ownEvents: () => [policyEvent],
+    },
+  }
   let loseRoute = false
   let stall
   const registry = {
-    listModels: async () => [{ id: 'a' }, { id: 'b' }],
     async resolveCallConfig(pin) {
       if (stall) await stall(pin)
       if (loseRoute || pin.reasoningEffort === 'invalid') throw new Error('private adapter error')
@@ -142,9 +156,24 @@ test('native worker pins survive the ledger and fail closed before activation', 
     const rows = () => listTasks(db)
     assert.deepEqual(rows().find(task => task.title === 'first').brief.worker, pin)
     assert.match(rows().find(task => task.title === 'second').error, /WORKER_START_FAILED/)
+    // 创建期只做结构：未知键 / 空白 model / 缺 model 一律 INVALID_WORKER。
     assert.match(await create('unknown option', { ...pin, access: 'full' }), /INVALID_WORKER/)
-    assert.match(await create('unknown effort', { ...pin, reasoningEffort: 'invalid' }), /WORKER_ROUTE_UNAVAILABLE/)
-    assert.equal(rows().length, 3)
+    assert.match(await create('blank model', { provider: 'fixture', model: ' ' }), /INVALID_WORKER/)
+    assert.match(await create('missing model', { provider: 'fixture' }), /INVALID_WORKER/)
+    // 授权与路由留在派发期：创建成功、派发失败。
+    await create('unknown effort', { ...pin, reasoningEffort: 'invalid' })
+    assert.match(rows().find(task => task.title === 'unknown effort').error, /WORKER_ROUTE_UNAVAILABLE/)
+    await create('outside allowlist', { provider: 'fixture', model: 'outside' })
+    assert.match(rows().find(task => task.title === 'outside allowlist').error, /WORKER_NOT_AUTHORIZED/)
+    assert.equal(rows().length, 5)
+
+    // 纯函数层：事件读取与授权判定的三条语义（无策略 = 只允许父路由）。
+    assert.equal(readAllowedRoutes(parent.session).kind, 'present')
+    assert.equal(readAllowedRoutes({ id: 'fresh', ownEvents: () => [] }).kind, 'none')
+    assert.equal(readAllowedRoutes({ id: 'broken' }).kind, 'unreadable')
+    assert.equal(workerRouteAllowed(undefined, { provider: 'fixture', model: 'a' }, { provider: 'fixture', model: 'a' }), true)
+    assert.equal(workerRouteAllowed(undefined, { provider: 'fixture', model: 'a' }, { provider: 'fixture', model: 'b' }), false)
+    assert.equal(workerRouteAllowed([{ provider: 'x', model: 'y' }], { provider: 'fixture', model: 'a' }, { provider: 'x', model: 'y' }), true)
 
     loseRoute = true
     const stale = createTask(db, { brief: sampleBrief({ title: 'stale', worker: pin }), coordinatorSession: parent.id })
