@@ -6,6 +6,7 @@ import { join, resolve as resolvePath } from 'node:path'
 import { messageText } from './last-message.js'
 import { EXIT_PLAN_MODE_DENIAL } from './plan-mode.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
+import { parentRouteOf, preflightWorkerRoute, readAllowedRoutes, workerRouteAllowed } from './worker-authorizer.js'
 
 let counter = 0
 
@@ -22,6 +23,7 @@ const sleep = ms => ms <= 0 ? Promise.resolve() : new Promise(resolve => setTime
 const noop = () => {}
 
 const errorText = error => `${error?.code === undefined ? '' : `[${error.code}] `}${error?.message ?? error}`
+const workerError = code => Object.assign(new Error(code), { code })
 
 /**
  * `sendMessage` 返回值归一（X4）：`{messageId}` / `{id}` / 裸字符串都收成 `string | undefined`。
@@ -57,7 +59,54 @@ export function sameDirectory(left, right) {
   }
 }
 
-export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
+export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
+  const nativeWorkerProvider = () => {
+    const backend = provider === 'spawn' ? subagents.getProvider?.(provider) : undefined
+    if (backend?.capabilities?.agentOptions !== true) {
+      throw workerError('WORKER_UNSUPPORTED')
+    }
+    return backend
+  }
+  // 只做形状校验：键白名单 + provider/model 必填 + 非空且无首尾空白。
+  const validateWorkerShape = worker => {
+    if (worker === null || typeof worker !== 'object' || Array.isArray(worker)
+      || Object.keys(worker).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
+      || !['provider', 'model'].every(key => Object.hasOwn(worker, key))
+      || Object.values(worker).some(value => typeof value !== 'string' || !value || value !== value.trim())) {
+      throw workerError('INVALID_WORKER')
+    }
+    return {
+      provider: worker.provider,
+      model: worker.model,
+      // hasOwn 定「有没有这个键」，取值只看 worker 自己；值校验已过，键存在就必有非空字符串。
+      ...(Object.hasOwn(worker, 'reasoningEffort') ? { reasoningEffort: worker.reasoningEffort } : {}),
+    }
+  }
+  // 派发期：宿主会话授权（读事件 + 同规判定）→ 宿主路由预检（llm.resolveCallConfig）。
+  const validateWorker = async (worker, signal, parent) => {
+    const pin = validateWorkerShape(worker)
+    const backend = nativeWorkerProvider()
+    const registry = llm?.()
+    if (typeof registry?.resolveCallConfig !== 'function') throw workerError('WORKER_UNSUPPORTED')
+    const read = readAllowedRoutes(parent.session)
+    if (read.kind === 'unreadable') throw workerError('WORKER_UNSUPPORTED')
+    if (read.kind === 'invalid') throw workerError('WORKER_NOT_AUTHORIZED')
+    if (!workerRouteAllowed(read.routes, parentRouteOf(parent), pin)) {
+      throw workerError('WORKER_NOT_AUTHORIZED')
+    }
+    try {
+      await preflightWorkerRoute(registry, pin, signal)
+    } catch (error) {
+      if (signal?.aborted === true) throw error
+      throw workerError('WORKER_ROUTE_UNAVAILABLE')
+    }
+    signal?.throwIfAborted()
+    // backend 在解析期间被换掉：解析结果不再对应现行后端，按不可兑现处理。
+    if (nativeWorkerProvider() !== backend) {
+      throw workerError('WORKER_UNSUPPORTED')
+    }
+    return pin
+  }
   const currentAgent = () => getAgent === undefined ? agent : getAgent()
   // 0.36.0（多协调者）：派发的 parent 必须是**任务自己的协调者**（task.coordinator_session）。
   // 之前只有唯一主会话，所以 `getAgent()` 一个就够；现在按 id 取，取不到就是「创建者没打开」。
@@ -791,7 +840,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     slug(title) {
       return slugify(title)
     },
-    async spawn({ name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession }) {
+    async spawn({ name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession, worker, canStart }) {
       // 0.36.0：parent = 派这条任务的协调者（创建者）；它没打开 → 直接可读失败（不回落主协调者）。
       const parent = requireAgent(coordinatorSession)
       // agent 已创建但 session 还没挂上时，平台 startActivation 会在 parent.session 上取 .id 抛 TypeError；
@@ -800,6 +849,11 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         throw new Error('协调者会话尚未就绪（agent.session 为空），稍后重试')
       }
       if (parent.id === undefined) throw new Error('协调者会话缺少 id，稍后重试')
+      const agentOptions = worker === undefined ? undefined : await validateWorker(worker, signal, parent)
+      if (worker !== undefined) {
+        signal?.throwIfAborted()
+        if (canStart?.() === false || requireAgent(coordinatorSession) !== parent) throw workerError('WORKER_START_CANCELLED')
+      }
       const childId = randomUUID()
       // 只读任务：在开始创建前记下 childId，agent/created 时立刻设沙箱；激活返回后再补一次幂等设置。
       if (readOnly === true) readOnlyChildren.add(childId)
@@ -825,7 +879,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         childId,
       }
       // DSH 0.2.2-rc.3（当前桌面）的 startActivation 是扁平 spec：spec.parent/spec.prompt/…
-      const spec = { ...base, parent, prompt: activationPrompt, ...agentPreset, ...location }
+      const spec = { ...base, parent, prompt: activationPrompt, ...(agentOptions === undefined ? {} : { agentOptions }), ...agentPreset, ...location }
       // rc.1 及更早：旧平台读 spec.request.*，扁平字段会被忽略。
       const legacySpec = {
         ...base,
@@ -846,6 +900,10 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         try {
           activation = await subagents.startActivation(spec)
         } catch (error) {
+          if (worker !== undefined) {
+            if (error?.code === 'ACTIVATION_LIMIT_REACHED') throw workerError('ACTIVATION_LIMIT_REACHED')
+            throw workerError('WORKER_START_FAILED')
+          }
           if (!shapeError(error)) throw error
           // 升级前的旧安装：扁平 spec 读不到 request.parent，回退一次旧包装。
           onEvent('subagent.spawn.legacy-spec', { taskId, detail: { childId, error: error?.message ?? String(error) } })
@@ -1152,6 +1210,6 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
 }
 
 // 派发后端只剩 subagent：`backend` 键已随 P1-A 删除（P0-1 已删 team 实现），这里不再有分派。
-export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
-  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge })
+export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
+  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, llm, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge })
 }

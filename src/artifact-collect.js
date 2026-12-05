@@ -5,6 +5,7 @@
 // 文件名：遍历子会话自己的事件，逐条取摘要，按绝对路径去重合并。
 import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
+import { sessionEventsOf } from './session-events.js'
 
 /** 产物库单任务上限（与 ledger.MAX_TASK_ARTIFACTS 对齐；本模块不反向依赖 ledger）。 */
 export const MAX_AUTO_ARTIFACTS = 50
@@ -26,19 +27,9 @@ const labelOf = file => {
   return added === 0 && deleted === 0 ? '有改动' : `+${added}/-${deleted}`
 }
 
-/** 子会话自己的 `workspace/changes` 事件；兼容 ownEvents / snapshotEvents / events 三种形状。 */
+/** 子会话自己的 `workspace/changes` 事件；读通道不可用等同于「没有事件」。 */
 export function changedEventsOf(session) {
-  if (session === null || session === undefined) return []
-  let events
-  try {
-    if (typeof session.ownEvents === 'function') events = session.ownEvents()
-    else if (typeof session.snapshotEvents === 'function') events = session.snapshotEvents()
-    else if (Array.isArray(session.events)) events = session.events
-  } catch {
-    events = undefined
-  }
-  if (!Array.isArray(events)) return []
-  return events.filter(event => event?.type === 'workspace/changes' && Number.isFinite(event.seq))
+  return (sessionEventsOf(session) ?? []).filter(event => event?.type === 'workspace/changes' && Number.isFinite(event.seq))
 }
 
 /**

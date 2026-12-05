@@ -96,7 +96,9 @@ test('task_create 的 dependsOn 描述只留判据 + 自动晋升事实 + 技能
 test('task_create 入参 schema 总量不超预算（细节留给 description 的必要契约）', () => {
   const { parameters } = createTools({ db: {}, config: loadConfig({}) }).find(tool => tool.name === 'task_create')
   const size = [...JSON.stringify(parameters)].length
-  assert.ok(size <= 3500, `task_create schema 回涨到 ${size} 字符`)
+  // 2026-12-05（PR #5）：可选 worker（provider/model/reasoningEffort 三段）实测 +278（3317 → 3595）；
+  // 压缩 description 必须把三条字段说明全删光才可能贴近 3500（删光仍 3511，还得再删 required），按契约流程抬到 3620（余 25）。
+  assert.ok(size <= 3620, `task_create schema 回涨到 ${size} 字符`)
 })
 
 test('waiting_dep 创建回执写明「自动晋升、不占回合」', () => {
@@ -228,4 +230,3 @@ test('文档同口径：README 依赖节与协作节奏、ARCHITECTURE 依赖节
   assert.match(rhythm.slice(0, rhythm.indexOf('\n## ')), /任务链/)
   assert.match(arch, /renderTaskChainPolicy/)
 })
-

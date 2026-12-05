@@ -1464,6 +1464,14 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', objectSchema({
       title: str('一句话任务名，卡片上显示'),
       goal: str('要达成的目标，一两句话'),
+      worker: {
+        ...objectSchema({
+          provider: str('原生模型供应商 ID'),
+          model: str('原生模型 ID'),
+          reasoningEffort: str('可选：该模型支持的推理强度 ID'),
+        }),
+        required: ['provider', 'model'],
+      },
       constraints: strList('约束，可空'),
       acceptance: strList('验收标准，至少一条'),
       checks: {
@@ -1821,6 +1829,8 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       }
       // JSON.stringify 会丢掉 undefined，无 target 时 brief 与旧版一致；只读/计划/完整访问/经验/验收才写入标记。
       const brief = {
+        // worker 原样进快照：形状/授权/路由的唯一校验点是派发期（dispatch.validateWorker），
+        // 创建期不再预校验一遍（同一份数据验两次只换来一个更早的错误提示）。
         ...args,
         // 清洗后的标题：brief_json 是 task_detail 的原文来源，不能让裸编号从这里回流出用户面。
         title,

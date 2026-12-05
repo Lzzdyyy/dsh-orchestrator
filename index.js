@@ -94,6 +94,7 @@ export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者：拆任
 - **何时加载技能**：判级/堵塞/追加评估 → dispatch-gates；拍板、推进、通知 → approval-flow。
 - **按任务类型路由技能**：重构类任务（只改结构不改行为：提取/合并/改名/删死代码/消除重复）用 skill({ name: 'refactor' })；其余任务用 skill({ name: 'karpathy-guidelines' })，混入行为变更的按非重构处理。
 - 派发前 context 查经验；有产物 present ${PRESENT_LIMIT_TEXT}产物（仅已登记）。
+- **钉 worker**：要指定原生 provider/model 时传 \`task_create.worker\`（可选 reasoningEffort）；须在宿主子智能体设置的授权模型内（关闭时只能等于父模型），越界报 WORKER_NOT_AUTHORIZED。
 - **只用任务名 + 任务引用（tk-xxxxxx）**：首次补引用，再次提到只写名称，不要只写 tk-xxxxxx。
 - done 是交付请求、进入「待确认」（delivered）、**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；不要问「任务能不能关闭」；不确认就等超时自动完成。
 - 需要独立验证的改动，done 后可再派全新只读子任务复核（不复用原会话，避免自证）。
@@ -861,6 +862,7 @@ export async function apply(ctx, rawConfig = {}) {
     // 0.36.0：派发/投递的 parent 按**任务的协调者**取（名单成员各自派各自的任务）。
     agentById: coordinatorAgentOf,
     provider: config.spawnProvider,
+    llm: () => ctx.get?.('llm'),
     // 子会话预设（dispatch 里落到启动 spec 的 agentPreset）：默认 worker，调试时可指 orch-debug。
     workerPreset: config.workerPreset,
     onWarn: warnings,

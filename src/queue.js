@@ -155,6 +155,11 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
           dispatchCwd = prepared.cwd ?? dispatchCwd
         }
         let member
+        const worker = task.brief?.worker
+        const canStart = () => {
+          const current = getTask(db, id)
+          return !stopped && current?.status === 'pending' && current.session_id === null
+        }
         try {
           member = await dispatcher.spawn({
             name: dispatcher.slug?.(task.title) ?? task.title,
@@ -171,8 +176,13 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
             goal: task.goal,
             // 0.36.0 多协调者：parent 必须是派这条任务的协调者；它没打开 → 可读失败（不回落主协调者）。
             coordinatorSession: task.coordinator_session,
+            ...(worker === undefined ? {} : { worker, canStart }),
           })
         } catch (error) {
+          if (worker !== undefined && !canStart()) {
+            remove(id)
+            continue
+          }
           if (retryable(error)) {
             // 容量满：整条队列都算「排队中」，不能只标队首，否则重启时后面的任务会被当派发中断误杀。
             for (const queuedId of [...ids]) {
