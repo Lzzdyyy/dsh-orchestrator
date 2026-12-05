@@ -12,7 +12,7 @@ import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from '../delivered.js
 import { dependencyState, validateDepends } from '../deps.js'
 import { normalizeMessageId } from '../dispatch.js'
 import { objectiveForMessage } from '../goal.js'
-import { addMessage, createTask, getTask, lastSentMessageId, listTasks, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, incrementResumeCount, markReportExpected, setPlanState } from '../ledger.js'
+import { addMessage, createTask, getTask, lastSentMessageId, listTasks, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, markReportExpected, setPlanState } from '../ledger.js'
 import { compactMessage } from '../message-body.js'
 import { followupGate, stopIsIdempotent } from '../panel-gates.js'
 import { approvalNote, dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planApproveGate, planPhaseMode, planStateOf, PLAN_STATE_LABEL, recordApproval } from '../plan-mode.js'
@@ -395,8 +395,9 @@ export function createTaskMessageTool(deps) {
     if (!RETRYABLE_STATUS.has(task.status)) {
       return toolFailure('RETRY_NOT_ALLOWED', { label: labelFor(task), statusLabel: labelOf(task.status) })
     }
+    // 排除自己：`waiting_user` 也是活跃态，重派它时不能拿它自己当「已有活跃同目标任务」。
     const duplicate = listTasks(db, { active: true })
-      .find(item => item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
+      .find(item => item.id !== task.id && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
     if (duplicate !== undefined) {
       return toolFailure('RETRY_DUPLICATE_ACTIVE', {
         label: taskLabelWithRef(duplicate),
@@ -613,7 +614,6 @@ export function createTaskMessageTool(deps) {
     // 续跑也是「协调者在等回报」：冷恢复后子会话的第一份 progress 同样必达（不然续跑完还是看不见）。
     markReportExpected(db, task.id)
     incrementAttempts(db, task.id)
-    const updated = incrementResumeCount(db, task.id)
     touchTask(db, task.id)
     log('task.resume', { taskId: task.id, sessionId: task.session_id, detail: { from, history, stopReason: task.last_stop_reason } })
     // 如实说清代价：只读任务续跑仍是 read-only（见 docs/LIMITATIONS.md）；历史过长建议 retry（软阈值不拦截）。
@@ -624,7 +624,8 @@ export function createTaskMessageTool(deps) {
       ? `\n注意：历史已有 ${history} 条消息（> ${RESUME_HISTORY_THRESHOLD}），冷恢复会重放整段历史，成本可能高于新派；`
         + '建议改用 task_message({ action: \'retry\' }) 新开一条（resume 仍可显式调用）。'
       : ''
-    return `已续跑任务「${labelFor(task)}」：在原会话 ${task.target} 上冷恢复继续（「${labelOf(from)}」→「进行中」，第 ${updated?.resume_count ?? 1} 次续跑）。`
+    // 不写 resume_count：那一列是**自动续跑**的预算（`src/auto-resume.js`），手动 resume 不该吃掉它。
+    return `已续跑任务「${labelFor(task)}」：在原会话 ${task.target} 上冷恢复继续（「${labelOf(from)}」→「进行中」）。`
       + (task.last_stop_reason === null ? '' : `\n上次结束原因：${task.last_stop_reason}`)
       + readOnlyNote + longNote
   }

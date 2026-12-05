@@ -4,7 +4,7 @@ import { openLedger, createTask, getTask, transition } from '../src/ledger.js'
 import { reconcileOrphans, createStartupReconciler, reconcileSummary } from '../src/reconcile.js'
 import { createDispatcher } from '../src/dispatch.js'
 import { createAutoResumer } from '../src/auto-resume.js'
-import { tempDir, sampleBrief, markDone } from './helpers.js'
+import { tempDir, sampleBrief, markDone, waitUntil } from './helpers.js'
 
 const setup = async () => {
   const db = await openLedger(tempDir())
@@ -330,6 +330,8 @@ test('B（重启）：模拟重启发现孤儿 → 自动续跑同一会话一�
   })
   assert.deepEqual(result.ids, [], '自动续跑成立时不再标 orphaned')
   assert.deepEqual(result.resumed, [f.task.id])
+  // 投递是后台完成的（结算/对账不等它）：等投递落库再断言审计与通知，别靠微任务顺序。
+  await waitUntil(() => f.logs.some(([event]) => event === 'task.auto-resume'), { label: '续跑投递完成' })
   const after = getTask(f.db, f.task.id)
   assert.equal(after.id, f.task.id, '任务 id 不变（续跑不是重派）')
   assert.equal(after.status, 'running')

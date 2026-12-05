@@ -113,6 +113,7 @@ export function decideDispatchGrant({ db, taskId, directory, mode = DEFAULT_SAME
       checkout: task.worktree_path, excludeId: task.id, serializedIds, holds,
     })
     if (checkouts.length === 0 && targets.length === 0) return { ok: true }
+    const conflicts = [...checkouts, ...targets].map(({ task: item }) => item.id)
     return {
       ok: false,
       code: WRITE_DOMAIN_DENIED,
@@ -123,9 +124,16 @@ export function decideDispatchGrant({ db, taskId, directory, mode = DEFAULT_SAME
           ...targets.map(({ task: item, target }) => ({ task: item, path: target })),
         ],
       }),
+      conflicts,
     }
   }
   const verdict = decideRegrant({ db, task, kind: 'dispatch', mode, holds, fallbackTarget: directory })
   if (verdict.action !== 'reject') return { ok: true }
-  return { ok: false, code: WRITE_DOMAIN_DENIED, text: verdict.text }
+  // `conflicts`：占用方任务 id（队列用它判断「同写域的等待任务互相推迟」的竞态，文案仍只用 text）。
+  return {
+    ok: false,
+    code: WRITE_DOMAIN_DENIED,
+    text: verdict.text,
+    conflicts: [...verdict.targetConflicts, ...verdict.scopeConflicts].map(({ task: item }) => item.id),
+  }
 }

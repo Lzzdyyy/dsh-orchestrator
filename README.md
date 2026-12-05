@@ -185,7 +185,7 @@ task_create({
 | 旧工具名 | 现在怎么调 | 备注 |
 |---|---|---|
 | `task_stop` | `task_message({ task_id, action: 'stop' })` | 停止任务，行为不变 |
-| `task_retry` | `task_message({ task_id, action: 'retry' })` | 重派 failed/orphaned，新任务编号、旧任务留审计 |
+| `task_retry` | `task_message({ task_id, action: 'retry' })` | 重派 failed/orphaned/waiting_user，新任务编号、旧任务留审计 |
 | `task_close` | `task_message({ task_id, action: 'close' })` | 确认「已交付待确认」→ `done` |
 | `task_inbox` | `task_list({ view: 'inbox' })` | 收件箱，输出与旧工具逐字一致 |
 | `history_search` | `context({ mode: 'history', query, project?, limit? })` | 跨项目历史检索 |

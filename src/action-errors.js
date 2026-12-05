@@ -35,8 +35,8 @@ export const ACTION_ERRORS = Object.freeze({
   // retry
   RETRY_NOT_ALLOWED: define({
     http: 409,
-    panel: ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败或会话丢失的任务能重派；在跑的任务用 task_message，排队中的用 task_message({ action: 'stop' }) 取消后重建。`,
-    tool: ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败或会话丢失的任务能重派；在跑的任务用 task_message，排队中的用 task_message({ action: 'stop' }) 取消后重建。`,
+    panel: ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败、会话丢失或等你决定的任务能重派；在跑的任务用 task_message，排队中的用 task_message({ action: 'stop' }) 取消后重建。`,
+    tool: ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败、会话丢失或等你决定的任务能重派；在跑的任务用 task_message，排队中的用 task_message({ action: 'stop' }) 取消后重建。`,
   }),
   RETRY_DUPLICATE_ACTIVE: define({
     http: 409,

@@ -12,7 +12,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createTools } from '../src/tools.js'
 
-/** 基线 = feat/expert-role-library @ eb39a31（task_create 26 参数 / 3678 字）；group 必填后 3666 字。
+/** 基线 = feat/expert-role-library @ eb39a31（task_create 26 参数 / 3678 字）；group 必填后 3666 字，
+ *  链可靠推进 A 把 `chain` 描述压到 166 后实测 3625 字。
  *  2026-12-05 链可靠推进 A：`chain` 的描述文案从「带标记才自动放行」改成「默认有下游即自动放行、参数仅兼容」
  *  （`src/copy.js` 的 CHAIN_AUTO_TOOL_DESC），因此 task_create 指纹随之更新——只改描述文本，参数名/类型/enum 未动。 */
 const FINGERPRINTS = {

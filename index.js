@@ -1108,7 +1108,8 @@ export async function apply(ctx, rawConfig = {}) {
   }
 
   // 平台生命周期事件：续派/冷恢复起的新 activation 不走 dispatch 的 track，只有 subagent/end 能看到。
-  // 和派发侧事件重叠到达时，第二次会因为任务已不在 running 被跳过（状态机天然幂等）。
+  // 和派发侧事件重叠到达时，第二次由状态机跳过；自动续跑那条路**不离开 running**，所以同一次续跑的
+  // 重复事件（含重复对账）由 auto-resumer 的「在途」判定挡住（不重投、不动状态，见 src/auto-resume.js）。
   const settleDisposer = typeof ctx.on === 'function'
     ? ctx.on('subagent/end', info => {
       if (info?.local !== true || info?.id === undefined) return

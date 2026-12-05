@@ -126,7 +126,7 @@ test('能力表：每个字段都是布尔，且派生集合与集合语义一�
   // 流程终态（用户视角「结束了」）与「已收尾」（要释放资源）不是同一批：failed 只在后者里。
   assert.deepEqual(statusesWith('terminal'), ['done', 'cancelled', 'orphaned'])
   assert.deepEqual(statusesWith('releases'), ['done', 'failed', 'cancelled', 'orphaned'])
-  assert.deepEqual(statusesWith('retryable'), ['failed', 'orphaned'])
+  assert.deepEqual(statusesWith('retryable'), ['waiting_user', 'failed', 'orphaned'])
   assert.deepEqual(statusesWith('followup'), ['running', 'waiting_user', 'waiting_auth', 'delivered'])
   assert.deepEqual(statusesWith('resumable'), ['waiting_user', 'waiting_auth', 'delivered'])
   assert.deepEqual(statusesWith('waiting'), ['waiting_user', 'waiting_auth'])

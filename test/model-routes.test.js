@@ -41,7 +41,9 @@ const llmOf = table => {
   }
 }
 
-const toolOf = llm => createTools({ config: {}, llm: () => llm }).find(tool => tool.name === 'model_routes')
+// 协调者名单里有一个在线会话：`model_routes` 是协调者专属（执行层 requireMain），没有它一律被拒。
+const coordinatorStatus = () => ({ id: 's-main', live: true })
+const toolOf = llm => createTools({ config: {}, llm: () => llm, coordinatorStatus }).find(tool => tool.name === 'model_routes')
 const run = async (llm, agent, args = {}) => JSON.parse(await toolOf(llm).execute(args, { agent }))
 
 /** 两个模型的档位：flash 只有 low/high，pro 是宿主 DeepSeek adapter 的全档位。 */
@@ -182,4 +184,16 @@ test('护栏：工具数 14，且 docs/TOOLS.md 工具表与 createTools 逐项�
   assert.equal(documented.length, names.length,
     `docs/TOOLS.md 工具表列了 ${documented.length} 个，createTools 是 ${names.length} 个`)
   assert.deepEqual([...documented].sort(), [...names].sort(), 'docs/TOOLS.md 工具表与代码工具名必须一致')
+})
+
+test('只对协调者开放：子会话 / 无主会话时拒绝（与 role_manage 同一道执行层闸门）', async () => {
+  const tool = toolOf(llmOf(EFFORTS))
+  // 子会话（不在协调者名单内）：拿到的是「请从协调者会话操作」而不是路由清单。
+  const denied = await tool.execute({}, { agent: { id: 'child-1' } })
+  assert.match(denied, /请从协调者会话操作任务/)
+  assert.equal(denied.includes('deepseek-account'), false, '被拒时不许泄露可派路由')
+  // 没有主会话：提示先打开主会话，也不返回清单。
+  const unbound = createTools({ config: {}, llm: () => llmOf(EFFORTS), coordinatorStatus: () => ({}) })
+    .find(item => item.name === 'model_routes')
+  assert.match(await unbound.execute({}, { agent: { id: 's-main' } }), /尚未打开主会话/)
 })

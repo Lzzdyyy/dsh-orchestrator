@@ -59,7 +59,10 @@ test('三处历史不一致已收敛：面板与工具的集合同源（审计 �
   // 但删除判据只看 deletable：失败任务可以删。
   assert.equal(DELETABLE_STATUSES.includes('failed'), true)
   assert.deepEqual([...DELETABLE_STATUSES], statusesWith('deletable'))
-  assert.deepEqual([...RETRYABLE_STATUSES], ['failed', 'orphaned'])
+  // waiting_user：落点时给的「retry 重派新任务」必须真能执行（等协调者决定的停顿态，两条路都该通）。
+  assert.deepEqual([...RETRYABLE_STATUSES], ['waiting_user', 'failed', 'orphaned'])
+  assert.equal(hasCap('waiting_user', 'retryable'), true)
+  assert.equal(hasCap('waiting_user', 'waiting'), true, '开 retry 不等于不再等协调者决定')
   assert.deepEqual([...ACTIVE_STATUSES], statusesWith('active'))
 })
 

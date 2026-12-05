@@ -355,10 +355,10 @@ test('stop 收子会话失败不阻断取消，返回 STOP_DISPATCH_FAILED 警�
   db.close()
 })
 
-test('retry 门控：只有 failed/orphaned 能重派', async () => {
+test('retry 门控：只有 failed/orphaned/waiting_user 能重派', async () => {
   const env = setup()
   const { db, actions, queue } = await env.init()
-  const blocked = ['pending', 'running', 'waiting_dep', 'waiting_user', 'waiting_auth', 'done', 'cancelled']
+  const blocked = ['pending', 'running', 'waiting_dep', 'waiting_auth', 'done', 'cancelled']
   for (const status of blocked) {
     const task = createTask(db, { brief: sampleBrief({ title: `门控-${status}` }), coordinatorSession: 's-1', status })
     const result = await actions.retry(task.id)
@@ -367,6 +367,21 @@ test('retry 门控：只有 failed/orphaned 能重派', async () => {
   }
   assert.equal(listTasks(db).length, blocked.length)
   assert.equal(queue.pumped, 0)
+  db.close()
+})
+
+test('retry waiting_user：落点选项里的「重派新任务」真能执行（不拿自己当重复活跃任务）', async () => {
+  const env = setup()
+  const { db, actions, queue } = await env.init()
+  const blocked = createTask(db, {
+    brief: sampleBrief({ title: '等你决定', goal: '做同一件事' }), coordinatorSession: 's-1', status: 'waiting_user',
+  })
+  const result = await actions.retry(blocked.id)
+  assert.equal(result.ok, true)
+  const retried = getTask(db, result.taskId)
+  assert.equal(retried.retry_of, blocked.id)
+  assert.equal(getTask(db, blocked.id).status, 'waiting_user', '旧任务仍留给人决定（重派不吞掉问题）')
+  assert.equal(queue.pumped, 1)
   db.close()
 })
 

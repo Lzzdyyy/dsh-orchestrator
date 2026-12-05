@@ -55,7 +55,7 @@
 **任务产物**：`artifact_dir` 是创建时主会话 `artifacts/<taskId>` 暂存/引用目录，`artifact_store_dir` 是宿主 `artifact-store/<taskId>` 私有真源，两者固定。文档/快照只登记真源；展示引用不驱动读取或迁移。`artifact-protection` 检查已解析默认/额外根、目标和 temp 的覆盖，派发/续派及再授予失败即拒绝；完整访问明确无保护。target/worktree 与 writeScopes 契约不变。统一阶段保存后结算，缺摘要/省略不完整，非 Git 不完整不自动 chain；历史路径不搬移。
 - `dependsOn` 最多 20 个，必须指向已存在且不是 `failed/cancelled/orphaned` 的任务；创建时不接受未来 id，因此不会成环。
 - 前置未完成 → `waiting_dep`；`queue.pump` 前先晋升：全部 `done` → `pending` 入队；任一失败/取消/丢失/不存在 → 下游 `failed`（写明原因）；晋升是循环的，失败沿依赖链传播。**晋升前再判一次写域（C）**：目标目录还被活跃任务占着就**不迁移、不入队**，留在 `waiting_dep`（日志 `task.dep.deferred`），释放后下一次 pump 立即晋升——不判死、不连坐。
-- **写域被占 = 等，不判死（C）**：spawn 前 preflight 的写域拒绝（`WRITE_DOMAIN_DENIED`）不再标 `failed`，而是留在 `pending`（`task.spawn.write-deferred`）按 **12 次 × 30 秒**（常量 `WRITE_DEFER_MAX` / `WRITE_DEFER_DELAY_MS`，不加配置键）自动重试；首次与到上限各推一条 `stalled` 通知，**到上限只通知、仍不判失败**，释放后任何一次 pump 都能派发。非写域拒绝（内容/权限类）仍标 `failed`。
+- **写域被占 = 等，不判死（C）**：spawn 前 preflight 的写域拒绝（`WRITE_DOMAIN_DENIED`）不再标 `failed`，而是留在 `pending`（`task.spawn.write-deferred`）按 **12 次 × 30 秒**（常量 `WRITE_DEFER_MAX` / `WRITE_DEFER_DELAY_MS`，不加配置键）自动重试；**晋升（`waiting_dep → pending`）被挡也走同一份预算**（`task.dep.deferred-wait`，留 `waiting_dep`）。首次与到上限各推一条 `stalled` 通知（上限那条每周期只推一次），**到上限只通知、仍不判失败、不再自排轮询**，释放后任何一次 pump 都能派发。两个依赖已就绪的同写域 `waiting_dep` 会互相推迟（谁都不会有「占用方交付」），队列按判定给出的占用方 id 识别这种互推并推一条 `task.dep.deadlock` 通知（每组只一次）。非写域拒绝（内容/权限类）仍标 `failed`。
 - 前置任务摘要与产物不在派发时预渲染：子会话用 `task_detail` 按**当前**台账现读。
 - **任务链规则进 L1（0.28.0；C2-3b 起只渲染判据一句）**：`renderTaskChainPolicy()`（`src/prompt-layers.js`，拼在推进循环之后、worktree/写域之前）把既有机制写成协调者每回合都读得到的判断口径——**L1 只渲染标题 + 一句判据**（`src/copy.js` 的 `TASK_CHAIN_CRITERIA`：「B 的输入是 A 的产物就在派 A 的同一回合建 `dependsOn`」），六条细则的完整展开（`TASK_CHAIN_LINES`：建链时机 / 晋升不占回合 / 前置失败传播 / 只认 `done` / 同检出串行 / `chain:'auto'` 自动放行）留在 `src/copy.js`，供 `task_create.dependsOn` 描述（`TASK_CHAIN_TOOL_DESC`）、`waiting_dep` 回执（`TASK_CHAIN_WAITING_NOTE`）与 `skills/orch-task-chain/SKILL.md` 逐字引用。**只改提示词与工具描述**：`deps.js`/`queue.js`/状态机/权限一行未动。
 - **并行策略进 L1（t-c8adaeb1；C2-3b 起只渲染判据一句）**：`renderParallelPolicy()`（`src/prompt-layers.js`，拼在任务链之后、worktree/写域之前）回答「没依赖时不要排队」——**L1 只渲染标题 + 一句判据**（`PARALLEL_CRITERIA`：互不依赖 / 无需复用同一子会话上下文 / 同写域会撞车三条同时满足 → 优先 `worktree:true` 隔离并行，不排 `dependsOn` 链），三条的完整口径与代价（合并由用户决定、检出要先装依赖、并发 commit 争 `.git` 锁）留在 `PARALLEL_LINES` 与 `skills/orch-parallel/SKILL.md`；与 worktree / 写域 / 任务链三段互相引用、不出现「默认先串行」。**C3 起 L1 整体受预算控制**：`policyMaxChars` 超限按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，`promptProfile` 分 `full`（八段）/ `minimal`（只留硬规则 + 拍板流程），**硬规则段与拍板流程段永不降级**。**只改提示词**：派发、队列、写域判定一行未动。
@@ -220,7 +220,7 @@
 | `orphaned` | 会话丢了（上报过 progress 的回合异常结束；重启后常见） | `resume` 续跑 / `retry` 新派 |
 
 - **`resume` vs `retry`**：`resume` = 同一任务同一子会话接着跑（失败/额度中断/重启中断的默认出口）；`retry` = 新任务编号 + 新子会话（上下文跑偏、换检出/权限、会话真的不可达时用）。会话不可达时 `resume` **报错回退**、不静默新建；历史消息 > 60 条只**建议** `retry`，不拦截。
-- **自动续跑（B）**：`stopReason=error` 不再直接落 `failed`——结算器在迁移前把任务交给 `src/auto-resume.js` 冷恢复**同一会话 1 次**（预算 = `resume_count`，审计 `messages(kind='resume', meta.auto/trigger)` + 日志 `task.auto-resume`）；用尽 / 投递失败 / 写域被占 → `waiting_user`（带 `question`+`options`），下游保持 `waiting_dep` **不连坐**。`max-tokens` / `refusal` 仍直接 `failed`（同一轮结果不可用，续跑价值低）。
+- **自动续跑（B）**：`stopReason=error` 不再直接落 `failed`——结算器在迁移前把任务交给 `src/auto-resume.js` 冷恢复**同一会话 1 次**（预算 = `resume_count`，**发起即 +1**、只记自动续跑，手动 resume 不占；投递在途时重复到达的结算/对账事件不重投、不动状态；审计 `messages(kind='resume', meta.auto/trigger)` + 日志 `task.auto-resume`）；用尽 / 投递失败或超时 / 写域被占 → `waiting_user`（带 `question`+`options`），下游保持 `waiting_dep` **不连坐**。`max-tokens` / `refusal` 仍直接 `failed`（同一轮结果不可用，续跑价值低）。
 - 状态集合与转移表只有一份（`src/status-facts.js`），面板、工具、结算、对账都从它派生。
 
 ## 状态事实源（`src/status-facts.js`）
@@ -605,9 +605,9 @@
 - **常用工具**（11 个，完整清单与角色差异见 [TOOLS](TOOLS.md#工具清单)）：协调者 `task_create` / `task_list` / `task_status` / `task_message` / `context` / `memory_note` / `read_workspace` / `capability_pack`（另有预设自有的 `skill`、`present`、`schedule_*`，不计入这 11 个）；子会话 `task_report` / `task_detail` / `plan_save` / 共用的只读 `context` 与**只能写自己任务目录项目记忆**的 `memory_note`。
 - **面板动作与错误码同源**：面板 stop / retry / message / delete 与 `task_message({action})` 共用 `src/action-errors.js` 的 code 与门控；面板失败返回 `{ok:false, code, error}`，`host-route` 按 code 映射 HTTP 状态（400 参数 / 404 不存在 / 409 状态冲突 / 502 投递失败 / 500 内部）。
 - `stop`：已结束再 stop 返回 `{ok:true, already:true}`；收子会话失败不阻断取消（`warnings[].code=STOP_DISPATCH_FAILED`）。
-- `retry`：只允许 failed/orphaned；已有活跃重派直接返回那条任务；同 title+goal 的其他活跃任务返回 `RETRY_DUPLICATE_ACTIVE`。
+- `retry`：只允许 failed/orphaned/waiting_user（能力表的 `retryable`；waiting_user 的落点选项就写着重派，必须能执行）；已有活跃重派直接返回那条任务；同 title+goal 的其他活跃任务返回 `RETRY_DUPLICATE_ACTIVE`（比对时排除任务自己）。
 - `message`：只允许 running / waiting_user / waiting_auth / delivered 且已有子会话（`delivered` 上是追问）；错误码 `MESSAGE_TASK_ENDED` / `MESSAGE_WAITING_DEP` / `MESSAGE_NO_SESSION` / `MESSAGE_NOT_FOLLOWABLE` / `MESSAGE_DELIVERY_FAILED`。面板每次点击生成 `clientRequestId`，按 `(taskId, clientRequestId)` 进程内去重。
-- `resume`：只允许 `failed` / `orphaned` / 超时收尾的 `done`，且已有子会话、隔离检出未清理（`src/resume.js` 的 `resumeGate`，与 `retry` 的分工写在文件头）。投递走 `dispatch.send` 的同一条冷恢复链（幂等补沙箱/可写根/goal），成功后 `attempts` 与 `resume_count` 自增、清死因与 `close_reason`；**投递失败只报错回退**（`RESUME_UNREACHABLE` / `RESUME_DELIVERY_FAILED`，文案指向 retry），绝不静默新建任务。历史消息 > 60 条只回「建议 retry」，不拦截。台账列 `resume_count` / `last_stop_reason` 由旧库 ALTER 补。
+- `resume`：只允许 `failed` / `orphaned` / 超时收尾的 `done`，且已有子会话、隔离检出未清理（`src/resume.js` 的 `resumeGate`，与 `retry` 的分工写在文件头）。投递走 `dispatch.send` 的同一条冷恢复链（幂等补沙箱/可写根/goal），成功后 `attempts` 自增、清死因与 `close_reason`（`resume_count` 只记自动续跑，手动 resume 不写）；**投递失败只报错回退**（`RESUME_UNREACHABLE` / `RESUME_DELIVERY_FAILED`，文案指向 retry），绝不静默新建任务。历史消息 > 60 条只回「建议 retry」，不拦截。台账列 `resume_count` / `last_stop_reason` 由旧库 ALTER 补。
 - `delete`：只允许终态；还有活跃下游返回 `DELETE_HAS_ACTIVE_DEPENDENTS`；成功时级联删 messages / notifications，产物文件与 memories 不动。
 - **边界**：依赖只能指向已存在任务、不支持编辑；`writeScopes` 是冲突提示不是文件锁；`done` 不可逆、不提供 reopen；台账每天快照，损坏要手工恢复（见 [LIMITATIONS](LIMITATIONS.md)）。
 

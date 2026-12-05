@@ -7,6 +7,9 @@
 //
 // 为什么是工具而不是每回合注入一行：派发路由是「按需查」的事实，常驻提示词要付每轮成本。
 // 本模块只在协调者显式调用时读一次，不碰任何提示词（提示词码点零增长）、不写配置、不派任务。
+//
+// 只对协调者开放（预设层 deny + 执行层 `requireMain`，与 role_manage 同口径的纵深防御）：
+// 读的是「本会话能派什么模型」，子会话据此挑路由会绕过协调者的授权判定。
 import { parentRouteOf, policyKindOf, readAllowedRoutes, routePairOf } from '../worker-authorizer.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
@@ -105,10 +108,12 @@ export const MODEL_ROUTES_TOOL_DESC = '返回本会话可派发的 provider/mode
  * @param {() => object} [deps.llm] 宿主 llm 服务（惰性取，加载顺序不保证）
  */
 export function createModelRoutesTool(deps) {
-  const { llm } = deps
+  const { llm, requireMain } = deps
   return wrap(MODEL_ROUTES_TOOL, MODEL_ROUTES_TOOL_DESC, objectSchema({
     provider: str('可选：只列这个 provider 下的路由；不传=全部'),
   }), async (args, exec) => {
+    const denied = typeof requireMain === 'function' ? requireMain(exec) : undefined
+    if (denied !== undefined) return denied
     const result = await listModelRoutes({
       agent: exec?.agent,
       llm: llm?.(),

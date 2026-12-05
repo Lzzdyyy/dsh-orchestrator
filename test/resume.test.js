@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { addMessage, countTaskMessages, createTask, getTask, incrementResumeCount, openLedger, transition } from '../src/ledger.js'
 import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from '../src/resume.js'
+import { autoResumeGate } from '../src/auto-resume.js'
 import { STATUS_CAPS, canTransition, statusesWith } from '../src/status-facts.js'
 import { reconcileOrphans } from '../src/reconcile.js'
 import { createTools } from '../src/tools.js'
@@ -92,26 +93,28 @@ test('端到端：failed → resume 冷恢复同一个子会话，计数自增�
   assert.equal(getTask(db, task.id).status, 'failed')
   const text = await resume(call, task.id)
   const after = getTask(db, task.id)
-  assert.deepEqual([after.status, after.resume_count, after.attempts, after.last_stop_reason], ['running', 1, 1, null])
+  // resume_count 是**自动续跑**的预算（发起即 +1），手动 resume 只涨 attempts、不占那 1 次。
+  assert.deepEqual([after.status, after.resume_count, after.attempts, after.last_stop_reason], ['running', 0, 1, null])
+  assert.equal(autoResumeGate(after, { stopReason: 'error' }).ok, true, '手动续跑后自动预算仍是完整 1 次')
   // 续跑也是「协调者在等回报」：冷恢复后的第一条 progress 必达（t-99d4a98c 的 answeredFollowup 判据）。
   assert.ok(after.report_expected_at > 0)
   assert.deepEqual([sent.length, sent[0].target], [1, 'c-1'], '只投一次，且必须投给原会话')
   assert.match(sent[0].message, /【续跑】/)
-  assert.match(text, /第 1 次续跑/)
+  assert.match(text, /冷恢复继续/)
   assert.equal(TASK_COUNT(db), 1, 'resume 不许新建任务')
   // 台账消息：一条 kind='resume'（投递成功 → delivered），不是 followup。
   const row = db.prepare("SELECT meta_json FROM messages WHERE task_id = ? AND kind = 'resume'").get(task.id)
   assert.equal(JSON.parse(row.meta_json).delivery, 'delivered')
   // 重复 resume：状态已回 running，第二次被状态挡住——不投递、不新建、计数不涨（幂等）。
   assert.match(await resume(call, task.id), /只有失败 \/ 会话丢失/)
-  assert.deepEqual([sent.length, getTask(db, task.id).resume_count, TASK_COUNT(db)], [1, 1, 1])
+  assert.deepEqual([sent.length, getTask(db, task.id).resume_count, TASK_COUNT(db)], [1, 0, 1])
   // 台账列：自增可读、消息条数可数；重开同一库值不丢（旧库 ALTER 补列且幂等）。
   incrementResumeCount(db, task.id)
   addMessage(db, task.id, { kind: 'resume', rendered: 'x' })
   assert.equal(countTaskMessages(db, task.id), 2, 'brief 在 brief 列，这里只数 messages 行')
   db.close()
   const reopened = await openLedger(dir)
-  assert.equal(getTask(reopened, task.id).resume_count, 2)
+  assert.equal(getTask(reopened, task.id).resume_count, 1, '两次手动续跑都不写 resume_count，只有直接自增的那一次')
   reopened.close()
 })
 

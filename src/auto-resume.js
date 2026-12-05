@@ -7,8 +7,12 @@
 // 标 orphaned **之前**问同一个门控，于是「重启丢会话」也走这里，不会另造一套。
 //
 // 预算只有 1 次（`AUTO_RESUME_LIMIT` 常量，**不加配置键**，与「stall 固定 3 次」同口径）：
+// - 计数在**发起续跑**的同一同步段里 +1（不是投递成功后）：`resume_count` 只记自动续跑，手动 resume 不占预算，
+//   所以第二次 `stopReason=error` 一定落 `waiting_user`，不会趁投递还在飞的时候再投一遍；
+// - 投递在途（同实例内存 `Set`，结算器与重启对账共用同一个实例）时再来的事件按「已发起」返回：
+//   不重投、不迁移状态（任务仍 `running`，子会话还活着）；
 // - 成功：任务留在 `running`（不迁移、不释放写根、不判失败），通知走 `progress` 档；
-// - 用尽 / 投递失败 / 写域被占：落既有的 `waiting_user`（不新增状态、不改台账列），带 question+options，
+// - 用尽 / 投递失败 / 投递超时 / 写域被占：落既有的 `waiting_user`（不新增状态、不改台账列），带 question+options，
 //   后续任一次 pump 都能补派。
 import { addMessage, countTaskMessages, getTask, incrementAttempts, incrementResumeCount, markReportExpected, setMessageDelivery, setTaskQuestion, touchTask, transition } from './ledger.js'
 import { normalizeMessageId } from './dispatch.js'
@@ -28,6 +32,11 @@ export const AUTO_RESUME_LIMIT = 1
 const holdTokenOf = taskId => `auto-resume:${taskId}`
 /** 与追问/续跑同口径的心跳（`await send` 可能跨多秒）。 */
 const HOLD_HEARTBEAT_MS = 30_000
+/**
+ * 投递最长等待：投递挂死时写域 hold 会被心跳一直续期（目标目录长期被占），所以给自动续跑的投递设上限。
+ * 超时按「投递失败」落 `waiting_user` 并释放 hold（与 `sendReliable` 自己的重试档位互补，不替代它）。
+ */
+export const AUTO_RESUME_DELIVERY_TIMEOUT_MS = 120_000
 
 /** 触发来源的中文标签（审计与通知都要能看出「谁触发的」）。 */
 const TRIGGER_LABELS = Object.freeze({
@@ -66,12 +75,17 @@ export function autoResumeGate(task, { stopReason } = {}) {
  * 返回值给结算器/对账器一个同步结论（**不 promise**，结算器是同步函数）：
  * - `{handled:false, reason}`：不适用（调用方保持原行为：failed / orphaned）；
  * - `{handled:true, action:'auto-resumed'}`：已发出续跑（投递在后台完成，成功留 running）；
+ *   同一激活的重复事件（`reason:'in-flight'`）也走这一档：续跑在途，不重投、不动状态；
  * - `{handled:true, action:'waiting-user'}`：落 `waiting_user` 等协调者决定。
  */
-export function createAutoResumer({ db, dispatcher, config = {}, logger, notifier, labelFor } = {}) {
+export function createAutoResumer({
+  db, dispatcher, config = {}, logger, notifier, labelFor, deliveryTimeoutMs = AUTO_RESUME_DELIVERY_TIMEOUT_MS,
+} = {}) {
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志失败不影响续跑判定 */ }
   }
+  // 续跑在途（预算 1 次 = 同时最多一条在飞）：结算与重启对账共用本实例，所以这一层能挡住重复事件。
+  const inFlight = new Set()
   const labelOf = task => (typeof labelFor === 'function' ? labelFor(task) : task?.title)
 
   const notify = (task, status, summary, extra = {}) => {
@@ -127,13 +141,16 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
     return { handled: true, action: 'waiting-user', reason, task: next }
   }
 
-  /** 后台投递：成功留 running；失败落 waiting_user（绝不标 failed、不动下游）。 */
-  const deliver = async ({ task, seq, body, trigger, situation, releaseHold }) => {
+  /** 后台投递：成功留 running；失败/超时落 waiting_user（绝不标 failed、不动下游）。 */
+  const deliver = async ({ task, seq, body, trigger, situation, attempt, releaseHold }) => {
+    // 投递挂死时不能一直占着写域（心跳会把 hold 续到天荒地老）：超时就 abort + 按失败结算。
+    const abort = new AbortController()
+    let timer
     try {
-      const sent = await dispatcher.sendReliable(
+      const sending = dispatcher.sendReliable(
         task.target,
         body,
-        new AbortController().signal,
+        abort.signal,
         taskTargetDir(task) || undefined,
         task.id,
         // 计划任务未批准时按只读投递（不注册可写根），与手动 resume 同口径。
@@ -147,20 +164,30 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
           coordinatorSession: task.coordinator_session,
         },
       )
+      const sent = await Promise.race([
+        sending,
+        new Promise((resolve, reject) => {
+          timer = setTimeout(() => {
+            reject(Object.assign(new Error(`投递 ${Math.round(deliveryTimeoutMs / 1000)} 秒没有返回`), {
+              code: 'AUTO_RESUME_DELIVERY_TIMEOUT',
+            }))
+            try { abort.abort() } catch { /* 已结束，忽略 */ }
+          }, deliveryTimeoutMs)
+          timer.unref?.()
+        }),
+      ])
       setMessageDelivery(db, task.id, seq, 'delivered', { messageId: normalizeMessageId(sent) ?? null })
-      // 投递成功才记账（纪律同手动 resume）：resume_count 就是「预算用掉一次」的唯一证据。
+      // 预算已在「发起续跑」时记过（resume_count +1）；投递成功只补 attempts 与「等回报」标记。
       incrementAttempts(db, task.id)
-      const updated = incrementResumeCount(db, task.id)
       markReportExpected(db, task.id)
       touchTask(db, task.id)
-      const attempt = updated?.resume_count ?? 1
       const triggerLabel = TRIGGER_LABELS[trigger] ?? trigger
       log('task.auto-resume', {
         taskId: task.id,
         sessionId: task.session_id,
         detail: { trigger, triggerLabel, attempt, situation, from: task.status },
       })
-      notify(updated ?? task, 'progress', `${situation}，已自动续跑同一会话（第 ${attempt} 次，由${triggerLabel}触发）；链继续，下游保持等待`)
+      notify(getTask(db, task.id) ?? task, 'progress', `${situation}，已自动续跑同一会话（第 ${attempt} 次，由${triggerLabel}触发）；链继续，下游保持等待`)
     } catch (error) {
       const reason = `自动续跑投递失败：${error?.message ?? String(error)}`
       try { setMessageDelivery(db, task.id, seq, 'failed', { error: reason }) } catch { /* 借条改不动不阻断落点 */ }
@@ -174,6 +201,8 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
       })
       landWaitingUser({ task: getTask(db, task.id) ?? task, reason, trigger, situation, from: task.status })
     } finally {
+      clearTimeout(timer)
+      inFlight.delete(task.id)
       releaseHold()
     }
   }
@@ -189,6 +218,16 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
    * @returns {{handled:boolean, action?:'auto-resumed'|'waiting-user', reason?:string, task?:object}}
    */
   const autoResume = ({ task, stopReason = 'error', trigger = 'dispatcher', situation = DEFAULT_SITUATION } = {}) => {
+    // 同一次续跑在途时又收到结算/对账事件（同一 activation 的第二条事件、重复对账）：不重投、不动状态。
+    // 预算已在发起时用掉，若走 gate 会命中 exhausted 并把它误落 waiting_user——所以这一档必须排在 gate 之前。
+    if (task?.id !== undefined && inFlight.has(task.id)) {
+      log('task.auto-resume.in-flight', {
+        taskId: task.id,
+        sessionId: task.session_id,
+        detail: { trigger, situation },
+      })
+      return { handled: true, action: 'auto-resumed', reason: 'in-flight', task }
+    }
     const gate = autoResumeGate(task, { stopReason })
     if (gate.ok !== true) {
       if (gate.reason === 'exhausted') {
@@ -237,6 +276,14 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
       writeScopes: task.write_scopes,
       checkoutPath: task.worktree_path,
     })
+    // 预算在这里用掉（发起即计数，不等投递结果）：第二次 stopReason=error 因此一定落 waiting_user。
+    let booked = task
+    try {
+      booked = incrementResumeCount(db, task.id) ?? task
+    } catch (error) {
+      log('task.auto-resume.budget-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
+    }
+    inFlight.add(task.id)
     const heartbeat = setInterval(() => {
       try { touchWriteHold(task.id, ownerToken) } catch { /* 续期失败只影响 TTL */ }
     }, HOLD_HEARTBEAT_MS)
@@ -248,7 +295,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
       clearInterval(heartbeat)
       try { releaseWriteHold(task.id, ownerToken) } catch { /* 释放失败只影响 TTL */ }
     }
-    void deliver({ task, seq, body, trigger, situation, releaseHold })
+    void deliver({ task, seq, body, trigger, situation, attempt: booked.resume_count ?? AUTO_RESUME_LIMIT, releaseHold })
     log('task.auto-resume.requested', { taskId: task.id, sessionId: task.session_id, detail: { trigger, seq } })
     return { handled: true, action: 'auto-resumed', task }
   }

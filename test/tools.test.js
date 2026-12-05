@@ -1593,6 +1593,18 @@ test('task_message action:retry 只接受 failed/orphaned；其他状态不新�
   assert.equal(listTasks(db).length, before)
 })
 
+test('task_message action:retry 也接受 waiting_user（落点给的 retry 选项要能执行）', async () => {
+  const { db, tools } = await setup()
+  const waiting = createTask(db, { brief: sampleBrief({ title: '等你决定', goal: '做同一件事' }), coordinatorSession: 's-1' })
+  transition(db, waiting.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+  transition(db, waiting.id, 'waiting_user')
+  const text = await call(tools, 'task_message', { action: 'retry', task_id: waiting.id })
+  assert.match(text, /已重派/)
+  const retried = listTasks(db).find(task => task.retry_of === waiting.id)
+  assert.ok(retried, '新任务要记录 retry_of')
+  assert.equal(getTask(db, waiting.id).status, 'waiting_user', '旧任务仍等人决定')
+})
+
 test('memory_note 写入并可按关键词检索；done 回报自动沉淀', async () => {
   const { db, tools } = await setup()
   // 决策类进 memories（可检索）：这是 context 检索 / task_detail 的来源。

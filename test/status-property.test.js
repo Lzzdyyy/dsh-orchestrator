@@ -61,7 +61,11 @@ function assertStateInvariants(status) {
   if (caps.resume) assert.equal(canTransition(status, 'running'), true, `${status} 可续跑却没有回 running 的边`)
   if (caps.active === false && canTransition(status, 'running')) assert.equal(caps.resume, true, `${status} 收尾态能回 running 却不是 resume`)
   // 重派永远是新建一条：可重派的状态只能靠「边」续跑，不能把 retry 实现成原地复活。
-  if (caps.retryable && caps.resume !== true) assert.equal(canTransition(status, 'running'), false, `${status} 可重派却能原地复活`)
+  // 例外是**活跃的等待态**（waiting_user）：它 `retryable` 靠新建任务，而它的 → running 边属于追问/续派
+  // （followup / resumable），与 retry 不是同一条路——收尾态仍然必须守住这条不变量。
+  if (caps.retryable && caps.resume !== true && caps.active === false) {
+    assert.equal(canTransition(status, 'running'), false, `${status} 可重派却能原地复活`)
+  }
   // 没有出边的状态必须是流程终态（failed/orphaned 都还有「取消」出口，别让任务卡死）。
   if (TRANSITIONS[status].length === 0) assert.equal(caps.terminal, true, `${status} 没有出边却不是终态`)
 }
@@ -136,6 +140,11 @@ test('属性：能力位与转移表不矛盾（delivered 可追问不可轮换�
   for (const status of STATUSES) assertStateInvariants(status)
   // 两条最容易写错的业务不变量，单独再钉一次。
   assert.ok(statusesWith('followup').includes('delivered'), 'delivered 是追问窗口')
+  // waiting_user 两种出口都要留着：追问/续派走 waiting_user → running 的边，重派走新建一条任务。
+  assert.deepEqual(
+    [canTransition('waiting_user', 'running'), STATUS_CAPS.waiting_user.followup, STATUS_CAPS.waiting_user.retryable],
+    [true, true, true],
+  )
   assert.deepEqual(statusesWith('rotationActive'), [], '0.25.0 起没有轮换能力位（轮换已删除）')
   assert.deepEqual(statusesWith('terminal').filter(status => STATUS_CAPS[status].followup), [])
   // failed/orphaned 可重派（新任务），也可 resume（同任务同会话续跑）——两者不是互斥关系：

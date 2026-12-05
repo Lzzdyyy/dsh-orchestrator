@@ -1057,7 +1057,9 @@ export function createViews({
       )
     }
 
-    const retryControl = task => (task.status === 'failed' || task.status === 'orphaned')
+    // 重派：能力表里 retryable 的状态（failed / orphaned / waiting_user）都给按钮——
+    // waiting_user 的落点选项里写着「retry 重派新任务」，按钮必须真能点。
+    const retryControl = task => (task.status === 'failed' || task.status === 'orphaned' || task.status === 'waiting_user')
       ? (
         <button
           key="retry" type="button" className="orch-btn orch-btn--sm"

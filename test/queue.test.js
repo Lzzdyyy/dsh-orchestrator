@@ -323,9 +323,89 @@ test('C：占用持续 → 12 次（30 秒一档）后只再通知一次，仍�
   assert.match(summaries[1], /一直被占用/)
   assert.equal(getTask(f.db, task.id).status, 'pending')
 
+  // 到上限之后的每个 30s 窗口都不许再推（15 个窗口总共仍只 1 条上限通知）。
+  for (let index = 0; index < 3; index += 1) {
+    t.mock.timers.tick(WRITE_DEFER_DELAY_MS)
+    await f.queue.pump()
+  }
+  assert.equal(f.pushes.filter(item => item.taskId === task.id).length, 2, '上限通知只推一次，不随窗口重复')
+  assert.equal(f.logs.filter(([event]) => event === 'task.spawn.write-deferred').length, 15, '日志仍逐窗口留审计')
+
   // 上限之后仍然「释放即派发」：任务没被丢掉。
   transition(f.db, f.holder.id, 'cancelled')
   await f.queue.pump()
   assert.equal(getTask(f.db, task.id).status, 'running')
   f.db.close()
+})
+
+test('应改2：晋升被写域挡住 → 首次通知一次；12×30s 有上限，到上限后不再自己排重试', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const f = await occupiedSetup()
+  const upstream = createTask(f.db, { brief: sampleBrief({ title: '上游2' }), coordinatorSession: 's-1', status: 'done' })
+  const downstream = createTask(f.db, {
+    brief: sampleBrief({ title: '等待晋升' }), coordinatorSession: 's-1', dependsOn: [upstream.id], status: 'waiting_dep', targetDir: f.dir,
+  })
+
+  await f.queue.pump()
+  const stalls = () => f.pushes.filter(item => item.taskId === downstream.id && item.status === 'stalled')
+  assert.equal(stalls().length, 1, '晋升被挡住要通知协调者（旧行为只有一行日志）')
+  assert.match(stalls()[0].summary, /暂不晋升/)
+  for (let index = 1; index < WRITE_DEFER_MAX; index += 1) {
+    t.mock.timers.tick(WRITE_DEFER_DELAY_MS)
+    await f.queue.pump()
+  }
+  const counts = f.logs.filter(([event]) => event === 'task.dep.deferred-wait').map(([, fields]) => fields.detail.count)
+  assert.equal(counts.at(-1), WRITE_DEFER_MAX, '晋升推迟也吃 12 次预算')
+  assert.equal(stalls().length, 2, '首次一条 + 上限一条')
+  assert.match(stalls()[1].summary, /一直被占用/)
+  // 到上限后不再自排 30s 定时器：没有新窗口就不该再有轮询日志（tick 一次也不会自己 pump）。
+  const before = f.logs.filter(([event]) => event === 'task.dep.deferred-wait').length
+  t.mock.timers.tick(WRITE_DEFER_DELAY_MS * 3)
+  await Promise.resolve()
+  assert.equal(f.logs.filter(([event]) => event === 'task.dep.deferred-wait').length, before, '上限后停止自排轮询')
+  assert.equal(getTask(f.db, downstream.id).status, 'waiting_dep')
+
+  // 外部 pump（占用方释放后的一次唤醒）仍能晋升并派发。
+  transition(f.db, f.holder.id, 'cancelled')
+  await f.queue.pump()
+  assert.equal(getTask(f.db, downstream.id).status, 'running')
+  f.db.close()
+})
+
+test('S1：两个依赖已就绪、同写域的 waiting_dep 互推 → 检测到死锁并只通知一次', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const db = await openLedger(tempDir())
+  const dir = tempDir()
+  const pushes = []
+  const logs = []
+  const queue = createQueue({
+    db,
+    dispatcher: fakeDispatcher(),
+    retryDelaysMs: [0],
+    writableRootJudge: ({ taskId, directory }) => decideDispatchGrant({ db, taskId, directory, mode: 'require' }),
+    notifier: { push: item => pushes.push(item) },
+    logger: { log: (event, fields) => logs.push([event, fields]) },
+  })
+  const first = createTask(db, { brief: sampleBrief({ title: '上游甲' }), coordinatorSession: 's-1', status: 'done' })
+  const second = createTask(db, { brief: sampleBrief({ title: '上游乙' }), coordinatorSession: 's-1', status: 'done' })
+  const left = createTask(db, {
+    brief: sampleBrief({ title: '左' }), coordinatorSession: 's-1', dependsOn: [first.id], status: 'waiting_dep', targetDir: dir,
+  })
+  const right = createTask(db, {
+    brief: sampleBrief({ title: '右' }), coordinatorSession: 's-1', dependsOn: [second.id], status: 'waiting_dep', targetDir: dir,
+  })
+
+  await queue.pump()
+  // 互推：两个都留在 waiting_dep，谁都不晋升。
+  assert.equal(getTask(db, left.id).status, 'waiting_dep')
+  assert.equal(getTask(db, right.id).status, 'waiting_dep')
+  const deadlocks = () => pushes.filter(item => /互相等待/.test(item.summary))
+  assert.equal(deadlocks().length, 1, '互推死锁要通知一次')
+  assert.match(deadlocks()[0].summary, /dependsOn/)
+  assert.ok(logs.some(([event]) => event === 'task.dep.deadlock'), '死锁要留审计')
+  // 同一组只通知一次（再来一个窗口也不重复推）。
+  t.mock.timers.tick(WRITE_DEFER_DELAY_MS)
+  await queue.pump()
+  assert.equal(deadlocks().length, 1, '同一组死锁不重复通知')
+  db.close()
 })

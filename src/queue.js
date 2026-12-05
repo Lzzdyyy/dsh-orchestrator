@@ -34,8 +34,12 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
     }
   }
   const ids = []
-  // C：写域被占而推迟的任务（taskId → { count, lastAt }）。只在内存：重启后由 load() 重新入队兜底。
+  // C：写域被占而推迟的任务（taskId → { count, lastAt, notifiedMax }）。只在内存：重启后由 load() 重新入队兜底。
   const deferred = new Map()
+  // 晋升被写域挡住时那次判定的原始结论（`conflicts` 是占用方 id）：只用来识别「互推死锁」。
+  const verdicts = new Map()
+  // 互推死锁已经通知过的任务组（只推一次；任务晋升成功后自然不再命中）。
+  const deadlockNotified = new Set()
   let pumpPromise = null
   let stopped = false
   let attempt = 0
@@ -75,11 +79,29 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
 
   // C：晋升前判写域——目标目录还被别的活跃任务占着就留在 waiting_dep 等释放（不迁移、不连坐）。
   // 与 spawn 前的 preflight 是同一份判定（`writableRootJudge` 就是 write-gate 的门面）。
-  const canPromote = task => judge(task.id, task.target_dir ?? undefined)?.ok !== false
+  const canPromote = task => {
+    const verdict = judge(task.id, task.target_dir ?? undefined)
+    if (verdict?.ok === false) verdicts.set(task.id, verdict)
+    return verdict?.ok !== false
+  }
 
-  /** 写域被占：记一次延迟、留任务、必要时通知；到上限只通知不再自己排重试（外部 pump 仍会再试）。 */
-  const deferWriteDomain = (task, message) => {
-    remove(task.id)
+  /** 写域类「卡住」通知（不判失败、不改状态）：spawn 推迟 / 晋升推迟 / 互推死锁共用一条形状。 */
+  const pushStalled = (task, summary) => notifier?.push({
+    taskId: task.id,
+    title: task.title,
+    displayName: taskLabel(task, { all: listTasks(db) }),
+    readOnly: task.read_only === true,
+    access: task.access === 'full' ? 'full' : null,
+    status: 'stalled',
+    summary,
+    system: true,
+  })
+
+  /**
+   * 写域被占：记一次延迟、留任务，必要时通知；到上限只通知一次、不再自己排重试（外部 pump 仍会再试）。
+   * `where` 只影响用词：`spawn`（preflight 挡下，任务留 pending）/ `promotion`（晋升挡下，任务留 waiting_dep）。
+   */
+  const noteWriteDefer = (task, { where, message }) => {
     const now = Date.now()
     const entry = deferred.get(task.id) ?? { count: 0, lastAt: 0 }
     // 只在新的 30 秒窗口里 +1：外部的 pump（结算/确认/工具）也在重试，不能让它们把预算吃光。
@@ -88,26 +110,57 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
       entry.lastAt = now
     }
     deferred.set(task.id, entry)
-    log('task.spawn.write-deferred', {
+    log(where === 'spawn' ? 'task.spawn.write-deferred' : 'task.dep.deferred-wait', {
       taskId: task.id,
-      detail: { count: entry.count, max: WRITE_DEFER_MAX, error: message },
+      detail: { count: entry.count, max: WRITE_DEFER_MAX, where, error: message },
     })
-    const push = summary => notifier?.push({
-      taskId: task.id,
-      title: task.title,
-      displayName: taskLabel(task, { all: listTasks(db) }),
-      readOnly: task.read_only === true,
-      access: task.access === 'full' ? 'full' : null,
-      status: 'stalled',
-      summary,
-      system: true,
-    })
+    const push = summary => pushStalled(task, summary)
     if (entry.count === 1) {
-      push(`目标目录被其他任务占用，暂不派发：任务保持待派发，插件每 30 秒自动重试（最多 ${WRITE_DEFER_MAX} 次）；不判失败、不动下游`)
-    } else if (entry.count === WRITE_DEFER_MAX) {
+      push(where === 'spawn'
+        ? `目标目录被其他任务占用，暂不派发：任务保持待派发，插件每 30 秒自动重试（最多 ${WRITE_DEFER_MAX} 次）；不判失败、不动下游`
+        : `前置已全部完成，但目标目录被其他任务占用，暂不晋升：任务保持等待前置（下游不受影响），插件每 30 秒自动重试（最多 ${WRITE_DEFER_MAX} 次）；占用方释放后下一次队列唤醒就会派发`)
+    } else if (entry.count === WRITE_DEFER_MAX && entry.notifiedMax !== true) {
+      // 上限通知只推一次：`count` 会一直封顶在 MAX，若不记标记，每个 ≥30s 窗口都会再推一条。
+      entry.notifiedMax = true
       push(`目标目录一直被占用（已重试 ${WRITE_DEFER_MAX} 次，约 12 分钟）：任务仍保留、不判失败；占用方释放后下一次队列唤醒就会派发`)
     }
     if (entry.count < WRITE_DEFER_MAX) schedule(WRITE_DEFER_DELAY_MS)
+  }
+
+  const deferWriteDomain = (task, message) => {
+    remove(task.id)
+    noteWriteDefer(task, { where: 'spawn', message })
+  }
+
+  /**
+   * 晋升被写域挡住（S1 竞态）：两个依赖已就绪的 `waiting_dep` 在同一目标目录会**互相推迟**——
+   * 各自都把对方当占用方，谁都不晋升、也不会有「占用方交付」来解锁。只按判定给的占用方 id 判断，
+   * 有第三方在跑（真占用）时不会误报；同一组只通知一次。
+   */
+  const reportPromotionDeadlock = blockedIds => {
+    const waiting = new Set(blockedIds)
+    const groups = new Map()
+    for (const id of blockedIds) {
+      const conflicts = verdicts.get(id)?.conflicts
+      if (!Array.isArray(conflicts) || conflicts.length === 0) continue
+      // 占用方全是「同一轮被挡住的等待任务」= 互推，而不是等某个在跑的任务。
+      if (!conflicts.every(item => waiting.has(item))) continue
+      const key = [id, ...conflicts].sort().join(',')
+      if (!groups.has(key)) groups.set(key, [])
+      groups.get(key).push(id)
+    }
+    for (const group of groups.values()) {
+      const key = group.join(',')
+      if (deadlockNotified.has(key)) continue
+      deadlockNotified.add(key)
+      const tasks = group.map(id => getTask(db, id)).filter(task => task !== undefined)
+      if (tasks.length === 0) continue
+      log('task.dep.deadlock', { taskId: tasks[0].id, detail: { tasks: group, targetDir: tasks[0].target_dir ?? null } })
+      pushStalled(tasks[0],
+        `检测到 ${tasks.length} 个依赖已就绪的任务在同一目标目录互相等待（各自都把对方当成占用方），都不会自动晋升：`
+        + `给它们加 dependsOn 串起来，或先停掉其中一个（插件仍每 30 秒重试，最多 ${WRITE_DEFER_MAX} 次）`,
+      )
+    }
   }
 
   /** 把「到点的」被推迟任务放回队列：外部 pump（结算/确认/工具）也会走到这里，释放后立即生效。 */
@@ -126,11 +179,17 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
   async function pump() {
     if (stopped) return
     // 先把依赖已完成的 waiting_dep 晋升为 pending；晋升动作只会发生在等待中的任务上。
+    verdicts.clear()
     try {
       const outcome = promoteDependents(db, { enqueue, log, canPromote })
       for (const id of outcome.promoted) deferred.delete(id)
-      // 晋升被写域挡住的同样按 30 秒节奏重试（释放后由任意一次 pump 立刻晋升）。
-      if (outcome.deferred.length > 0) schedule(WRITE_DEFER_DELAY_MS)
+      // 晋升被写域挡住：与 spawn 前置同一份 12×30s 预算（首次一条通知、到上限只再通知一次、之后不再自排），
+      // 原来这里只写日志 + 每次 pump 无条件 schedule(30s)，会永久空转且协调者零感知。
+      for (const id of outcome.deferred) {
+        const task = getTask(db, id)
+        if (task !== undefined) noteWriteDefer(task, { where: 'promotion', message: '目标目录被其他任务占用' })
+      }
+      if (outcome.deferred.length > 0) reportPromotionDeadlock(outcome.deferred)
     } catch (error) {
       log('task.dep.promote-failed', { detail: { error: error?.message ?? String(error) } })
     }
@@ -380,6 +439,8 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
     clearTimeout(timer)
     ids.length = 0
     deferred.clear()
+    verdicts.clear()
+    deadlockNotified.clear()
     try { abort.abort() } catch { /* 卸载期 abort 失败不阻断 */ }
   }
 

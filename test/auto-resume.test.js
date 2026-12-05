@@ -3,7 +3,7 @@
 //
 // 这组用例锁六件事：
 //   1. 门控：只认 stopReason=error + running + 预算未用尽 + 会话/检出可用（delivery_pending 一律排除）；
-//   2. 成功路径：状态仍 running、resume_count=1、attempts+1、审计消息 meta.auto 带 trigger/attempt、
+//   2. 成功路径：状态仍 running、resume_count=1（**发起即 +1**，不等投递成功）、attempts+1、审计消息 meta.auto 带 trigger/attempt、
 //      通知走 progress 档、下游仍是 waiting_dep（不连坐）；
 //   3. 预算用尽：落 waiting_user（不判 failed）+ question/options + blocked 通知，下游仍 waiting_dep；
 //   4. 投递失败：同样落 waiting_user（不判 failed）；
@@ -14,21 +14,24 @@ import assert from 'node:assert/strict'
 import { createTask, getTask, incrementResumeCount, openLedger, recentMessages, transition } from '../src/ledger.js'
 import { createSettlementReporter } from '../src/settlement.js'
 import { AUTO_RESUME_LIMIT, autoResumeGate, createAutoResumer } from '../src/auto-resume.js'
+import { isWriteHeld } from '../src/write-hold.js'
 import { sampleBrief, tempDir, waitUntil } from './helpers.js'
 
-function fakeDispatcher({ fail = false } = {}) {
+function fakeDispatcher({ fail = false, delayMs = 0, hang = false } = {}) {
   const calls = []
   return {
     calls,
     async sendReliable(...args) {
       calls.push(args)
+      if (hang) return new Promise(() => {})
+      if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs))
       if (fail) throw new Error('冷恢复失败：会话不可达')
       return { messageId: 'm-auto-1' }
     },
   }
 }
 
-const setup = async ({ resumeCount = 0, downstream = true, dispatcher = fakeDispatcher(), config = {}, targetDir } = {}) => {
+const setup = async ({ resumeCount = 0, downstream = true, dispatcher = fakeDispatcher(), config = {}, targetDir, deliveryTimeoutMs } = {}) => {
   const db = await openLedger(tempDir())
   const task = createTask(db, { brief: sampleBrief({ title: '上游' }), coordinatorSession: 's-1', targetDir })
   transition(db, task.id, 'running', { sessionId: 'child-1', target: 'child-1' })
@@ -42,7 +45,9 @@ const setup = async ({ resumeCount = 0, downstream = true, dispatcher = fakeDisp
   const logs = []
   const notifier = { push: item => pushed.push(item) }
   const logger = { log: (event, fields) => logs.push([event, fields]) }
-  const autoResumer = createAutoResumer({ db, dispatcher, config, logger, notifier, labelFor: item => item.title })
+  const autoResumer = createAutoResumer({
+    db, dispatcher, config, logger, notifier, labelFor: item => item.title, ...(deliveryTimeoutMs === undefined ? {} : { deliveryTimeoutMs }),
+  })
   const reporter = createSettlementReporter({
     db, notifier, logger, labelFor: item => item.title, autoResume: input => autoResumer.autoResume(input),
   })
@@ -133,13 +138,70 @@ test('投递失败：自动续跑送不出去 → waiting_user（不判 failed�
 
   await waitUntil(() => getTask(f.db, f.task.id).status === 'waiting_user', { label: '投递失败落 waiting_user' })
   const after = getTask(f.db, f.task.id)
-  assert.equal(after.resume_count, 0, '投递失败不消耗预算（与手动 resume 同一纪律）')
+  assert.equal(after.resume_count, AUTO_RESUME_LIMIT, '预算在「发起续跑」时就已用掉（投递失败也不再重投）')
   assert.match(after.question, /自动续跑投递失败/)
   assert.match(after.error, /自动续跑投递失败/)
   const failedRow = recentMessages(f.db, f.task.id, 10).find(row => row.kind === 'delivery_failed')
   assert.ok(failedRow !== undefined, '投递失败要留一条 delivery_failed')
   assert.deepEqual(f.pushed.map(item => item.status), ['blocked'])
   assert.equal(getTask(f.db, f.waiter.id).status, 'waiting_dep')
+  f.db.close()
+})
+
+// ---- 阻断 2：自动续跑必须是**硬 1 次** ----
+//
+// 旧行为：resume_count 只在投递成功后 +1，且成功路径任务不离开 running → 同一激活的第二条结算事件既不被
+// 状态机跳过、也看不到预算已用，gap=0ms 时会投第二次（resume_count=2）；gap>0 又会把刚被冷恢复、还活着的
+// 任务误落 waiting_user。现在：预算在**发起**时 +1，在途事件按「已发起」返回（不重投、不迁移）。
+
+test('硬 1 次：间隔 0ms 两条 stopReason=error → 只投一次，任务仍在 running、预算只涨 1', async () => {
+  const f = await setup({ dispatcher: fakeDispatcher({ delayMs: 40 }) })
+  const first = f.reporter.report({ taskId: f.task.id, stopReason: 'error', source: 'dispatcher' })
+  const second = f.reporter.report({ taskId: f.task.id, stopReason: 'error', source: 'lifecycle' })
+  assert.equal(first.action, 'auto-resumed')
+  assert.equal(second.action, 'auto-resumed', '在途的重复事件也按「已发起」返回，不落等待态')
+  assert.equal(second.reason, 'in-flight')
+
+  await waitUntil(() => getTask(f.db, f.task.id).attempts === 1, { label: '续跑投递完成' })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const after = getTask(f.db, f.task.id)
+  assert.equal(after.status, 'running', '子会话还活着，不能因为重复事件落 waiting_user')
+  assert.equal(after.resume_count, AUTO_RESUME_LIMIT, '预算只涨一次')
+  assert.equal(f.dispatcher.calls.length, 1, '同一激活只投一次续跑')
+  assert.deepEqual(f.pushed.map(item => item.status), ['progress'], '没有 blocked 通知')
+  assert.ok(f.logs.some(([event]) => event === 'task.auto-resume.in-flight'), '在途挡住要留审计')
+  f.db.close()
+})
+
+test('硬 1 次：间隔 200ms 第二条 stopReason=error → 一定落 waiting_user（不再投第二次）', async () => {
+  const f = await setup({ dispatcher: fakeDispatcher({ delayMs: 20 }) })
+  f.reporter.report({ taskId: f.task.id, stopReason: 'error', source: 'dispatcher' })
+  // 等第一条真正投完（在途标记释放）
+  await waitUntil(() => getTask(f.db, f.task.id).attempts === 1, { label: '第一条续跑投递完成' })
+  await new Promise(resolve => setTimeout(resolve, 200))
+  const second = f.reporter.report({ taskId: f.task.id, stopReason: 'error', source: 'startup-recovery' })
+  assert.equal(second.action, 'waiting-user')
+  const after = getTask(f.db, f.task.id)
+  assert.equal(after.status, 'waiting_user')
+  assert.equal(after.resume_count, AUTO_RESUME_LIMIT, '预算不再涨')
+  assert.equal(f.dispatcher.calls.length, 1, '只投一次')
+  assert.match(after.question, /自动续跑已用过 1 次/)
+  f.db.close()
+})
+
+test('投递挂死：等满上限就按失败落 waiting_user，并释放写域 hold（不再无限占目录）', async () => {
+  const dir = tempDir()
+  const f = await setup({ config: { sameDirGuard: 'require' }, targetDir: dir, dispatcher: fakeDispatcher({ hang: true }), deliveryTimeoutMs: 20 })
+  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'error', source: 'dispatcher' })
+  assert.equal(outcome.action, 'auto-resumed', '投递在后台进行，结算先给「已发起」')
+
+  await waitUntil(() => getTask(f.db, f.task.id).status === 'waiting_user', { label: '投递超时落 waiting_user' })
+  const after = getTask(f.db, f.task.id)
+  assert.match(after.question, /自动续跑投递失败/)
+  assert.match(after.question, /没有返回/, '原因要写明是超时（不是会话不可达）')
+  assert.equal(after.resume_count, AUTO_RESUME_LIMIT, '超时同样不还预算（发起即计数）')
+  assert.equal(isWriteHeld(f.task.id), false, '超时后必须释放写域 hold，别把目标目录锁到 TTL')
+  assert.equal(getTask(f.db, f.waiter.id).status, 'waiting_dep', '下游仍不连坐')
   f.db.close()
 })
 

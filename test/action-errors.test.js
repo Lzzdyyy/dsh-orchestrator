@@ -25,7 +25,7 @@ test('面板失败结果统一是 { ok:false, code, error }', () => {
   assert.doesNotMatch(result.error, /t-x/)
   const retry = panelFailure('RETRY_NOT_ALLOWED', { label: '甲', statusLabel: '进行中' })
   assert.equal(retry.code, 'RETRY_NOT_ALLOWED')
-  assert.match(retry.error, /只有失败或会话丢失/)
+  assert.match(retry.error, /只有失败、会话丢失或等你决定/)
 })
 
 test('工具层文案复用同一张表，保持字符串契约', () => {

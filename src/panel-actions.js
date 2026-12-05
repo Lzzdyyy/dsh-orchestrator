@@ -411,7 +411,8 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
   const retry = async taskId => {
     const task = getTask(db, String(taskId ?? ''))
     if (task === undefined) return panelFailure('TASK_NOT_FOUND', { taskId })
-    // 门控：只允许 failed/orphaned；running/等待中/终态都不给重派。
+    // 门控：只允许能力表标了 retryable 的状态（failed / orphaned / waiting_user）；
+    // running / 排队 / waiting_dep / 终态都不给重派。
     if (!RETRYABLE.has(task.status)) {
       return panelFailure('RETRY_NOT_ALLOWED', { label: taskLabel(task), statusLabel: statusLabel(task.status) })
     }
@@ -421,8 +422,9 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     if (existing !== undefined) {
       return { ok: true, taskId: existing.id, status: existing.status, already: true, retryOf: task.id }
     }
+    // 排除自己：waiting_user 也是活跃态，重派它时不能拿它自己当「已有活跃同目标任务」。
     const duplicate = listTasks(db, { active: true })
-      .find(item => item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
+      .find(item => item.id !== task.id && item.title.trim() === task.title.trim() && item.goal.trim() === task.goal.trim())
     if (duplicate !== undefined) {
       return panelFailure('RETRY_DUPLICATE_ACTIVE', { label: taskLabel(duplicate), statusLabel: statusLabel(duplicate.status) })
     }

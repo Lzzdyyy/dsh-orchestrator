@@ -182,8 +182,9 @@ export async function openLedger(stateDir) {
     // 子会话工具失败的结构化快照（最近一次）：只写这一列，不参与状态机、不伪造活跃时间。
     // 旧库/存量行 NULL = 没有记录；坏 JSON 读取侧按 null 处理（见 src/failure-record.js）。
     if (!taskColumns.includes('last_failure_json')) db.exec('ALTER TABLE tasks ADD COLUMN last_failure_json TEXT')
-    // v0.24 resume：resume_count 数「收尾后被冷恢复」的次数（与 activation 轮数 attempts 分开，度量里要
-    // 能单独算复用率）；last_stop_reason 记最近一次结算的 stopReason（旧库存量行都是 NULL）。
+    // v0.24 resume：resume_count 数**自动续跑**的次数（发起即 +1，是 1 次预算的唯一证据；协调者手动 resume
+    // 不占预算、也不写这一列）；与 activation 轮数 attempts 分开。last_stop_reason 记最近一次结算的 stopReason
+    // （旧库存量行都是 NULL）。
     if (!taskColumns.includes('resume_count')) db.exec('ALTER TABLE tasks ADD COLUMN resume_count INTEGER NOT NULL DEFAULT 0')
     if (!taskColumns.includes('last_stop_reason')) db.exec('ALTER TABLE tasks ADD COLUMN last_stop_reason TEXT')
     // 工作台 v1（P11）L1：计划日（人工排期，纯展示）。旧库/存量行 NULL = 未排期。
@@ -818,7 +819,10 @@ export function incrementAttempts(db, id) {
   return getTask(db, id)
 }
 
-/** v0.24：续跑次数（收尾后冷恢复原会话）。与 attempts 分工：续跑时两者都 +1，追问只 +1 attempts。 */
+/**
+ * v0.24：自动续跑次数（收尾后冷恢复原会话）。只有 `src/auto-resume.js` 调它，且在**发起续跑**时即 +1；
+ * 协调者手动 resume 不写这一列（不占自动预算）。与 attempts 分工：自动续跑成功时两者都 +1，追问只 +1 attempts。
+ */
 export function incrementResumeCount(db, id) {
   db.prepare('UPDATE tasks SET resume_count = resume_count + 1 WHERE id = ?').run(id)
   return getTask(db, id)

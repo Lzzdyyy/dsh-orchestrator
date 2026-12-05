@@ -47,6 +47,8 @@ export const STATUSES = Object.freeze([
  * - `delivered`：`active:true`（还在等人确认）且 `followup:true`（追问窗口），但不算终态。
  * - `orphaned`：`terminal:true` 且 `retryable:true`——会话丢了可以重派，流程上它已经结束；
  *   子会话 durable 时还能 resume 回来（这是重启后「别新开一条」的默认出口）。
+ * - `waiting_user`：`waiting:true` 且 `retryable:true`——等协调者决定的停顿态，两条路都可走：
+ *   追加消息续跑原会话，或用同一份 brief 重派新任务（落点的 `options` 里给了这两条，得真能执行）。
  * - `waiting_dep` / `pending`：`active:true` 但 `followup:false`（还没有子会话可投递）。
  */
 export const STATUS_CAPS = Object.freeze({
@@ -67,7 +69,7 @@ export const STATUS_CAPS = Object.freeze({
   }),
   waiting_user: Object.freeze({
     active: true, followup: true, resumable: true, deletable: false, terminal: false, releases: false,
-    retryable: false, resume: false, waiting: true, liveness: false, catalog: true,
+    retryable: true, resume: false, waiting: true, liveness: false, catalog: true,
     watchdog: false, planSettled: false,
   }),
   waiting_auth: Object.freeze({
@@ -134,7 +136,8 @@ export const statusesWith = cap => STATUSES.filter(status => hasCap(status, cap)
  * v0.24（resume）重开三条边，**只给 `task_message({ action:'resume' })` 用**：`failed → running`、
  * `orphaned → running`（失败/重启收尾但子会话仍 durable，冷恢复接着跑）、`done → running`（仅限
  * `close_reason='timeout'`；行级白名单在 src/resume.js 的 resumeGate，转移表表达不了行级条件）。
- * 这不是「复活」：retry 才是新任务；resume 是同一 task_id 的同一子会话继续，`attempts`/`resume_count` 自增。
+ * 这不是「复活」：retry 才是新任务；resume 是同一 task_id 的同一子会话继续，`attempts` 自增
+ * （`resume_count` 只记自动续跑，手动 resume 不占那 1 次预算）。
  */
 export const TRANSITIONS = Object.freeze({
   waiting_dep: Object.freeze(['pending', 'failed', 'cancelled']),
@@ -164,4 +167,3 @@ export function nextStatus(from, to) {
 
 /** 目标状态的全部入边来源（测试与文档核对用：能查出「某状态还有没有入边」）。 */
 export const sourcesOf = to => STATUSES.filter(from => canTransition(from, to))
-

@@ -33,7 +33,7 @@
 // | plan-save.js | db, log, workspaceRoot, findTaskInput, sanitizeFacing |
 // | artifact-save.js | db, workspaceRoot, findTaskInput |
 // | capability-pack.js | capabilityPacks |
-// | model-routes.js | llm |
+// | model-routes.js | llm, requireMain |
 // | role-manage.js | roles, persistRoles, llm, requireMain |
 //
 // 没用到的键不出现（14 个工厂各自解构最小的面）：例如 task_list 只拿 db + staleMinutes + requireMain；
