@@ -67,7 +67,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     }
     return backend
   }
-  // 只做形状校验（创建期用）：键白名单 + provider/model 必填 + 非空且无首尾空白。
+  // 只做形状校验：键白名单 + provider/model 必填 + 非空且无首尾空白。
   const validateWorkerShape = worker => {
     if (worker === null || typeof worker !== 'object' || Array.isArray(worker)
       || Object.keys(worker).some(key => !['provider', 'model', 'reasoningEffort'].includes(key))
@@ -837,7 +837,6 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
   }
 
   return {
-    validateWorkerShape,
     slug(title) {
       return slugify(title)
     },

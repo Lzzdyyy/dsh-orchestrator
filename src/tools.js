@@ -1562,15 +1562,6 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
         log('task.create.rejected', { agentId, detail: { reason: 'access-plan-conflict', callId } })
         throw new TaskCreatePermissionConflict('完整访问（access:"full"）与计划模式（planFirst）互斥。计划任务须保留 planFirst:true，省略 access。')
       }
-      let worker
-      if (args.worker !== undefined) {
-        if (typeof dispatcher.validateWorkerShape !== 'function') return 'WORKER_UNSUPPORTED'
-        try {
-          worker = dispatcher.validateWorkerShape(args.worker)
-        } catch {
-          return 'INVALID_WORKER'
-        }
-      }
       // P2-2：续跑轮次预算。只认 0–50 的整数；非法值明确拒绝，不静默降级成 0
       // （「我配了续跑但它没跑」是最难排的一类问题）。
       const goalRounds = normalizeGoalRounds(args.goalRounds)
@@ -1838,8 +1829,9 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       }
       // JSON.stringify 会丢掉 undefined，无 target 时 brief 与旧版一致；只读/计划/完整访问/经验/验收才写入标记。
       const brief = {
+        // worker 原样进快照：形状/授权/路由的唯一校验点是派发期（dispatch.validateWorker），
+        // 创建期不再预校验一遍（同一份数据验两次只换来一个更早的错误提示）。
         ...args,
-        ...(worker === undefined ? {} : { worker }),
         // 清洗后的标题：brief_json 是 task_detail 的原文来源，不能让裸编号从这里回流出用户面。
         title,
         // 存规范化后的 spec（command 仍是 argv 数组 + 毫秒超时），不存原始入参：快照要稳定可重放。

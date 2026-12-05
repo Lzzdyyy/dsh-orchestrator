@@ -156,16 +156,25 @@ test('native worker pins survive the ledger, authorize from the session event, a
     const rows = () => listTasks(db)
     assert.deepEqual(rows().find(task => task.title === 'first').brief.worker, pin)
     assert.match(rows().find(task => task.title === 'second').error, /WORKER_START_FAILED/)
-    // 创建期只做结构：未知键 / 空白 model / 缺 model 一律 INVALID_WORKER。
-    assert.match(await create('unknown option', { ...pin, access: 'full' }), /INVALID_WORKER/)
-    assert.match(await create('blank model', { provider: 'fixture', model: ' ' }), /INVALID_WORKER/)
-    assert.match(await create('missing model', { provider: 'fixture' }), /INVALID_WORKER/)
+    // 形状校验只有派发期一处（创建期不再预校验）：未知键 / 空白 model / 缺 model 照常建任务，
+    // 派发期拦成 INVALID_WORKER —— 回执仍是同一次 task_create 的失败文本，台账多一条 failed。
+    for (const [title, bad] of [
+      ['unknown option', { ...pin, access: 'full' }],
+      ['blank model', { provider: 'fixture', model: ' ' }],
+      ['missing model', { provider: 'fixture' }],
+    ]) {
+      assert.match(await create(title, bad), /INVALID_WORKER/)
+      assert.equal(rows().find(task => task.title === title).status, 'failed')
+      assert.match(rows().find(task => task.title === title).error, /INVALID_WORKER/)
+    }
+    // 三次都止步于派发期校验：一个子会话都没起。
+    assert.equal(specs.length, 3)
     // 授权与路由留在派发期：创建成功、派发失败。
     await create('unknown effort', { ...pin, reasoningEffort: 'invalid' })
     assert.match(rows().find(task => task.title === 'unknown effort').error, /WORKER_ROUTE_UNAVAILABLE/)
     await create('outside allowlist', { provider: 'fixture', model: 'outside' })
     assert.match(rows().find(task => task.title === 'outside allowlist').error, /WORKER_NOT_AUTHORIZED/)
-    assert.equal(rows().length, 5)
+    assert.equal(rows().length, 8)
 
     // 纯函数层：事件读取与授权判定的三条语义（无策略 = 只允许父路由）。
     assert.equal(readAllowedRoutes(parent.session).kind, 'present')
