@@ -13,6 +13,8 @@
 import { deliverableOf as artifactKindOf } from './artifact/location.js'
 // P1-C 文案单源：交付指令与 task_detail / 文档 / 协调者 policy 共用 src/copy.js 的句子。
 import { ADVANCE_NOTICE_HINT, DELIVERED_HINT, DELIVERY_LINES, PENDING_DECISION_NOTICE, PROGRESS_NOTICE_HINT } from './copy.js'
+// worktree 状态问「哪几个状态算有检出路径」——查事实表，不在这里再写一份状态列表。
+import { worktreeHasCap } from './worktree/facts.js'
 
 export { DELIVERED_HINT, ADVANCE_NOTICE_HINT }
 
@@ -223,7 +225,7 @@ const worktreeBlock = item => {
   const worktree = item?.worktree
   if (worktree === null || worktree === undefined) return ''
   const state = worktree.state
-  if (state === 'created' || state === 'reused' || state === 'cleaned') {
+  if (worktreeHasCap(state, 'hasCheckout')) {
     const branch = typeof worktree.branch === 'string' && worktree.branch !== '' ? worktree.branch : '未知'
     const path = typeof worktree.path === 'string' && worktree.path !== '' ? worktree.path : '未知'
     return `\n  隔离：产物在分支 ${branch} 的检出目录 ${path}，合并到你当前分支由你决定`

@@ -972,14 +972,27 @@ test('P9 视图接线：task_status 隔离行、task_list「·隔离」、通知
   assert.equal(plainStatus.includes('隔离：'), false)
 
   // 通知：隔离任务带「产物在分支 X 的检出目录 Y，合并由你决定」。
+  // 三种隔离状态各走一条通知行（已隔离 / 已降级 / 创建失败）——通知文案只有这一处实现，状态判定查
+  // worktree/facts 的能力表，不再由别处各自维护状态列表。
   const texts = []
   const notifier = createNotifier({ mergeWindowMs: 0, send: text => { texts.push(text); return true } })
   notifier.push({
     taskId: task.id, title: '视图任务', status: 'done', summary: '完成',
     worktree: { state: 'created', branch: 'orch/t-1', path: 'C:/repo/.agents/worktrees/t-1' },
   })
+  notifier.push({
+    taskId: 't-degraded', title: '降级任务', status: 'done', summary: '完成',
+    worktree: { state: 'degraded' },
+  })
+  notifier.push({
+    taskId: 't-failed', title: '建树失败任务', status: 'failed', summary: '失败',
+    worktree: { state: 'failed', error: 'BRANCH_EXISTS' },
+  })
   await notifier.drain()
-  assert.match(texts.join('\n'), /合并到你当前分支由你决定/)
+  const notified = texts.join('\n')
+  assert.match(notified, /合并到你当前分支由你决定/)
+  assert.match(notified, /未隔离（目标不是 git 仓库，已降级）/)
+  assert.match(notified, /隔离：创建失败（BRANCH_EXISTS）/)
   db.close()
 })
 

@@ -83,8 +83,8 @@ export function renderTaskDetail(task = {}, { dependencies = '', experience, art
   const brief = task.brief ?? {}
   // P9：隔离任务的「工作目录」是检出目录（派发时 target_dir 已换算成「检出 + 原 target 偏移」），
   // brief.target 仍是用户原始目录，所以这里优先用 target_dir，否则子会话会去写用户工作树。
-  // 「工作目录用检出目录」的状态只有真的建好检出的两个（`hasCheckout` 能力 + 排除已清理）。
-  const checkoutTarget = worktreeHasCap(task.worktree_state, 'hasCheckout') && task.worktree_state !== 'cleaned'
+  // 「工作目录用检出目录」的状态只有检出真的还在的两个（`liveCheckout` 能力）。
+  const checkoutTarget = worktreeHasCap(task.worktree_state, 'liveCheckout')
     ? text(task.target_dir)
     : ''
   // F：没有显式 target 的任务按「继承协调者 cwd」归一（`brief.inheritedTarget`，task_create 写入）——

@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setTaskWorktree } from '../ledger.js'
-import { WORKTREE_STATES, worktreeHasCap, worktreeStatesWith } from './facts.js'
+import { worktreeHasCap, worktreeStatesWith } from './facts.js'
 import { text as trim } from '../util.js'
 
 /** 单条 git 命令的超时（宿主侧，探测/建树都在派发前，不能拖住派发）。 */
@@ -418,7 +418,7 @@ export function createWorktreeService({ exec = runGit, now = Date.now, recentDay
  *  `created` 不在这里：派发期它已经是建好的状态，再走一遍会重复建树。 */
 export const WORKTREE_DISPATCH_STATES = Object.freeze([
   ...worktreeStatesWith('needsCreate'),
-  ...WORKTREE_STATES.filter(state => state === 'reused'),
+  'reused',
 ])
 
 /**
@@ -537,8 +537,7 @@ export async function cleanupTaskWorktree({ db, task, service, log = () => {} } 
   const mode = task?.brief?.worktreeCleanup
   if (mode !== 'checkout-only' && mode !== 'full') return { ok: true, skipped: true }
   // 清理前置：只有「有检出」的状态才谈得上清（created/reused；cleaned 已经清过了，幂等跳过）。
-  if (!worktreeHasCap(task.worktree_state, 'hasCheckout') || task.worktree_state === 'cleaned'
-    || trim(task.worktree_path) === '') {
+  if (!worktreeHasCap(task.worktree_state, 'liveCheckout') || trim(task.worktree_path) === '') {
     return { ok: true, skipped: true }
   }
   let result

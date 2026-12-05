@@ -5,6 +5,9 @@
 // 能力表若放在其中一边，另一边在模块求值期调用派生函数会撞 TDZ。放在无依赖的叶子里两边都能安全 import。
 //
 // 语义差异是**有意**的（审计 §2.4 的 7 份列表），字段各自回答一个具体问题，别再合并成一份。
+// 收敛口径：7 份本地列表已全部改成查这张表——写域隔离判定、派发建树、列表小标、详情行、通知、
+// 重派快照、清理前置。剩下的 `state === 'cleaned'` / `=== 'degraded'` 这类**单点判断**保留在调用方
+// （它们问的是「这一次的具体事实」，不是「哪几个状态算某类」）；新增状态仍然只改这张表。
 
 /** 台账 / 工具返回里的隔离状态（`requested` 是派发前的待建状态）。 */
 export const WORKTREE_STATES = Object.freeze([
@@ -14,7 +17,7 @@ export const WORKTREE_STATES = Object.freeze([
 /**
  * worktree 状态 → 能力（唯一事实源，审计 §2.4）。
  *
- * 为什么需要：8 个状态散落在 7 份独立列表里（`write/guard` 的隔离判定、`worktree/service.js` 的派发建树、
+ * 为什么需要：8 个状态曾散落在 7 份独立列表里（`write/guard` 的隔离判定、`worktree/service.js` 的派发建树、
  * `hasCheckout`、列表小标、详情行、通知、重派快照、清理前置），**语义差异是合理的**——
  * 「要不要建树」≠「有没有检出」≠「占不占目录」≠「要不要显示小标」——但没有任何一处文档解释这些差异，
  * 且每次新增状态（degraded/rejected/failed/cleaned 分两批加）都要改 7 个地方。
@@ -23,57 +26,59 @@ export const WORKTREE_STATES = Object.freeze([
  * 字段各自回答一个具体问题：
  *   occupiesTarget —— 占着原 target 目录吗？（同写域并发判定用；`requested` 注定在检出里跑，不占）
  *   needsCreate    —— 派发前要真建检出吗？（`reused` 只需换算 target，`created` 已建好）
- *   hasCheckout    —— 有没有可用的检出目录（有路径、能交付、能清理）？
- *   showsBadge     —— 面板/列表/详情要不要标「隔离」？
+ *   hasCheckout    —— 台账里记着检出路径吗？（含 `cleaned`：路径留着做历史，目录已经没了）
+ *   liveCheckout   —— 检出目录真的还在吗？（只有 `created` / `reused`；详情行、列表小标、复用候选、
+ *                     清理前置问的都是这个——`cleaned` 以前靠调用方各自补 `&& state !== 'cleaned'`）
  *   retryable      —— 重派时要不要沿用/重建检出？
- *   notifyIsolated —— 通知里要说「产物在检出目录，合并由你决定」吗？
+ *   isolationTracked —— 这条任务走过隔离流程吗？（`none`=没要隔离、`rejected`=创建期就拒了，都不算；
+ *                     通知条目要不要带 worktree 块问的是这个）
  */
 export const WORKTREE_STATE_CAPS = Object.freeze({
   // 不隔离：目标不是 git 仓库或用户/配置没要隔离，仍在原工作树里跑。
   none: Object.freeze({
     occupiesTarget: true, needsCreate: false, hasCheckout: false,
-    showsBadge: false, retryable: false, notifyIsolated: false,
+    liveCheckout: false, retryable: false, isolationTracked: false,
   }),
   // 待建检出：派发时才建。此时 target_dir 还没换算成检出目录，但任务**注定**在检出里跑，不占原目录。
   requested: Object.freeze({
     occupiesTarget: false, needsCreate: true, hasCheckout: false,
-    showsBadge: false, retryable: false, notifyIsolated: false,
+    liveCheckout: false, retryable: false, isolationTracked: true,
   }),
   // 已隔离：检出已建好，任务在检出里跑。
   created: Object.freeze({
     occupiesTarget: false, needsCreate: false, hasCheckout: true,
-    showsBadge: true, retryable: true, notifyIsolated: true,
+    liveCheckout: true, retryable: true, isolationTracked: true,
   }),
   // 复用已有检出：只需换算 target_dir，不调任何 git。
   reused: Object.freeze({
     occupiesTarget: false, needsCreate: false, hasCheckout: true,
-    showsBadge: true, retryable: true, notifyIsolated: true,
+    liveCheckout: true, retryable: true, isolationTracked: true,
   }),
   // 降级（目标不是 git 仓库）：**仍在原工作树里写**，所以继续占目录、也不给装依赖提示。
   degraded: Object.freeze({
     occupiesTarget: true, needsCreate: false, hasCheckout: false,
-    showsBadge: false, retryable: false, notifyIsolated: false,
+    liveCheckout: false, retryable: false, isolationTracked: true,
   }),
   // 创建期拒绝：没有隔离、也没有检出；派发照常按普通任务跑（调用方决定是否拒绝创建）。
   rejected: Object.freeze({
     occupiesTarget: true, needsCreate: false, hasCheckout: false,
-    showsBadge: false, retryable: false, notifyIsolated: false,
+    liveCheckout: false, retryable: false, isolationTracked: false,
   }),
   // 建树失败：任务被标 failed；重派时按原基线重建（检出可能不存在）。
   failed: Object.freeze({
     occupiesTarget: true, needsCreate: false, hasCheckout: false,
-    showsBadge: false, retryable: true, notifyIsolated: false,
+    liveCheckout: false, retryable: true, isolationTracked: true,
   }),
   // 检出已清理：路径还在台账里（历史可查），但目录没了；重派时重建。
   cleaned: Object.freeze({
     occupiesTarget: true, needsCreate: false, hasCheckout: true,
-    showsBadge: true, retryable: true, notifyIsolated: true,
+    liveCheckout: false, retryable: true, isolationTracked: true,
   }),
 })
 
 /** 能力字段清单（派生列表与测试都按它遍历）。 */
 export const WORKTREE_CAP_KEYS = Object.freeze([
-  'occupiesTarget', 'needsCreate', 'hasCheckout', 'showsBadge', 'retryable', 'notifyIsolated',
+  'occupiesTarget', 'needsCreate', 'hasCheckout', 'liveCheckout', 'retryable', 'isolationTracked',
 ])
 
 const trim = value => (typeof value === 'string' ? value.trim() : '')

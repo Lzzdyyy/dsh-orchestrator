@@ -162,13 +162,7 @@ export function requestOfTask(task = {}) {
 }
 
 /** 是否隔离任务（台账列是唯一真相）。 */
-export const isWorktreeTask = task => WORKTREE_STATES.includes(task?.worktree_state)
-  && task.worktree_state !== 'none'
-  && task.worktree_state !== 'rejected'
-
-/** 真的建了检出（有路径、能交付、能清理）的状态（`hasCheckout` 能力 + 路径非空）。 */
-export const hasCheckout = task => worktreeHasCap(task?.worktree_state, 'hasCheckout')
-  && trim(task?.worktree_path) !== ''
+export const isWorktreeTask = task => worktreeHasCap(task?.worktree_state, 'isolationTracked')
 
 /**
  * 第一步机械映射：只看结构化字段 + 配置 + 互斥规则 + 台账里的可复用检出。
@@ -277,7 +271,7 @@ export function reusableCheckoutCandidates({ tasks = [], groupId = null, depends
   const deps = new Set(Array.isArray(dependsOn) ? dependsOn : [])
   // 可复用的检出必须是「目录真的还在」的两种状态（cleaned 的目录已删，复用会拿到空目录）。
   const usable = (Array.isArray(tasks) ? tasks : []).filter(task => task?.worktree_path
-    && ['created', 'reused'].includes(task.worktree_state))
+    && worktreeHasCap(task.worktree_state, 'liveCheckout'))
   const upstream = usable.filter(task => deps.has(task.id))
   const sameGroup = groupId === null || groupId === undefined ? [] : usable.filter(task => task.group_id === groupId)
   const seen = new Set()
@@ -346,7 +340,7 @@ export function worktreeStatusLine(task = {}) {
   const branch = trim(task.worktree_branch)
   const path = trim(task.worktree_path)
   const base = trim(task.worktree_base)
-  if (state === 'created' || state === 'reused' || state === 'cleaned') {
+  if (worktreeHasCap(state, 'hasCheckout')) {
     const parts = [
       `隔离：${WORKTREE_STATE_LABEL[state]}`,
       branch === '' ? '分支 -' : `分支 ${branch}`,
@@ -363,10 +357,10 @@ export function worktreeStatusLine(task = {}) {
   return `隔离：${WORKTREE_STATE_LABEL[state]}｜决定 ${sourceText}`
 }
 
-/** `task_list` 行尾标记：只有真的隔离了才加「·隔离」（`showsBadge` 能力，排除已清理）。 */
+/** `task_list` 行尾标记：只有检出还在才加「·隔离」（`liveCheckout` 能力；已清理的目录没了，不标）。 */
 export function worktreeListMarker(task = {}) {
   const state = task.worktree_state
-  return worktreeHasCap(state, 'showsBadge') && state !== 'cleaned' ? `·${WORKTREE_LIST_MARKER}` : ''
+  return worktreeHasCap(state, 'liveCheckout') ? `·${WORKTREE_LIST_MARKER}` : ''
 }
 
 /** 通知条目里的 worktree 块（tools.task_report 与结算通知共用同一口径）。 */
@@ -379,25 +373,10 @@ export const notifyWorktreeOf = task => (isWorktreeTask(task)
   }
   : undefined)
 
-/** 通知里的隔离行（产物在检出目录 → 用户工作树里没有这些改动，必须说清）。 */
-export function worktreeNotifyLine(item = {}) {
-  const worktree = item.worktree
-  if (worktree === null || worktree === undefined) return ''
-  const state = worktree.state
-  if (state === 'created' || state === 'reused' || state === 'cleaned') {
-    const branch = trim(worktree.branch) || '未知'
-    const path = trim(worktree.path) || '未知'
-    return `隔离：产物在分支 ${branch} 的检出目录 ${path}，合并到你当前分支由你决定`
-  }
-  if (state === 'degraded') return `隔离：未隔离（目标不是 git 仓库，已降级）；产物落在当前工作树`
-  if (state === 'failed') return `隔离：创建失败（${worktree.error ?? '未知原因'}）`
-  return ''
-}
-
 /** `task_detail` 给子会话的隔离说明（只需知道「在哪个目录、在哪个分支」，不要它碰分支）。 */
 export function worktreeDetailLines(task = {}) {
   // 只有「检出真的可写」的两个状态给这段说明；cleaned 的目录已经没了，说了会误导。
-  if (!['created', 'reused'].includes(task.worktree_state)) return []
+  if (!worktreeHasCap(task.worktree_state, 'liveCheckout')) return []
   const path = trim(task.worktree_path)
   const branch = trim(task.worktree_branch)
   return [

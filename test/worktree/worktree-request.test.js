@@ -8,7 +8,7 @@ import {
   REQUIRED_SKIP_HINT, WORKTREE_STATES, askBranchHint, branchChoiceText, branchNameProblem,
   decideWorktreeFacts, decideWorktreeIntent, findReusableCheckout, isWorktreeTask, notifyWorktreeOf,
   parseWorktreeRequest, requestOfTask, reusableCheckoutCandidates, worktreeDetailLines, worktreeListMarker,
-  worktreeNoteLines, worktreeNotifyLine, worktreeStatusLine,
+  worktreeNoteLines, worktreeStatusLine,
 } from '../../src/worktree/request.js'
 import { loadConfig } from '../../src/config.js'
 
@@ -261,10 +261,6 @@ test('P9 视图：任务卡小标只给真的隔离任务；普通任务没有 w
   assert.deepEqual(notifyWorktreeOf({ worktree_state: 'created', worktree_branch: 'b', worktree_path: 'p' }), {
     state: 'created', branch: 'b', path: 'p', error: null,
   })
-  assert.match(worktreeNotifyLine({ worktree: { state: 'created', branch: 'orch/t-1', path: 'C:/w' } }), /合并到你当前分支由你决定/)
-  assert.match(worktreeNotifyLine({ worktree: { state: 'degraded' } }), /已降级/)
-  assert.equal(worktreeNotifyLine({ worktree: { state: 'none' } }), '')
-  assert.equal(worktreeNotifyLine({}), '')
 })
 
 test('P9 文案：task_create 说明、多分支询问、task_detail 都给正确的下一步', () => {
