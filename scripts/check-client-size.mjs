@@ -50,6 +50,14 @@
 // 复核（0.32.0 实测）：加入能力包面板后 dist/client.js = 163,160 B（159.3 KiB，余 680 B）。
 // 再加功能前先按上表核对，超了先复用现有卡片/样式，再谈抬预算。
 //
+// 预算变更（结构收敛重构，用户拍板「先拆分、尺寸后续放宽」）：212 KiB → **214 KiB**。
+// 原因：这一轮**没有新功能**，只把两个巨石文件按模块拆开——`client/src/views.js`(2147 行) 拆成
+// `views.js` 门面 + `views/{confirm-dialog,primitives,launcher,tasks-panel}.js`，
+// `client/src/workbench.js`(1132 行) 拆成门面 + `workbench/{nav,overview,groups,task-card,graph,dock,
+// group-page,schedule,automations,review,shared}.js`。源码不许 import react，所以每个模块都要
+// `createXxx(deps)` 工厂包装 + 一次 deps 解构，15 个模块净增 1,514 B（实测 217,028 → 218,542 B）。
+// 这是**拆分本身的成本**，不是新视图/新样式；抬 2 KiB 后实测余 594 B，规矩不变：再加功能仍先砍范围。
+//
 // 口径：只算 `dist/client.js`（平台按 exports["./client"] 原样 serve 的那个文件）。
 // sourcemap 保留（`dist/client.js.map`），不计入预算——它不随页面加载，只服务排障。
 //
@@ -60,8 +68,8 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-/** 预算（字节）：212 KiB。0.37.0 界面系统重做 176 → 200 KiB；未发布 0.52.0 角色编辑器由用户拍板 200 → 212 KiB。 */
-export const CLIENT_SIZE_LIMIT = 212 * 1024
+/** 预算（字节）：214 KiB。0.37.0 界面系统重做 176 → 200 KiB；0.52.0 角色编辑器 200 → 212 KiB；结构收敛重构 212 → 214 KiB。 */
+export const CLIENT_SIZE_LIMIT = 214 * 1024
 
 /** 人类可读：`75.5 KB (77315 B)`。 */
 export const formatSize = bytes => `${(bytes / 1024).toFixed(1)} KB (${bytes} B)`

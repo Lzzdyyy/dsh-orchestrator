@@ -25,6 +25,20 @@ export function clientSource() {
   return sourceFilesOf(base, ['.js', '.jsx']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
 }
 
+/**
+ * 客户端某个模块的源码全文：门面 `client/src/<name>.js` + 同名目录 `client/src/<name>/**`。
+ *
+ * 为什么不用 `clientComponent()`：`clientComponent` 只能切「一个声明到下一个同缩进兄弟」，
+ * 模块按页面拆成多文件之后，同一个模块的 JSX 会散在几个文件里（例：工作台三个二次确认分别在
+ * groups / group-page / automations）。这里按模块边界取全文，模块内怎么拆文件都不影响断言。
+ */
+export function clientModuleSource(name) {
+  const base = new URL('../client/src/', import.meta.url)
+  const files = sourceFilesOf(base, ['.js', '.jsx'])
+    .filter(file => file === `${name}.js` || file.startsWith(`${name}/`))
+  return files.map(file => readFileSync(new URL(file, base), 'utf8')).join('\n')
+}
+
 /** 服务端源码全文（`src/**`）：字段口径这类「整个服务端」的源码断言用它（拆文件后仍成立）。 */
 export function serverSource() {
   const base = new URL('../src/', import.meta.url)

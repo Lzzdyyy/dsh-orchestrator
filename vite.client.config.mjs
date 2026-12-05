@@ -21,8 +21,10 @@ export default defineConfig({
   //   （见 client.js 的 createUi(h) / createViews({ h, ... })），不需要每文件 import、也不引入
   //   `react/jsx-runtime`（平台只认 factory 里那份 React，双 React 会废掉 hooks）；
   // - 不开 fragment：`<>` 会编译成未定义的 `Fragment`；要分组就直接用数组。
+  // - include 覆盖 `client/src/**`（含 views/ 与 workbench/ 子目录）：组件按模块拆文件后，
+  //   子目录里的 `.js` 同样含 JSX，必须一起走 esbuild 的 jsx loader。
   esbuild: {
-    include: /[\\/]client[\\/]src[\\/][^\\/]+\.js$/,
+    include: /[\\/]client[\\/]src[\\/].+\.js$/,
     exclude: [],
     loader: 'jsx',
     jsxFactory: 'h',

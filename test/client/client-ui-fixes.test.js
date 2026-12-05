@@ -10,11 +10,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { clientComponent, clientSource, clientStyles } from '../helpers.js'
+import { clientComponent, clientModuleSource, clientSource, clientStyles } from '../helpers.js'
 
 // 源码断言扫 `client/src` 全体 / 按组件名取区域（不钉文件名）：组件拆文件后仍成立。
 const styles = clientStyles()
-const workbench = clientComponent('createWorkbench')
+const workbench = clientModuleSource('workbench')
 const views = clientSource()
 const packs = views
 const artifact = readFileSync(new URL('../../dist/client.js', import.meta.url), 'utf8')
