@@ -1,28 +1,26 @@
-// 产物文档族（`plan_save` / `artifact_save`）的工具工厂：只依赖注入的 ctx，不碰 `tools.js` 的其余部分。
-//
-// Step 2 的示范：这两个工具原本内联在 `createTools` 的 2600 行函数体里，搬出来以后
-// 「新增一个工具」的源码足迹 = 本模块 1 个 + `tools.js` 数组里 1 行（与 `src/pack/tool.js` 同一协议）。
-// 工具体与 schema 文案**逐字未改**（schema 指纹测试会拦任何一字之差）。
-import { listTasks, setTaskArtifacts, setTaskPlanPath } from './ledger.js'
-import { saveArtifactDocument } from './artifact-store.js'
-import { MAX_PLAN_CHARS, planSavedNote } from './plan-doc.js'
-import { PLAN_SAVE_TOOL_DESC } from './copy.js'
-import { isPlanTask } from './plan-mode.js'
-import { statusesWith } from './status-facts.js'
-import { taskLabel } from './task-label.js'
-import { objectSchema, str, wrap } from './tool-kit.js'
+// `plan_save`：计划落盘（P8 计划交付）。计划阶段是只读沙箱，本工具是子会话**唯一**被允许的写入口；
+// 路径不开放参数（文件名=任务名，目录固定「主会话工作区/reports/plans/」，安全化见 src/plan-doc.js）。
+import { listTasks, setTaskArtifacts, setTaskPlanPath } from '../ledger.js'
+import { saveArtifactDocument } from '../artifact-store.js'
+import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
+import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
+import { isPlanTask } from '../plan-mode.js'
+import { statusesWith } from '../status-facts.js'
+import { taskLabel } from '../task-label.js'
+import { objectSchema, str, wrap } from '../tool-kit.js'
 
 const WAITING_STATUS = new Set(statusesWith('waiting'))
 
 /**
- * @param {object} ctx
- * @param {object} ctx.db 台账
- * @param {(event: string, fields: object) => void} ctx.log 事件日志（失败不打断主流程，由调用方兜）
- * @param {() => string|undefined} ctx.workspaceRoot 主会话工作区（产物根）
- * @param {(raw: string) => {ok: boolean, task?: object, message?: string}} ctx.findTaskInput t-xxxx / tk- 统一解析
- * @param {(text: string) => string} ctx.sanitizeFacing 出口清洗（写入前把裸编号换成 tk-）
+ * @param {object} deps 统一工具上下文（见 src/tools/deps.js）
+ * @param {object} deps.db 台账
+ * @param {(event: string, fields: object) => void} deps.log 事件日志（失败不打断主流程，由调用方兜）
+ * @param {() => string|undefined} deps.workspaceRoot 主会话工作区（产物根）
+ * @param {(raw: string) => {ok: boolean, task?: object, message?: string}} deps.findTaskInput t-xxxx / tk- 统一解析
+ * @param {(text: string) => string} deps.sanitizeFacing 出口清洗（写入前把裸编号换成 tk-）
  */
-export function createPlanSaveTool({ db, log, workspaceRoot, findTaskInput, sanitizeFacing }) {
+export function createPlanSaveTool(deps) {
+  const { db, log, workspaceRoot, findTaskInput, sanitizeFacing } = deps
   const labelFor = task => taskLabel(task, { all: listTasks(db) })
   return wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
     task_id: str('任务编号，创建时给过'),
@@ -64,26 +62,5 @@ export function createPlanSaveTool({ db, log, workspaceRoot, findTaskInput, sani
       detail: { path: written.path, chars: written.chars, bytes: written.bytes, callId: exec?.callId },
     })
     return planSavedNote(written)
-  })
-}
-
-/**
- * @param {object} ctx
- * @param {object} ctx.db 台账
- * @param {() => string|undefined} ctx.workspaceRoot 主会话工作区（产物根）
- * @param {(raw: string) => {ok: boolean, task?: object, message?: string}} ctx.findTaskInput t-xxxx / tk- 统一解析
- */
-export function createArtifactSaveTool({ db, workspaceRoot, findTaskInput }) {
-  return wrap('artifact_save', '保存自己的阶段 Markdown 文档到任务产物目录（版本化，不开放工作区写权限）。', objectSchema({
-    task_id: str('自己的任务引用'), name: str('文档名称，不含路径'), content: str('Markdown 正文'),
-  }), async (args, exec) => {
-    const found = findTaskInput(args.task_id)
-    if (!found.ok) return found.message
-    const task = found.task
-    const caller = exec?.agent?.id ?? exec?.agent?.session?.id
-    if (!caller || !task.session_id || String(caller) !== String(task.session_id)) return '文档保存被拒绝：仅任务自己的执行者可保存。'
-    if (task.delivery_pending || (task.status !== 'running' && !WAITING_STATUS.has(task.status))) return '当前任务不接受新文档。'
-    const saved = saveArtifactDocument({ db, task, mainDir: workspaceRoot(), name: args.name, content: args.content, callId: exec?.callId })
-    return `文档已保存并登记：${saved.path}`
   })
 }

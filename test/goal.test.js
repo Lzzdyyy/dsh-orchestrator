@@ -188,7 +188,9 @@ test('P2-2 update：goalRounds>0 保留 armed 并同步 maxGoalRounds；goalRoun
 
 test('P2-2 静态：src/ 与 index.js 不再引用自建续跑器（模块 / 注入器 / turn-stopping 订阅）', () => {
   const root = new URL('../', import.meta.url)
-  const files = readdirSync(new URL('src/', root)).filter(name => name.endsWith('.js')).map(name => `src/${name}`)
+  // 工具层拆到 src/tools/** 后仍属同一扫描面（递归）。
+  const files = readdirSync(new URL('src/', root), { recursive: true }).map(String)
+    .filter(name => name.endsWith('.js')).map(name => `src/${name.replace(/\\/g, '/')}`)
   files.push('index.js')
   assert.equal(files.includes('src/keepalive.js'), false, 'src/keepalive.js 应已删除')
   for (const file of files) {

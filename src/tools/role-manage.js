@@ -18,8 +18,8 @@
 // 所以执行层 `requireMain` 只放行协调者名单成员；预设层再 deny 一次（纵深防御）。
 import {
   parentRouteOf, pickWorkerPin, policyCodeOf, policyKindOf, readAllowedRoutes, workerPinProblem, workerRouteAllowed,
-} from './worker-authorizer.js'
-import { objectSchema, str, wrap } from './tool-kit.js'
+} from '../worker-authorizer.js'
+import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
 export const ROLE_MANAGE_TOOL = 'role_manage'
@@ -235,13 +235,14 @@ export const ROLE_MANAGE_TOOL_DESC = '管理专家角色库（配置键 roles；
   + '读回来仍是旧值则是 "reload-required"（别当成已生效）。'
 
 /**
- * @param {object} options
- * @param {() => object[]} [options.roles] 当前角色表（运行时视图；不传则按 config.roles 解析）
- * @param {(nextRoles: object[]) => Promise<object>} [options.persistRoles] 写入口（index 注入 saveRoles）
- * @param {() => object} [options.llm] 宿主 llm 服务（惰性取；用于校验 effort）
- * @param {(exec: object) => string | undefined} [options.requireMain] 协调者闸门
+ * @param {object} deps 统一工具上下文（见 src/tools/deps.js）
+ * @param {() => object[]} [deps.roles] 当前角色表（运行时视图；不传则按 config.roles 解析）
+ * @param {(nextRoles: object[]) => Promise<object>} [deps.persistRoles] 写入口（index 注入 saveRoles）
+ * @param {() => object} [deps.llm] 宿主 llm 服务（惰性取；用于校验 effort）
+ * @param {(exec: object) => string | undefined} [deps.requireMain] 协调者闸门
  */
-export function createRoleManageTool({ roles, persistRoles, llm, requireMain } = {}) {
+export function createRoleManageTool(deps) {
+  const { roles, persistRoles, llm, requireMain } = deps
   return wrap(ROLE_MANAGE_TOOL, ROLE_MANAGE_TOOL_DESC, objectSchema({
     action: {
       type: 'string',

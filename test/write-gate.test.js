@@ -69,10 +69,10 @@ test('S2/S5：WRITE_GRANT_ACTIONS 覆盖六个写权限动作、approve 不登�
   const expected = [
     'src/panel-actions.js:message',
     'src/panel-actions.js:retry',
-    'src/tools.js:messageTask',
-    'src/tools.js:resumeTask',
-    'src/tools.js:retryTask',
-    'src/tools.js:task_create',
+    'src/tools/task-message.js:messageTask',
+    'src/tools/task-message.js:resumeTask',
+    'src/tools/task-message.js:retryTask',
+    'src/tools/task-create.js:task_create',
   ]
   const actual = WRITE_GRANT_ACTIONS.map(entry => `${entry.file}:${entry.fn}`)
   assert.deepEqual(actual.sort(), expected.sort())
@@ -102,16 +102,25 @@ test('S2/S5：WRITE_GRANT_ACTIONS 覆盖六个写权限动作、approve 不登�
 
 test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFollowupGuard/decideRegrantGuard）", () => {
   const banned = ['decideWriteGuard', 'decideFollowupGuard', 'decideRegrantGuard']
-  for (const file of ['src/tools.js', 'src/panel-actions.js']) {
+  // 工具层拆成每工具一个文件后，动作层 = 注册表 + src/tools/** + 面板动作，判定入口的禁令对整层成立。
+  const actionFiles = [
+    'src/tools.js',
+    'src/panel-actions.js',
+    ...sourceFiles().filter(file => file.startsWith('tools/')).map(file => `src/${file}`),
+  ]
+  for (const file of actionFiles) {
     const source = read(file)
-    const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'\.\/write-guard\.js'/g)]
+    const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'\.\.?\/write-guard\.js'/g)]
       .map(match => match[1])
       .join(',')
     for (const name of banned) {
       assert.equal(imports.includes(name), false, `${file} 不能从 write-guard import ${name}（判定入口只走 write-gate）`)
     }
     // 纯谓词/文案是允许的（S3' 的 allowlist，别把门面收口做成「什么都不能用」）。
-    assert.equal(imports.includes('taskTargetDir') || imports.includes('checkoutRejection'), true)
+    if (imports !== '') {
+      assert.equal(imports.includes('taskTargetDir') || imports.includes('checkoutRejection'), true,
+        `${file} 从 write-guard 只允许取纯谓词/文案（taskTargetDir / checkoutRejection）`)
+    }
   }
 })
 
@@ -120,13 +129,14 @@ test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 
   assert.deepEqual(hits.sort(), ['write-gate.js', 'write-hold.js'])
   const hold = read('src/write-hold.js')
   assert.equal(hold.includes('export function activeWriteHolds('), true)
-  for (const file of ['src/tools.js', 'src/panel-actions.js', 'src/queue.js', 'index.js']) {
+  for (const file of ['src/tools.js', 'src/panel-actions.js', 'src/queue.js', 'index.js',
+    ...sourceFiles().filter(name => name.startsWith('tools/')).map(name => `src/${name}`)]) {
     assert.equal(read(file).includes('activeWriteHolds('), false, `${file} 不该直接取 holds 数组`)
   }
 })
 
 test('S6：stop/close/终态命中 releaseWriteHold；approve 不在登记表', () => {
-  assert.equal(fnBody(read('src/tools.js'), 'const stopTask = async ').includes('releaseWriteHold('), true)
+  assert.equal(fnBody(read('src/tools/task-message.js'), 'const stopTask = async ').includes('releaseWriteHold('), true)
   assert.equal(fnBody(read('src/delivered.js'), 'export function closeDelivered(', { params: true }).includes('releaseWriteHold('), true)
   const index = read('index.js')
   const onTerminal = index.slice(index.indexOf('onTerminal: ('), index.indexOf('onTerminal: (') + 1200)
@@ -152,7 +162,8 @@ test("S8'：已删符号零出现（src/** 与 test/**，含注释）", () => {
 
 test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finally 一律带 token", () => {
   const singleArg = source => [...source.matchAll(/releaseWriteHold\(\s*([^,)]*)\)/g)]
-  for (const file of ['src/tools.js', 'src/panel-actions.js', 'src/delivered.js', 'index.js']) {
+  const toolFiles = sourceFiles().filter(name => name.startsWith('tools/')).map(name => `src/${name}`)
+  for (const file of ['src/tools.js', ...toolFiles, 'src/panel-actions.js', 'src/delivered.js', 'index.js']) {
     const source = read(file)
     const lines = source.split('\n')
     for (const match of singleArg(source)) {
@@ -163,7 +174,7 @@ test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finall
     }
   }
   // 工具/面板的投递 finally 必须是双参数（带自己的 owner token）。
-  const tools = read('src/tools.js')
+  const tools = read('src/tools/task-message.js')
   assert.equal(tools.includes('releaseWriteHold(task.id, ownerToken)'), true)
   const panel = read('src/panel-actions.js')
   assert.equal(panel.includes('releaseWriteHold(task.id, holdToken)'), true)

@@ -7,8 +7,8 @@
 //
 // 为什么是工具而不是每回合注入一行：派发路由是「按需查」的事实，常驻提示词要付每轮成本。
 // 本模块只在协调者显式调用时读一次，不碰任何提示词（提示词码点零增长）、不写配置、不派任务。
-import { parentRouteOf, policyKindOf, readAllowedRoutes, routePairOf } from './worker-authorizer.js'
-import { objectSchema, str, wrap } from './tool-kit.js'
+import { parentRouteOf, policyKindOf, readAllowedRoutes, routePairOf } from '../worker-authorizer.js'
+import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
 export const MODEL_ROUTES_TOOL = 'model_routes'
@@ -101,10 +101,11 @@ export async function listModelRoutes({ agent, llm, provider, signal } = {}) {
 export const MODEL_ROUTES_TOOL_DESC = '返回本会话可派发的 provider/model/effort 档位（只读）：数据源只有会话冻结策略 subagent/model-selection-policy 与宿主 llm 注册表，不读配置文件、不写任何东西。不传参数列出全部可派发路由（每条带 provider/model、是否在冻结策略内 inPolicy、efforts 档位与默认档 defaultEffort）；provider 只列该 provider 下的路由。无策略的老会话只返回父路由并注明未授权其它模型；注册表不可用或策略事件损坏时给原因/错误码。'
 
 /**
- * @param {{ llm?: () => object }} ctx
- * @param {() => object} [ctx.llm] 宿主 llm 服务（惰性取，加载顺序不保证）
+ * @param {object} deps 统一工具上下文（见 src/tools/deps.js）
+ * @param {() => object} [deps.llm] 宿主 llm 服务（惰性取，加载顺序不保证）
  */
-export function createModelRoutesTool({ llm } = {}) {
+export function createModelRoutesTool(deps) {
+  const { llm } = deps
   return wrap(MODEL_ROUTES_TOOL, MODEL_ROUTES_TOOL_DESC, objectSchema({
     provider: str('可选：只列这个 provider 下的路由；不传=全部'),
   }), async (args, exec) => {

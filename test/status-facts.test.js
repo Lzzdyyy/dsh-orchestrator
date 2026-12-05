@@ -148,8 +148,10 @@ test('静态断言：src/ 里不再有本地状态集合（审计 §2.3.4 的验
   // 唯一允许出现状态字面量的地方是 status-facts.js（事实表）与 state.js（文案表）。
   const allowed = new Set(['status-facts.js', 'state.js', 'card.js'])
   const offenders = []
-  for (const file of readdirSync(new URL('../src/', import.meta.url))) {
-    if (!file.endsWith('.js') || allowed.has(file)) continue
+  // 工具层拆到 src/tools/** 后仍属同一扫描面（递归，按文件名豁免，不看目录）。
+  for (const file of readdirSync(new URL('../src/', import.meta.url), { recursive: true }).map(String)) {
+    if (!file.endsWith('.js')) continue
+    if (allowed.has(file.split(/[\\/]/).pop())) continue
     const text = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
     // 「new Set([... 'waiting_xxx' ...])」这种本地集合一律不允许。
     const pattern = /new Set\(\[[^\]]*'waiting_(?:dep|user|auth)'[^\]]*\]\)/
@@ -162,8 +164,9 @@ test('静态断言：状态字面量只出现在事实表/文案表/卡片映射
   const allowed = new Set(['status-facts.js', 'state.js', 'card.js'])
   const statuses = ['waiting_dep', 'waiting_user', 'waiting_auth', 'delivered', 'orphaned']
   const offenders = []
-  for (const file of readdirSync(new URL('../src/', import.meta.url))) {
-    if (!file.endsWith('.js') || allowed.has(file)) continue
+  for (const file of readdirSync(new URL('../src/', import.meta.url), { recursive: true }).map(String)) {
+    if (!file.endsWith('.js')) continue
+    if (allowed.has(file.split(/[\\/]/).pop())) continue
     const text = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')
     // 只查「多个状态一起出现在同一行」的硬编码列表（单点判断如 `status === 'delivered'` 是允许的语义判断）。
     for (const line of text.split('\n')) {
