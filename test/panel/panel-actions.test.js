@@ -193,6 +193,28 @@ test('retry 用原 brief 新建任务并保留编排字段', async () => {
   db.close()
 })
 
+// 重派是「同一次尝试的延续」：续跑预算与官方 Team 板关联必须跟着原任务走。
+// 面板重派曾漏带这两个字段——从面板点「重派」会静默丢掉续跑轮次预算，交付确认时也不再反写官方板。
+// 工具层 task_message(action:'retry') 一直带着，这里把两个入口钉成同口径。
+test('retry 沿用原任务的续跑预算与官方 Team 板关联（与工具层同口径）', async () => {
+  const env = setup()
+  const { db, actions } = await env.init()
+  const old = createTask(db, {
+    brief: sampleBrief({ title: '带预算与官方板的任务' }),
+    coordinatorSession: 's-1',
+    goalRounds: 5,
+    teamTask: { id: 'o-1', revision: 4 },
+  })
+  transition(db, old.id, 'failed', { error: 'boom' })
+  const result = await actions.retry(old.id)
+  assert.equal(result.ok, true)
+  const next = getTask(db, result.taskId)
+  assert.equal(next.goal_rounds, 5, '续跑预算要跟着原任务走，否则重派后不再自动续轮')
+  assert.equal(next.team_task_id, 'o-1', '官方 Team 板关联要跟着原任务走，否则确认交付时不会反写')
+  assert.equal(next.team_task_revision, 4, 'CAS 基线沿用创建时读到的 revision')
+  db.close()
+})
+
 test('message 投递续派并记录 attempts/清问题', async () => {
   const env = setup()
   const { db, actions, calls } = await env.init()

@@ -112,8 +112,8 @@ export function planRetry({ db, task, mode, defaultDir, labelFor, statusLabelOf,
  *
  * 「照原任务抄一遍 + 换掉重派专属字段」原本两层各抄 15 个字段：漏一个就是一次静默降级
  * （面板曾漏带 `goalRounds` / `teamTask`，重派后续跑预算与官方板关联悄悄丢了）。
- * 刻意差异全部走参数：产物根（面板 `artifactCwd()` / 工具 `workspaceRoot()`）、
- * 归属会话（面板沿用原协调者 / 工具 `attributorOf(exec)`）、以及只有工具层才带的 `extra`。
+ * 刻意差异只有两处，全部走参数：产物根（面板 `artifactCwd()` / 工具 `workspaceRoot()`）与
+ * 归属会话（面板沿用原协调者 / 工具 `attributorOf(exec)`）。
  *
  * 纯函数：不碰台账，调用方自己在同一个同步段里 `createTask(db, retryTaskPayload(...))`。
  *
@@ -122,9 +122,8 @@ export function planRetry({ db, task, mode, defaultDir, labelFor, statusLabelOf,
  * @param {object} options.plan - `planRetry` 的成功返回值
  * @param {string|undefined} options.artifactRoot
  * @param {string|undefined} options.coordinatorSession
- * @param {object} [options.extra] - 调用方独有的附加字段（工具层：goalRounds / teamTask）
  */
-export function retryTaskPayload({ task, plan, artifactRoot, coordinatorSession, extra = {} }) {
+export function retryTaskPayload({ task, plan, artifactRoot, coordinatorSession }) {
   return {
     artifactRoot,
     brief: task.brief,
@@ -136,6 +135,11 @@ export function retryTaskPayload({ task, plan, artifactRoot, coordinatorSession,
     planState: task.plan_first === true ? 'planning' : 'none',
     // per-task 访问级别跟着原任务走（重派是同一次尝试的延续，不该静默降级成默认策略）。
     access: task.access === 'full' ? 'full' : null,
+    // P2-2：续跑预算同样跟着原任务走（重派不改续跑语义）。
+    goalRounds: task.goal_rounds ?? 0,
+    // P2-4：官方 Team 板关联跟着原任务走（重派是同一次尝试的延续；CAS 基线仍用创建时的 revision，
+    // 真冲突时反写会重读一次再试一次，不会因为重派就永远写不进去）。
+    teamTask: task.team_task_id === null ? null : { id: task.team_task_id, revision: task.team_task_revision },
     worktree: plan.retryWorktree,
     retryOf: task.id,
     dependsOn: plan.depends.ids,
@@ -143,7 +147,6 @@ export function retryTaskPayload({ task, plan, artifactRoot, coordinatorSession,
     writeScopes: task.write_scopes,
     priority: task.priority,
     status: plan.depState.ready ? 'pending' : 'waiting_dep',
-    ...extra,
   }
 }
 

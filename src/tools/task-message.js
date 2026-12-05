@@ -417,13 +417,6 @@ export function createTaskMessageTool(deps) {
       plan,
       artifactRoot: workspaceRoot(),
       coordinatorSession: attributorOf(exec),
-      extra: {
-        // P2-2：续跑预算同样跟着原任务走（重派不改续跑语义）。
-        goalRounds: task.goal_rounds ?? 0,
-        // P2-4：官方 Team 板关联跟着原任务走（重派是同一次尝试的延续；CAS 基线仍用创建时的 revision，
-        // 真冲突时反写会重读一次再试一次，不会因为重派就永远写不进去）。
-        teamTask: task.team_task_id === null ? null : { id: task.team_task_id, revision: task.team_task_revision },
-      },
     }))
     log('task.retry', {
       taskId: retried.id,
