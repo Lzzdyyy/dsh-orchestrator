@@ -256,7 +256,7 @@
 | `retryable` | created / reused / failed / cleaned | 重派时沿用/重建检出 |
 | `notifyIsolated` | created / reused / cleaned | 通知里说「产物在检出目录」 |
 
-`setTaskWorktree` 校验 `WORKTREE_TRANSITIONS`（非法转移抛错）；同状态重复写入幂等。叶子模块（不 import 任何东西）是刻意为之：`worktree/index.js` 与 `worktree/request.js` 互相引用，能力表放在其中一边会在模块求值期撞 TDZ。
+`setTaskWorktree` 校验 `WORKTREE_TRANSITIONS`（非法转移抛错）；同状态重复写入幂等。叶子模块（不 import 任何东西）是刻意为之：`worktree/service.js` 与 `worktree/request.js` 互相引用，能力表放在其中一边会在模块求值期撞 TDZ。
 
 ## 提示词分层（`src/prompt-layers.js`）
 
@@ -516,7 +516,7 @@
 `task_create({ worktree: true })` 时插件在**宿主进程**建检出，子会话在检出目录里干活；不开 `worktree` 的任务行为一字不改（**一次 git 都不调**）。
 
 - **声明只有结构化两处**：profile 配置 `worktreePolicy` / `worktreeRecentDays`，以及 `task_create.worktree*` 字段；分支名不在配置面，由 `task_create.worktreeBranch` 按 `<type>/<slug>` 传入（**必填**，type 11 类白名单 + kebab slug，漏传/不合规创建期就拒）。插件**不读** `AGENTS.md`、**不解析**自然语言：「要不要隔离」与「叫什么名字」都由协调者判断。
-- **模块**：`src/worktree/index.js` = 宿主侧 git 能力（`probeRepo` / `create` / `remove` / `ensureExcluded` / 分支名词法校验 / `prepareTaskWorktree` / `cleanupTaskWorktree` / `retryWorktreeOf`）；`src/worktree/request.js` = 结构化请求校验 + 约定式命名（`BRANCH_TYPES` / `branchNameProblem`）+ 机械映射 + 展示文案（纯函数）。
+- **模块**：`src/worktree.js` 门面（只再导出）；`src/worktree/service.js` = 宿主侧 git 能力（`probeRepo` / `create` / `remove` / `ensureExcluded` / 分支名词法校验 / `prepareTaskWorktree` / `cleanupTaskWorktree` / `retryWorktreeOf`）；`src/worktree/request.js` = 结构化请求校验 + 约定式命名（`BRANCH_TYPES` / `branchNameProblem`）+ 机械映射 + 展示文案（纯函数）。
 - **创建期**：先互斥校验（`readOnly`/`planFirst`）与复用查找（`worktreeMode:'continue'`，按 `worktree_path` 判活跃占用——被占用就拒绝并给「dependsOn 串行 / `worktreeMode:'new'` 新建」两条路，`task.create.rejected` 记 `reason: checkout-busy`）；真要建时才 `probeRepo`（普通任务零 git 调用）→ 非仓库 `degrade`；分支名漏传 → `BRANCH_REQUIRED`、格式错 → 词法拒绝，均不落库；基线：显式 `worktreeBase` 要 `rev-parse --verify` 通过、缺省时 n=0 用默认分支 / n=1 用那条 / **n≥2 返回 `needsBranchChoice` 且不落库**。落库七列（`worktree_path` / `_branch` / `repo_root` / `_base` / `_mode` / `_source` / `_state`），`state='requested'`。
 - **派发期**：`git worktree add -b <branch> <repo>/.agents/worktrees/<taskId> <base>`——`<branch>` 是协调者传的约定式名（`<type>/<slug>`），**永远 -b 新分支**（直接检出已在主工作树检出的基线会被 git 拒绝）；`reused` 不调 git，只换算路径；重派被清理过的任务用**台账原分支名**重建；`target_dir` 换成「检出目录 + 原 target 相对 repoRoot 的偏移」。建树失败标 `failed` 并写原因（不静默降级）。
 - **`.git/info/exclude`**：**建树前**幂等确保 `.agents/` 那一行（只追加缺的行，原有条目与 CRLF/LF 行尾保持、不动 `.gitignore`；精确整行匹配不误伤 `.agents-xxx`；不可写只 warn，绝不阻断建树——建树失败时父目录也已忽略）。

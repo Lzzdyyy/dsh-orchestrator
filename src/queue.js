@@ -7,7 +7,7 @@ import { promoteDependents } from './deps.js'
 import { renderBriefForTask } from './brief.js'
 import { taskLabel } from './task/label.js'
 import { noticeIdentity } from './notify.js'
-import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree/index.js'
+import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree.js'
 import { resolveWorkerOf } from './roles.js'
 // 派发层拒绝码：写域被占 = 可重试冲突（占用方释放后就能派），与「内容/权限类」拒绝分开处理。
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'

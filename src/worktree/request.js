@@ -6,7 +6,7 @@
 //
 // 本模块只放纯映射与文案，交给 tools.js（创建期）与 queue/worktree.js（派发期）共用，
 // 避免「工具层一套、派发层一套」两处口径（R11/R19 的来源）。
-import { branchNameLooksValid } from './index.js'
+import { branchNameLooksValid } from './service.js'
 import { text as trim } from '../util.js'
 // 状态事实源在叶子模块（无依赖），这里 re-export 保持既有 import 路径可用。
 export {

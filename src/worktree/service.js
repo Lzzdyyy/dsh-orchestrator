@@ -1,4 +1,4 @@
-// 子任务 worktree 隔离（P9）：宿主侧 git 能力 + 检出目录生命周期。
+// 子任务 worktree 隔离（P9）：宿主侧 git 能力 + 检出目录生命周期（实现体；对外走 src/worktree.js 门面）。
 //
 // 职责切分（docs/ARCHITECTURE.md「worktree 隔离」）：
 // - 判定「要不要建 / 基线 / 分支名」在协调者，声明只有结构化两处（config.worktreePolicy + task_create.worktree*）；

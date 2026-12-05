@@ -7,7 +7,7 @@
 // 本模块只读台账与写域门面，不建任务、不投递、不写日志（拒绝时把日志细节交给调用方自己记）。
 import { listTasks, retryChainIds } from '../ledger.js'
 import { dependencyState, validateDepends } from '../deps.js'
-import { retryWorktreeOf } from '../worktree/index.js'
+import { retryWorktreeOf } from '../worktree.js'
 import { decideCreate, decideRegrant } from '../write/gate.js'
 import { checkoutRejection } from '../write/guard.js'
 import { taskLabelWithRef } from './label.js'

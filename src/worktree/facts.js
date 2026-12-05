@@ -14,7 +14,7 @@ export const WORKTREE_STATES = Object.freeze([
 /**
  * worktree 状态 → 能力（唯一事实源，审计 §2.4）。
  *
- * 为什么需要：8 个状态散落在 7 份独立列表里（`write/guard` 的隔离判定、`worktree/index.js` 的派发建树、
+ * 为什么需要：8 个状态散落在 7 份独立列表里（`write/guard` 的隔离判定、`worktree/service.js` 的派发建树、
  * `hasCheckout`、列表小标、详情行、通知、重派快照、清理前置），**语义差异是合理的**——
  * 「要不要建树」≠「有没有检出」≠「占不占目录」≠「要不要显示小标」——但没有任何一处文档解释这些差异，
  * 且每次新增状态（degraded/rejected/failed/cleaned 分两批加）都要改 7 个地方。

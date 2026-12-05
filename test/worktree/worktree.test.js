@@ -12,7 +12,7 @@ import { createNotifier } from '../../src/notify.js'
 import {
   checkoutPathFor, classifyGitFailure, cleanupTaskWorktree, createWorktreeService, prepareTaskWorktree,
   retryWorktreeOf, targetInCheckout, targetOffset,
-} from '../../src/worktree/index.js'
+} from '../../src/worktree.js'
 import { WORKTREE_INSTALL_HINT } from '../../src/copy.js'
 import { renderWorkerPolicy } from '../../src/prompt-layers.js'
 import { tempDir, sampleBrief, markDone } from '../helpers.js'

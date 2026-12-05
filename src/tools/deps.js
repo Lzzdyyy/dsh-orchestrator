@@ -48,7 +48,7 @@ import { taskLabel } from '../task/label.js'
 import { TASK_REF_UNKNOWN, resolveTaskInput, taskRefOf } from '../task/ref.js'
 import { createUserFacingSanitizer } from '../user-facing.js'
 import { inferWorkspaceTarget } from '../workspace-match.js'
-import { createWorktreeService } from '../worktree/index.js'
+import { createWorktreeService } from '../worktree.js'
 import { runChecks } from '../acceptance.js'
 
 export function createToolDeps({

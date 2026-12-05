@@ -38,7 +38,7 @@ test('类型容错：非数组按空处理，数组里的非法项被过滤', ()
 
 // ---- t-4f7ce108：brief 只留一次性参数（任务引用 / 访问级别 / 一行详情指针） ----------------
 // 静态提示（执行中上报 / 交付回报 / worktree 装依赖 / 主动读 context）迁到 W1 每回合注入，
-// 这一组锁「brief 不再内联静态句」，W1 的措辞在 test/worker-policy.test.js 锁。
+// 这一组锁「brief 不再内联静态句」，W1 的措辞在 test/prompt/prompt-layers.test.js 锁。
 
 test('renderBrief 只输出任务编号 + 详情指针两行', () => {
   const text = renderBrief({ taskRef: 'tk-1a2b3c' })

@@ -2,7 +2,7 @@
 import { constants, closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
-import { runGit } from '../worktree/index.js'
+import { runGit } from '../worktree.js'
 import { collectWorkspaceArtifacts, changedEventsOf } from './collect.js'
 import { ensureArtifactDirectory, secureDirectory } from './store.js'
 import { isInside } from './location.js'

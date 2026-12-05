@@ -2,59 +2,35 @@
 import { join } from 'node:path'
 import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
 // 角色库唯一读入口（Step 5）：L1 角色目录、W1 职责段都从这里取；配置串只在该模块解析一次。
-import { roleOfTask, rolesOf, saveRoles } from './src/roles.js'
-// 角色库的读取投影 + 整表保存：`role_manage` 与侧栏「专家角色」面板（roles-snapshot / roles-save）共用。
-import { createRoleWriteGuard, listRoles, roleCatalog, saveRoleTable } from './src/role-service.js'
+import { roleOfTask, rolesOf } from './src/roles.js'
 // 内置六角色（模板 + 可覆盖）：生效表 = 内置 + 自定义；落盘只存自定义与改动过的内置覆盖。
 import { completeRoleTable } from './src/builtin-roles.js'
 import { createHostCapabilities } from './src/host-capabilities.js'
 import { Config, unwrapVolatile } from './src/config-schema.js'
 import {
-  openLedger, addNotification, getMainSessionId, failStalePending, findTaskBySession, setTaskArtifacts, setTaskLastFailure,
-  getTask, listTasks, setTransitionObserver, getCoordinatorIds, setCoordinatorIds, getSetting,
+  openLedger, failStalePending, findTaskBySession, setTaskLastFailure,
+  getTask, listTasks, getCoordinatorIds,
 } from './src/ledger.js'
-import { createArtifactDelivery } from './src/artifact/delivery.js'
 import { artifactProtection } from './src/artifact/protection.js'
-import { createSettlementReporter } from './src/settlement.js'
 // P1 去重：正文（简报/回报/最后一条消息）只在宿主会话日志里存一份，台账留借条。
 import { createBodySource } from './src/session-body.js'
-import { createDeliveredSweeper } from './src/delivered.js'
 import { taskLabel } from './src/task/label.js'
 import { createMainSession } from './src/main-session.js'
-import { parseCoordinatorIds, serializeCoordinatorIds } from './src/coordinator-set.js'
 import { createOnboarding } from './src/onboarding.js'
 import { createDispatcher } from './src/dispatch.js'
 // P0-2 写域 chokepoint：派发层（spawn/send/queue preflight）注入同一个判定闭包（唯一判定在 write/gate）。
 import { decideDispatchGrant } from './src/write/gate.js'
 // 写域瞬时占位：cleanup/终态要强清占位；合并/并列视图日志走同一个 logger。
-import { releaseWriteHold, setWriteHoldLogger } from './src/write/hold.js'
-import { normalizePath } from './src/write/guard.js'
-// 清理 wrapper 的「有下游在等」判据与链式自动放行同源（只读台账）。
-import { listWaitingDependents } from './src/deps.js'
-import { createNotifier } from './src/notify.js'
+import { setWriteHoldLogger } from './src/write/hold.js'
 import { createTools } from './src/tools.js'
 import { legacyToolHint } from './src/tool-migrations.js'
-import { createQueue } from './src/queue.js'
-import { createStartupReconciler } from './src/reconcile.js'
-// B（链可靠推进）：会话异常结束（stopReason=error）→ 冷恢复同一会话 1 次；用尽落 waiting_user，链不连坐。
-import { createAutoResumer } from './src/auto-resume.js'
-import { createContextObserver, cleanupLegacyRotation, probeCompaction } from './src/main-context.js'
+import { createContextObserver, probeCompaction } from './src/main-context.js'
 import { createMainNav, planCoordinatorNav } from './src/main-nav.js'
-import { createIdleWatchdog } from './src/watchdog.js'
-import { maintainMemories, reconcileStateExpiry } from './src/memory.js'
 // 2026-11-23：子会话工具失败监听（只观察 tools/result，不改结果、不拦子会话自我纠错）。
 import { createChildToolFailureWatcher } from './src/child-tool-failure.js'
 import { createGoalBridge } from './src/goal.js'
-import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from './src/host-route.js'
-import { injectNotification } from './src/inject.js'
 import { createLogger } from './src/log.js'
-// P2-3 交接契约 v1：JSONL 事件（交付 / 确认）落 $DSH_HOME/state/orchestrator/handoff/。
-import { createHandoffLog, emitHandoffDelivered, setHandoffSink } from './src/handoff.js'
-// P2-4（D6）：官方 Team 板只读快照 + 确认交付时的 CAS 反写（服务缺失/未开启一律降级）。
-import {
-  confirmOnBoard, linkBoardTask, readTeamBoard, setTeamBoardSink, shouldReverseConfirm, teamLinkView,
-} from './src/team-board.js'
-import { loadPreferences, migrateLegacyPreferences, renderPreferenceBlock } from './src/preferences.js'
+import { loadPreferences, renderPreferenceBlock } from './src/preferences.js'
 import {
   POLICY_DROP_ORDER, POLICY_MAX_CHARS_DEFAULT, POLICY_MINIMAL_SEGMENTS, POLICY_PROFILE_DEFAULT, POLICY_SEGMENT_NAMES,
   PRESENT_LIMIT_TEXT, renderAdvanceLoopPolicy, renderDecisionPolicy, renderParallelPolicy, renderRolesPolicy,
@@ -64,18 +40,16 @@ import {
 import { BLOCKER_RULE } from './src/copy.js'
 import { startSnapshotLoop } from './src/snapshot.js'
 import { ensureDigest } from './src/digest.js'
-import { createPanelActions } from './src/panel-actions.js'
-import { createWorkbench } from './src/workbench.js'
-import { cleanupTaskWorktree, createWorktreeService } from './src/worktree/index.js'
-// 0.32.0 能力包：内置公众号包 + 运行时预设注册（P0 GO；失败降级静态兜底）。
-import { createPackStore } from './src/pack/store.js'
-import { buildPresetDefinition } from './src/pack/preset-template.js'
-import { createPresetRegistry, loadBuiltinPacks } from './src/pack/preset-registry.js'
-import { isDesktopHost } from './src/pack/platform.js'
-import { createInstaller } from './src/pack/install.js'
-import { createPackService } from './src/pack/service.js'
-import { createPackPanel } from './src/pack/panel.js'
-import { persistedEnvPresence } from './src/pack/env.js'
+// 装配分段（apply() 按顺序调用，块内细节见各文件头）：启动自愈 / 交接 / worktree / Team 板 / 能力包 / 通知 / 角色库。
+import { runStartupMaintenance } from './src/wiring/startup.js'
+import { wireHandoff } from './src/wiring/handoff.js'
+import { wireWorktree } from './src/wiring/worktree.js'
+import { wireTeamBoard } from './src/wiring/team-board.js'
+import { createPackWiring, registerBuiltinPacks } from './src/wiring/packs.js'
+import { wireNotifier } from './src/wiring/notifier.js'
+import { wireRoles } from './src/wiring/roles.js'
+import { createLifecycle } from './src/wiring/lifecycle.js'
+import { wirePanel } from './src/wiring/panel.js'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'agents', 'systemPrompt', 'subagents']
@@ -84,7 +58,6 @@ export const inject = ['tools', 'agents', 'systemPrompt', 'subagents']
 // 字段规格的单一事实源在 src/config-fields.js；这里只做投影，不参与运行时归一化。
 export { Config }
 
-const COORDINATOR_INVALID_HINT = '主会话已失效，请从面板「打开主会话」重建。'
 const SCHEDULE_TOOLS = ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
 const WAIT_AGENT_DENIAL = '协调者禁止阻塞等待：不要调用 wait_agent；查看进度用 task_list / task_status，本回合没有别的事就立即结束回合。'
 // 硬规则段（L1 第 1 段）：**永不降级**。导出仅供 test/prompt/policy-budget.test.js 逐段计长（只读）。
@@ -298,183 +271,17 @@ export async function apply(ctx, rawConfig = {}) {
     warnings(`dsh-orchestrator: workerPreset=${JSON.stringify(rawWorkerPreset)} 不是合法预设 id（小写字母/数字/连字符），已回落到 ${DEFAULT_WORKER_PRESET}`)
   }
   const logger = createLogger({ stateDir: dir, onWarn: warnings })
-  // 0.25.0：轮换删除后，老 profile 里残留的 main_rotation_* / main_session_created_at 一次性清掉
-  // （marker 必须清：留着的话回滚旧版本会按它「补完轮换」去归档一个毫不相干的会话）。
-  cleanupLegacyRotation({ db, log: (event, fields) => logger.log(event, fields) })
-  // 0.36.0 多协调者：名单与镜像键自愈（幂等、只写 settings、绝不建会话/改会话）。
-  //   - 名单里有非法项/重复/超上限 → 清洗后重写（`main.session.ids-sanitized`）；
-  //   - 名单存在但 `main_session_id` 不是首位（手改/降级残留）→ 以名单为准修复（`main.session.ids-repaired`）。
-  // 名单缺失时什么都不做：读路径会回落老的 `main_session_id`（存量单协调者零迁移）。
-  try {
-    const rawList = getSetting(db, 'main_session_ids')
-    if (rawList !== undefined) {
-      const mirrorBefore = getMainSessionId(db)
-      const parsed = parseCoordinatorIds(rawList)
-      const expected = parsed[0]
-      if (serializeCoordinatorIds(parsed) !== rawList) {
-        setCoordinatorIds(db, parsed)
-        logger.log('main.session.ids-sanitized', { detail: { ids: parsed, raw: String(rawList).slice(0, 200) } })
-      }
-      const mirrorDirty = expected === undefined
-        ? mirrorBefore !== undefined && mirrorBefore !== ''
-        : mirrorBefore !== expected
-      if (mirrorDirty) {
-        setCoordinatorIds(db, parsed)
-        logger.log('main.session.ids-repaired', { detail: { mirror: mirrorBefore ?? null, primary: expected ?? null, ids: parsed } })
-      }
-    }
-  } catch (error) {
-    warnings(`dsh-orchestrator: 协调者名单自愈失败（不影响加载）：${error?.message ?? error}`)
-  }
-  // 0.25.1：旧版 `memory_note(kind:'preference', 不传 project)` 写在 memories 的死数据一次性搬进 settings
-  // （渲染侧只读 settings，那几条以前永不生效）。幂等标记在 settings；失败不阻断加载、下次启动重试。
-  try {
-    migrateLegacyPreferences({ db, log: (event, fields) => logger.log(event, fields) })
-  } catch (error) {
-    warnings(`dsh-orchestrator: 旧偏好迁移失败（不影响加载，下次启动重试）：${error?.message ?? error}`)
-  }
-  // 记忆生命周期（2026-11-29）：openLedger 之后先回填 + 按当前 TTL 重算，再跑一轮确定性整理。
-  // 两步都幂等、只软失效；任一步失败只 warn，不阻断加载（读侧默认「全可见」，不会丢记忆）。
-  try {
-    const reconciled = reconcileStateExpiry(db, {
-      ttlDays: config.memoryStateTtlDays,
-      log: (event, fields) => logger.log(event, fields),
-    })
-    if (reconciled.changed > 0 || reconciled.backfilled > 0) {
-      logger.info?.(`dsh-orchestrator: 记忆生命周期回填 ${reconciled.backfilled} 条最后确认时间、`
-        + `按 ${reconciled.ttlDays} 天重算 ${reconciled.changed} 条过期时间（已过期 ${reconciled.expired} 条）`)
-    }
-  } catch (error) {
-    warnings(`dsh-orchestrator: 记忆生命周期回填/TTL 重算失败（不影响加载，下次启动重试）：${error?.message ?? error}`)
-  }
-  try {
-    maintainMemories(db, { log: (event, fields) => logger.log(event, fields), onWarn: warnings })
-  } catch (error) {
-    warnings(`dsh-orchestrator: 记忆整理失败（不影响加载）：${error?.message ?? error}`)
-  }
-  // 宿主自检（只诊断）：版本落在声明基线外时 warn 一次。真正拦人的是宿主：`package.json` 的
-  // `engines.dsh` 会让宿主在**装载前**禁用本插件（装的时候拒装、启动的时候行被禁用），所以这条 warn
-  // 基本只在「profile 的 compatibility.json 给了精确豁免」「本地 link / 非 profile 加载」时看得见。
-  // 保留它的理由：那种场景下要能一眼看到实际版本与区间，而不是静默跑在未知形状上。
-  const hostVersion = host.version()
-  if (hostVersion.status === 'below' || hostVersion.status === 'above') {
-    warnings(`dsh-orchestrator: 宿主版本 ${hostVersion.version} ${hostVersion.status === 'below' ? '低于' : '高于'}声明的兼容基线 ${hostVersion.baseline}：本行说明插件是在豁免 / 非 profile 加载下跑起来的，接口形状可能已变；升级/降级宿主后先跑 docs/compat.md 的冒烟 3 条`)
-  }
+  // 启动期自愈与迁移（轮换残留 / 协调者名单 / 旧偏好 / 记忆生命周期 / 宿主版本自检）：src/wiring/startup.js。
+  runStartupMaintenance({ db, config, logger, warnings, host })
 
-  // ── 能力包（0.32.0，P2）────────────────────────────────────────
-  // 内置包随插件只读发；预设走运行时注册（P0 门禁 GO），失败降级为静态 YAML（export-static）。
-  // 能力包会话是普通根会话：这里的注册只加预设，不碰台账/队列/派发语义。
-  const packStore = createPackStore({ stateDir: dir, log: (event, fields) => logger.log(event, fields) })
-  // 删包时若包会话仍开着，Windows 的 skill watcher 会占住目录（rename EPERM）：
-  // 那时只撤预设/registry，目录延后到没人持有时清理；启动就是最稳的清理时机。
-  try { packStore.purgeUnregistered() } catch (error) {
-    warnings(`dsh-orchestrator: 能力包目录清理失败（下次启动再试）：${error?.message ?? error}`)
-  }
-  const presetRegistry = createPresetRegistry({
-    agentPresets: () => host.service('agentPresets'),
-    onWarn: warnings,
-    log: (event, fields) => logger.log(event, fields),
-  })
-  const capabilityPacksDesktop = isDesktopHost()
-  const builtinPackState = []
-  if (config.capabilityPacks === false) {
-    logger.log('pack.disabled', { detail: { by: 'config' } })
-  } else if (!capabilityPacksDesktop && config.capabilityPacksAllowOnWeb !== true) {
-    logger.log('pack.platform-unsupported', { detail: { by: 'desktop-only' } })
-  } else {
-    for (const builtin of loadBuiltinPacks()) {
-      if (builtin.manifest === undefined) {
-        warnings(`dsh-orchestrator: 内置能力包 ${builtin.id} 不可用（跳过注册）：${builtin.errors.join('；')}`)
-        continue
-      }
-      if (builtin.errors.length > 0) {
-        warnings(`dsh-orchestrator: 内置能力包 ${builtin.id} 技能文件不完整（包仍可注册，缺失技能不可用）：${builtin.errors.join('；')}`)
-      }
-      const definition = buildPresetDefinition({
-        manifest: builtin.manifest,
-        packRoot: builtin.packRoot,
-        installStatePath: packStore.installStatePath(builtin.id),
-        stateDir: dir,
-      })
-      const registered = await presetRegistry.register(definition)
-      if (registered.ok !== true) {
-        warnings(`dsh-orchestrator: 能力包预设 ${builtin.id} 未运行时注册：${registered.error}（可用 capability_pack({action:'export-static'}) 导出兜底）`)
-      }
-      builtinPackState.push({
-        id: builtin.id,
-        packRoot: builtin.packRoot,
-        manifest: builtin.manifest,
-        definition,
-        mode: registered.mode,
-        error: registered.error,
-      })
-    }
-  }
+  // 能力包（0.32.0，P2）：内置包运行时注册 + 包仓库/预设注册器：src/wiring/packs.js。
+  const { packStore, presetRegistry, capabilityPacksDesktop, builtinPackState } =
+    await registerBuiltinPacks({ config, dir, logger, host, warnings })
 
-  // 状态迁移的审计日志（审计 §4.5）：`transition` 是唯一入口，在这里挂一次观察者就覆盖全部 19 个调用点，
-  // 从此「这个任务为什么从 running 变 orphaned」能直接从日志还原，不必靠 settle 消息反推。  // P2-3 交接契约 v1：进入 delivered 的**唯一**入口也在这里 → `task.handoff.delivered` 只写一次
-  // （task_report done 与结算 completed 两条路都过 transition，不会漏也不会重）。
-  const handoffLog = createHandoffLog({ db, stateDir: dir, onWarn: warnings })
-  setTransitionObserver(({ taskId, from, to, sessionId, reason, closeReason }) => {
-    logger.log('task.transition', {
-      taskId,
-      sessionId: sessionId ?? undefined,
-      detail: { from, to, reason: reason ?? null, closeReason: closeReason ?? null },
-    })
-    if (to === 'delivered') {
-      try { emitHandoffDelivered(getTask(db, taskId)) } catch { /* 事件失败是旁路，不影响迁移 */ }
-    }
-  })
-  // 确认侧（四条路径共用 closeDelivered，含链式自动放行）走同一个进程级 sink：交付事件也从这里出，
-  // 少一处「忘接就不发事件」的可能（与上面观察者是同一套做法）。
-  const disposeHandoffSink = setHandoffSink(handoffLog)
-  // P9：宿主侧 git 能力（只在 worktree 任务上被调用；普通任务零 git 调用）。
-  const worktreeLog = (event, fields) => logger.log(event, fields)
-  const worktreeService = createWorktreeService({
-    recentDays: config.worktreeRecentDays,
-    log: worktreeLog,
-  })
-  // 终态清理（默认 off）：只清台账里有记录的那份检出，失败只记日志、不影响任务终态。
-  //
-  // **唯一 wrapper + 只登记**（v5 §5.1 / v6 Z4）：所有调用点（settlement onTerminal / closeDelivered /
-  // 面板 stop / 派发失败 / chain-auto；tool stop 也走这里）都只调它，判据集中在这一处：
-  // - 有 `waiting_dep` 下游在等 → 不删（下游很可能 `worktreeMode:'continue'` 复用这份检出）；
-  // - 检出被另一条活跃任务共享 → 不删（删了另一个任务就写丢了）；
-  // - 命中只写 `task.worktree.cleanup.registered`（进程内同任务去重），不动磁盘；
-  // - 未命中才按 `brief.worktreeCleanup` 档位清（默认 off = 保留）。
-  const registeredCleanups = new Set()
-  const cleanupDeferReason = task => {
-    const path = typeof task.worktree_path === 'string' ? task.worktree_path.trim() : ''
-    // 没有检出就没有「延后清理」这回事（清理本体自己会 skip）。
-    if (path === '') return null
-    try {
-      if (listWaitingDependents(db, task.id).length > 0) return 'waiting-dependent'
-    } catch { /* 判据读失败按「没下游」处理，清理本体仍按档位 */ }
-    try {
-      const wanted = normalizePath(path)
-      const shared = listTasks(db, { active: true })
-        .some(other => other.id !== task.id && normalizePath(other.worktree_path ?? '') === wanted)
-      if (shared) return 'shared-checkout'
-    } catch { /* 同上 */ }
-    return null
-  }
-  const cleanupWorktree = task => {
-    if (task === undefined || task === null) return
-    const reason = cleanupDeferReason(task)
-    if (reason !== null) {
-      if (registeredCleanups.has(task.id)) return
-      registeredCleanups.add(task.id)
-      try {
-        logger.log('task.worktree.cleanup.registered', {
-          taskId: task.id,
-          detail: { path: task.worktree_path ?? null, reason },
-        })
-      } catch { /* 日志失败不影响清理判定 */ }
-      return
-    }
-    void cleanupTaskWorktree({ db, task, service: worktreeService, log: worktreeLog })
-      .catch(error => warnings(`dsh-orchestrator: worktree 清理失败：${error?.message ?? error}`))
-  }
+  // 状态迁移审计 + 交接契约 v1 的两个进程级入口：src/wiring/handoff.js。
+  const { disposeHandoffSink } = wireHandoff({ db, dir, logger, warnings })
+  // worktree 服务 + 终态清理 wrapper（唯一登记判据处）：src/wiring/worktree.js。
+  const { worktreeService, cleanupWorktree } = wireWorktree({ db, config, logger, warnings })
   // 平台 goal 接入（G1）：能力缺失时桥不可用，所有钩子静默 no-op；不阻塞派发/续派/结算。
   const goalBridge = createGoalBridge({
     db,
@@ -525,73 +332,8 @@ export async function apply(ctx, rawConfig = {}) {
     }
   }
 
-  // P2-4（D6）：官方 Team 板只读视图 + 可选反写。三件事都只碰 `agentTeams` 的只读方法
-  // （`isEnabled/listTasks`）与唯一的 `updateTask({action:'complete'})`——不接管官方派发/生命周期，
-  // 也不新增任何 root 会话派发路径（计划 §6：D6 优先，不做 workspace 第二后端）。
-  // 读一律用**当前协调者的活 agent**（官方 API 要的是 caller，不是 session id）；未加载时按降级返回。
-  const teamBoard = {
-    read: agent => readTeamBoard({ agentTeams: host.agentTeams(), agent }),
-    link: (agent, teamTaskId) => linkBoardTask({ agentTeams: host.agentTeams(), agent, teamTaskId }),
-    linkView: task => teamLinkView({ agentTeams: host.agentTeams(), agent: resolveCoordinator(), task }),
-  }
-  // 确认反写的进程级 sink：工具 / 面板 / 超时 / 链式自动放行四条路径共用 `closeDelivered`，这里接一次就全覆盖。
-  // 失败只 warn + 记日志，绝不回滚本地 done（`closeDelivered` 早已把状态落库）。
-  // **不是人的确认就不反写**：`acceptedBy='timeout'`（超时自动完成）与 `acceptedBy='chain'`
-  // （`task_create.chain:'auto'` 的链式自动放行）都只记一条 `team.board.skipped` 留痕，不动官方板。
-  const disposeTeamBoardSink = setTeamBoardSink((task, context) => {
-    if (!shouldReverseConfirm(context?.acceptedBy)) {
-      const reason = context?.acceptedBy === 'chain' ? 'chain' : 'timeout'
-      if (typeof task.team_task_id === 'string' && task.team_task_id !== '') {
-        logger.log('team.board.skipped', {
-          taskId: task.id,
-          detail: {
-            code: reason === 'chain' ? 'TEAM_BOARD_CHAIN' : 'TEAM_BOARD_TIMEOUT',
-            reason,
-            message: reason === 'chain'
-              ? '链式自动放行不是人的确认，不反写官方 Team 板'
-              : '超时自动完成不是人的确认，不反写官方 Team 板',
-            teamTaskId: task.team_task_id,
-          },
-        })
-      }
-      return null
-    }
-    const attempt = confirmOnBoard({ agentTeams: host.agentTeams(), agent: resolveCoordinator(), task })
-    return Promise.resolve(attempt).then(outcome => {
-      if (outcome?.ok === true) {
-        logger.log('team.board.confirmed', {
-          taskId: task.id,
-          detail: {
-            teamTaskId: outcome.taskId ?? null,
-            revision: outcome.revision ?? null,
-            fromRevision: outcome.fromRevision ?? null,
-            reRead: outcome.reRead === true,
-            acceptedBy: context?.acceptedBy ?? null,
-          },
-        })
-        return outcome
-      }
-      if (outcome?.skipped === true) {
-        // 没关联 / 服务缺失 / Team 未开启：正常降级，只记日志（确认完成这一下不该吓用户）。
-        logger.log('team.board.skipped', {
-          taskId: task.id,
-          detail: { code: outcome?.code ?? null, reason: outcome?.reason ?? null },
-        })
-        return outcome
-      }
-      // 冲突或官方拒绝：报告即可，不重试轰炸；本地任务照常完成。
-      const stale = outcome?.code === 'TEAM_TASK_STALE_REVISION'
-      logger.log(stale ? 'team.board.stale' : 'team.board.confirm-failed', {
-        taskId: task.id,
-        detail: { teamTaskId: task.team_task_id ?? null, code: outcome?.code ?? null, reason: outcome?.reason ?? null },
-      })
-      warnings(`dsh-orchestrator: 官方 Team 板未反写成功（${outcome?.reason ?? outcome?.code ?? '未知原因'}）；本地任务已照常完成`)
-      return outcome
-    }).catch(error => {
-      logger.log('team.board.confirm-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
-      return null
-    })
-  })
+  // 官方 Team 板只读视图 + 确认反写 sink：src/wiring/team-board.js。
+  const { teamBoard, disposeTeamBoardSink } = wireTeamBoard({ host, logger, warnings, resolveCoordinator })
 
   // 只检查定义/服务，不执行自动化；回合边界重查，晚加载或恢复后不永久缓存 unavailable。
   const scheduleCapability = new WeakMap()
@@ -935,68 +677,9 @@ export async function apply(ctx, rawConfig = {}) {
       // 收集完成后由结算器唤醒队列。
     },
   })
-  // P2-2：合并窗口是 notify.js 里的固定常量（配置键 mergeWindowMs 已删）——5 秒属于 UX 阈值，
-  // 不是策略；通知仍按任务合并，只是不再有「现场可调」这一层。
-  const notifier = createNotifier({
-    onWarn: warnings,
-    record: entry => addNotification(db, entry),
-    onEvent: (event, fields) => logger.log(event, {
-      ...fields,
-      detail: { ...(fields.detail ?? {}), coordinatorId: resolvedCoordinatorId() ?? null },
-    }),
-    // 0.36.0（多协调者，用户拍板决策 1）：单任务通知投给**派它的那个协调者**。
-    // 这里只按台账给出「任务的协调者」；它是否仍在名单/是否在线由 send 兜（离线回落主协调者 + 审计）。
-    targetOf: item => {
-      const taskId = item?.taskId
-      if (typeof taskId !== 'string' || taskId === '') return undefined
-      const owner = getTask(db, taskId)?.coordinator_session
-      return typeof owner === 'string' && owner !== '' ? owner : undefined
-    },
-    send: (text, items, target) => {
-      const ids = resolvedCoordinatorIds()
-      if (ids.length === 0) {
-        warnings('dsh-orchestrator: 尚未打开主会话，通知已跳过')
-        return { skipped: true, reason: '尚未打开主会话，无法投递通知。' }
-      }
-      const sender = items.map(item => item.sender).find(value => value !== undefined)
-      const systemOnly = sender === undefined && items.length > 0 && items.every(item => item.system === true)
-      if (sender === undefined && !systemOnly) {
-        warnings('dsh-orchestrator: 通知缺少发送方 agent，已跳过投递')
-        return { skipped: true, reason: '通知缺少发送方 agent。' }
-      }
-      // 目标解析：任务的创建者（显式 target）→ 仍在名单且在线就用它；
-      // 否则回落主协调者并留一条 `notify.route.fallback` 审计（reason: not-coordinator | not-live）。
-      const primary = ids[0]
-      const wanted = typeof target === 'string' && target.trim() !== '' ? target.trim() : undefined
-      let targetId = wanted !== undefined && ids.includes(wanted) ? wanted : primary
-      let fallback = wanted === undefined ? null : (targetId === wanted ? null : 'not-coordinator')
-      let injected = coordinatorAgentOf(targetId)
-      if (injected === undefined && targetId !== primary) {
-        fallback ??= 'not-live'
-        targetId = primary
-        injected = coordinatorAgentOf(primary)
-      }
-      if (fallback !== null) {
-        logger.log('notify.route.fallback', {
-          detail: {
-            wanted: wanted ?? null,
-            fallback: targetId,
-            reason: fallback,
-            taskIds: items.map(item => item.taskId ?? null),
-          },
-        })
-      }
-      if (injected === undefined) {
-        warnings(`dsh-orchestrator: ${COORDINATOR_INVALID_HINT}`)
-        return { skipped: true, reason: COORDINATOR_INVALID_HINT }
-      }
-      // 直接对协调者会话 steer：与 TeamService 给 lead 投递时内部做的事同构，
-      // 但不要求发送方此刻还在 roster，所以 5 秒合并窗口后仍能送达。
-      // 注入失败不在这里吞掉：交给 notifier 记 failed + reason，而不是 skipped。
-      // 系统通知（例如任务派发失败）没有子会话 sender，用目标协调者自身的 id 作为来源。
-      injectNotification(injected, { text, senderId: sender === undefined ? targetId : sender.id })
-      return true
-    },
+  // 通知器（合并窗口 + 多协调者投递路由）：src/wiring/notifier.js。
+  const notifier = wireNotifier({
+    db, logger, warnings, resolvedCoordinatorIds, resolvedCoordinatorId, coordinatorAgentOf,
   })
 
   // 2026-11-23：子会话工具失败监听（`tools/result` 观察者）。子会话的权限/沙箱拒绝原本在编排面上是
@@ -1019,96 +702,16 @@ export async function apply(ctx, rawConfig = {}) {
     ? ctx.on('tools/result', (exec, result) => toolFailure.handle(exec, result))
     : undefined
 
-  queue = createQueue({ db, dispatcher, config, logger, notifier, worktree: worktreeService, cleanupWorktree, writableRootJudge })
-
-  // 自动续跑（B）：结算器与重启对账共用同一个实例——判定/记账/投递只写一份（见 src/auto-resume.js）。
-  const autoResumer = createAutoResumer({
-    db,
-    dispatcher,
-    config,
-    logger,
-    notifier,
-    labelFor: task => taskLabel(task, { all: listTasks(db) }),
+  // 生命周期六件套（队列 / 自动续跑 / 启动对账 / 结算 / 交付超时巡检 / 空闲看门狗）+ 产物交付：src/wiring/lifecycle.js。
+  const lifecycle = createLifecycle({
+    db, config, logger, warnings, dispatcher, notifier,
+    worktreeService, cleanupWorktree, writableRootJudge, goalBridge,
+    isChildLive, service, dir,
   })
-
-  reconciler = createStartupReconciler({
-    db,
-    dispatcher,
-    isLive: isChildLive,
-    logger,
-    onWarn: warnings,
-    notifier,
-    labelFor: task => taskLabel(task, { all: listTasks(db) }),
-    // G1：对账标 orphaned 时同步收口平台 goal（agent 已不 live，桥只写台账镜像）。
-    onOrphaned: task => { void goalBridge.clear(task.id, task.session_id) },
-    // B：重启对账发现的孤儿先自动续跑一次（与结算共用同一个实例）；用尽落 waiting_user，下游不连坐。
-    autoResume: input => autoResumer.autoResume(input),
-  })
-
-  settlement = createSettlementReporter({
-    db,
-    notifier,
-    logger,
-    senderOf: id => service('agents')?.get?.(id),
-    labelFor: task => taskLabel(task, { all: listTasks(db) }),
-    // B1：超 64KB 的返回消息写这里（按需创建，启动时不建目录）。
-    reportsDir: join(dir, 'reports'),
-    releaseSession: target => dispatcher.releaseWritableRoots?.(target),
-    pump: () => queue?.pump(),
-    // 记忆生命周期：自动沉淀（done → lesson）与 memory_note 共用同一个状态事实 TTL 口径。
-    stateTtlDays: config.memoryStateTtlDays,
-    // B：会话异常结束（stopReason=error）→ 自动续跑同一会话（1 次）；用尽落 waiting_user。
-    autoResume: input => autoResumer.autoResume(input),
-    // G1：结算自动收场时收敛平台 goal：done → complete；其余终态（cancelled/failed/orphaned）→ clear。
-    onTerminal: (task, status) => {
-      void (status === 'done' ? goalBridge.complete(task.id, task.session_id) : goalBridge.clear(task.id, task.session_id))
-      // S10'：终态允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
-      try { releaseWriteHold(task.id) } catch { /* 占位释放失败只影响 TTL */ }
-      // P9：终态按 worktreeCleanup 档位清理检出（默认 off = 全保留）；wrapper 判 defer（有下游/共享 → 只登记）。
-      cleanupWorktree(task)
-    },
-  })
-
-  // 续跑（P2-2）：不再有自建 keep-alive 注入器——goalRounds > 0 的任务由 goalBridge 在 create 时
-  // 带 maxGoalRounds 并保持 armed，轮次由宿主 dsh-goal-round-driver 驱动；0（默认）仍 create 后立刻 disarm。
-
-  // 两段式终态（D1）的确认兜底：delivered 超过 deliveredTimeoutMinutes 自动收成 done。
-  // 与工具 task_message action:close / 面板「确认交付」共用 closeDelivered，副作用顺序完全一致。
-  const deliveredSweeper = createDeliveredSweeper({
-    db,
-    config,
-    logger,
-    releaseSession: target => dispatcher.releaseWritableRoots?.(target),
-    completeGoal: task => { void goalBridge.complete(task.id, task.session_id) },
-    cleanupWorktree,
-    pump: () => queue?.pump(),
-    onWarn: warnings,
-  })
-
-  // 空闲看门狗（W1）：running 却长时间没有心跳/消息/状态变化时告警一次。
-  // 只告警：不改状态、不 kill、不重派；去重按任务（同一段空闲只报一次，活动后重置）。
-  const watchdog = createIdleWatchdog({
-    db,
-    notifier,
-    logger,
-    onWarn: warnings,
-    labelFor: task => taskLabel(task, { all: listTasks(db) }),
-    idleMinutes: config.watchdogIdleMinutes,
-    intervalMinutes: config.watchdogIntervalMinutes,
-    enabled: config.idleWatchdog,
-  })
-
-  // 两个生命周期来源共用同一个 promise；只有保存完成后结算器才能释放工作占用。
-  // 插件工作区（指挥舱）：产物根 / 受控读根的唯一来源，**不跟协调者 cwd 漂移**（协调者可以在任一工作区）。
-  const pluginWorkspaceDir = join(dir, 'workspace')
-  const artifactDelivery = createArtifactDelivery({
-    db, settlement,
-    sessionOf: id => service('agents')?.get?.(id)?.session ?? service('sessions')?.get?.(id),
-    workspaceChanges: () => service('workspaceChanges'),
-    // 产物根固定在插件工作区（任务创建时已落该根；这里只兜底老任务没有 artifact_dir 的情况）。
-    mainDir: () => pluginWorkspaceDir,
-    log: (event, fields) => logger.log(event, fields),
-  })
+  queue = lifecycle.queue
+  reconciler = lifecycle.reconciler
+  settlement = lifecycle.settlement
+  const { deliveredSweeper, watchdog, artifactDelivery, pluginWorkspaceDir } = lifecycle
   function reportSettle(input) {
     return artifactDelivery.report(input)
   }
@@ -1147,70 +750,19 @@ export async function apply(ctx, rawConfig = {}) {
   queue.load()
   if (config.autoResumeQueue) queue.pump()
 
-  // 能力包 service（0.32.0）：工具 / 面板路由共用同一份闸门、安装器与会话入口。
-  // 写入仍只落到 capability-packs 根；open 只调 sessionController.create（普通根会话）。
-  const packInstaller = createInstaller({
-    store: packStore,
-    log: (event, fields) => logger.log(event, fields),
+  // 能力包 service + 面板投影（工具 / 面板路由共用）：src/wiring/packs.js。
+  const { packService, packPanel } = createPackWiring({
+    packStore, presetRegistry, builtinPackState, capabilityPacksDesktop,
+    config, dir, logger, warnings, service, resolveCoordinator, ctx,
   })
-  const packService = createPackService({
-    store: packStore,
-    presets: presetRegistry,
-    installer: packInstaller,
-    config,
-    hostInfo: { desktop: capabilityPacksDesktop },
-    builtin: builtinPackState,
-    sessionController: () => service('sessionController'),
-    // 包会话不在协调者名单里：开场提示词（pack.json.opening）按 sessionId 匹配，
-    // open 时 agent 还没建好就先挂着，agent/created 一到再补投。
-    resolveAgent: id => service('agents')?.get?.(id),
-    onAgentCreated: handler => ctx.on?.('agent/created', ({ agent } = {}) => handler(agent)),
-    // 开包会话：目标目录已是宿主工作区时就挂进去（宿主只在 workspaceId 分支 attachSession；
-    // 只给 cwd 的会话会落在「未分组」，UI 打不开正常会话视图）。
-    workspaces: () => service('workspaceRegistry'),
-    workspaceDir: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
-    env: process.env,
-    // 用户级变量可能早于本宿主进程写入：面板按「已配置」显示，避免把重启后可见误报成未设置。
-    persistedEnv: ref => persistedEnvPresence(ref),
-    log: (event, fields) => logger.log(event, fields),
-    onWarn: warnings,
-  })
-  // 面板投影：只读快照 + 窄写口（开包会话/装卸载 CLI/环境变量/删除用户包）。
-  const packPanel = createPackPanel({ service: packService })
 
   // 只读工具 model_routes 的数据源之一（宿主 llm 注册表）：服务晚于插件加载才就绪，所以惰性取。
   const llmService = () => ctx.get?.('llm')
   // 相对产物/项目上下文默认跟主会话目录；主会话重建后 getter 自动取到新目录。
   const coordinatorCwd = () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace')
-  // 角色库写入口：`role_manage` 与侧栏「专家角色」面板共用（→ src/roles.js#saveRoles → configEditor.edit）。
-  const persistRoles = nextRoles => saveRoles({ editor: ctx.get?.('configEditor'), entry: ctx.fiber?.entry, nextRoles })
-  // 写闸门：`reload-required` 之后读回待生效表、后续写入全部拒绝（见 src/role-service.js#createRoleWriteGuard）。
-  const roleGuard = createRoleWriteGuard()
-  // **生效表的唯一读口**：有待重载的写入时回闸门记住的那份（= 已写进配置的新表），否则回运行时配置。
-  // 面板 / role_manage / task_create / L1 角色目录都走它——否则会出现「面板显示新角色、派活仍用旧路由」。
-  const effectiveRoles = () => roleGuard.rolesOf(currentRoles)
-  // 角色面板/端点只对协调者开放：会话 id 由页面带，取不到就回落主协调者；带了但不在协调者名单里 → 403。
-  const roleAgentOf = sessionId => {
-    if (typeof sessionId !== 'string' || sessionId === '') return resolveCoordinator()
-    if (!resolvedCoordinatorIds().includes(sessionId)) return undefined
-    return coordinatorAgentOf(sessionId) ?? resolveCoordinator()
-  }
-  const roleAccessOf = sessionId => (typeof sessionId === 'string' && sessionId !== '' && !resolvedCoordinatorIds().includes(sessionId)
-    ? { ok: false, code: 'ROLES_MAIN_ONLY', error: '专家角色库只对协调者会话开放：请从协调者会话打开面板' }
-    : undefined)
-  const rolesWritable = () => typeof ctx.get?.('configEditor')?.edit === 'function'
-  const readRoles = ({ sessionId }) => roleAccessOf(sessionId)
-    ?? listRoles(currentRoles, roleAgentOf(sessionId), { guard: roleGuard, writable: rolesWritable() })
-  // 路由下拉目录：宿主 llm 注册表（magpie / deepseek 账号等 provider 都在里面），与保存期校验同一份。
-  const readRolesCatalog = ({ sessionId }) => roleAccessOf(sessionId) ?? roleCatalog(llmService())
-  const writeRoles = ({ sessionId, roles, revision }) => roleAccessOf(sessionId) ?? saveRoleTable({
-    roles: currentRoles,
-    nextRoles: roles,
-    revision,
-    persistRoles,
-    llm: llmService(),
-    agent: roleAgentOf(sessionId),
-    guard: roleGuard,
+  // 角色库写入口 + 写闸门 + 面板/工具读口：src/wiring/roles.js。
+  const { persistRoles, roleGuard, effectiveRoles, readRoles, readRolesCatalog, writeRoles } = wireRoles({
+    ctx, currentRoles, resolveCoordinator, coordinatorAgentOf, resolvedCoordinatorIds, llmService,
   })
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
@@ -1256,121 +808,16 @@ export async function apply(ctx, rawConfig = {}) {
     if (event?.type === 'workspace/changes') collectArtifactsAfterTurn(session, event)
   })
 
-  const panel = createPanelActions({
-    db,
-    dispatcher,
-    queue,
-    config,
-    coordinatorStatus,
-    logger,
-    goalBridge,
-    cleanupWorktree,
-    // P2-4（D6）：抽屉里的「官方 Team 任务」关联视图（只读）。
-    teamBoard: task => teamBoard.linkView(task),
-    // P1：抽屉的「最新回复」正文按需从宿主会话日志冷读（读不到降级为摘要 + unavailable）。
-    bodySource,
-    // F：面板 message/retry 的「无 target 归一目录」与工具层 defaultCwd 同源。
-    defaultCwd: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
-    // 面板「重派/追问」的产物根与工具层同源（固定插件工作区，不落用户仓库）。
-    artifactCwd: pluginWorkspaceDir,
+  // 面板动作 / 工作台 / 客户端路由注册：src/wiring/panel.js。
+  const { panel, workbench, routeDisposer } = wirePanel({
+    ctx, host, db, config, logger, warnings,
+    dispatcher, queue, coordinatorStatus, goalBridge, cleanupWorktree,
+    teamBoard, bodySource, service,
+    resolveCoordinator, resolvedCoordinatorId, resolvedCoordinatorIds,
+    dir, pluginWorkspaceDir,
+    packPanel, readRoles, writeRoles, readRolesCatalog,
+    contextObserver, mainNav, mainSession, ensureDigestFor, onboarding, checkScheduleCapability,
   })
-
-  // 工作台 v1（P11）：组 / 排期（L1）/ 自动化（L2，宿主 ctx.schedule 的桥）。
-  // 0.36.0（用户拍板决策 4）：自动化**绑创建它的协调者**——面板传 sessionId（必须仍是名单成员），
-  // 未传时回落主协调者（兼容旧客户端）。日报仍只维护一条、跟主协调者（见 ensureDigestFor）。
-  const workbench = createWorkbench({
-    db,
-    schedule: () => service('schedule'),
-    mainSessionId: () => resolvedCoordinatorId(),
-    coordinatorIds: () => resolvedCoordinatorIds(),
-    log: (event, fields) => logger.log(event, fields),
-  })
-
-  // 客户端面板路由：鉴权由 connection 服务统一负责；snapshot 只查台账；
-  // detail/artifacts/preview 只读，stop/retry/message/delete 是面板动作（owner-only）。
-  const routeOptions = {
-    ...HOST_ROUTE_OPTIONS,
-    fetch: createHostRoute({
-      db,
-      coordinatorStatus,
-      panel,
-      workbench,
-      // 0.32.0：能力包面板（只读快照 + 窄写口；confirm/planHash 在 service 层再判）。
-      packs: packPanel,
-      // 侧栏「专家角色」面板（只读投影 + 整表写口）：写入口仍是 src/roles.js#saveRoles。
-      rolesRead: readRoles,
-      rolesSave: writeRoles,
-      rolesCatalog: readRolesCatalog,
-      // P2-4（D6）：官方 Team 板只读快照（服务缺失/未开启/读失败都在 handler 里降级）。
-      teamBoard: () => teamBoard.read(resolveCoordinator()),
-      // 0.25.0：上下文观测缓存（只读诊断；面板不常驻渲染压力）。
-      contextSnapshot: () => contextObserver.snapshot(),
-      // t-a79e12d8：客户端轮询「跳到新主会话 / 一条可读提示」的进程内待办（读 + ack，不碰台账）。
-      mainNav,
-      // 0.36.0：会话头「设为协调者」= 加入协调者名单（旧协调者留在名单里，仍可派活/收回报）。
-      // 2026-12-06：**不提升为主** → 主协调者没变就不清压力提醒、不重建日报；
-      // 只有名单原本为空、它成为首位时才补一次日报。
-      adoptSession: async ({ sessionId }) => {
-        const result = await mainSession.adoptSession({ sessionId, source: 'panel' })
-        if (result?.ok === true && result.unchanged !== true && result.primary === result.sessionId) {
-          try { await ensureDigestFor(result.sessionId) } catch (error) {
-            warnings(`dsh-orchestrator: 新协调者会话的日报重建失败：${error?.message ?? error}`)
-          }
-        }
-        return result
-      },
-      // 0.36.0：面板「本会话退出协调者」→ 只改名单；删首位则下一位升主，日报随之重建。
-      dropCoordinator: async ({ sessionId }) => {
-        const result = await mainSession.dropSession({ sessionId, source: 'panel' })
-        if (result?.ok === true && result.primaryChanged === true && typeof result.primary === 'string') {
-          try { await ensureDigestFor(result.primary) } catch (error) {
-            warnings(`dsh-orchestrator: 新主协调者的日报重建失败：${error?.message ?? error}`)
-          }
-        }
-        return result
-      },
-      openMain: async () => {
-        const result = await mainSession.open()
-        if (result?.ok === true && typeof result.sessionId === 'string') {
-          const agent = resolveCoordinator()
-          if (agent !== undefined && agent.status !== 'running') checkScheduleCapability(agent)
-          const welcome = await onboarding.start(result.sessionId)
-          if (welcome.ok === false) result.onboardingError = welcome.error
-          try { await ensureDigestFor(result.sessionId) } catch (error) {
-            warnings(`dsh-orchestrator: 日报 schedule 初始化失败：${error?.message ?? error}`)
-          }
-        }
-        return result
-      },
-      staleMinutes: config.staleMinutes,
-    }),
-  }
-  const installRoute = scope => {
-    const connection = scope?.connection ?? scope
-    if (typeof connection?.fetch?.register !== 'function') return undefined
-    try {
-      const dispose = connection.fetch.register(routeOptions)
-      ctx.logger?.info?.(`dsh-orchestrator: 面板路由已注册 ${HOST_ROUTE}`)
-      return dispose
-    } catch (error) {
-      warnings(`dsh-orchestrator: 面板路由注册失败：${error?.message ?? error}`)
-      return undefined
-    }
-  }
-  let routeDisposer
-  if (typeof ctx.inject === 'function') {
-    routeDisposer = ctx.inject(['connection'], scope => {
-      const dispose = installRoute(scope)
-      scope.effect?.(() => () => { try { dispose?.() } catch { /* 卸载期失败不阻断 */ } })
-    })
-  } else {
-    // connection 不在 inject 里（首选用 ctx.inject(['connection']) 拿 scope）：读 `ctx.connection` 属性必抛，
-    // 旧写法 `host.connection() ?? ctx.connection` 会把「缺 connection」变成装配期异常，所以只走 host.connection()。
-    routeDisposer = installRoute(host.connection())
-    if (routeDisposer === undefined) {
-      warnings('dsh-orchestrator: 缺少 connection 服务，/api/orchestrator 面板路由不可用')
-    }
-  }
 
   // 宿主能力快照：装配完成后记一次，尽量反映真实可用面（服务仍可能晚加载，缺失如实记录、不猜）。
   // 面板诊断行与工具返回后续直接读 host.report()，不另存副本。

@@ -1,7 +1,7 @@
 // 任务台账的任务域：行解析、读取、队列、状态迁移与各列更新（从 src/ledger.js 按域拆出，src/ledger.js 仍原样再导出）。
 import { ACTIVE_STATUSES, nextStatus } from '../state.js'
 import { statusesWith } from '../status-facts.js'
-// 从叶子模块取（worktree/facts 不 import 任何东西）：避免 ledger → worktree/request → worktree/index → ledger 的环。
+// 从叶子模块取（worktree/facts 不 import 任何东西）：避免 ledger → worktree/request → worktree/service → ledger 的环。
 import { nextWorktreeState } from '../worktree/facts.js'
 import { normalizeFailureRecord, parseFailureRecord } from '../failure-record.js'
 // 版本 B《ID 出口网关》：引用 token 的生成/回填/墓碑（本模块只单向依赖它，它不 import 本模块）。
