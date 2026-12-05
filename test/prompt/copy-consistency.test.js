@@ -373,10 +373,18 @@ test('README 只服务使用者：维护者内容放 docs/，仅留链接', () =
 
 // —— P1-C 文案单源：同一句话只许在 src/copy.js 定义一次，其余模块一律引用 ——
 
-/** 服务端源码文本（src/ 全部模块 + index.js）：静态扫描「这句话是不是又被抄了一份」。 */
+/**
+ * 服务端源码文本（`src/**` 全部模块 + index.js）：静态扫描「这句话是不是又被抄了一份」。
+ *
+ * 必须递归扫子目录：模块按域拆进 `src/ledger/`、`src/memory/`、`src/dispatch/`… 之后，
+ * 只扫顶层会让「文案单源」这条守卫对子目录里的复制粘贴完全失明（重构期间假绿过）。
+ */
 const serverSources = () => {
   const dir = new URL('../../src/', import.meta.url)
-  const files = readdirSync(dir).filter(file => file.endsWith('.js')).map(file => [file, readFileSync(new URL(file, dir), 'utf8')])
+  const files = readdirSync(dir, { recursive: true })
+    .map(file => String(file).replaceAll('\\', '/'))
+    .filter(file => file.endsWith('.js'))
+    .map(file => [file, readFileSync(new URL(file, dir), 'utf8')])
   files.push(['index.js', readFileSync(new URL('../../index.js', import.meta.url), 'utf8')])
   return files
 }

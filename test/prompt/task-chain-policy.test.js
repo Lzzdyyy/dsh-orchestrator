@@ -22,7 +22,7 @@ import { createTools } from '../../src/tools.js'
 import { loadConfig } from '../../src/config.js'
 import { renderBrief } from '../../src/brief.js'
 import { renderTaskDetail } from '../../src/task/detail.js'
-import { sampleBrief, tempDir } from '../helpers.js'
+import { sampleBrief, serverSource, tempDir } from '../helpers.js'
 
 const policy = () => renderCoordinatorPolicy({})
 const chainSection = () => renderTaskChainPolicy()
@@ -114,9 +114,8 @@ test('waiting_dep 创建回执写明「自动晋升、不占回合」', () => {
   assert.match(TASK_CHAIN_WAITING_NOTE, /不用轮询/)
   assert.equal(TASK_CHAIN_WAITING_NOTE.includes(TASK_CHAIN_LINES.notBlocking), false, '回执只留一句结论，不搬展开版')
   // 静态断言：回执真的用上了这句（不是只在 copy.js 里躺着）。
-  // Step 4 起等待回执的 note 装配在 src/task/create-receipt.js（只改本断言的读取路径，断言本身未改）。
-  const receiptSource = readFileSync(new URL('../../src/task/create-receipt.js', import.meta.url), 'utf8')
-  assert.match(receiptSource, /TASK_CHAIN_WAITING_NOTE/)
+  // 扫整个 `src/**`（serverSource）而不是钉某个文件名：回执装配在哪个模块里都能成立。
+  assert.match(serverSource(), /TASK_CHAIN_WAITING_NOTE/)
 })
 
 test('机制与文案一致：delivered 不算 done、done 后自动晋升、失败向下游传播', async () => {

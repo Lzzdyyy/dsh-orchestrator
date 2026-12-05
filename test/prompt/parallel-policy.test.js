@@ -243,7 +243,10 @@ test('归层：并行策略属 L1，brief / task_detail 不复述', () => {
 
 test('文案单源：并行策略的规则句只在 src/copy.js 定义一次', () => {
   const dir = new URL('../../src/', import.meta.url)
-  const files = readdirSync(dir).filter(file => file.endsWith('.js'))
+  // 递归扫子目录：模块拆进 src/** 之后，只扫顶层会让这条守卫对子目录里的复制粘贴失明。
+  const files = readdirSync(dir, { recursive: true })
+    .map(file => String(file).replaceAll('\\', '/'))
+    .filter(file => file.endsWith('.js'))
     .map(file => [file, readFileSync(new URL(file, dir), 'utf8')])
   files.push(['index.js', readFileSync(new URL('../../index.js', import.meta.url), 'utf8')])
   const filesWith = marker => files.filter(([, text]) => text.includes(marker)).map(([file]) => file)
