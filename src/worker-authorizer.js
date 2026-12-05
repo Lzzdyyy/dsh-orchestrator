@@ -59,6 +59,56 @@ export function pickWorkerPin(value) {
 const policyCache = new WeakMap()
 
 /**
+ * 策略路由项的取值规则（**不含 trim**）：`provider` / `model` 各须是非空字符串，合法才返回值对象。
+ * 策略读取侧（{@link readAllowedRoutes}）与展示侧（`model-routes`）共用这一条；
+ * worker pin 另用 {@link workerPinProblem}（多一条「无首尾空白」），两者不合并。
+ * @returns {{ provider: string, model: string } | undefined}
+ */
+export function routePairOf(value) {
+  const provider = typeof value?.provider === 'string' ? value.provider : ''
+  const model = typeof value?.model === 'string' ? value.model : ''
+  return provider === '' || model === '' ? undefined : { provider, model }
+}
+
+/**
+ * 策略读数四态（{@link readAllowedRoutes} 的 `kind`）的**唯一语义表**：新增一种 kind 只在这里加一行。
+ *   - `routes`：展示侧用哪份路由（`'policy'` = 策略里的，`'parent'` = 回落父路由，仍给一条可派的）；
+ *   - `dispatchCode`：派发期拒派码（读得到策略的 `present` / `none` 没有，返回 `undefined`）；
+ *   - `modelCode` / `modelMessage`：`model_routes` 的错误码与说明；
+ *   - `note`：展示侧是否附「未授权其它模型」。
+ */
+export const POLICY_KINDS = Object.freeze({
+  present: Object.freeze({ routes: 'policy' }),
+  none: Object.freeze({ routes: 'parent', note: true }),
+  invalid: Object.freeze({
+    routes: 'parent',
+    dispatchCode: 'WORKER_NOT_AUTHORIZED',
+    modelCode: 'MODEL_SELECTION_POLICY_INVALID',
+    modelMessage: '会话里的 subagent/model-selection-policy 事件 payload 损坏（allowedModels 为空或含非字符串 provider/model）：派发期会报 WORKER_NOT_AUTHORIZED，别依赖这份清单填 worker',
+  }),
+  unreadable: Object.freeze({
+    routes: 'parent',
+    dispatchCode: 'WORKER_UNSUPPORTED',
+    modelCode: 'MODEL_SELECTION_POLICY_UNREADABLE',
+    modelMessage: '读不到会话事件通道（ownEvents/snapshotEvents/events 都不可用）：派发期会报 WORKER_UNSUPPORTED，不能显式指定 worker',
+  }),
+})
+
+/** 查四态语义：未知 kind 显式失败（漏改必须报错，不能静默当成「无策略」放行）。 */
+export function policyKindOf(kind) {
+  const entry = POLICY_KINDS[kind]
+  if (entry === undefined) {
+    throw new Error(`未知的策略读数状态 ${kind}：请在 worker-authorizer 的 POLICY_KINDS 补一行`)
+  }
+  return entry
+}
+
+/** kind → 派发期拒派码（`present` / `none` 返回 `undefined`：读得到策略，交给白名单判定）。 */
+export function policyCodeOf(kind) {
+  return policyKindOf(kind).dispatchCode
+}
+
+/**
  * 读本会话的授权集合。取**第一条** `subagent/model-selection-policy`（宿主只写一次，
  * 投影也是「先到先得」，语义参照：model-selection-state.ts:38-46）。
  * @returns { kind: 'unreadable' | 'none' | 'invalid' | 'present', routes?: {provider,model}[] }
@@ -78,11 +128,10 @@ export function readAllowedRoutes(session) {
     result = { kind: 'none' }
   } else {
     const routes = event.data?.allowedModels
-    const valid = Array.isArray(routes) && routes.length > 0
-      && routes.every(route => typeof route?.provider === 'string' && route.provider !== ''
-        && typeof route?.model === 'string' && route.model !== '')
+    const pairs = Array.isArray(routes) ? routes.map(routePairOf) : []
+    const valid = pairs.length > 0 && pairs.every(pair => pair !== undefined)
     result = valid
-      ? { kind: 'present', routes: routes.map(route => ({ provider: route.provider, model: route.model })) }
+      ? { kind: 'present', routes: pairs }
       : { kind: 'invalid' }
   }
   // 策略一旦写下就不再变（宿主只在 agent/created 写一次），按会话对象缓存。
@@ -112,7 +161,7 @@ export function parentRouteOf(agent) {
  * （`assertAllowedModelSelection`）：
  *   - `routes === undefined`（无策略）→ 只允许 provider 与 model 都等于父路由；
  *   - 有策略 → 必须精确命中 `routes` 里某一项（逐字段严格相等，不做前缀/大小写归一）。
- * @returns 是否允许（不抛；错误码映射由 dispatch 负责）。
+ * @returns 是否允许（不抛；错误码映射在 {@link workerRouteProblem}）。
  */
 export function workerRouteAllowed(routes, parentRoute, pin) {
   return routes === undefined
@@ -133,4 +182,35 @@ export async function preflightWorkerRoute(llm, pin, signal) {
     model: pin.model,
     ...(pin.reasoningEffort === undefined ? {} : { reasoningEffort: pin.reasoningEffort }),
   }, signal)
+}
+
+/**
+ * **派发期的路由校验出口（唯一）**：读会话策略 → 拒派码 → 白名单判定 → 宿主路由预检。
+ * 返回 `undefined` = 可派；否则返回拒派错误码（`WORKER_UNSUPPORTED` / `WORKER_NOT_AUTHORIZED` /
+ * `WORKER_ROUTE_UNAVAILABLE`），由调用方抛成错误——码集合只在这里决定。
+ *
+ * abort 语义原样保留：预检期间被取消时**透传原错误**（AbortError 不是路由不可兑现）。
+ * 新增一条拒派规则只改这里（dispatch 不再有 if 链，也不做错误码映射）。
+ *
+ * @param {object} options
+ * @param {object} options.session 协调者会话（读 `subagent/model-selection-policy` 事件）
+ * @param {object} options.parent 派发用的父 agent（取父路由）
+ * @param {{ provider: string, model: string, reasoningEffort?: string }} options.pin 校验后的 worker pin
+ * @param {object} options.registry 宿主 llm 服务（需要 `resolveCallConfig`）
+ * @param {AbortSignal} [options.signal]
+ * @returns {Promise<string | undefined>}
+ */
+export async function workerRouteProblem({ session, parent, pin, registry, signal } = {}) {
+  if (typeof registry?.resolveCallConfig !== 'function') return 'WORKER_UNSUPPORTED'
+  const read = readAllowedRoutes(session)
+  const policyCode = policyCodeOf(read.kind)
+  if (policyCode !== undefined) return policyCode
+  if (!workerRouteAllowed(read.routes, parentRouteOf(parent), pin)) return 'WORKER_NOT_AUTHORIZED'
+  try {
+    await preflightWorkerRoute(registry, pin, signal)
+  } catch (error) {
+    if (signal?.aborted === true) throw error
+    return 'WORKER_ROUTE_UNAVAILABLE'
+  }
+  return undefined
 }

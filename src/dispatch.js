@@ -7,7 +7,7 @@ import { messageText } from './last-message.js'
 import { EXIT_PLAN_MODE_DENIAL } from './plan-mode.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
 import {
-  WORKER_PIN_KEYS, parentRouteOf, pickWorkerPin, preflightWorkerRoute, readAllowedRoutes, workerRouteAllowed,
+  pickWorkerPin, workerRouteProblem,
 } from './worker-authorizer.js'
 
 let counter = 0
@@ -69,36 +69,20 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     }
     return backend
   }
-  // 只做形状校验：键白名单 + provider/model 必填 + 非空且无首尾空白。
-  // 三键白名单与取值判据的单源在 worker-authorizer 的 WORKER_PIN_KEYS / pickWorkerPin（角色默认路由同一套）。
-  // 抛错条件与错误码逐字不变：非对象/数组/白名单外键 → INVALID_WORKER；pickWorkerPin 挑不出 → INVALID_WORKER。
+  // 只做形状校验：判据单源在 worker-authorizer 的 `pickWorkerPin`（角色默认路由同一套）。
+  // 抛错条件与错误码逐字不变：非对象/数组/白名单外键/缺 provider·model/空值或带首尾空白 → INVALID_WORKER。
   const validateWorkerShape = worker => {
-    if (worker === null || typeof worker !== 'object' || Array.isArray(worker)
-      || Object.keys(worker).some(key => !WORKER_PIN_KEYS.includes(key))) {
-      throw workerError('INVALID_WORKER')
-    }
     const pin = pickWorkerPin(worker)
     if (pin === undefined) throw workerError('INVALID_WORKER')
     return pin
   }
-  // 派发期：宿主会话授权（读事件 + 同规判定）→ 宿主路由预检（llm.resolveCallConfig）。
+  // 派发期：路由校验的单点在 worker-authorizer 的 `workerRouteProblem`（读策略 + 判定 + 预检 + 拒派码）。
+  // 这里只留 backend 能力检查、abort 透传与「解析期间 backend 被换掉」的复查。
   const validateWorker = async (worker, signal, parent) => {
     const pin = validateWorkerShape(worker)
     const backend = nativeWorkerProvider()
-    const registry = llm?.()
-    if (typeof registry?.resolveCallConfig !== 'function') throw workerError('WORKER_UNSUPPORTED')
-    const read = readAllowedRoutes(parent.session)
-    if (read.kind === 'unreadable') throw workerError('WORKER_UNSUPPORTED')
-    if (read.kind === 'invalid') throw workerError('WORKER_NOT_AUTHORIZED')
-    if (!workerRouteAllowed(read.routes, parentRouteOf(parent), pin)) {
-      throw workerError('WORKER_NOT_AUTHORIZED')
-    }
-    try {
-      await preflightWorkerRoute(registry, pin, signal)
-    } catch (error) {
-      if (signal?.aborted === true) throw error
-      throw workerError('WORKER_ROUTE_UNAVAILABLE')
-    }
+    const problem = await workerRouteProblem({ session: parent.session, parent, pin, registry: llm?.(), signal })
+    if (problem !== undefined) throw workerError(problem)
     signal?.throwIfAborted()
     // backend 在解析期间被换掉：解析结果不再对应现行后端，按不可兑现处理。
     if (nativeWorkerProvider() !== backend) {

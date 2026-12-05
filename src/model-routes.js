@@ -7,30 +7,17 @@
 //
 // 为什么是工具而不是每回合注入一行：派发路由是「按需查」的事实，常驻提示词要付每轮成本。
 // 本模块只在协调者显式调用时读一次，不碰任何提示词（提示词码点零增长）、不写配置、不派任务。
-import { parentRouteOf, readAllowedRoutes } from './worker-authorizer.js'
+import { parentRouteOf, policyKindOf, readAllowedRoutes, routePairOf } from './worker-authorizer.js'
 import { objectSchema, str, wrap } from './tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
 export const MODEL_ROUTES_TOOL = 'model_routes'
-
-/** 策略读不出来时的错误码：明确可诊断，不返回空列表蒙混。 */
-export const POLICY_ERROR_CODES = Object.freeze({
-  invalid: 'MODEL_SELECTION_POLICY_INVALID',
-  unreadable: 'MODEL_SELECTION_POLICY_UNREADABLE',
-})
 
 /** 无冻结策略（老会话 / 设置关闭）时的说明：只有父会话自己的路由可派。 */
 export const NO_OTHER_MODEL_NOTE = '未授权其它模型：会话没有冻结策略，只有父会话自己的 provider/model 可派'
 
 /** llm 注册表不可用时给原因，不编造 effort 档位。 */
 export const REGISTRY_UNAVAILABLE_REASON = 'llm 服务不可用（ctx.get("llm") 没有 resolveModelInfo）'
-
-const routeOf = value => ({
-  provider: typeof value?.provider === 'string' ? value.provider : '',
-  model: typeof value?.model === 'string' ? value.model : '',
-})
-
-const isRoute = route => route.provider !== '' && route.model !== ''
 
 /** 宿主 llm 注册表：拿不到（服务缺失/形状不对）返回 undefined。 */
 const registryOf = llm => (typeof llm?.resolveModelInfo === 'function' ? llm : undefined)
@@ -70,30 +57,17 @@ async function effortsOf(registry, route, signal) {
  */
 export async function listModelRoutes({ agent, llm, provider, signal } = {}) {
   const policy = readAllowedRoutes(agent?.session ?? agent)
+  // 四态的取值/错误码/文案都来自 worker-authorizer 的 POLICY_KINDS（新增 kind 只改那一处）。
+  const kind = policyKindOf(policy.kind)
   const wanted = typeof provider === 'string' ? provider.trim() : ''
-  let result
-  let routes
-  let inPolicy
-  if (policy.kind === 'present') {
-    routes = policy.routes.map(routeOf)
-    inPolicy = true
-    result = { ok: true }
-  } else if (policy.kind === 'none') {
-    routes = [routeOf(parentRouteOf(agent))]
-    inPolicy = false
-    result = { ok: true }
-  } else {
-    routes = [routeOf(parentRouteOf(agent))]
-    inPolicy = false
-    result = {
-      ok: false,
-      code: POLICY_ERROR_CODES[policy.kind],
-      message: policy.kind === 'invalid'
-        ? '会话里的 subagent/model-selection-policy 事件 payload 损坏（allowedModels 为空或含非字符串 provider/model）：派发期会报 WORKER_NOT_AUTHORIZED，别依赖这份清单填 worker'
-        : '读不到会话事件通道（ownEvents/snapshotEvents/events 都不可用）：派发期会报 WORKER_UNSUPPORTED，不能显式指定 worker',
-    }
-  }
-  const all = routes.filter(isRoute).map(route => ({ ...route, inPolicy }))
+  const inPolicy = kind.routes === 'policy'
+  const routes = (inPolicy ? policy.routes : [parentRouteOf(agent)])
+    .map(routePairOf)
+    .filter(route => route !== undefined)
+  const result = kind.modelCode === undefined
+    ? { ok: true }
+    : { ok: false, code: kind.modelCode, message: kind.modelMessage }
+  const all = routes.map(route => ({ ...route, inPolicy }))
   const filtered = wanted === '' ? all : all.filter(route => route.provider === wanted)
   const registry = registryOf(llm)
   const withEfforts = await Promise.all(filtered.map(async route => ({
@@ -106,7 +80,7 @@ export async function listModelRoutes({ agent, llm, provider, signal } = {}) {
     ...result,
     policy: {
       kind: policy.kind,
-      ...(policy.kind === 'none' ? { note: NO_OTHER_MODEL_NOTE } : {}),
+      ...(kind.note === true ? { note: NO_OTHER_MODEL_NOTE } : {}),
     },
     registry: registry === undefined
       ? { available: false, reason: REGISTRY_UNAVAILABLE_REASON }

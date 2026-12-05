@@ -8,15 +8,17 @@
 //
 // 保存时校验（都是纯内存，不预检网络）：
 //   - `id` 匹配 `^[a-z0-9][a-z0-9-]*$`、`responsibility` 非空；
-//   - `worker` 形状（与派发期同一实现 `workerPinProblem`）；
-//   - `worker.provider/model` 必须在本会话冻结白名单内（`readAllowedRoutes`/`workerRouteAllowed`，
-//     与派发期授权判定同源），越界回可派路由；
+//   - `worker` 形状（`workerPinProblem` / `pickWorkerPin`：与派发期形状校验同一实现）；
+//   - `worker.provider/model` 必须在本会话冻结白名单内（`policyCodeOf` + `workerRouteAllowed`，
+//     与派发期 `workerRouteProblem` 同一判据），越界回可派路由；
 //   - `reasoningEffort` 模型明确不支持 → 拒并给档位；目录/模型未列 effort → 警告但放行
 //     （宿主注释明确模型目录成员资格是建议性信息）。
 //
 // 角色库是授权面（worker 决定以后任务用哪个模型、responsibility 进别人的提示词），
 // 所以执行层 `requireMain` 只放行协调者名单成员；预设层再 deny 一次（纵深防御）。
-import { parentRouteOf, readAllowedRoutes, workerPinProblem, workerRouteAllowed } from './worker-authorizer.js'
+import {
+  parentRouteOf, pickWorkerPin, policyCodeOf, policyKindOf, readAllowedRoutes, workerPinProblem, workerRouteAllowed,
+} from './worker-authorizer.js'
 import { objectSchema, str, wrap } from './tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
@@ -32,18 +34,30 @@ const invalid = (code, message, extra = {}) => ({ ok: false, code, message, ...e
 
 const routeList = routes => routes.map(route => ({ provider: route.provider, model: route.model }))
 
+/**
+ * 授权判定（**与派发期同一判据**）：四态拒派码来自 `policyCodeOf`，白名单判定来自
+ * `workerRouteAllowed`（`routes === undefined` = 无策略，只允许父路由）。
+ * 不调 `workerRouteProblem`：保存角色不发起宿主预检（网络），只看形状/白名单。
+ * @returns {string | undefined} 拒派码（`undefined` = 可派）
+ */
+function routeCodeOf(policy, parent, worker) {
+  const code = policyCodeOf(policy.kind)
+  if (code !== undefined) return code
+  return workerRouteAllowed(policy.routes, parent, worker) ? undefined : 'WORKER_NOT_AUTHORIZED'
+}
+
 /** 可派发判定：没钉路由 = 走协调者默认 worker（可派）；钉了路由要看本会话白名单。 */
 function dispatchableOf(role, policy, parent) {
   if (role.worker === undefined) return { dispatchable: true, note: '没钉路由：派发用协调者默认 worker' }
-  if (policy.kind === 'present') {
-    return workerRouteAllowed(policy.routes, parent, role.worker)
-      ? { dispatchable: true }
-      : { dispatchable: false, reason: 'worker 不在本会话冻结白名单内（派发期会报 WORKER_NOT_AUTHORIZED）' }
+  const code = routeCodeOf(policy, parent, role.worker)
+  if (code === undefined) return { dispatchable: true }
+  // 原因按四态语义表分三档：策略内的路由不命中 / 无策略（只许父路由）/ 策略本身不可用。
+  const kind = policyKindOf(policy.kind)
+  if (kind.routes === 'policy') {
+    return { dispatchable: false, reason: `worker 不在本会话冻结白名单内（派发期会报 ${code}）` }
   }
-  if (policy.kind === 'none') {
-    return workerRouteAllowed(undefined, parent, role.worker)
-      ? { dispatchable: true }
-      : { dispatchable: false, reason: '本会话没有模型白名单：只有父路由可派（派发期会报 WORKER_NOT_AUTHORIZED）' }
+  if (kind.modelCode === undefined) {
+    return { dispatchable: false, reason: `本会话没有模型白名单：只有父路由可派（派发期会报 ${code}）` }
   }
   return { dispatchable: false, reason: '读不到本会话模型授权策略，无法判定（派发期会报 WORKER_UNSUPPORTED）' }
 }
@@ -65,20 +79,20 @@ function listRoles(roles, agent) {
 function routeProblemOf(agent, worker) {
   const policy = readAllowedRoutes(agent?.session ?? agent)
   const parent = parentRouteOf(agent)
-  if (policy.kind === 'present' && workerRouteAllowed(policy.routes, parent, worker)) return undefined
-  if (policy.kind === 'present') {
-    return invalid('ROLE_ROUTE_NOT_AUTHORIZED', `worker ${worker.provider}/${worker.model} 不在本会话冻结白名单内；改用下面可派路由之一`, {
-      allowedRoutes: routeList(policy.routes),
-    })
+  if (routeCodeOf(policy, parent, worker) === undefined) return undefined
+  const kind = policyKindOf(policy.kind)
+  // 表里只有「策略本身不可用」的两态带展示错误码：它们连白名单都读不到，不能给可派路由。
+  if (kind.modelCode !== undefined) {
+    return invalid('ROLES_POLICY_UNREADABLE', '读不到本会话的模型授权策略（事件通道不可用或 payload 损坏），无法校验 worker：'
+      + '去掉 worker 钉路由，或重启会话后再保存')
   }
-  if (policy.kind === 'none') {
-    if (workerRouteAllowed(undefined, parent, worker)) return undefined
-    return invalid('ROLE_ROUTE_NOT_AUTHORIZED', '本会话没有模型白名单：worker 只能等于父路由（或省略 worker）', {
-      allowedRoutes: parent.provider === undefined || parent.model === undefined ? [] : [parent],
-    })
-  }
-  return invalid('ROLES_POLICY_UNREADABLE', '读不到本会话的模型授权策略（事件通道不可用或 payload 损坏），无法校验 worker：'
-    + '去掉 worker 钉路由，或重启会话后再保存')
+  return invalid('ROLE_ROUTE_NOT_AUTHORIZED', kind.routes === 'policy'
+    ? `worker ${worker.provider}/${worker.model} 不在本会话冻结白名单内；改用下面可派路由之一`
+    : '本会话没有模型白名单：worker 只能等于父路由（或省略 worker）', {
+    allowedRoutes: kind.routes === 'policy'
+      ? routeList(policy.routes)
+      : (parent.provider === undefined || parent.model === undefined ? [] : [parent]),
+  })
 }
 
 /** effort 校验：明确不支持才拒；目录不可用/未列档位只警告（模型目录成员资格是建议性信息）。 */
@@ -139,13 +153,8 @@ function mergeRole(args, base) {
       id,
       name,
       responsibility,
-      ...(worker === undefined ? {} : {
-        worker: {
-          provider: worker.provider,
-          model: worker.model,
-          ...(worker.reasoningEffort === undefined ? {} : { reasoningEffort: worker.reasoningEffort }),
-        },
-      }),
+      // 形状已由 workerPinProblem 判过：用 pickWorkerPin 取同一份三键 pin（不另写一遍取值）。
+      ...(worker === undefined ? {} : { worker: pickWorkerPin(worker) }),
     },
   }
 }
