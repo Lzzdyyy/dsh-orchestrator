@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { openLedger, createTask, getTask, listTasks, transition, failStalePending } from '../src/ledger.js'
-import { createQueue } from '../src/queue.js'
+import { WRITE_DEFER_DELAY_MS, WRITE_DEFER_MAX, createQueue } from '../src/queue.js'
+import { decideDispatchGrant } from '../src/write-gate.js'
 import { tempDir, sampleBrief } from './helpers.js'
 
 function fakeDispatcher({ limit = Infinity, fail = false, failTimes = 0 } = {}) {
@@ -231,4 +232,100 @@ test('派发真失败：任务 failed 并给主会话推一条 system 通知', a
   assert.equal(pushes[0].system, true)
   assert.match(pushes[0].summary, /boom/)
   db.close()
+})
+
+// ---- C（链可靠推进）：写域被占 → 等，不判死 ----
+//
+// 口径：占用是**可重试冲突**（占用方交付/关闭后就能派），所以——晋升前被占 → 留 waiting_dep；
+// preflight 被占 → 留 pending；节奏 12 次 × 30 秒（常量），到上限只通知、仍不判 failed、不丢任务。
+
+const occupiedSetup = async () => {
+  const db = await openLedger(tempDir())
+  const dispatcher = fakeDispatcher()
+  const pushes = []
+  const logs = []
+  const dir = tempDir()
+  const judge = ({ taskId, directory }) => decideDispatchGrant({ db, taskId, directory, mode: 'require' })
+  const queue = createQueue({
+    db,
+    dispatcher,
+    retryDelaysMs: [0],
+    writableRootJudge: judge,
+    notifier: { push: item => pushes.push(item) },
+    logger: { log: (event, fields) => logs.push([event, fields]) },
+  })
+  // 占着目标目录的活跃任务（另一个子会话在写）。
+  const holder = createTask(db, { brief: sampleBrief({ title: '占位' }), coordinatorSession: 's-1', targetDir: dir })
+  transition(db, holder.id, 'running', { sessionId: 'child-hold', target: 'child-hold' })
+  return { db, dispatcher, queue, pushes, logs, dir, holder }
+}
+
+test('C：晋升遇写域被占 → 仍 waiting_dep（不迁移、不连坐），释放后一次 pump 就晋升派发', async () => {
+  const f = await occupiedSetup()
+  const upstream = createTask(f.db, { brief: sampleBrief({ title: '上游' }), coordinatorSession: 's-1', status: 'done' })
+  const downstream = createTask(f.db, {
+    brief: sampleBrief({ title: '下游' }), coordinatorSession: 's-1', dependsOn: [upstream.id], status: 'waiting_dep', targetDir: f.dir,
+  })
+
+  await f.queue.pump()
+  assert.equal(getTask(f.db, downstream.id).status, 'waiting_dep', '目录被占：留在 waiting_dep，不迁移、不入队')
+  assert.equal(f.dispatcher.calls.length, 0)
+  assert.ok(f.logs.some(([event]) => event === 'task.dep.deferred'), '晋升被推迟要留审计')
+
+  // 释放占用（占用方被停掉）→ 下一次 pump 就晋升并真的派发。
+  transition(f.db, f.holder.id, 'cancelled')
+  await f.queue.pump()
+  assert.equal(getTask(f.db, downstream.id).status, 'running')
+  assert.equal(f.dispatcher.calls.length, 1)
+  f.db.close()
+})
+
+test('C：preflight 被占 → 留 pending + 一条 stalled 通知（不判 failed），释放后 pump 即派发', async () => {
+  const f = await occupiedSetup()
+  const task = createTask(f.db, { brief: sampleBrief({ title: '同目录任务' }), coordinatorSession: 's-1', targetDir: f.dir })
+  await f.queue.enqueueAndPump(task.id)
+
+  const kept = getTask(f.db, task.id)
+  assert.equal(kept.status, 'pending', '写域被占不判 failed')
+  assert.equal(kept.error, null)
+  assert.equal(f.dispatcher.calls.length, 0)
+  const deferred = f.logs.find(([event]) => event === 'task.spawn.write-deferred')
+  assert.ok(deferred !== undefined, '要留 task.spawn.write-deferred 审计')
+  assert.equal(deferred[1].detail.count, 1)
+  assert.deepEqual(f.pushes.map(item => item.status), ['stalled'])
+  assert.match(f.pushes[0].summary, /每 30 秒自动重试/)
+
+  transition(f.db, f.holder.id, 'cancelled')
+  await f.queue.pump()
+  assert.equal(getTask(f.db, task.id).status, 'running')
+  assert.equal(f.dispatcher.calls.length, 1)
+  f.db.close()
+})
+
+test('C：占用持续 → 12 次（30 秒一档）后只再通知一次，仍不判 failed、任务不丢', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  const f = await occupiedSetup()
+  const task = createTask(f.db, { brief: sampleBrief({ title: '一直被占' }), coordinatorSession: 's-1', targetDir: f.dir })
+  await f.queue.enqueueAndPump(task.id)
+  assert.equal(f.pushes.length, 1)
+
+  for (let index = 1; index < WRITE_DEFER_MAX; index += 1) {
+    t.mock.timers.tick(WRITE_DEFER_DELAY_MS)
+    await f.queue.pump()
+  }
+  const kept = getTask(f.db, task.id)
+  assert.equal(kept.status, 'pending', '用尽仍不判死')
+  assert.equal(kept.error, null)
+  const counts = f.logs.filter(([event]) => event === 'task.spawn.write-deferred').map(([, fields]) => fields.detail.count)
+  assert.equal(counts.at(-1), WRITE_DEFER_MAX, '12 次一档，计数封顶')
+  const summaries = f.pushes.filter(item => item.taskId === task.id).map(item => item.summary)
+  assert.equal(summaries.length, 2, '首次一条 + 上限一条，不刷屏')
+  assert.match(summaries[1], /一直被占用/)
+  assert.equal(getTask(f.db, task.id).status, 'pending')
+
+  // 上限之后仍然「释放即派发」：任务没被丢掉。
+  transition(f.db, f.holder.id, 'cancelled')
+  await f.queue.pump()
+  assert.equal(getTask(f.db, task.id).status, 'running')
+  f.db.close()
 })

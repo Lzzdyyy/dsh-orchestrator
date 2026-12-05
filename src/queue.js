@@ -8,6 +8,16 @@ import { renderBriefForTask } from './brief.js'
 import { taskLabel } from './task-label.js'
 import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree.js'
 import { resolveWorkerOf } from './roles.js'
+// 派发层拒绝码：写域被占 = 可重试冲突（占用方释放后就能派），与「内容/权限类」拒绝分开处理。
+import { WRITE_DOMAIN_DENIED } from './action-errors.js'
+
+/**
+ * 写域被占的延迟重试（C 链可靠推进）：12 次 × 30 秒 ≈ 12 分钟。
+ * 到上限**仍不判 failed**：只通知一次，任务留在 `waiting_dep`/`pending`，释放后任何一次 pump 都能成功。
+ * 常量而非配置键（与「stall 固定 3 次」「合并窗口固定」同口径）；计数只在内存，重启由 `queue.load()` 兜底。
+ */
+export const WRITE_DEFER_MAX = 12
+export const WRITE_DEFER_DELAY_MS = 30_000
 
 export function createQueue({ db, dispatcher, config = {}, logger, notifier, worktree, cleanupWorktree, retryDelaysMs = [2000, 5000, 10000, 30000], writableRootJudge }) {  const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志不能打断派发 */ }
@@ -24,6 +34,8 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
     }
   }
   const ids = []
+  // C：写域被占而推迟的任务（taskId → { count, lastAt }）。只在内存：重启后由 load() 重新入队兜底。
+  const deferred = new Map()
   let pumpPromise = null
   let stopped = false
   let attempt = 0
@@ -61,12 +73,68 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
   const retryable = error => error?.code === 'ACTIVATION_LIMIT_REACHED'
     || /未找到协调者会话|尚未就绪/.test(error?.message ?? '')
 
+  // C：晋升前判写域——目标目录还被别的活跃任务占着就留在 waiting_dep 等释放（不迁移、不连坐）。
+  // 与 spawn 前的 preflight 是同一份判定（`writableRootJudge` 就是 write-gate 的门面）。
+  const canPromote = task => judge(task.id, task.target_dir ?? undefined)?.ok !== false
+
+  /** 写域被占：记一次延迟、留任务、必要时通知；到上限只通知不再自己排重试（外部 pump 仍会再试）。 */
+  const deferWriteDomain = (task, message) => {
+    remove(task.id)
+    const now = Date.now()
+    const entry = deferred.get(task.id) ?? { count: 0, lastAt: 0 }
+    // 只在新的 30 秒窗口里 +1：外部的 pump（结算/确认/工具）也在重试，不能让它们把预算吃光。
+    if (entry.count === 0 || now - entry.lastAt >= WRITE_DEFER_DELAY_MS) {
+      entry.count = Math.min(entry.count + 1, WRITE_DEFER_MAX)
+      entry.lastAt = now
+    }
+    deferred.set(task.id, entry)
+    log('task.spawn.write-deferred', {
+      taskId: task.id,
+      detail: { count: entry.count, max: WRITE_DEFER_MAX, error: message },
+    })
+    const push = summary => notifier?.push({
+      taskId: task.id,
+      title: task.title,
+      displayName: taskLabel(task, { all: listTasks(db) }),
+      readOnly: task.read_only === true,
+      access: task.access === 'full' ? 'full' : null,
+      status: 'stalled',
+      summary,
+      system: true,
+    })
+    if (entry.count === 1) {
+      push(`目标目录被其他任务占用，暂不派发：任务保持待派发，插件每 30 秒自动重试（最多 ${WRITE_DEFER_MAX} 次）；不判失败、不动下游`)
+    } else if (entry.count === WRITE_DEFER_MAX) {
+      push(`目标目录一直被占用（已重试 ${WRITE_DEFER_MAX} 次，约 12 分钟）：任务仍保留、不判失败；占用方释放后下一次队列唤醒就会派发`)
+    }
+    if (entry.count < WRITE_DEFER_MAX) schedule(WRITE_DEFER_DELAY_MS)
+  }
+
+  /** 把「到点的」被推迟任务放回队列：外部 pump（结算/确认/工具）也会走到这里，释放后立即生效。 */
+  const requeueDeferred = () => {
+    if (deferred.size === 0) return
+    for (const id of [...deferred.keys()]) {
+      const task = getTask(db, id)
+      if (task === undefined) { deferred.delete(id); continue }
+      // 等前置的与已被别的动作改走的都不再重试；真正入队的只有 pending（晋升/派发路径各管一段）。
+      if (task.status === 'waiting_dep') continue
+      if (task.status !== 'pending' || task.session_id !== null) { deferred.delete(id); continue }
+      enqueue(id)
+    }
+  }
+
   async function pump() {
     if (stopped) return
     // 先把依赖已完成的 waiting_dep 晋升为 pending；晋升动作只会发生在等待中的任务上。
-    try { promoteDependents(db, { enqueue, log }) } catch (error) {
+    try {
+      const outcome = promoteDependents(db, { enqueue, log, canPromote })
+      for (const id of outcome.promoted) deferred.delete(id)
+      // 晋升被写域挡住的同样按 30 秒节奏重试（释放后由任意一次 pump 立刻晋升）。
+      if (outcome.deferred.length > 0) schedule(WRITE_DEFER_DELAY_MS)
+    } catch (error) {
       log('task.dep.promote-failed', { detail: { error: error?.message ?? String(error) } })
     }
+    requeueDeferred()
     // 单锁：已有 pump 在跑时，新调用等同一个 promise，避免并发 create 各自提前返回导致漏派。
     if (pumpPromise !== null) return pumpPromise
     pumpPromise = runPump().finally(() => { pumpPromise = null })
@@ -90,12 +158,17 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
         // P9：worktree 任务在派发前建检出，子会话 cwd = 检出目录 + 原 target 偏移；普通任务一次 git 都不调。
         let dispatchCwd = task.target_dir ?? undefined
         // P0-2：派发前写域 preflight（chokepoint 在 spawn 前的同源快速失败）。
-        // 被拒就不建检出、不起会话：标 failed + 通知，下游按依赖链传播。
+        // C：写域被占 = 可重试冲突 → 留在 pending 等释放（30 秒 × 12 次），不判 failed、不连坐；
+        // 其余拒绝（内容/权限类）仍标 failed + 通知，下游按依赖链传播。
         const verdict = task.read_only === true ? undefined : judge(id, dispatchCwd)
         if (verdict !== undefined && verdict.ok !== true) {
-          remove(id)
+          const code = verdict.code ?? WRITE_DOMAIN_DENIED
           const message = verdict.text ?? '写域被其他任务占用：稍后重试，或先关闭占用任务'
-          const code = verdict.code ?? 'WRITE_DOMAIN_DENIED'
+          if (code === WRITE_DOMAIN_DENIED) {
+            deferWriteDomain(task, message)
+            continue
+          }
+          remove(id)
           log('task.spawn.write-denied', { taskId: id, detail: { code, error: message } })
           try {
             transition(db, id, 'failed', { error: message })
@@ -259,6 +332,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
         try {
           clearQueued(db, id)
           transition(db, id, 'running', { sessionId, target })
+          deferred.delete(id)
           remove(id)
           log('task.spawn.ok', { taskId: id, sessionId, detail: { target } })
           dispatched += 1
@@ -305,6 +379,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
     stopped = true
     clearTimeout(timer)
     ids.length = 0
+    deferred.clear()
     try { abort.abort() } catch { /* 卸载期 abort 失败不阻断 */ }
   }
 

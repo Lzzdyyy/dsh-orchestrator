@@ -73,10 +73,15 @@ export function dependencyState(db, task) {
 /**
  * 把 waiting_dep 任务推进到 pending（依赖全 done）或 failed（依赖失败/丢失）；
  * 循环到稳定，才能把失败沿依赖链传播下去。返回晋升/失败的任务 id。
+ *
+ * `canPromote(task)`（可选，C 链可靠推进）：晋升**前**再判一次写域——目标目录还被活跃任务占着就
+ * **不迁移、不入队**，收进返回值的 `deferred`（任务留在 `waiting_dep`，下游不连坐），释放后下一次
+ * pump 再晋升。不传回调 = 旧行为（只看依赖是否 done）。
  */
-export function promoteDependents(db, { enqueue = () => {}, log = () => {} } = {}) {
+export function promoteDependents(db, { enqueue = () => {}, log = () => {}, canPromote } = {}) {
   const promoted = []
   const failed = []
+  const deferred = []
   for (let pass = 0; pass < 20; pass += 1) {
     const waiting = listTasks(db).filter(task => task.status === 'waiting_dep')
     if (waiting.length === 0) break
@@ -102,6 +107,11 @@ export function promoteDependents(db, { enqueue = () => {}, log = () => {} } = {
         continue
       }
       if (!state.ready) continue
+      if (typeof canPromote === 'function' && canPromote(task) === false) {
+        deferred.push(task.id)
+        log('task.dep.deferred', { taskId: task.id, detail: { reason: 'write-domain', dependsOn: task.depends_on } })
+        continue
+      }
       transition(db, task.id, 'pending')
       enqueue(task.id)
       promoted.push(task.id)
@@ -110,7 +120,7 @@ export function promoteDependents(db, { enqueue = () => {}, log = () => {} } = {
     }
     if (!changed) break
   }
-  return { promoted, failed }
+  return { promoted, failed, deferred }
 }
 
 /**
