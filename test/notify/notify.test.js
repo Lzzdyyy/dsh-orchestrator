@@ -329,31 +329,24 @@ test('汇总通知可指定目标协调者；不传仍投主协调者', () => {
   assert.deepEqual(targets, ['s-sub', undefined])
 })
 
-test('只读任务通知标「只读」；普通任务不变', async () => {
+// 访问级别标记矩阵（原来拆成两条：一条只读、一条完整访问，两条都各测了一遍「只读」与「普通任务不变」）。
+// 首行是任务行；推进循环的动作指令追加在末尾（见「通知带动作指令」用例）。
+test('访问级别标记：只读标「只读」、完整访问标「完整访问」、只读优先、普通任务不加标记', async () => {
   const delivered = []
   const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
-  notifier.push({ taskId: 't-1', title: '分析', status: 'done', summary: '完成', readOnly: true })
-  await wait(25)
-  // 首行是任务行；推进循环的动作指令追加在末尾（见「通知带动作指令」用例）。
-  assert.equal(delivered[0].split('\n')[0], '任务「分析（只读）」完成：完成')
-  notifier.push({ taskId: 't-2', title: '修复', status: 'done', summary: '完成' })
-  await wait(25)
-  assert.equal(delivered[1].split('\n')[0], '任务「修复」完成：完成')
-})
-
-test('完整访问任务通知标「完整访问」；只读优先、普通任务不变', async () => {
-  const delivered = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
-  notifier.push({ taskId: 't-1', title: '构建', status: 'done', summary: '打好了', access: 'full' })
-  await wait(25)
-  assert.equal(delivered[0].split('\n')[0], '任务「构建（完整访问）」完成：打好了')
-  // 只读标记压过 access（互斥兜底：正常运行期不会同时出现）。
-  notifier.push({ taskId: 't-2', title: '分析', status: 'done', summary: '完成', readOnly: true, access: 'full' })
-  await wait(25)
-  assert.equal(delivered[1].split('\n')[0], '任务「分析（只读）」完成：完成')
-  notifier.push({ taskId: 't-3', title: '修复', status: 'done', summary: '完成', access: null })
-  await wait(25)
-  assert.equal(delivered[2].split('\n')[0], '任务「修复」完成：完成')
+  const cases = [
+    [{ taskId: 't-1', title: '分析', status: 'done', summary: '完成', readOnly: true }, '任务「分析（只读）」完成：完成'],
+    [{ taskId: 't-2', title: '构建', status: 'done', summary: '打好了', access: 'full' }, '任务「构建（完整访问）」完成：打好了'],
+    // 只读标记压过 access（互斥兜底：正常运行期不会同时出现）。
+    [{ taskId: 't-3', title: '两者都有', status: 'done', summary: '完成', readOnly: true, access: 'full' }, '任务「两者都有（只读）」完成：完成'],
+    [{ taskId: 't-4', title: '修复', status: 'done', summary: '完成' }, '任务「修复」完成：完成'],
+    [{ taskId: 't-5', title: '显式空', status: 'done', summary: '完成', access: null }, '任务「显式空」完成：完成'],
+  ]
+  for (const [item, expected] of cases) {
+    notifier.push(item)
+    await wait(25)
+    assert.equal(delivered.at(-1).split('\n')[0], expected, `「${item.title}」的标记不对`)
+  }
 })
 
 test('显示名优先：用 item.displayName，不裸露 t-xxx', async () => {

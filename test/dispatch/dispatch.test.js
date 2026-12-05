@@ -102,12 +102,20 @@ test('readOnly：派发时 append sandbox/mode=read-only，且不注册 target �
   assert.deepEqual(env.registrations, [])
 })
 
-test('readOnly：agent/created 先设（首回合窗口），激活后幂等不重复', async () => {
-  const env = readOnlyEnv({ callHookOnStart: true })
-  const dispatcher = createSubagentDispatcher({ subagents: env.subagents, agent, ...env.services, sessionWaitMs: 0 })
-  await dispatcher.spawn({ prompt: 'p', readOnly: true })
-  await tick()
-  assert.equal(env.appends.filter(([, event]) => event === 'sandbox/mode').length, 1)
+// readOnly 与 access:full 走同一条「agent/created 先设沙箱、激活后幂等不重复」的路径，
+// 只是钉的模式不同（read-only / danger-full-access）。合成一条场景用例：两种入口都必须只 append 一次。
+test('readOnly / access:full：agent/created 先设（首回合窗口），激活后幂等不重复', async () => {
+  for (const options of [{ readOnly: true }, { access: 'full' }]) {
+    const env = readOnlyEnv({ callHookOnStart: true })
+    const dispatcher = createSubagentDispatcher({ subagents: env.subagents, agent, ...env.services, sessionWaitMs: 0 })
+    await dispatcher.spawn({ prompt: 'p', ...options })
+    await tick()
+    assert.equal(
+      env.appends.filter(([, event]) => event === 'sandbox/mode').length,
+      1,
+      `${JSON.stringify(options)} 应只 append 一次 sandbox/mode`,
+    )
+  }
 })
 
 test('readOnly：投影已是 read-only 时跳过 append；普通任务钉 workspace-write', async () => {
@@ -692,6 +700,8 @@ test('未传 workerPreset 时默认仍用 dsh-orchestrator-worker', async () => 
   assert.equal(service.calls[0][1].agentPreset, 'dsh-orchestrator-worker')
 })
 
+// 两种宿主 spec 形状（rc.1 的 request 包装 / rc.3 的扁平 spec）下，fork provider 都不能带 agentPreset
+// ——平台不支持，带上就 UNSUPPORTED_CAPABILITY。合成一条：三条断言同时成立。
 test('fork provider 不注入 agentPreset（平台不支持，避免 UNSUPPORTED_CAPABILITY）', async () => {
   const service = fakeSubagents()
   const dispatcher = createSubagentDispatcher({ subagents: service, agent, provider: 'fork' })
@@ -699,6 +709,7 @@ test('fork provider 不注入 agentPreset（平台不支持，避免 UNSUPPORTED
   const request = service.calls[0][1]
   assert.equal('agentPreset' in request, false)
   assert.equal(service.calls[0][1].provider, 'fork')
+  assert.equal('request' in request, false, 'rc.3 扁平 spec 下同样不出现 request 包装')
 })
 
 
@@ -734,15 +745,6 @@ test('rc.3 扁平 spec：spawn 提供 spec.parent/prompt/agentPreset，同时保
   assert.equal(spec.agentPreset, 'dsh-orchestrator-worker')
   assert.equal(spec.cwd, 'C:/target')
   // rc.3 只发扁平形状；旧包装只在形状错误时回退。
-  assert.equal('request' in spec, false)
-})
-
-test('rc.3 扁平 spec 下 fork provider 不出现 agentPreset', async () => {
-  const service = fakeSubagents()
-  const dispatcher = createSubagentDispatcher({ subagents: service, agent, provider: 'fork' })
-  await dispatcher.spawn({ prompt: 'p' })
-  const spec = service.calls[0][1]
-  assert.equal('agentPreset' in spec, false)
   assert.equal('request' in spec, false)
 })
 
