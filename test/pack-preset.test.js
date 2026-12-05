@@ -85,7 +85,7 @@ test('P2 预设行：customSkillDirs 是绝对路径，工具面禁编排能力'
     assert.ok(presetTools.deny.includes(denied), `必须 deny ${denied}`)
   }
   assert.deepEqual(presetTools.keep, ['context'])
-  assert.deepEqual(PACK_DENY_TOOLS.length, 9)
+  assert.deepEqual(PACK_DENY_TOOLS.length, 10)
   // Linux 侧：bash 开、pwsh 关。
   assert.equal(definition.plugins.find(row => row.id === 'tool-bash').disabled, false)
   assert.equal(definition.plugins.find(row => row.id === 'tool-pwsh').disabled, true)

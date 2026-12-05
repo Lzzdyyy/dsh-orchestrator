@@ -28,6 +28,8 @@ export const PACK_DENY_TOOLS = Object.freeze([
   'plan_save',
   'artifact_save',
   'capability_pack',
+  // 只读的「本会话可派发路由」只属于协调者：包会话没有编排职责。
+  'model_routes',
 ])
 
 /** 包会话声明「出生即可用」的全局只读上下文工具（不派活、只读）。 */

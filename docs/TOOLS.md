@@ -4,9 +4,9 @@
 
 ## 工具清单
 
-插件**全局注册 12 个工具**：协调者 8 个；任务执行者可用 `context`、`memory_note` 及 4 个专属工具。工作写入范围 `writeScopes` 仍用于冲突防护，不是产物目录。
+插件**全局注册 13 个工具**：协调者 9 个；任务执行者可用 `context`、`memory_note` 及 4 个专属工具。工作写入范围 `writeScopes` 仍用于冲突防护，不是产物目录。
 
-协调者（8 个）：
+协调者（9 个）：
 
 | 工具 | 作用 |
 |---|---|
@@ -18,6 +18,7 @@
 | `memory_note` | 记忆操作统一入口。`action:'remember'`（默认）：记一条跨任务有效的决策/经验/偏好；协调者可写任意项目与全局偏好，任务子会话只能写**自己任务 `target_dir`** 的项目记忆（`note`/`lesson`/`decision`，单任务最多 3 条、同 `kind`+`text` 幂等），写 `preference` 与全局/跨项目记忆会被拒并给替代路径；`kind:'preference'` 不传 `project` 时写进协调者偏好（每回合注入、立即生效）；版本/现状类事实默认 7 天后过期，同文重写按当前 TTL 续期。`action:'forget'`（仅协调者，需 `id`）：默认软删（`archived`，可审计可恢复），`hard:true + confirm:true` 才物理删除 |
 | `read_workspace` | 读产物正文：主会话工作区内文件/目录，或任务已登记产物；越界/`../`/符号链接逃逸/未登记均被拒；大文件按行窗口截断给续读 `offset` |
 | `capability_pack` | 能力包工厂：`list` / `describe` / `create` / `update` / `delete` / `open` / `install` / `uninstall` / `health` / `export-static`。写动作先不传 `confirm` 看 dry-run 计划（文件树 + 预设行 + 安装确认卡），再带 `confirm:true` + `clientRequestId` 执行；装 CLI 须先看确认卡（实测体积/耗时）再带 `planHash`；内置包只读；包会话是普通根会话（不写台账、不进队列） |
+| `model_routes` | **只读**：列本会话可派发的 provider/model + effort 档位（`task_create.worker` 能填什么）。数据源只有会话冻结策略 `subagent/model-selection-policy` 与宿主 llm 注册表，不读配置文件、不写任何东西、不加常驻提示词。不传参数列全部路由（每条带 `inPolicy`、`efforts`、默认档 `defaultEffort`）；可选 `provider` 过滤。无策略的老会话只返回父路由并注明「未授权其它模型」；注册表不可用给 `registry.available:false` + 原因；策略事件损坏给错误码 `MODEL_SELECTION_POLICY_INVALID` / `MODEL_SELECTION_POLICY_UNREADABLE` |
 
 子任务（3 个，外加与协调者共用的只读 `context`）：
 
@@ -30,7 +31,7 @@
 
 ### 角色差异（预设层遮挡）
 
-12 个工具**全局注册**（`index.js` 的 `createTools(...).map(ctx.tools.register)`），角色差异在**预设层**：协调者遮「编排正确性」项与四个执行者专属工具；worker 保留产物保存工具。直连子代理工具 `subagent_codex` / `subagent_claude_code` **只允许子会话用**：协调者预设 `deny` 与执行层 `COORDINATOR_DENY` 都遮，worker 预设不遮。`task_report.checkpoint:true` 请求阶段快照，`changedFiles` 补充工作文件；done 在回合结束保存后交付。非 Git 文件只保存捕获范围，缺失、拒绝和截断进入清单；不完整阶段不自动 chain。
+13 个工具**全局注册**（`index.js` 的 `createTools(...).map(ctx.tools.register)`），角色差异在**预设层**：协调者遮「编排正确性」项与四个执行者专属工具；worker 保留产物保存工具。`model_routes` 只对协调者开放（worker 与包会话的预设 `deny` 都遮）。直连子代理工具 `subagent_codex` / `subagent_claude_code` **只允许子会话用**：协调者预设 `deny` 与执行层 `COORDINATOR_DENY` 都遮，worker 预设不遮。`task_report.checkpoint:true` 请求阶段快照，`changedFiles` 补充工作文件；done 在回合结束保存后交付。非 Git 文件只保存捕获范围，缺失、拒绝和截断进入清单；不完整阶段不自动 chain。
 
 - `context` 与 `memory_note` 子会话都能调：`context` **只读**、与协调者同一条实现（同参数输出逐字一致）；`memory_note` 在子会话里只能写自己任务目录的项目记忆。
 - `task_report` / `task_detail` / `plan_save` 只对任务自己的子会话开放。
@@ -44,11 +45,11 @@
 - **`read_workspace` + 只读子任务**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭），工具表里**没有 `read` / `glob` / `grep`**；文件读取的唯一入口是全局工具 `read_workspace`（工作区 ∪ 已登记产物）。核对子会话说的改动、看 target 里的某个文件、检索代码，都派一条 `readOnly:true` 子任务去取证，不必也不允许自己整机读。协调者工具表里**没有任何写或命令工具**；直连子代理工具（`subagent_codex` / `subagent_claude_code`）只允许子会话用，协调者不直调。风险与边界见 [LIMITATIONS](LIMITATIONS.md#协调者不读整机文件readglobgrep-已移除)。
 - **`skill` + 随包技能**：插件随包发 `skills/`（清单见 `src/skill-bundled.js`：grill-me、5 个编排指引、karpathy-guidelines、refactor），注册模块 `@wjj865-code/dsh-orchestrator/skill-bundled` 在**预设作用域**里调 `ctx.skills.register`——协调者预设挂清单全量，worker 预设只挂通用子集（`karpathy-guidelines` 写码行为准则 + `refactor` 重构，按任务类型路由），不在清单里的技能目录里看不到。grill-me 是多轮**前沿提问**的澄清协议：一次只问一个决定性问题、每问带推荐、事实自己查、决策归用户、最多 **2 轮 8 问**、最后给一张「决策点｜你定的｜影响」三栏决策记录。**grill ≠ 批准**：澄清完仍要按闸门确认，计划批准只能由用户拍板。目录里除了随包技能，还有**用户本地全局技能**与项目技能根——0.35.0 起协调者预设补挂 `skill-filesystem`（宿主把本地技能发现下放给预设），否则主会话只看得见宿主内置技能（详见 [ARCHITECTURE](ARCHITECTURE.md#协调者只读工具与-grill-me-技能0260t-48e8ce06)）。
 - **不挂 `working_directory`**：这个宿主全局工具会把**协调者会话的 cwd** 改掉，而 cwd 是指挥锚（`task_create` 不给 `target` 时子会话继承它、工作区/写域判定与项目记忆键推断都以它为准），会话内切目录会让锚点静默漂移。协调者读产物用 `read_workspace`，不需要切目录。
-- `present` 与 `schedule_*` 是协调者预设自带的宿主原生工具，不计入上面 11 个。
+- `present` 与 `schedule_*` 是协调者预设自带的宿主原生工具，不计入上面 13 个。
 
 ### 原生自动化工具
 
-协调者预设挂载宿主 `@deepseek-ai/dsh-tool-schedule`，不另造调度器、不计入插件全局 12 个工具（契约核实于 DSH `0.2.2-rc.3`，升级宿主需复核）。
+协调者预设挂载宿主 `@deepseek-ai/dsh-tool-schedule`，不另造调度器、不计入插件全局 13 个工具（契约核实于 DSH `0.2.2-rc.3`，升级宿主需复核）。
 
 | 原生工具 | 用法 |
 |---|---|

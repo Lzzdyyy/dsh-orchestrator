@@ -87,6 +87,8 @@ import { createArtifactSaveTool, createPlanSaveTool } from './tool-docs.js'
 import { normalizeTaskCreate, TASK_CREATE_SCHEMA } from './task-create-args.js'
 // Step 4：brief 快照与回执装配（两份有序 note 列表收成一张带 stage 的表）在 src/task-create-receipt.js。
 import { briefOf, receiptOf } from './task-create-receipt.js'
+// 只读工具：本会话可派发的 provider/model/effort（会话冻结策略 + 宿主 llm 注册表）。
+import { createModelRoutesTool } from './model-routes.js'
 
 const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
 const CONTEXT_MODES = ['history', 'project', 'workspaces']
@@ -165,7 +167,7 @@ function taskLine(db, task, { staleMinutes = 30 } = {}) {
   return parts.join('｜')
 }
 
-export function createTools({ db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd, sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree, taskOfAgent, capabilityPacks, runAcceptance = runChecks }) {
+export function createTools({ db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd, sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree, taskOfAgent, capabilityPacks, llm, runAcceptance = runChecks }) {
   const staleMinutes = config?.staleMinutes ?? 30
   const coordinatorSession = config?.coordinatorSession ?? 'unknown'
   // P9：宿主侧 git 能力（测试注入 fake；生产用 execFile）。普通任务一次都不会调用它。
@@ -2527,6 +2529,10 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     // 0.32.0 能力包工厂（协调者专用；worker/包会话由 preset-tools deny 掉）：
     // list/describe/create/update/delete/open/install/uninstall/health/export-static。
     createCapabilityPackTool({ packs: capabilityPacks, wrap, schema: { objectSchema, str } }),
+
+    // 只读：本会话可派发的 provider/model/effort（协调者专用；worker/包会话由 preset-tools deny 掉）。
+    // 数据源只有会话冻结策略 + 宿主 llm 注册表；不读配置、不写任何东西、不加常驻提示词。
+    createModelRoutesTool({ llm }),
 
   ]
 }

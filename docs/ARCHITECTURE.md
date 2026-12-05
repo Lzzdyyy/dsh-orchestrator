@@ -22,7 +22,7 @@
 
 ### 原生自动化工具面
 - `cordis.patch.yml` 只在 coordinator plugins 挂原生 `schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`，预设自有工具不进入 `createTools`，也不受 `restrict` 的 deny/keep 影响。worker 不新增自动化挂载。
-- **工具面**：`createTools` 返回 12 个（协调者可见 8；worker 专属 4 个，另共用 `context`/受限 `memory_note`）。协调者另挂 `skill`、`present`、`schedule_*` 与全局 `read_workspace`；预设不挂 `tool-fs`/`tool-fs-search`（没有 `read`/`glob`/`grep`），直连子代理（`subagent_codex`/`subagent_claude_code`）协调者硬拦、子会话可用，都不计入全局工具数。旧入口并入 `task_message.action`、`task_list.view`、`context.mode`；旧名不注册，迁移提示来自 `src/tool-migrations.js`。
+- **工具面**：`createTools` 返回 13 个（协调者可见 9；worker 专属 4 个，另共用 `context`/受限 `memory_note`）。协调者另挂 `skill`、`present`、`schedule_*` 与全局 `read_workspace`；预设不挂 `tool-fs`/`tool-fs-search`（没有 `read`/`glob`/`grep`），直连子代理（`subagent_codex`/`subagent_claude_code`）协调者硬拦、子会话可用，都不计入全局工具数。旧入口并入 `task_message.action`、`task_list.view`、`context.mode`；旧名不注册，迁移提示来自 `src/tool-migrations.js`。
 - 缺能力诊断只针对唯一主会话：检查 `tools.get(name, agent)` 的可见定义与 `ctx.schedule`，缺失去重 warn + policy 提示；不改运行回合工具表，也不模拟自动化。
 - 只支持 `target:this_session`：Host 到期投递消息到**创建该自动化的协调者会话**（面板带当前会话 id，服务端校验它仍是名单成员；未带时回落主协调者），再由模型走 `task_create`。`new`/`new_once` 创建普通 root 会话，不是委托 worker、也不是协调者；**非名单成员**被 `requireMain` 拒绝。自动化本页的「创建」入口在协调者会话里走官方 `schedule_create`（0.33.0 起面板不自己建）。**默认 worker 不新增**挂载；`access:full` 不增加工具、不解除 `subagent_session`。沿用 Host-wide 管理、用户**明确授权**、RRULE 与 `expectedUpdatedAt` 冲突保护；用法见 [TOOLS 原生自动化工具](TOOLS.md#原生自动化工具)，边界见 [LIMITATIONS](LIMITATIONS.md#原生自动化)。
 

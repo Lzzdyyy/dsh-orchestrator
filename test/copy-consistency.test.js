@@ -271,16 +271,16 @@ test('present 口径：通知里的交付指令与协调者 policy 一致（1-4 
   assertNoConflicts('PRESENT_HINT', PRESENT_HINT)
 })
 
-test('README 与预设同口径：默认保持待确认、工具数 11、升级要重启', () => {
+test('README 与预设同口径：默认保持待确认、工具数 13、升级要重启', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.match(readme, /默认保持待确认/)
-  assert.match(readme, /12 个工具/)
+  assert.match(readme, /13 个工具/)
   // 迁移映射表在 README 里（旧名 → 新调用），旧名不能只删不说。
   assert.match(readme, /工具迁移映射/)
   for (const legacy of ['task_stop', 'task_retry', 'task_close', 'task_inbox', 'history_search', 'project_context']) assert.ok(readme.includes(legacy), `README 迁移表缺少 ${legacy}`)
   assert.match(readme, /刷新页面不会换版本/)
   assert.doesNotMatch(readme, /默认立刻 `?task_close/)
-  assert.doesNotMatch(readme, /13 个工具/)
+  assert.doesNotMatch(readme, /12 个工具/)
   assertNoConflicts('README', readme)
 })
 
@@ -338,7 +338,7 @@ test('inbox 口径落在 task_list 描述与 approval-flow 技能：L1 不再重
   assert.equal(renderCoordinatorPolicy({}).includes('inbox'), false, 'L1 不该再重抄 inbox 指引（落点是 task_list 描述 + 技能）')
 })
 
-test('文档工具数一致：docs 与 README 都说 10 个（审计 §3.1/§3.2 的漏检）', () => {
+test('文档工具数一致：docs 与 README 都说 13 个（审计 §3.1/§3.2 的漏检）', () => {
   // 0.19.x 的 copy-consistency 只断言 README 的「15 个」，不检查 docs/ARCHITECTURE.md 的「14」，
   // 于是这条漂移长期没被发现。现在把 docs 也纳入同一断言。
   const docs = ['README.md', 'docs/ARCHITECTURE.md', 'docs/testing.md']
@@ -346,7 +346,7 @@ test('文档工具数一致：docs 与 README 都说 10 个（审计 §3.1/§3.2
   for (const [file, text] of docs) {
     // 任何「N 个工具」的说法都必须与实现一致（P1-B 起 10 个全局工具：7 协调者 + 3 子会话专属）。
     for (const match of text.matchAll(/(\d+)\s*个(?:全局)?工具/g)) {
-      assert.equal(match[1], '12', `${file} 的工具数写成 ${match[1]}，实现是 12 个`)
+      assert.equal(match[1], '13', `${file} 的工具数写成 ${match[1]}，实现是 13 个`)
     }
     assert.doesNotMatch(text, /仍为\s*14|工具数\s*14/, `${file} 还写着 14 个工具`)
   }

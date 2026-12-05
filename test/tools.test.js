@@ -313,11 +313,11 @@ test('专家角色默认路由：走同一条授权链（越界/不可兑现照�
   }
 })
 
-test('注册 12 个工具（P1-B 15 → 10，0.32.0 +capability_pack，遗忘并入 memory_note），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
+test('注册 13 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +model_routes，遗忘并入 memory_note），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
   const { db, tools } = await setup()
-  assert.equal(Object.keys(tools).length, 12)
+  assert.equal(Object.keys(tools).length, 13)
   assert.deepEqual(Object.keys(tools).sort(),
-    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'plan_save', 'read_workspace', 'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status'])
+    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status'])
   const walk = (value, path) => {
     if (value === null || typeof value !== 'object') return
     for (const [key, child] of Object.entries(value)) {

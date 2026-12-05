@@ -1144,6 +1144,8 @@ export async function apply(ctx, rawConfig = {}) {
   // 面板投影：只读快照 + 窄写口（开包会话/装卸载 CLI/环境变量/删除用户包）。
   const packPanel = createPackPanel({ service: packService })
 
+  // 只读工具 model_routes 的数据源之一（宿主 llm 注册表）：服务晚于插件加载才就绪，所以惰性取。
+  const llmService = () => ctx.get?.('llm')
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
     workspaces: () => service('workspaceRegistry'),
@@ -1170,6 +1172,7 @@ export async function apply(ctx, rawConfig = {}) {
     cleanupWorktree,
     // 0.32.0：能力包工厂工具（capability_pack）。
     capabilityPacks: packService,
+    llm: llmService,
   }).map(tool => ctx.tools.register(tool))
 
   // task_report done 所在回合的 workspace/changes 事件在 turn stopping 时才追加：
