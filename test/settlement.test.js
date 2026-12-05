@@ -9,7 +9,7 @@ import { HOST_LOG_MISSING } from '../src/session-body.js'
 import { saveWorkspaceIndex } from '../src/workspace-index.js'
 import { tempDir, sampleBrief, markDone } from './helpers.js'
 
-const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, beforeNotify, terminal } = {}) => {
+const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, beforeNotify, terminal, autoResume } = {}) => {
   const dir = tempDir()
   const db = await openLedger(dir)
   const reportsDir = join(dir, 'reports')
@@ -38,6 +38,7 @@ const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, 
     onTerminal: (_task, status) => terminals.push(status),
     pump: () => { pumped += 1 },
     ...(beforeNotify === undefined ? {} : { beforeNotify }),
+    ...(autoResume === undefined ? {} : { autoResume }),
   })
   return {
     db, task, pushed, logs, released, reporter, dir, reportsDir, terminals,
@@ -367,6 +368,42 @@ test('settle 失败（activation.result 被拒）→ failed，死因带原始错
   assert.equal(outcome.to, 'failed')
   assert.match(getTask(f.db, f.task.id).error, /teardown 炸了/)
   f.db.close()
+})
+
+test('B：注入 autoResume 时 stopReason=error 不再直接 failed（钩子说处理了就不迁移、不通知、不收口）', async () => {
+  const seen = []
+  // 钉住结算器这一侧的契约：钩子收到上下文并说 handled → 不迁移、不发失败通知、不释放/收口。
+  // 真实续跑（记账 + 后台投递 + 用尽落 waiting_user）由 test/auto-resume.test.js 覆盖。
+  const f = await setup({
+    autoResume: input => {
+      seen.push(input)
+      return { handled: true, action: 'auto-resumed', task: input.task }
+    },
+  })
+  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'error', output: '炸了', source: 'dispatcher' })
+  assert.equal(outcome.action, 'auto-resumed')
+  assert.equal(outcome.to, 'running')
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].stopReason, 'error')
+  assert.match(seen[0].error, /异常结束/, '死因文本要交给钩子做审计/通知')
+  assert.equal(getTask(f.db, f.task.id).status, 'running')
+  assert.equal(f.pushed.length, 0, '自动续跑的通知由钩子发，结算器不重复发失败通知')
+  assert.deepEqual(f.terminals, [], '不释放可写根、不收口 goal（任务还在跑）')
+  f.db.close()
+})
+
+test('B：autoResume 说「不适用」时照旧 failed；max-tokens / refusal 不进自动续跑', async () => {
+  const f = await setup({ autoResume: () => ({ handled: false, reason: 'no-session' }) })
+  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'error' })
+  assert.equal(outcome.to, 'failed', '钩子管不了（无会话）时保持旧行为')
+  assert.equal(f.pushed[0].status, 'failed')
+  f.db.close()
+
+  let called = 0
+  const g = await setup({ autoResume: () => { called += 1; return { handled: true, action: 'auto-resumed' } } })
+  assert.equal(g.reporter.report({ taskId: g.task.id, stopReason: 'max-tokens' }).to, 'failed')
+  assert.equal(called, 0, '只覆盖 stopReason=error：长度上限/策略拒绝仍直接 failed')
+  g.db.close()
 })
 
 test('未知 stopReason → orphaned（会话丢失口径）', async () => {

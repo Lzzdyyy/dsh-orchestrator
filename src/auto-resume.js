@@ -1,0 +1,251 @@
+// 自动续跑（auto-resume）：会话**异常结束**（stopReason=error）时不把任务打成 failed，而是冷恢复
+// 同一个子会话再跑一次——任务 id 不变、下游 `waiting_dep` 原地不动，链不断、不连坐。
+//
+// 为什么放在结算器的唯一漏斗（`createSettlementReporter().report`）里：四个异常来源
+// （派发侧 subagent.failed、平台 subagent/end、派发事件装配、启动恢复）都已经汇到那一处
+// （`src/settlement.js` 文件头），放事件层要接四处且会漏；重启对账（`src/reconcile.js`）在
+// 标 orphaned **之前**问同一个门控，于是「重启丢会话」也走这里，不会另造一套。
+//
+// 预算只有 1 次（`AUTO_RESUME_LIMIT` 常量，**不加配置键**，与「stall 固定 3 次」同口径）：
+// - 成功：任务留在 `running`（不迁移、不释放写根、不判失败），通知走 `progress` 档；
+// - 用尽 / 投递失败 / 写域被占：落既有的 `waiting_user`（不新增状态、不改台账列），带 question+options，
+//   后续任一次 pump 都能补派。
+import { addMessage, countTaskMessages, getTask, incrementAttempts, incrementResumeCount, markReportExpected, setMessageDelivery, setTaskQuestion, touchTask, transition } from './ledger.js'
+import { normalizeMessageId } from './dispatch.js'
+import { objectiveForMessage } from './goal.js'
+import { compactMessage } from './message-body.js'
+import { dispatchReadOnly, needsPlanWriteSwitch, planPhaseMode } from './plan-mode.js'
+import { resumePrompt } from './resume.js'
+import { taskTargetDir } from './write-guard.js'
+import { decideRegrant } from './write-gate.js'
+import { acquireWriteHold, releaseWriteHold, touchWriteHold } from './write-hold.js'
+import { notifyWorktreeOf } from './worktree-request.js'
+
+/** 自动续跑预算：1 次（常量，不加配置键；用尽落 `waiting_user`，不判 failed）。 */
+export const AUTO_RESUME_LIMIT = 1
+
+/** 续跑投递期间占写域的 owner token（预算只有 1 次，token 固定即可）。 */
+const holdTokenOf = taskId => `auto-resume:${taskId}`
+/** 与追问/续跑同口径的心跳（`await send` 可能跨多秒）。 */
+const HOLD_HEARTBEAT_MS = 30_000
+
+/** 触发来源的中文标签（审计与通知都要能看出「谁触发的」）。 */
+const TRIGGER_LABELS = Object.freeze({
+  dispatcher: '结算（派发侧）',
+  lifecycle: '结算（平台生命周期）',
+  'startup-recovery': '启动恢复',
+  reconcile: '重启对账',
+})
+
+/**
+ * 自动续跑门控（纯读，不写库）。
+ *
+ * 只认三类事实：**异常结束** + **预算未用尽** + **原会话/检出仍可用**。状态只认 `running`
+ * （结算闸门已保证；重启对账在标 orphaned 之前问这里，所以不必处理从终态复活）。
+ *
+ * @returns {{ok:boolean, reason?:'not-error'|'state'|'exhausted'|'delivery-pending'|'no-session'|'checkout-cleaned'}}
+ */
+export function autoResumeGate(task, { stopReason } = {}) {
+  if (stopReason !== 'error') return { ok: false, reason: 'not-error' }
+  if (task === undefined || task === null) return { ok: false, reason: 'state' }
+  if (task.status !== 'running') return { ok: false, reason: 'state' }
+  // 「已交付待收集」的任务续跑会重做已完成的工作：保持现状（按失败结算），本轮不覆盖。
+  if (task.delivery_pending !== null && task.delivery_pending !== undefined) return { ok: false, reason: 'delivery-pending' }
+  if (Number(task.resume_count ?? 0) >= AUTO_RESUME_LIMIT) return { ok: false, reason: 'exhausted' }
+  if (task.target === null || task.target === undefined || task.target === '') return { ok: false, reason: 'no-session' }
+  if (task.worktree_state === 'cleaned') return { ok: false, reason: 'checkout-cleaned' }
+  return { ok: true, reason: null }
+}
+
+/**
+ * 自动续跑器：判定 → 记账 → 冷恢复投递 → 失败/用尽落 `waiting_user`。
+ *
+ * 返回值给结算器/对账器一个同步结论（**不 promise**，结算器是同步函数）：
+ * - `{handled:false, reason}`：不适用（调用方保持原行为：failed / orphaned）；
+ * - `{handled:true, action:'auto-resumed'}`：已发出续跑（投递在后台完成，成功留 running）；
+ * - `{handled:true, action:'waiting-user'}`：落 `waiting_user` 等协调者决定。
+ */
+export function createAutoResumer({ db, dispatcher, config = {}, logger, notifier, labelFor } = {}) {
+  const log = (event, fields) => {
+    try { logger?.log?.(event, fields) } catch { /* 日志失败不影响续跑判定 */ }
+  }
+  const labelOf = task => (typeof labelFor === 'function' ? labelFor(task) : task?.title)
+
+  const notify = (task, status, summary, extra = {}) => {
+    if (notifier === undefined) return
+    try {
+      notifier.push({
+        taskId: task.id,
+        ref: task.ref,
+        title: task.title,
+        displayName: labelOf(task),
+        readOnly: task.read_only === true,
+        access: task.access === 'full' ? 'full' : null,
+        status,
+        summary,
+        artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
+        worktree: notifyWorktreeOf(task),
+        system: true,
+        ...extra,
+      })
+    } catch (error) {
+      log('task.auto-resume.notify-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
+    }
+  }
+
+  /** 落 `waiting_user`：留住任务与下游（下游仍是 waiting_dep），问题/选项进台账给协调者判。 */
+  const landWaitingUser = ({ task, reason, trigger, from = 'running' }) => {
+    const triggerLabel = TRIGGER_LABELS[trigger] ?? trigger
+    const question = `${reason}；要接着做请追加消息（会续跑原会话），或 retry 重派、stop 取消这条链`
+    const options = ['task_message 追加消息接着干（续跑原会话）', 'retry 重派新任务', 'stop 停掉这条链']
+    let next = task
+    try {
+      next = transition(db, task.id, 'waiting_user', { error: reason })
+    } catch (failure) {
+      // 状态已被别的动作改掉（协调者刚才 stop / 结算重复到达）：不迁移，只留审计。
+      log('task.auto-resume.waiting-user-failed', { taskId: task.id, detail: { reason, error: failure?.message ?? String(failure) } })
+      return { handled: true, action: 'waiting-user', reason, task: getTask(db, task.id) ?? task }
+    }
+    try { next = setTaskQuestion(db, task.id, { question, options }) } catch { /* 问题写不进不影响状态与通知 */ }
+    try {
+      addMessage(db, task.id, {
+        kind: 'settle',
+        rendered: `[结算] 等待你决定：${reason}`,
+        meta: { status: 'waiting_user', stopReason: 'error', trigger, from, options },
+      })
+    } catch (failure) {
+      log('task.auto-resume.message-failed', { taskId: task.id, detail: { error: failure?.message ?? String(failure) } })
+    }
+    notify(next, 'blocked', `${reason}（任务与下游都保留，不会连坐）`, { question, options })
+    log('task.auto-resume.waiting-user', {
+      taskId: task.id,
+      detail: { trigger, triggerLabel, reason, resumeCount: next.resume_count ?? 0 },
+    })
+    return { handled: true, action: 'waiting-user', reason, task: next }
+  }
+
+  /** 后台投递：成功留 running；失败落 waiting_user（绝不标 failed、不动下游）。 */
+  const deliver = async ({ task, seq, body, trigger, releaseHold }) => {
+    try {
+      const sent = await dispatcher.sendReliable(
+        task.target,
+        body,
+        new AbortController().signal,
+        taskTargetDir(task) || undefined,
+        task.id,
+        // 计划任务未批准时按只读投递（不注册可写根），与手动 resume 同口径。
+        dispatchReadOnly(task),
+        objectiveForMessage(task.goal, body),
+        task.access === 'full' ? 'full' : undefined,
+        {
+          planApproved: needsPlanWriteSwitch(task),
+          planPhase: planPhaseMode(task),
+          attemptKey: `auto-resume:${task.id}:${seq}`,
+          coordinatorSession: task.coordinator_session,
+        },
+      )
+      setMessageDelivery(db, task.id, seq, 'delivered', { messageId: normalizeMessageId(sent) ?? null })
+      // 投递成功才记账（纪律同手动 resume）：resume_count 就是「预算用掉一次」的唯一证据。
+      incrementAttempts(db, task.id)
+      const updated = incrementResumeCount(db, task.id)
+      markReportExpected(db, task.id)
+      touchTask(db, task.id)
+      const attempt = updated?.resume_count ?? 1
+      const triggerLabel = TRIGGER_LABELS[trigger] ?? trigger
+      log('task.auto-resume', {
+        taskId: task.id,
+        sessionId: task.session_id,
+        detail: { trigger, triggerLabel, attempt, stopReason: 'error', from: task.status },
+      })
+      notify(updated ?? task, 'progress', `会话异常结束（stopReason=error），已自动续跑同一会话（第 ${attempt} 次，由${triggerLabel}触发）；链继续，下游保持等待`)
+    } catch (error) {
+      const reason = `自动续跑投递失败：${error?.message ?? String(error)}`
+      try { setMessageDelivery(db, task.id, seq, 'failed', { error: reason }) } catch { /* 借条改不动不阻断落点 */ }
+      try {
+        addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[${reason}]` })
+      } catch { /* 留痕失败不阻断落点 */ }
+      log('task.auto-resume.failed', {
+        taskId: task.id,
+        sessionId: task.session_id,
+        detail: { trigger, reason, code: error?.code ?? null },
+      })
+      landWaitingUser({ task: getTask(db, task.id) ?? task, reason, trigger, from: task.status })
+    } finally {
+      releaseHold()
+    }
+  }
+
+  /**
+   * 消费一次「会话异常结束」。
+   *
+   * @param {object} input
+   * @param {object} input.task 台账任务行（结算器/对账器手上的当前行）
+   * @param {'error'} [input.stopReason]
+   * @param {string} [input.trigger] 触发来源（dispatcher / lifecycle / startup-recovery / reconcile）
+   * @returns {{handled:boolean, action?:'auto-resumed'|'waiting-user', reason?:string, task?:object}}
+   */
+  const autoResume = ({ task, stopReason = 'error', trigger = 'dispatcher' } = {}) => {
+    const gate = autoResumeGate(task, { stopReason })
+    if (gate.ok !== true) {
+      if (gate.reason === 'exhausted') {
+        return landWaitingUser({
+          task,
+          reason: `会话异常结束（stopReason=error），自动续跑已用过 ${AUTO_RESUME_LIMIT} 次仍未收尾`,
+          trigger,
+        })
+      }
+      return { handled: false, reason: gate.reason }
+    }
+    // 续跑要重新拿写根：与手动 resume 走**同一次**判定；被占就等（落 waiting_user），不判失败。
+    const regrant = decideRegrant({ db, task, kind: 'resume', mode: config?.sameDirGuard })
+    if (regrant.action === 'reject') {
+      return landWaitingUser({
+        task,
+        reason: `自动续跑被写域判定拦下（${regrant.mode}）：${regrant.text.split('\n')[0]}`,
+        trigger,
+      })
+    }
+    let seq
+    let body
+    try {
+      body = resumePrompt(task, {
+        history: countTaskMessages(db, task.id),
+        fromLabel: '因会话异常结束（stopReason=error）中断',
+      })
+      const row = compactMessage('resume', body)
+      // 借条行先落、hold 后占（与手动续跑同序：addMessage 抛错不留泄漏的 hold）。
+      seq = addMessage(db, task.id, {
+        kind: 'resume',
+        rendered: row.rendered,
+        meta: { ...(row.meta ?? {}), delivery: 'pending', auto: true, trigger, from: task.status, stopReason },
+      })
+    } catch (error) {
+      log('task.auto-resume.bookkeeping-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
+      return { handled: false, reason: 'bookkeeping-failed' }
+    }
+    const ownerToken = holdTokenOf(task.id)
+    acquireWriteHold({
+      taskId: task.id,
+      ownerToken,
+      targetDir: taskTargetDir(task),
+      writeScopes: task.write_scopes,
+      checkoutPath: task.worktree_path,
+    })
+    const heartbeat = setInterval(() => {
+      try { touchWriteHold(task.id, ownerToken) } catch { /* 续期失败只影响 TTL */ }
+    }, HOLD_HEARTBEAT_MS)
+    heartbeat.unref?.()
+    let released = false
+    const releaseHold = () => {
+      if (released) return
+      released = true
+      clearInterval(heartbeat)
+      try { releaseWriteHold(task.id, ownerToken) } catch { /* 释放失败只影响 TTL */ }
+    }
+    void deliver({ task, seq, body, trigger, releaseHold })
+    log('task.auto-resume.requested', { taskId: task.id, sessionId: task.session_id, detail: { trigger, seq } })
+    return { handled: true, action: 'auto-resumed', task }
+  }
+
+  return { autoResume, gate: autoResumeGate, landWaitingUser }
+}

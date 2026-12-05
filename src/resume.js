@@ -38,12 +38,16 @@ export function resumeGate(task, { history = 0 } = {}) {
 /**
  * 续跑投递文案（L2 brief 层第二批收口，这里先由工具层直接发）：只讲「接着做什么、别重做、跑偏就上报」，
  * 不复述任务详情（详情在 task_detail，原文在会话历史里）。
+ *
+ * `fromLabel`：上一轮怎么收尾的那半句（默认「以『<状态>』收尾」）。自动续跑（`src/auto-resume.js`）
+ * 传「因会话异常结束（stopReason=error）中断」——那时任务仍是 running，用状态名会说成「以『进行中』收尾」。
  */
-export function resumePrompt(task, { history = 0, message = '' } = {}) {
+export function resumePrompt(task, { history = 0, message = '', fromLabel } = {}) {
   // 版本 B：续跑文案里写**任务引用**（tk-），不写台账内部编号（模型会把它抄进给用户的回复）。
   const ref = typeof task?.ref === 'string' && task.ref !== '' ? `（${task.ref}）` : ''
+  const ending = typeof fromLabel === 'string' && fromLabel.trim() !== '' ? fromLabel.trim() : `以「${statusLabel(task?.status)}」收尾`
   const lines = [
-    `【续跑】任务「${task?.title ?? ''}」${ref}。上一轮以「${statusLabel(task?.status)}」收尾，`
+    `【续跑】任务「${task?.title ?? ''}」${ref}。上一轮${ending}，`
       + '这个子会话已冷恢复，接着这条任务继续——**不要重做已经完成的部分**。',
     task?.last_stop_reason == null ? null : `- 上次结束原因：${task.last_stop_reason}`,
     '- 先核对现状再动手：产物/改动还在不在（git status、目标文件）、上次做到哪一步（必要时调 task_detail）。',

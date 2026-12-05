@@ -4,6 +4,7 @@
 
 **行为变化**（逐条独立提交，每条都在 message 里写明）：
 - **A · 自动收成默认**：`chainAutoGate` 去掉 `brief.chain` 门控——交付（`delivered`）时只要台账里还有 `waiting_dep` 下游就自动收 `done`（`accepted_by=chain`、`close_reason=chain`）；没有下游仍停在「已交付待确认」。`task_create.chain:'auto'` 保留为兼容参数，传不传结果一样。
+- **B · 异常结束自动续跑**：`stopReason=error` 不再直接落 `failed`——结算器在迁移前交给新增的 `src/auto-resume.js` 冷恢复**同一会话 1 次**（预算 = `resume_count`，常量 `AUTO_RESUME_LIMIT=1`，不加配置键）；审计落 `messages(kind='resume', meta.auto/trigger)` 与日志 `task.auto-resume`，通知走 `progress` 档。用尽 / 投递失败 / 写域被占 → `waiting_user`（带 question+options，通知为 `blocked`），下游保持 `waiting_dep`、**不判失败、不连坐**。`max-tokens` / `refusal` / `delivery_pending` 保持原行为。不注入该钩子（老装配）时结算逐字不变。
 
 ## 0.51.0（2026-12-05）—— `task_create` 新增 `worker`：按任务钉住原生 worker 的 provider/model（fail closed）
 

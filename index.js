@@ -32,6 +32,8 @@ import { createTools } from './src/tools.js'
 import { legacyToolHint } from './src/tool-migrations.js'
 import { createQueue } from './src/queue.js'
 import { createStartupReconciler } from './src/reconcile.js'
+// B（链可靠推进）：会话异常结束（stopReason=error）→ 冷恢复同一会话 1 次；用尽落 waiting_user，链不连坐。
+import { createAutoResumer } from './src/auto-resume.js'
 import { createContextObserver, cleanupLegacyRotation, probeCompaction } from './src/main-context.js'
 import { createMainNav, planCoordinatorNav } from './src/main-nav.js'
 import { createIdleWatchdog } from './src/watchdog.js'
@@ -1013,6 +1015,16 @@ export async function apply(ctx, rawConfig = {}) {
 
   queue = createQueue({ db, dispatcher, config, logger, notifier, worktree: worktreeService, cleanupWorktree, writableRootJudge })
 
+  // 自动续跑（B）：结算器与重启对账共用同一个实例——判定/记账/投递只写一份（见 src/auto-resume.js）。
+  const autoResumer = createAutoResumer({
+    db,
+    dispatcher,
+    config,
+    logger,
+    notifier,
+    labelFor: task => taskLabel(task, { all: listTasks(db) }),
+  })
+
   reconciler = createStartupReconciler({
     db,
     dispatcher,
@@ -1037,6 +1049,8 @@ export async function apply(ctx, rawConfig = {}) {
     pump: () => queue?.pump(),
     // 记忆生命周期：自动沉淀（done → lesson）与 memory_note 共用同一个状态事实 TTL 口径。
     stateTtlDays: config.memoryStateTtlDays,
+    // B：会话异常结束（stopReason=error）→ 自动续跑同一会话（1 次）；用尽落 waiting_user。
+    autoResume: input => autoResumer.autoResume(input),
     // G1：结算自动收场时收敛平台 goal：done → complete；其余终态（cancelled/failed/orphaned）→ clear。
     onTerminal: (task, status) => {
       void (status === 'done' ? goalBridge.complete(task.id, task.session_id) : goalBridge.clear(task.id, task.session_id))

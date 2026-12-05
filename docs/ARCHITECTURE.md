@@ -210,15 +210,16 @@
 | `waiting_dep` | 等前置完成，不派发、不占并发位 | 前置 `done` 后自动 → `pending` |
 | `pending` | 排队等并发槽位 | 队列自动派发 → `running` |
 | `running` | 子会话在跑 | 子会话回报 / 结算 |
-| `waiting_user` | 子会话 `blocked`，等人决定 | `task_message` 续派 → `running` |
+| `waiting_user` | 子会话 `blocked`，等人决定；**自动续跑用尽/投递失败也落这里** | `task_message` 续派 → `running` |
 | `waiting_auth` | 子会话 `needs_auth`，等授权 | 同上 |
 | **`delivered`** | **已交付待确认**：成果已落库，等确认或追问 | `close` → `done`；`task_message` → `running`；超时 → `done` |
 | `done` | 已完成（**不可逆终态**，不提供 reopen；`close` 确认的不可续跑） | — |
-| `failed` | 失败（可 `resume` 续跑原会话 / `retry` 新派） | `resume` → `running` |
+| `failed` | 失败（会话异常结束先自动续跑 1 次；不可续跑无会话/检出已清/已交付待收集） | `resume` → `running` |
 | `cancelled` | 被 `stop` 停掉（尊重意图，不续跑） | — |
 | `orphaned` | 会话丢了（上报过 progress 的回合异常结束；重启后常见） | `resume` 续跑 / `retry` 新派 |
 
 - **`resume` vs `retry`**：`resume` = 同一任务同一子会话接着跑（失败/额度中断/重启中断的默认出口）；`retry` = 新任务编号 + 新子会话（上下文跑偏、换检出/权限、会话真的不可达时用）。会话不可达时 `resume` **报错回退**、不静默新建；历史消息 > 60 条只**建议** `retry`，不拦截。
+- **自动续跑（B）**：`stopReason=error` 不再直接落 `failed`——结算器在迁移前把任务交给 `src/auto-resume.js` 冷恢复**同一会话 1 次**（预算 = `resume_count`，审计 `messages(kind='resume', meta.auto/trigger)` + 日志 `task.auto-resume`）；用尽 / 投递失败 / 写域被占 → `waiting_user`（带 `question`+`options`），下游保持 `waiting_dep` **不连坐**。`max-tokens` / `refusal` 仍直接 `failed`（同一轮结果不可用，续跑价值低）。
 - 状态集合与转移表只有一份（`src/status-facts.js`），面板、工具、结算、对账都从它派生。
 
 ## 状态事实源（`src/status-facts.js`）

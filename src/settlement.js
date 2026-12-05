@@ -1,6 +1,7 @@
 // 结算上报（S1）：子会话结束/中断时自动把台账从 running 推到终态。
 // 两段式终态：自然结束先落 delivered（已交付待确认），由协调者 task_message({ action: 'close' }) 或超时 sweeper 收成 done；
-// 中断/异常仍直接落 cancelled/failed/orphaned。
+// 中断/异常仍直接落 cancelled/failed/orphaned；唯一例外是 `stopReason=error`——它先交给
+// src/auto-resume.js 冷恢复同一会话一次（用尽才落 waiting_user），免得一次异常结束把整条依赖链打断。
 // 事件源有两个，都只做同一件事（重复到达由状态机天然幂等）：
 //   1) dispatch.js 的 subagent.settled / subagent.failed（本次派发的那次 activation）；
 //   2) 平台 subagent/end 生命周期事件（含续派/冷恢复起的新 activation，见 docs/probes/stop-reason-probe.md）。
@@ -85,6 +86,9 @@ export function createSettlementReporter({
   // 记忆生命周期：自动沉淀（done → lesson）也要用同一个状态事实 TTL 口径，
   // 否则 memoryStateTtlDays 只对 memory_note 生效、对自动经验不生效（两份口径）。
   stateTtlDays = DEFAULT_STATE_TTL_DAYS,
+  // B：会话异常结束（stopReason=error）时的自动续跑钩子（`src/auto-resume.js` 的 autoResume）。
+  // **不注入 = 旧行为**（照旧落 failed）；index.js 装配时注入，测试可只测「不注入时逐字不变」。
+  autoResume,
 } = {}) {
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志失败不能打断结算 */ }
@@ -226,6 +230,54 @@ export function createSettlementReporter({
     const extra = typeof error === 'string' && error !== '' ? error : ''
     const detail = settledMap.reason ?? ''
     const errorText = [detail, summary, extra].filter(part => part !== '').join('：').slice(0, 500) || null
+    // B（链可靠推进）：会话异常结束（stopReason=error）优先**自动续跑同一会话**（预算 1 次），
+    // 任务不离开 running → 下游 waiting_dep 原地不动，链不断、不连坐；预算用尽/投递失败 → waiting_user。
+    // 不注入 autoResume 时整段跳过，行为与之前逐字一致。
+    if (autoResume !== undefined && settledMap.status === 'failed' && settledMap.stopReason === 'error' && pending === null) {
+      let handled
+      try {
+        handled = autoResume({ task, stopReason: settledMap.stopReason, summary, error: errorText, source })
+      } catch (failure) {
+        log('task.settle.auto-resume-failed', { taskId: task.id, detail: { error: failure?.message ?? String(failure), source } })
+      }
+      if (handled?.handled === true) {
+        // 任务没有落 failed：最后一条消息照旧补写，状态由自动续跑决定（成功留 running / 用尽落 waiting_user）。
+        const captured = fullText === '' ? null : persistLastMessage(task, { text: fullText, stopReason: settledMap.stopReason, source })
+        log('task.settle.auto-resume', {
+          taskId: task.id,
+          sessionId: task.session_id ?? sessionId,
+          detail: {
+            action: handled.action,
+            reason: handled.reason ?? null,
+            source,
+            to: handled.task?.status ?? from,
+          },
+        })
+        // 落 waiting_user 时子会话已结束、并发位释放了：让队列补位（续跑成功则不需要，槽位随即被原会话重占）。
+        if (handled.action === 'waiting-user') {
+          try { pump() } catch { /* 队列补位失败不影响已落库的等待态 */ }
+        }
+        return {
+          action: handled.action,
+          taskId: task.id,
+          from,
+          to: handled.task?.status ?? from,
+          chainAuto: false,
+          reason: handled.reason ?? null,
+          stopReason: settledMap.stopReason,
+          summary,
+          lastMessage: captured === null ? null : {
+            stored: captured.record.stored,
+            bytes: captured.record.bytes,
+            chars: captured.record.chars,
+            path: captured.record.path ?? null,
+            summary: captured.record.summary,
+            digest: captured.record.digest,
+          },
+          task: captured?.task ?? handled.task ?? task,
+        }
+      }
+    }
     let next
     try {
       // delivered 不是失败：清掉 error；只有真正异常收场才写死因。
