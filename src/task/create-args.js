@@ -10,14 +10,14 @@
 //     group → checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）：
 //     顺序一变，用户看到的第一条错误就变了，而契约测试抓不到；
 //   - 只读、只记日志：不写台账、不 await（目录推断/依赖校验/Team 板只读校验由调用方注入）。
-import { normalizeChecks } from './acceptance.js'
-import { validateBrief, validateTargetDir } from './brief.js'
-import { CHAIN_AUTO_TOOL_DESC, TASK_CHAIN_TOOL_DESC } from './copy.js'
-import { CHAIN_AUTO } from './delivered.js'
-import { normalizeGoalRounds } from './goal.js'
-import { findRole, rolesOf } from './roles.js'
-import { INDEX_TITLE } from './workspace-index.js'
-import { objectSchema, str, strList } from './tool-kit.js'
+import { normalizeChecks } from '../acceptance.js'
+import { validateBrief, validateTargetDir } from '../brief.js'
+import { CHAIN_AUTO_TOOL_DESC, TASK_CHAIN_TOOL_DESC } from '../copy.js'
+import { CHAIN_AUTO } from '../delivered.js'
+import { normalizeGoalRounds } from '../goal.js'
+import { findRole, rolesOf } from '../roles.js'
+import { INDEX_TITLE } from '../workspace-index.js'
+import { objectSchema, str, strList } from '../tool-kit.js'
 
 /** `task_create` 的 schema 真源（工具描述在 tools.js，因为那不是「参数面」）。 */
 export const TASK_CREATE_SCHEMA = objectSchema({

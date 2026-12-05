@@ -200,8 +200,6 @@ export const deleteAutomation = id => workbenchAction('automation-delete', { id,
 // ---------------------------------------------------------------------------
 export const readPackSnapshot = (signal) => postEndpoint({ endpoint: 'pack-snapshot' }, signal)
 
-export const describePack = id => postEndpoint({ endpoint: 'pack-describe', id })
-
 export const openPackSession = (id, cwd) => postEndpoint({
   endpoint: 'pack-open',
   id,

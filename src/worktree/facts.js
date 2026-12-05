@@ -1,7 +1,7 @@
-// worktree 状态的事实源（worktree-facts）：状态全集 + 能力表 + 转移表。
+// worktree 状态的事实源（worktree/facts）：状态全集 + 能力表 + 转移表。
 //
 // 为什么单独一个叶子模块（不 import 任何东西）：`worktree.js`（宿主侧 git）与
-// `worktree-request.js`（结构化映射）本来就互相引用（后者要 `branchNameLooksValid`），
+// `worktree/request.js`（结构化映射）本来就互相引用（后者要 `branchNameLooksValid`），
 // 能力表若放在其中一边，另一边在模块求值期调用派生函数会撞 TDZ。放在无依赖的叶子里两边都能安全 import。
 //
 // 语义差异是**有意**的（审计 §2.4 的 7 份列表），字段各自回答一个具体问题，别再合并成一份。
@@ -14,7 +14,7 @@ export const WORKTREE_STATES = Object.freeze([
 /**
  * worktree 状态 → 能力（唯一事实源，审计 §2.4）。
  *
- * 为什么需要：8 个状态散落在 7 份独立列表里（`write-guard` 的隔离判定、`worktree.js` 的派发建树、
+ * 为什么需要：8 个状态散落在 7 份独立列表里（`write/guard` 的隔离判定、`worktree/index.js` 的派发建树、
  * `hasCheckout`、列表小标、详情行、通知、重派快照、清理前置），**语义差异是合理的**——
  * 「要不要建树」≠「有没有检出」≠「占不占目录」≠「要不要显示小标」——但没有任何一处文档解释这些差异，
  * 且每次新增状态（degraded/rejected/failed/cleaned 分两批加）都要改 7 个地方。

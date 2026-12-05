@@ -1,7 +1,7 @@
 // 回合结束 → 最终阶段保存 → 既有结算器。两个事件来源与启动恢复共用，不另造任务状态机。
-import { getTask, findTaskBySession, setTaskArtifactStage, setTaskDeliveryPending } from './ledger.js'
-import { collectArtifactStage } from './artifact-stage.js'
-import { changedEventsOf } from './artifact-collect.js'
+import { getTask, findTaskBySession, setTaskArtifactStage, setTaskDeliveryPending } from '../ledger.js'
+import { collectArtifactStage } from './stage.js'
+import { changedEventsOf } from './collect.js'
 
 export function createArtifactDelivery({ db, settlement, sessionOf, workspaceChanges, mainDir, log = () => {}, collect = collectArtifactStage }) {
   const inflight = new Map()

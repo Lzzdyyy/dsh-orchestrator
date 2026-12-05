@@ -6,7 +6,7 @@ import {
 } from '../src/ledger.js'
 import { createPanelActions } from '../src/panel-actions.js'
 import { resolveMessageBody } from '../src/message-body.js'
-import { __resetHolds, isWriteHeld } from '../src/write-hold.js'
+import { __resetHolds, isWriteHeld } from '../src/write/hold.js'
 import { tempDir, sampleBrief, markDone } from './helpers.js'
 
 /** 等到条件成立（动作链路里有若干 await，setImmediate 轮询足够）。 */

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { openLedger, createTask, getTask, listTasks, transition, failStalePending } from '../src/ledger.js'
 import { WRITE_DEFER_DELAY_MS, WRITE_DEFER_MAX, createQueue } from '../src/queue.js'
-import { decideDispatchGrant } from '../src/write-gate.js'
+import { decideDispatchGrant } from '../src/write/gate.js'
 import { tempDir, sampleBrief } from './helpers.js'
 
 function fakeDispatcher({ limit = Infinity, fail = false, failTimes = 0 } = {}) {

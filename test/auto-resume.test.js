@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 import { createTask, getTask, incrementResumeCount, openLedger, recentMessages, transition } from '../src/ledger.js'
 import { createSettlementReporter } from '../src/settlement.js'
 import { AUTO_RESUME_LIMIT, autoResumeGate, createAutoResumer } from '../src/auto-resume.js'
-import { isWriteHeld } from '../src/write-hold.js'
+import { isWriteHeld } from '../src/write/hold.js'
 import { sampleBrief, tempDir, waitUntil } from './helpers.js'
 
 function fakeDispatcher({ fail = false, delayMs = 0, hang = false } = {}) {

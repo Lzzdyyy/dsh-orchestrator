@@ -4,7 +4,7 @@
 // Status semantics and persistence logic are otherwise unchanged.
 import { statSync, readFileSync, existsSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
-import { runGit } from './worktree.js'
+import { runGit } from './worktree/index.js'
 import { getSetting, setSetting } from './ledger.js'
 
 export const WORKSPACE_INDEX_KEY = 'workspace_repo_index'

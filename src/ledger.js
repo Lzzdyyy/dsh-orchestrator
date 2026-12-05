@@ -5,13 +5,13 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { ACTIVE_STATUSES, nextStatus } from './state.js'
 import { statusesWith } from './status-facts.js'
-// 从叶子模块取（worktree-facts 不 import 任何东西）：避免 ledger → worktree-request → worktree → ledger 的环。
-import { nextWorktreeState } from './worktree-facts.js'
+// 从叶子模块取（worktree/facts 不 import 任何东西）：避免 ledger → worktree/request → worktree/index → ledger 的环。
+import { nextWorktreeState } from './worktree/facts.js'
 import { normalizeFailureRecord, parseFailureRecord } from './failure-record.js'
 import { migrateLegacyTaskDone } from './memory.js'
 // 版本 B《ID 出口网关》：引用 token 的生成/回填/墓碑（本模块只单向依赖它，它不 import 本模块）。
-import { backfillTaskRefs, ensureTaskRef, retireTaskRef } from './task-ref.js'
-import { ensureArtifactDirectory } from './artifact-store.js'
+import { backfillTaskRefs, ensureTaskRef, retireTaskRef } from './task/ref.js'
+import { ensureArtifactDirectory } from './artifact/store.js'
 // 按域拆出的三块（settings / 组元数据 / 自动化镜像）：本文件继续原样再导出，调用点零改动。
 import { backfillGroups } from './ledger/groups.js'
 export * from './ledger/settings.js'
@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS memories (
 );
 CREATE INDEX IF NOT EXISTS idx_memories_project ON memories(project_key, created_at DESC);
 -- 工作台 v1（P11）：组元数据。id 就是 tasks.group_id 字符串且**不可变**（改名只改 name）：
--- worktree 复用（src/worktree-request.js 的 findReusableCheckout）与 task_list({group}) 都按这个字符串判定，
+-- worktree 复用（src/worktree/request.js 的 findReusableCheckout）与 task_list({group}) 都按这个字符串判定，
 -- 改键会让历史结论静默漂移；要改键只能走显式的批量迁移动作（事务 + 审计）。
 CREATE TABLE IF NOT EXISTS groups_v1 (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, goal TEXT, color TEXT,

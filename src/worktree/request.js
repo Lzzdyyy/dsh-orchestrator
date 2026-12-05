@@ -6,16 +6,16 @@
 //
 // 本模块只放纯映射与文案，交给 tools.js（创建期）与 queue/worktree.js（派发期）共用，
 // 避免「工具层一套、派发层一套」两处口径（R11/R19 的来源）。
-import { branchNameLooksValid } from './worktree.js'
-import { text as trim } from './util.js'
+import { branchNameLooksValid } from './index.js'
+import { text as trim } from '../util.js'
 // 状态事实源在叶子模块（无依赖），这里 re-export 保持既有 import 路径可用。
 export {
   WORKTREE_STATES, WORKTREE_STATE_CAPS, WORKTREE_CAP_KEYS, WORKTREE_TRANSITIONS,
   canWorktreeTransition, nextWorktreeState, worktreeHasCap, worktreeStatesWith, worktreeStatesWithout,
-} from './worktree-facts.js'
+} from './facts.js'
 import {
   WORKTREE_STATES, worktreeHasCap, worktreeStatesWith,
-} from './worktree-facts.js'
+} from './facts.js'
 
 /** 状态文案（面板 / task_status / 通知共用）。 */
 export const WORKTREE_STATE_LABEL = Object.freeze({
@@ -270,8 +270,8 @@ export function decideWorktreeFacts({ intent = {}, facts = {}, baseExists, recen
 
 /**
  * 候选检出（同 group / 同 dependsOn 链上已建好且还在的），按「dependsOn 链 → 同 group」排序、去重。
- * 只做「哪些检出可复用」；「有没有被活跃任务占着」由调用方用 write-guard 的 `occupiesCheckout` 过滤
- * （同路径并发写的判定与 task_create/追问共用一组谓词，见 src/write-guard.js）。
+ * 只做「哪些检出可复用」；「有没有被活跃任务占着」由调用方用 write/guard 的 `occupiesCheckout` 过滤
+ * （同路径并发写的判定与 task_create/追问共用一组谓词，见 src/write/guard.js）。
  */
 export function reusableCheckoutCandidates({ tasks = [], groupId = null, dependsOn = [] } = {}) {
   const deps = new Set(Array.isArray(dependsOn) ? dependsOn : [])

@@ -5,9 +5,9 @@ import {
 } from './ledger.js'
 import { promoteDependents } from './deps.js'
 import { renderBriefForTask } from './brief.js'
-import { taskLabel } from './task-label.js'
+import { taskLabel } from './task/label.js'
 import { noticeIdentity } from './notify.js'
-import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree.js'
+import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree/index.js'
 import { resolveWorkerOf } from './roles.js'
 // 派发层拒绝码：写域被占 = 可重试冲突（占用方释放后就能派），与「内容/权限类」拒绝分开处理。
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
@@ -23,7 +23,7 @@ export const WRITE_DEFER_DELAY_MS = 30_000
 export function createQueue({ db, dispatcher, config = {}, logger, notifier, worktree, cleanupWorktree, retryDelaysMs = [2000, 5000, 10000, 30000], writableRootJudge }) {  const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志不能打断派发 */ }
   }
-  // 写域 chokepoint（派发前 preflight）：与 dispatch 内那道判定同源（index 注入 write-gate 的同一个闭包）。
+  // 写域 chokepoint（派发前 preflight）：与 dispatch 内那道判定同源（index 注入 write/gate 的同一个闭包）。
   // 拒绝 → 标 failed + 通知，**不建检出、不起会话**：避免「会话已起再收掉」那一圈副作用。
   const judge = (taskId, directory) => {
     if (typeof writableRootJudge !== 'function') return undefined
@@ -79,7 +79,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
     || /未找到协调者会话|尚未就绪/.test(error?.message ?? '')
 
   // C：晋升前判写域——目标目录还被别的活跃任务占着就留在 waiting_dep 等释放（不迁移、不连坐）。
-  // 与 spawn 前的 preflight 是同一份判定（`writableRootJudge` 就是 write-gate 的门面）。
+  // 与 spawn 前的 preflight 是同一份判定（`writableRootJudge` 就是 write/gate 的门面）。
   const canPromote = task => {
     const verdict = judge(task.id, task.target_dir ?? undefined)
     if (verdict?.ok === false) verdicts.set(task.id, verdict)

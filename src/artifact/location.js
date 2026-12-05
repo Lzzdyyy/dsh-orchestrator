@@ -1,4 +1,4 @@
-// 产物位置与可读性的唯一判据（artifact-location）。
+// 产物位置与可读性的唯一判据（artifact/location）。
 //
 // 背景（审计 §2.1 / §2.5 / §4.3.2）：产物这件事曾有 4 条各自为政的判据——
 //   `present` 只要求「绝对路径 + 存在的普通文件」；`read_workspace` 只认主会话工作区包含性；
@@ -21,7 +21,7 @@
 // 不碰台账结构、不改工具入参：登记表就是台账里已有的那一列。
 import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { text } from './util.js'
+import { text } from '../util.js'
 
 
 /** 包含性判定：`path` 等于 `root` 或在 `root` 之下（两边都应是真实路径）。 */

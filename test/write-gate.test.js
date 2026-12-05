@@ -11,8 +11,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openLedger, createTask, setTaskWorktree, transition } from '../src/ledger.js'
-import { decideCreate, decideDispatchGrant } from '../src/write-gate.js'
-import { acquireWriteHold, __resetHolds } from '../src/write-hold.js'
+import { decideCreate, decideDispatchGrant } from '../src/write/gate.js'
+import { acquireWriteHold, __resetHolds } from '../src/write/hold.js'
 import { tempDir, sampleBrief } from './helpers.js'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -47,7 +47,7 @@ test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFoll
   ]
   for (const file of actionFiles) {
     const source = read(file)
-    const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'\.\.?\/write-guard\.js'/g)]
+    const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'\.\.?\/write\/guard\.js'/g)]
       .map(match => match[1])
       .join(',')
     for (const name of banned) {
@@ -63,8 +63,8 @@ test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFoll
 
 test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 isWriteHeld）', () => {
   const hits = sourceFiles().filter(file => read(`src/${file}`).includes('activeWriteHolds('))
-  assert.deepEqual(hits.sort(), ['write-gate.js', 'write-hold.js'])
-  const hold = read('src/write-hold.js')
+  assert.deepEqual(hits.sort(), ['write/gate.js', 'write/hold.js'])
+  const hold = read('src/write/hold.js')
   assert.equal(hold.includes('export function activeWriteHolds('), true)
   for (const file of ['src/tools.js', 'src/panel-actions.js', 'src/queue.js', 'index.js',
     ...sourceFiles().filter(name => name.startsWith('tools/')).map(name => `src/${name}`)]) {

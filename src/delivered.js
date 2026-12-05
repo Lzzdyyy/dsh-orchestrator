@@ -12,7 +12,7 @@ import { statusLabel } from './state.js'
 // 链式自动放行（默认行为）：交付钩子要知道「有没有 waiting_dep 下游在等」——判据只读台账。
 import { listWaitingDependents } from './deps.js'
 // S10'：close（确认交付）是终态动作，允许强清该任务的写域占位（owner token 只用于在途投递的 finally）。
-import { releaseWriteHold } from './write-hold.js'
+import { releaseWriteHold } from './write/hold.js'
 // P2-3 交接契约 v1：确认人/确认时间在这里落库，`task.handoff.confirmed` 也只在这里上报一次
 // （幂等关闭走已 done 的 early return，不会再写第二条事件）。
 import { acceptedByOf, emitHandoffConfirmed } from './handoff.js'

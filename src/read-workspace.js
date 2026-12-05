@@ -7,20 +7,20 @@
 // 本模块这一条受控入口（0.39.x 起预设不挂 tool-fs / tool-fs-search）：调用方只能给路径，边界由插件算。
 //
 // 为什么边界有第二个判据（审计 §2.1 方案 C）：子会话的产物**按契约写在 target 目录内**
-// （`task-detail.js` 的 WRITE_HINT），而 target 通常不在主会话工作区里——真实台账 78.7% 的产物
+// （`task/detail.js` 的 WRITE_HINT），而 target 通常不在主会话工作区里——真实台账 78.7% 的产物
 // 因此读不到。把「已登记产物」（台账 `tasks.artifacts_json`）作为第二个判据，读取面仍然只有
 // 「工作区 + 已登记集合」，比「放开所有 target」小得多，且 `present` 与 `read_workspace` 从此同源。
-// 登记表的构造与语义在 `src/artifact-location.js`（本模块只消费它）。
+// 登记表的构造与语义在 `src/artifact/location.js`（本模块只消费它）。
 //
 // 职责切分：本模块只做纯路径判定 + 一次有界读（不写、不删、不列全盘）；
 // 主会话身份校验、日志、文案在 src/tools.js。
 import { readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { formatBytes } from './last-message.js'
-import { isInside, isRegisteredPath, registeredMatch } from './artifact-location.js'
+import { isInside, isRegisteredPath, registeredMatch } from './artifact/location.js'
 import { text } from './util.js'
 
-// 包含性判定只有一份（artifact-location.js）：本模块历史上自己实现过一遍，
+// 包含性判定只有一份（artifact/location.js）：本模块历史上自己实现过一遍，
 // 与登记表判据放在同一个模块里才能保证「工作区 OR 已登记」用的是同一套包含性语义。
 export { isInside }
 
@@ -53,7 +53,7 @@ export const MAX_ENTRIES = 200
  *
  * @param {string} root 主会话工作区
  * @param {string} input 调用方给的路径（相对工作区或绝对）
- * @param {{registered?: object}} [options] `registered` 是 `artifact-location.registeredArtifacts()` 的结果
+ * @param {{registered?: object}} [options] `registered` 是 `artifact/location.registeredArtifacts()` 的结果
  * @returns {{ok: true, root: string, path: string, via?: 'workspace'|'registered', artifact?: object}
  *   | {ok: false, error: string}}
  */
@@ -197,7 +197,7 @@ function listDirectory(entry, registered) {
  * 读一个路径：文件按行窗口返回正文，目录返回条目清单，二进制只报类型。
  *
  * @param {{root?: string, path?: string, offset?: number, limit?: number, registered?: object}} [options]
- *   `registered` 是已登记产物索引（`artifact-location.registeredArtifacts`）：工作区外的产物靠它放行。
+ *   `registered` 是已登记产物索引（`artifact/location.registeredArtifacts`）：工作区外的产物靠它放行。
  * @returns {{ok: true, kind: 'text'|'binary'|'directory', ...} | {ok: false, error: string}}
  */
 export function readWorkspaceFile({ root, path, offset, limit, registered } = {}) {

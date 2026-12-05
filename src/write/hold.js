@@ -14,10 +14,10 @@
 // - 合并：**仅路径重叠才合并**（`C:\a\b` + `C:\a\c` 不得合成 `C:\a` 去误拦 `C:\a\d`），不重叠就并列视图；
 //   跨盘符天然并列。`activeWriteHolds` 因此返回**数组**，同一 taskId 可能出现多条视图。
 //
-// 展开成「虚拟任务」后交给 write-guard 的既有谓词（`occupiesTarget` / `occupiesCheckout` 等），
+// 展开成「虚拟任务」后交给 write/guard 的既有谓词（`occupiesTarget` / `occupiesCheckout` 等），
 // 所以判定函数一行都不用改：hold 的 status 固定 `running`（活跃且未交付），read_only=false。
 import { resolve, sep } from 'node:path'
-import { text } from './util.js'
+import { text } from '../util.js'
 
 export const DEFAULT_WRITE_HOLD_TTL_MS = 120_000
 
@@ -33,7 +33,7 @@ const log = (event, fields) => {
 }
 
 
-// 与 write-guard 的 `normalizePath` / `pathsOverlap` 同口径（write-guard 依赖本模块的 heldTaskView，
+// 与 write/guard 的 `normalizePath` / `pathsOverlap` 同口径（write/guard 依赖本模块的 heldTaskView，
 // 反向 import 会成环，所以这里保留一份最小实现；口径变化时两处一起改）。
 const normalizedPath = value => {
   const raw = text(value)

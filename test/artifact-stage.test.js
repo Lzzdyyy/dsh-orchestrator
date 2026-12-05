@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { openLedger, createTask, getTask } from '../src/ledger.js'
-import { collectArtifactStage, inspectGit } from '../src/artifact-stage.js'
+import { collectArtifactStage, inspectGit } from '../src/artifact/stage.js'
 import { tempDir, sampleBrief, linkDirectory, canCreateDirectoryLink, DIRECTORY_LINK_SKIP_REASON } from './helpers.js'
 
 test('历史摘要不能替代本轮摘要，显式交付截断记录为不完整', async () => {

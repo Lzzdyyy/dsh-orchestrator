@@ -1,12 +1,12 @@
 // `plan_save`：计划落盘（P8 计划交付）。计划阶段是只读沙箱，本工具是子会话**唯一**被允许的写入口；
 // 路径不开放参数（文件名=任务名，目录固定「主会话工作区/reports/plans/」，安全化见 src/plan-doc.js）。
 import { listTasks, setTaskArtifacts, setTaskPlanPath } from '../ledger.js'
-import { saveArtifactDocument } from '../artifact-store.js'
+import { saveArtifactDocument } from '../artifact/store.js'
 import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
 import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
 import { isPlanTask } from '../plan-mode.js'
 import { statusesWith } from '../status-facts.js'
-import { taskLabel } from '../task-label.js'
+import { taskLabel } from '../task/label.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 const WAITING_STATUS = new Set(statusesWith('waiting'))

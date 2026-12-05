@@ -15,10 +15,10 @@ import {
   decideFollowupGuard, decideRegrantGuard, decideWriteGuard, deliveredTask, downstreamSerializedIds, guardModeOf,
   isolatedTask, normalizePath, occupiesCheckout, occupiesTarget, occupiesTargetOnFollowup, pathWithin, pathsOverlap,
   sameDirRejection, scopeRejection, scopesOverlap, serializedIdsOf, taskTargetDir,
-} from '../src/write-guard.js'
+} from '../src/write/guard.js'
 import { loadConfig } from '../src/config.js'
 import { renderCoordinatorPolicy } from '../index.js'
-import { __resetHolds, isWriteHeld } from '../src/write-hold.js'
+import { __resetHolds, isWriteHeld } from '../src/write/hold.js'
 import { tempDir, sampleBrief, endReportedTurn } from './helpers.js'
 
 /** 等到条件成立（工具链路里有若干 await，setImmediate 轮询足够）。 */

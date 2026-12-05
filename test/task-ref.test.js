@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import {
   TASK_ID_RE, TASK_REF_ALPHABET, TASK_REF_MISSING, TASK_REF_RE, TASK_REF_RETIRED, TASK_REF_UNKNOWN,
   backfillTaskRefs, ensureTaskRef, generateTaskRef, looksLikeTaskRef, resolveTaskInput, retireTaskRef, taskRefOf,
-} from '../src/task-ref.js'
+} from '../src/task/ref.js'
 import { createTask, deleteTask, getTask, listTasks, openLedger } from '../src/ledger.js'
 import { sampleBrief, tempDir } from './helpers.js'
 

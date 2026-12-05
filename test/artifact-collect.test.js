@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { collectWorkspaceArtifacts, appendMissingArtifacts, changedEventsOf } from '../src/artifact-collect.js'
+import { collectWorkspaceArtifacts, appendMissingArtifacts, changedEventsOf } from '../src/artifact/collect.js'
 import { tempDir } from './helpers.js'
 
 const sessionWith = events => ({ id: 'c-1', ownEvents: () => events })

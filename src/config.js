@@ -1,7 +1,7 @@
 // 配置归一化：非法值一律回落默认，不让坏配置把插件带崩。
 import { DEFAULT_WATCHDOG_IDLE_MINUTES, DEFAULT_WATCHDOG_INTERVAL_MINUTES } from './watchdog.js'
-import { WORKTREE_POLICIES } from './worktree-request.js'
-import { guardModeOf } from './write-guard.js'
+import { WORKTREE_POLICIES } from './worktree/request.js'
+import { guardModeOf } from './write/guard.js'
 import { DELIVERED_TIMEOUT_MINUTES } from './delivered.js'
 import {
   CONTEXT_PRESSURE_THRESHOLD_DEFAULT, CONTEXT_PRESSURE_THRESHOLD_MAX, CONTEXT_PRESSURE_THRESHOLD_MIN,

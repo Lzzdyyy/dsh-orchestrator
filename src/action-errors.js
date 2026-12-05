@@ -10,7 +10,7 @@ const define = ({ http = 400, panel, tool }) => Object.freeze({ http, panel, too
 /**
  * 派发层拒绝码：写域判定不许授予时可写根**不注册**、消息**不外发**。
  * 三个入口共用（`dispatch.spawn` / `dispatch.send` / `queue.pump` preflight），
- * 由 `src/write-gate.js` 的 `decideDispatchGrant` 产出；不是面板/工具错误码，所以不进下表。
+ * 由 `src/write/gate.js` 的 `decideDispatchGrant` 产出；不是面板/工具错误码，所以不进下表。
  */
 export const WRITE_DOMAIN_DENIED = 'WRITE_DOMAIN_DENIED'
 

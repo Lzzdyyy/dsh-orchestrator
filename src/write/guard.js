@@ -29,13 +29,13 @@
 //
 // 本模块只做纯计算与文案，不读库、不跑 git，便于单测（台账遍历在 tools.js）。
 import { resolve, sep } from 'node:path'
-import { taskLabelWithRef } from './task-label.js'
-import { worktreeStatesWithout } from './worktree-facts.js'
-import { statusLabel } from './state.js'
-import { hasCap } from './status-facts.js'
+import { taskLabelWithRef } from '../task/label.js'
+import { worktreeStatesWithout } from '../worktree/facts.js'
+import { statusLabel } from '../state.js'
+import { hasCap } from '../status-facts.js'
 // 写域瞬时占位：追问/续跑/批准在「guard 通过 → 真正投递」之间先占住目标（内存 hold，不动状态机）。
-import { heldTaskView } from './write-hold.js'
-import { text as trim } from './util.js'
+import { heldTaskView } from './hold.js'
+import { text as trim } from '../util.js'
 
 /** 防护档位：require（默认，拒绝）/ warn（只警告）/ off（关闭）。 */
 export const SAME_DIR_GUARD_MODES = Object.freeze(['require', 'warn', 'off'])

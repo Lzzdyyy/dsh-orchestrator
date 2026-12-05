@@ -11,7 +11,7 @@ import { canTransition, nextStatus, STATUSES } from '../src/state.js'
 import { CAP_KEYS, STATUS_CAPS, TRANSITIONS, statusesWith } from '../src/status-facts.js'
 import { PLAN_STATES, PLAN_STATE_LABEL, PLAN_FIRST_DETAIL, PLAN_PHASE_LINES, UNAPPROVED_PLAN_STATES } from '../src/plan-mode.js'
 import { ACCESS_FULL, DELIVERY_LINES, planDocPathText } from '../src/copy.js'
-import { renderTaskDetail } from '../src/task-detail.js'
+import { renderTaskDetail } from '../src/task/detail.js'
 import { renderWorkerPolicy } from '../src/prompt-layers.js'
 
 /** 固定种子（0x9e3779b9 = 黄金比例常数）：失败只报种子，任何人都能复现同一条路径。 */

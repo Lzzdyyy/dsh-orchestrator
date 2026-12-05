@@ -22,7 +22,7 @@ import { workspaceIndexSavedKey } from './workspace-index.js'
 import { captureLastMessage, messageText, summarizeText } from './last-message.js'
 import { statusLabel } from './state.js'
 import { statusesWith } from './status-facts.js'
-import { notifyWorktreeOf } from './worktree-request.js'
+import { notifyWorktreeOf } from './worktree/request.js'
 import { noticeIdentity } from './notify.js'
 
 /** stopReason → 台账状态与死因。completed 只在「没有只报 progress」时算交付。 */

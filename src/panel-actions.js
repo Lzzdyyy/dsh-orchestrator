@@ -9,17 +9,17 @@ import {
   addMessage, clearTaskQuestion, createTask, deleteTask, findRecentDeliveredFollowup, getTask, listTasks,
   recentMessages, retryChainIds, setMessageDelivery, setTaskError, transition, touchTask, incrementAttempts, markReportExpected,
 } from './ledger.js'
-import { taskLabel } from './task-label.js'
-import { refsInText, taskRefInfo, taskRefTokenOfAny } from './task-ref.js'
-import { ensureArtifactDirectory } from './artifact-store.js'
+import { taskLabel } from './task/label.js'
+import { refsInText, taskRefInfo, taskRefTokenOfAny } from './task/ref.js'
+import { ensureArtifactDirectory } from './artifact/store.js'
 import { statusLabel } from './state.js'
 import { panelFailure } from './action-errors.js'
-// P0-2/P0-3：面板「追加」与 task_message 同口径——判定走 write-gate 门面（共用同一份判定 + 内存占位），
+// P0-2/P0-3：面板「追加」与 task_message 同口径——判定走 write/gate 门面（共用同一份判定 + 内存占位），
 // 面板重派（retry）同样必须在建任务前判写域（以前这里完全绕过）。
-import { decideFollowup } from './write-gate.js'
-import { acquireWriteHold, releaseWriteHold, touchWriteHold } from './write-hold.js'
+import { decideFollowup } from './write/gate.js'
+import { acquireWriteHold, releaseWriteHold, touchWriteHold } from './write/hold.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
-import { taskTargetDir } from './write-guard.js'
+import { taskTargetDir } from './write/guard.js'
 import { objectiveForMessage } from './goal.js'
 // P0-4：面板**没有**批准入口（plan-approve 仍是 UNKNOWN_ENDPOINT 的反例清单），message 只记讨论/修订。
 // 已批准计划任务的写入意图走 `send(..., { planApproved:true })`（授权在 post-send），面板不再有切沙箱前置。
@@ -34,7 +34,7 @@ import { statusesWith } from './status-facts.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from './delivered.js'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from './handoff.js'
-import { planRetry } from './task-actions.js'
+import { planRetry } from './task/actions.js'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
 const TERMINAL = new Set(TERMINAL_STATUSES)
@@ -410,7 +410,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     const task = getTask(db, String(taskId ?? ''))
     if (task === undefined) return panelFailure('TASK_NOT_FOUND', { taskId })
     const status = current()
-    // 判定序列与工具层同一份（src/task-actions.js）：门控 / 幂等 / 链外重复 / 依赖 / 写域 / 复用检出占用。
+    // 判定序列与工具层同一份（src/task/actions.js）：门控 / 幂等 / 链外重复 / 依赖 / 写域 / 复用检出占用。
     // 面板与工具层的差异只有两处：这里多判一次「主会话失效先拒绝」（live），以及建任务时的产物根与归属。
     const plan = planRetry({
       db,
@@ -700,5 +700,3 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
 
   return { detail: detailOf, detailBody, artifacts: artifactsOf, preview, stop, retry, message, close, delete: remove, short }
 }
-
-export { short as panelShort }

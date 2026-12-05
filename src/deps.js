@@ -1,10 +1,10 @@
 // 任务依赖：只允许依赖已存在的任务；创建时把未就绪的任务放进 waiting_dep，
 // 依赖完成后再晋升为 pending 入队；依赖失败/丢失则向下游传播失败。
 import { getTask, listTasks, recentMessages, transition } from './ledger.js'
-import { taskLabelWithRef } from './task-label.js'
+import { taskLabelWithRef } from './task/label.js'
 // 版本 B《ID 出口网关》：依赖既可以写台账编号，也可以写引用（tk-）——回执/brief 里给的是 tk-，
 // 协调者照着抄进 dependsOn 必须能用，否则任务链直接断掉。两种值都归一成台账 id 再落库。
-import { resolveTaskInput } from './task-ref.js'
+import { resolveTaskInput } from './task/ref.js'
 import { statusLabel } from './state.js'
 // P1-C 文案单源：「已交付待确认」这个状态名只在 src/copy.js 定义。
 import { DELIVERY_LINES } from './copy.js'

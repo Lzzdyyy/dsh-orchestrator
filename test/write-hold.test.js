@@ -8,8 +8,8 @@ import assert from 'node:assert/strict'
 import {
   __resetHolds, acquireWriteHold, activeWriteHolds, heldTaskView, isWriteHeld, releaseWriteHold,
   touchWriteHold, writeHoldCount, writeHoldOwners,
-} from '../src/write-hold.js'
-import { tasksWithHolds } from '../src/write-guard.js'
+} from '../src/write/hold.js'
+import { tasksWithHolds } from '../src/write/guard.js'
 
 const reset = () => __resetHolds()
 

@@ -16,7 +16,7 @@ const ID_IN_TEXT = /\bt-[0-9a-z]{4,32}\b/g
 /**
  * 建一个清洗函数：`sanitize(text)`。查表函数由调用方给（`id => tk-...`，查不到返回空）。
  *
- * 不在这里 import `src/task-ref.js` 的 `taskRefOf`：那会引入「读库」依赖，
+ * 不在这里 import `src/task/ref.js` 的 `taskRefOf`：那会引入「读库」依赖，
  * 让本模块从纯函数变成有状态的；调用方（tools/notify）把 `taskRefOf(db, id)` 注入即可单测。
  *
  * @param {{refOf?: (taskId: string) => string | undefined | null,

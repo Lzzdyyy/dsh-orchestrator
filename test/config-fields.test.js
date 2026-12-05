@@ -6,8 +6,8 @@ import { CONFIG_FIELDS, FIELD_KEYS, FIELD_BY_KEY, FIELDS_BY_GROUP, FIELD_GROUPS,
 import {
   CONTEXT_PRESSURE_THRESHOLD_DEFAULT, CONTEXT_PRESSURE_THRESHOLD_MIN, CONTEXT_PRESSURE_THRESHOLD_MAX,
 } from '../src/main-context.js'
-import { SAME_DIR_GUARD_MODES } from '../src/write-guard.js'
-import { WORKTREE_POLICIES } from '../src/worktree-request.js'
+import { SAME_DIR_GUARD_MODES } from '../src/write/guard.js'
+import { WORKTREE_POLICIES } from '../src/worktree/request.js'
 import { serverSource } from './helpers.js'
 
 // 宿主侧配置 schema：只守「对外契约」，不测内部实现细节。

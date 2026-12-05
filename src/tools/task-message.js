@@ -5,7 +5,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { toolFailure, WRITE_DOMAIN_DENIED } from '../action-errors.js'
-import { ensureArtifactDirectory } from '../artifact-store.js'
+import { ensureArtifactDirectory } from '../artifact/store.js'
 import { renderBriefForTask } from '../brief.js'
 import { CHANGE_REVIEW_FIELDS, DELIVERY_LINES, PLAN_MESSAGE_NOTES } from '../copy.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from '../delivered.js'
@@ -17,13 +17,13 @@ import { followupGate, stopIsIdempotent } from '../panel-gates.js'
 import { approvalNote, dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planApproveGate, planPhaseMode, planStateOf, PLAN_STATE_LABEL, recordApproval } from '../plan-mode.js'
 import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from '../resume.js'
 import { canTransition, statusLabel } from '../state.js'
-import { taskLabelWithRef } from '../task-label.js'
-import { TASK_REF_UNKNOWN } from '../task-ref.js'
+import { taskLabelWithRef } from '../task/label.js'
+import { TASK_REF_UNKNOWN } from '../task/ref.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
-import { decideFollowup, decideRegrant } from '../write-gate.js'
-import { planRetry } from '../task-actions.js'
-import { taskTargetDir } from '../write-guard.js'
-import { acquireWriteHold, releaseWriteHold, touchWriteHold } from '../write-hold.js'
+import { decideFollowup, decideRegrant } from '../write/gate.js'
+import { planRetry } from '../task/actions.js'
+import { taskTargetDir } from '../write/guard.js'
+import { acquireWriteHold, releaseWriteHold, touchWriteHold } from '../write/hold.js'
 import { RESUME_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
 
 const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
@@ -388,7 +388,7 @@ export function createTaskMessageTool(deps) {
     const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
-    // 判定序列与面板层同一份（src/task-actions.js）；工具层不判「主会话失效先拒绝」（保持历史行为：建完再标 failed）。
+    // 判定序列与面板层同一份（src/task/actions.js）；工具层不判「主会话失效先拒绝」（保持历史行为：建完再标 failed）。
     const plan = planRetry({
       db,
       task,

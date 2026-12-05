@@ -2,7 +2,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { isInside } from './artifact-location.js'
+import { isInside } from './location.js'
 
 function canonical(path) {
   let cursor = resolve(path)

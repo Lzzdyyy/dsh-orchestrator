@@ -3,9 +3,9 @@
 import { DELIVERY_LINES } from '../copy.js'
 import { listTasks, recentMessages } from '../ledger.js'
 import { planListMarker } from '../plan-mode.js'
-import { taskLabelWithRef } from '../task-label.js'
+import { taskLabelWithRef } from '../task/label.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
-import { worktreeListMarker } from '../worktree-request.js'
+import { worktreeListMarker } from '../worktree/request.js'
 import { ACTIVE_STATUS, WAITING_STATUS, labelOf, short } from './shared.js'
 
 function taskLine(db, task, { staleMinutes = 30 } = {}) {

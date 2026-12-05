@@ -1,4 +1,4 @@
-// `task_create`：创建子任务（参数面真源在 src/task-create-args.js，回执装配在 src/task-create-receipt.js）。
+// `task_create`：创建子任务（参数面真源在 src/task/create-args.js，回执装配在 src/task/create-receipt.js）。
 //
 // 本文件只留「创建编排 + 写域/检出/队列/并发槽位判定 + 回执拼装」；参数归一与 brief/receipt 文案都不在这里。
 
@@ -9,17 +9,17 @@ import { addMessage, createTask, getTask, listTasks, setTaskWorktree, transition
 import { buildLessonBlock, projectKeyOf } from '../memory.js'
 import { compactMessage } from '../message-body.js'
 import { resolveRoleWorker, routeProblemOf } from '../role-service.js'
-import { normalizeTaskCreate, TASK_CREATE_SCHEMA } from '../task-create-args.js'
-import { briefOf, receiptOf } from '../task-create-receipt.js'
-import { taskLabelWithRef } from '../task-label.js'
+import { normalizeTaskCreate, TASK_CREATE_SCHEMA } from '../task/create-args.js'
+import { briefOf, receiptOf } from '../task/create-receipt.js'
+import { taskLabelWithRef } from '../task/label.js'
 import { TEAM_BOARD_UNAVAILABLE } from '../team-board.js'
 import { wrap, TaskCreatePermissionConflict } from '../tool-kit.js'
 import { INDEX_TITLE, registeredWorkspaces } from '../workspace-index.js'
 import { inferWorkspaceTarget } from '../workspace-match.js'
-import { branchChoiceText, decideWorktreeFacts, decideWorktreeIntent, reusableCheckoutCandidates, parseWorktreeRequest, worktreeNoteLines } from '../worktree-request.js'
-import { checkoutPathFor } from '../worktree.js'
-import { decideCreate } from '../write-gate.js'
-import { ISOLATED_WORKTREE_STATES, checkoutRejection, occupiesCheckout, serializedIdsOf } from '../write-guard.js'
+import { branchChoiceText, decideWorktreeFacts, decideWorktreeIntent, reusableCheckoutCandidates, parseWorktreeRequest, worktreeNoteLines } from '../worktree/request.js'
+import { checkoutPathFor } from '../worktree/index.js'
+import { decideCreate } from '../write/gate.js'
+import { ISOLATED_WORKTREE_STATES, checkoutRejection, occupiesCheckout, serializedIdsOf } from '../write/guard.js'
 import { labelOf } from './shared.js'
 
 export function createTaskCreateTool(deps) {
@@ -56,7 +56,7 @@ export function createTaskCreateTool(deps) {
       if (denied !== undefined) return denied
       const callId = exec?.callId
       const agentId = exec?.agent?.id
-      // 入参面（schema + 互斥/枚举/范围/校验/角色/Team 板/目录/依赖 归一）全在 src/task-create-args.js：
+      // 入参面（schema + 互斥/枚举/范围/校验/角色/Team 板/目录/依赖 归一）全在 src/task/create-args.js：
       // 新增一个只做校验的参数只改那里一处，拒绝的审计日志统一在这里写一次。
       const normalized = normalizeTaskCreate(args, {
         // 角色表传运行时视图（index 注入的 volatile 读取器）：保存后无需重启即能查到新角色。
@@ -258,12 +258,12 @@ export function createTaskCreateTool(deps) {
           }
         } catch { /* 记忆检索失败不能阻止派任务 */ }
       }
-      // brief 快照在 src/task-create-receipt.js（briefOf）：子会话只能读到它，不能改它。
+      // brief 快照在 src/task/create-receipt.js（briefOf）：子会话只能读到它，不能改它。
       const brief = briefOf({ args, draft, experience, workspaceIndexEntries })
       // 同写域并发防护：与活跃未隔离任务的 target 相同/互相包含，或写域重叠 → 按 config.sameDirGuard 处理。
       // 与去重/容量同理，「判定 + createTask」必须是同一个同步段（中间没有 await）：并发调用不会一起通过。
       // 新任务自己要被隔离或只读时不判：前者在独立检出里跑，后者不写文件。
-      // 隔离状态列表与 write-guard 共用 ISOLATED_WORKTREE_STATES，不在这里另写一份。
+      // 隔离状态列表与 write/guard 共用 ISOLATED_WORKTREE_STATES，不在这里另写一份。
       // 计划任务照常判：计划阶段虽然只读，但批准后会转可写，放过去等于把冲突推迟到批准那一刻。
       // allowConcurrent:true 是唯一的显式放行开关。
       const newTaskIsolated = ISOLATED_WORKTREE_STATES.includes(worktreeRecord?.state)

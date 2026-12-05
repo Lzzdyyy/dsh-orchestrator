@@ -12,12 +12,12 @@ import { createQueue } from '../src/queue.js'
 import { createSubagentDispatcher } from '../src/dispatch.js'
 import { createHostRoute } from '../src/host-route.js'
 import { createPanelActions } from '../src/panel-actions.js'
-import { renderTaskDetail } from '../src/task-detail.js'
+import { renderTaskDetail } from '../src/task/detail.js'
 import {
   PLAN_STATE_LABEL, PLAN_STATES, PLAN_FIRST_DETAIL, EXIT_PLAN_MODE_DENIAL, UNAPPROVED_PLAN_STATES,
   planApproveGate, planListMarker, planStatusLine, dispatchReadOnly,
 } from '../src/plan-mode.js'
-import { __resetHolds, isWriteHeld, writeHoldCount } from '../src/write-hold.js'
+import { __resetHolds, isWriteHeld, writeHoldCount } from '../src/write/hold.js'
 import { tempDir, sampleBrief, markDone } from './helpers.js'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))

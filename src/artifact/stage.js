@@ -2,11 +2,11 @@
 import { constants, closeSync, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
-import { runGit } from './worktree.js'
-import { collectWorkspaceArtifacts, changedEventsOf } from './artifact-collect.js'
-import { ensureArtifactDirectory, secureDirectory } from './artifact-store.js'
-import { isInside } from './artifact-location.js'
-import { getTask, MAX_TASK_ARTIFACTS, setTaskArtifactStage } from './ledger.js'
+import { runGit } from '../worktree/index.js'
+import { collectWorkspaceArtifacts, changedEventsOf } from './collect.js'
+import { ensureArtifactDirectory, secureDirectory } from './store.js'
+import { isInside } from './location.js'
+import { getTask, MAX_TASK_ARTIFACTS, setTaskArtifactStage } from '../ledger.js'
 
 export async function inspectGit(cwd, run = runGit) {
   const repo = await run(['rev-parse', '--show-toplevel'], { cwd })

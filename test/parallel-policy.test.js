@@ -15,8 +15,8 @@ import { renderCoordinatorPolicy, renderWorktreePolicy, renderWriteGuardPolicy }
 import { PARALLEL_CRITERIA, PARALLEL_LINES } from '../src/copy.js'
 import { PROMPT_LAYERS, layerViolations, renderParallelPolicy } from '../src/prompt-layers.js'
 import { renderBrief } from '../src/brief.js'
-import { renderTaskDetail } from '../src/task-detail.js'
-import { sameDirRejection } from '../src/write-guard.js'
+import { renderTaskDetail } from '../src/task/detail.js'
+import { sameDirRejection } from '../src/write/guard.js'
 import { createTools } from '../src/tools.js'
 import { loadConfig } from '../src/config.js'
 

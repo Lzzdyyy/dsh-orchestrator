@@ -2,9 +2,9 @@
 import { constants, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { artifactStoreRootOf, getSetting, getTask, setSetting, setTaskArtifacts } from './ledger.js'
-import { isInside } from './artifact-location.js'
-import { sanitizePlanStem, MAX_PLAN_CHARS } from './plan-doc.js'
+import { artifactStoreRootOf, getSetting, getTask, setSetting, setTaskArtifacts } from '../ledger.js'
+import { isInside } from './location.js'
+import { sanitizePlanStem, MAX_PLAN_CHARS } from '../plan-doc.js'
 
 /** 不允许路径链上的软链接；系统级 /var → /private/var 在入口 realpath 后归一。 */
 export function secureDirectory(root, path) {

@@ -18,6 +18,7 @@ import {
   clockOf, dateKeyOf, startOfMonth, monthGrid, automationStateLabel, displayNameOf, dependencyGraph,
   impactOf, elapsedTextOf, BRANCH_COLORS,
 } from './logic.js'
+import { pad } from '../../src/util.js'
 
 /** 拖拽载荷类型（只在本页/本面板内流转，不写剪贴板；不含 orch- 前缀，免得被样式自检当成 class）。 */
 export const DND_TYPE = 'application/x-dsh-task'
@@ -31,8 +32,6 @@ const BOARD_EMPTY = {
   done: '还没有完成的任务',
   failed: '没有失败或取消的任务',
 }
-
-const pad = value => String(value).padStart(2, '0')
 
 /** ms → `<input type="datetime-local">` 的本地值。 */
 export function toLocalInput(ms) {

@@ -9,7 +9,7 @@ import {
   decideWorktreeFacts, decideWorktreeIntent, findReusableCheckout, isWorktreeTask, notifyWorktreeOf,
   parseWorktreeRequest, requestOfTask, reusableCheckoutCandidates, worktreeDetailLines, worktreeListMarker,
   worktreeNoteLines, worktreeNotifyLine, worktreeStatusLine,
-} from '../src/worktree-request.js'
+} from '../src/worktree/request.js'
 import { loadConfig } from '../src/config.js'
 
 // —— 一、结构化参数：只认布尔/合法枚举，绝不「理解」字符串 ——

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { findTaskBySession } from '../ledger.js'
 import { DEFAULT_STATE_TTL_DAYS, GLOBAL_PROJECT, LESSON_KIND, MAX_FACT_CHARS, MAX_WORKER_MEMORIES_PER_TASK, MEMORY_SOURCE_WORKER, countWorkerMemories, distillText, forgetMemory, memoryLineLabel, projectKeyOf, remember } from '../memory.js'
 import { findCorrectionTarget, findSimilarPreference, loadPreferences, preferenceSavedHint, projectPreferenceSavedHint, setPreferenceEnabled, upsertPreference } from '../preferences.js'
-import { taskLabelWithRef } from '../task-label.js'
+import { taskLabelWithRef } from '../task/label.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 import { short } from './shared.js'
 

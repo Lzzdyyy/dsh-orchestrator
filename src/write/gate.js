@@ -1,19 +1,19 @@
-// 写域门面（write-gate）：**动作层只调这里**，不再各自拼 `tasks` / `holds` / `config.sameDirGuard`。
+// 写域门面（write/gate）：**动作层只调这里**，不再各自拼 `tasks` / `holds` / `config.sameDirGuard`。
 //
 // 为什么要有这一层（事故背景：判定散在 create / followup 两处，resume / retry / 追问 await 窗口全绕过）：
-// - 判定本体在 `src/write-guard.js`（纯函数），占位原语在 `src/write-hold.js`（内存、不动状态机）；
+// - 判定本体在 `src/write/guard.js`（纯函数），占位原语在 `src/write/hold.js`（内存、不动状态机）；
 // - 这里只做三件事：补活跃任务与 hold、补配置档位、把结果翻译成动作层能用的形状；
 // - 于是「新增动作忘了拼 tasks/holds」这种漏判**不可能发生**——调用点只需 `decideCreate` / `decideRegrant`。
 //
 // 「每个写权限动作都真的过了这道门」由行为用例守住（写域被占就拒绝、投递窗口内真的占住写域）：
 // 见 `test/write-guard.test.js` 与 `test/panel-actions.test.js` 的写域场景用例。
-import { getTask, listTasks } from './ledger.js'
+import { getTask, listTasks } from '../ledger.js'
 import {
   DEFAULT_SAME_DIR_GUARD, isolatedConflicts, isolatedTask, checkoutRejection, decideFollowupGuard, decideRegrantGuard,
   decideWriteGuard, downstreamSerializedIds, serializedIdsOf,
-} from './write-guard.js'
-import { activeWriteHolds, isWriteHeld } from './write-hold.js'
-import { WRITE_DOMAIN_DENIED } from './action-errors.js'
+} from './guard.js'
+import { activeWriteHolds, isWriteHeld } from './hold.js'
+import { WRITE_DOMAIN_DENIED } from '../action-errors.js'
 
 export { WRITE_DOMAIN_DENIED, isWriteHeld }
 

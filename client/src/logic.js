@@ -6,6 +6,10 @@
 import {
   CHIP_ACTIVE_STATUSES, CHIP_MAX, CHIP_RECENT_MS, CHIP_STATE_OF, CHIP_STATE_VIEW, STATUS_LABEL,
 } from './constants.js'
+import { pad, text as textOf } from '../../src/util.js'
+
+export { textOf }
+
 // 面板对外只用显示名：重名才附**任务引用**后缀（tk-xxxxxx，与工具层同口径）。
 // 版本 B《ID 出口网关》：界面上不出现 t-xxxx 这类内部编号；拿不到引用时退回 4 位短后缀
 // （不构成 t-xxxx 形态），仍能区分同名任务。
@@ -21,7 +25,6 @@ export const displayNameOf = (task, all) => {
     && String((other && other.title) || '').trim() === title)
   return duplicate ? `${title}（${refSuffixOf(task)}）` : title
 }
-export const textOf = value => typeof value === 'string' ? value.trim() : ''
 export const listOf = value => (Array.isArray(value) ? value.map(item => textOf(item)).filter(Boolean) : [])
 
 /**
@@ -493,8 +496,6 @@ export const createFocusRequest = () => {
 // 工作台 v1（P11）纯逻辑：日历格 / 看板列 / 排期桶 / 文案
 // 与 React 无关，单测经 __test 直接断言（见 test/client-workbench.test.js）。
 // ---------------------------------------------------------------------------
-
-const pad = value => String(value).padStart(2, '0')
 
 /** 本地日键 `YYYY-MM-DD`（与 src/workbench.js 的 dayKeyOf 同口径）。 */
 export const dateKeyOf = ms => {

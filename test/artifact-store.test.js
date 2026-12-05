@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir, sampleBrief, linkDirectory, DIRECTORY_LINK_SKIP_REASON } from './helpers.js'
 import { openLedger, createTask, getTask } from '../src/ledger.js'
-import { ensureArtifactDirectory, saveArtifactDocument } from '../src/artifact-store.js'
+import { ensureArtifactDirectory, saveArtifactDocument } from '../src/artifact/store.js'
 
 test('任务文档保留版本，调用重放幂等，任务产物目录独立于工作目录', async () => {
   const main = tempDir()

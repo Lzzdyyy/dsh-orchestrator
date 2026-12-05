@@ -9,9 +9,9 @@
 import { execFile } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { setTaskWorktree } from './ledger.js'
-import { WORKTREE_STATES, worktreeHasCap, worktreeStatesWith } from './worktree-facts.js'
-import { text as trim } from './util.js'
+import { setTaskWorktree } from '../ledger.js'
+import { WORKTREE_STATES, worktreeHasCap, worktreeStatesWith } from './facts.js'
+import { text as trim } from '../util.js'
 
 /** 单条 git 命令的超时（宿主侧，探测/建树都在派发前，不能拖住派发）。 */
 export const GIT_TIMEOUT_MS = 5000
@@ -413,7 +413,7 @@ export function createWorktreeService({ exec = runGit, now = Date.now, recentDay
 }
 
 /** 台账里「要不要走派发前准备」的状态：`requested`（真建检出）+ `reused`（只换算 target_dir）。
- *  与 write-guard 的隔离判定同源（worktree-request.js 的 WORKTREE_STATE_CAPS）：
+ *  与 write/guard 的隔离判定同源（worktree/request.js 的 WORKTREE_STATE_CAPS）：
  *  `needsCreate` 给出 requested，`reused` 单独加——它不需要建树，但需要把 cwd 换算进检出目录。
  *  `created` 不在这里：派发期它已经是建好的状态，再走一遍会重复建树。 */
 export const WORKTREE_DISPATCH_STATES = Object.freeze([

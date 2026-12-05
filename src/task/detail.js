@@ -3,13 +3,13 @@
 // 只读：字段全部来自台账任务行（brief JSON 是创建时快照 + 台账列），这里不写库、不改消息、
 // 不碰任务状态；经验文件只 stat 存在性，不读正文（子会话自己有 read 工具，读全文由它决定）。
 import { statSync } from 'node:fs'
-import { statusLabel } from './state.js'
-import { PLAN_FIRST_DETAIL, UNAPPROVED_PLAN_STATES, isPlanTask, planStateOf, PLAN_STATE_LABEL } from './plan-mode.js'
-import { ACCESS_FULL, PLAN_PHASE_HINT } from './copy.js'
-import { acceptanceDetailBlock, checksOf } from './acceptance.js'
-import { worktreeDetailLines, worktreeHasCap } from './worktree-request.js'
-import { text } from './util.js'
-import { failureRecordLines } from './failure-record.js'
+import { statusLabel } from '../state.js'
+import { PLAN_FIRST_DETAIL, UNAPPROVED_PLAN_STATES, isPlanTask, planStateOf, PLAN_STATE_LABEL } from '../plan-mode.js'
+import { ACCESS_FULL, PLAN_PHASE_HINT } from '../copy.js'
+import { acceptanceDetailBlock, checksOf } from '../acceptance.js'
+import { worktreeDetailLines, worktreeHasCap } from '../worktree/request.js'
+import { text } from '../util.js'
+import { failureRecordLines } from '../failure-record.js'
 
 const single = value => text(value).replace(/[\r\n]+/g, ' ')
 const list = value => Array.isArray(value) ? value.map(text).filter(Boolean) : []

@@ -1,11 +1,11 @@
-// 从 DSH 的 workspaceChanges 摘要里收集任务改动文件。
+// 从 DSH 的 workspaceChanges 摘要里收集任务改动文件（artifact/collect）。
 //
 // 平台在每回合 stopping 时追加一条 `workspace/changes` 事件，摘要服务
 // `workspaceChanges.summary(sessionId, seq)` 只对仍然存活的会话可读。这里不猜
 // 文件名：遍历子会话自己的事件，逐条取摘要，按绝对路径去重合并。
 import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
-import { sessionEventsOf } from './session-events.js'
+import { sessionEventsOf } from '../session-events.js'
 
 /** 产物库单任务上限（与 ledger.MAX_TASK_ARTIFACTS 对齐；本模块不反向依赖 ledger）。 */
 export const MAX_AUTO_ARTIFACTS = 50

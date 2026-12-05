@@ -18,7 +18,7 @@ import {
 } from '../src/copy.js'
 import { renderCoordinatorPolicy } from '../index.js'
 import { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, renderBrief } from '../src/brief.js'
-import { renderTaskDetail } from '../src/task-detail.js'
+import { renderTaskDetail } from '../src/task/detail.js'
 import { ONBOARDING_PROMPT } from '../src/onboarding.js'
 import { DELIVERED_HINT, PRESENT_HINT } from '../src/notify.js'
 import { PRESET_PREFERENCES, renderPreferenceBlock } from '../src/preferences.js'

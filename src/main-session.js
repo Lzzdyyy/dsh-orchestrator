@@ -36,7 +36,7 @@ import {
 } from './ledger.js'
 import { MAX_COORDINATORS } from './coordinator-set.js'
 import { onboardingKey } from './onboarding.js'
-import { isInside } from './artifact-location.js'
+import { isInside } from './artifact/location.js'
 
 export const PRESET_ID = 'dsh-orchestrator-coordinator'
 // C（主会话权限徽标一致性）：协调者会话的权限预设钉成宿主的出厂只读预设

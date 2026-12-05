@@ -13,7 +13,7 @@ import {
   MAX_PLAN_CHARS, PLAN_SUBDIR, escapesDir, isSafePlanFileName, planDocPath, renderPlanDocument,
 } from '../src/plan-doc.js'
 import { PLAN_FIRST_DETAIL } from '../src/plan-mode.js'
-import { renderTaskDetail } from '../src/task-detail.js'
+import { renderTaskDetail } from '../src/task/detail.js'
 import { COORDINATOR_DENY, renderCoordinatorPolicy } from '../index.js'
 import { tempDir, sampleBrief } from './helpers.js'
 

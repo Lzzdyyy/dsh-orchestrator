@@ -6,16 +6,17 @@ import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { acceptanceFailureText, acceptancePassText, executionDirOf, normalizeChecks, specOf } from '../acceptance.js'
-import { collectArtifactStage } from '../artifact-stage.js'
-import { ensureArtifactDirectory } from '../artifact-store.js'
+import { collectArtifactStage } from '../artifact/stage.js'
+import { ensureArtifactDirectory } from '../artifact/store.js'
 import { normalizeFailureRecord } from '../failure-record.js'
 import { addMessage, setTaskAcceptance, setTaskArtifacts, setTaskLastFailure, touchTask, transition, setTaskQuestion, clearTaskQuestion, recordProgress, clearReportExpected, setPlanState, setTaskDeliveryPending } from '../ledger.js'
 import { compactMessage } from '../message-body.js'
+import { noticeIdentity } from '../notify.js'
 import { isPlanTask, planStateOf } from '../plan-mode.js'
 import { renderReportText } from '../session-body.js'
 import { objectSchema, str, strList, wrap } from '../tool-kit.js'
 import { saveWorkspaceIndex } from '../workspace-index.js'
-import { notifyWorktreeOf } from '../worktree-request.js'
+import { notifyWorktreeOf } from '../worktree/request.js'
 import { WAITING_STATUS, labelOf } from './shared.js'
 
 const REPORT_STATUS = ['progress', 'done', 'blocked', 'needs_auth']
@@ -327,13 +328,9 @@ export function createTaskReportTool(deps) {
       const displayName = labelFor(next)
       if (args.status !== 'done') {
         notifier.push({
-          taskId: next.id,
-          title: next.title,
-          displayName,
+          ...noticeIdentity(next, displayName),
           // 交付通知的 `task_message({action:'close', task_id: …})` 要填引用（不填裸编号）。
           ref: next.ref,
-          readOnly: next.read_only === true,
-          access: next.access === 'full' ? 'full' : null,
           status: args.status,
           summary: summaryFacing,
           question: args.status === 'blocked' || args.status === 'needs_auth' ? question : null,
@@ -349,11 +346,7 @@ export function createTaskReportTool(deps) {
       }
       if (progressInfo?.shouldNotify === true) {
         notifier.push({
-          taskId: next.id,
-          title: next.title,
-          displayName,
-          readOnly: next.read_only === true,
-          access: next.access === 'full' ? 'full' : null,
+          ...noticeIdentity(next, displayName),
           status: 'stalled',
           summary: `连续 ${progressInfo.count} 次 progress 无状态变化，可能卡住；用 task_status 查看`,
           system: true,

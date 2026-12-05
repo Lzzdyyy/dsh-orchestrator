@@ -30,7 +30,7 @@
 // │ L2 │ 派发消息（brief.js）     │ 每次派发/续派    │ 只留**一次性参数**：任务引用、访问级别、       │
 // │    │ ＋ worker 预设 persona   │ 出生即带（静态）  │ 一行详情指针；persona 只留身份                │
 // │ L3 │ 子会话按需调用           │ 按需（可能不调）  │ 任务的**创建详情**：目标/验收/约束/背景/原话/  │
-// │    │ （task-detail.js）      │                │ 工作目录与权限/前置/经验/产物                  │
+// │    │ （task/detail.js）      │                │ 工作目录与权限/前置/经验/产物                  │
 // │ L4 │ 一次性 `agent.steer`     │ 仅新主会话首次    │ 只做**开场**：自我介绍一句 + 派索引任务        │
 // │    │ （onboarding.js）       │                │ （能力边界归 L1，这里一条都不重复）            │
 // │ 旁 │ 通知（notify.js）        │ 每次通知         │ 只做**动作指令**：这条通知要你（协调者）现在做什么 │
@@ -41,7 +41,7 @@
 //      只在派发那一刻需要的一次性参数进 L2，只在子会话主动要时进 L3。
 //   2. 它需要**每回合都在**吗？——是 → L1（协调者）/ W1（任务子会话）。
 //   3. 它是不是「收到通知后马上要做的动作」？——是 → 通知 hint；否则别写进通知。
-import { ISOLATED_WORKTREE_STATES } from './write-guard.js'
+import { ISOLATED_WORKTREE_STATES } from './write/guard.js'
 // P1-C 文案单源：跨层共享的「交付不是结束」与通知/详情/工具回执同源（src/copy.js）。
 // C2-3b：L1 的任务链/并行策略两段只渲染判据一句，判据句同样单源在 copy.js（*_CRITERIA）。
 import {
@@ -292,7 +292,7 @@ export const PROMPT_LAYERS = Object.freeze([
   Object.freeze({
     id: 'L3',
     name: 'task_detail',
-    carrier: '子会话按需调用（src/task-detail.js）',
+    carrier: '子会话按需调用（src/task/detail.js）',
     audience: 'worker',
     owns: Object.freeze([
       '任务创建详情：目标 / 验收标准 / 约束 / 背景资料 / 用户原话',

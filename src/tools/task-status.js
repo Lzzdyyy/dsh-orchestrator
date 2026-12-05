@@ -10,10 +10,10 @@ import { getTask, recentMessages } from '../ledger.js'
 import { artifactLines } from '../notify.js'
 import { planStatusLine } from '../plan-mode.js'
 import { HOST_LOG_MISSING } from '../session-body.js'
-import { taskLabelWithRef } from '../task-label.js'
+import { taskLabelWithRef } from '../task/label.js'
 import { teamLinkStatusLine } from '../team-board.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
-import { worktreeStatusLine } from '../worktree-request.js'
+import { worktreeStatusLine } from '../worktree/request.js'
 import { labelOf, short } from './shared.js'
 
 function lastMessageLines(record, { full = false, resolved = null } = {}) {

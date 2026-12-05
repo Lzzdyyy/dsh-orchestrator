@@ -13,22 +13,22 @@ import {
   openLedger, addNotification, getMainSessionId, failStalePending, findTaskBySession, setTaskArtifacts, setTaskLastFailure,
   getTask, listTasks, setTransitionObserver, getCoordinatorIds, setCoordinatorIds, getSetting,
 } from './src/ledger.js'
-import { createArtifactDelivery } from './src/artifact-delivery.js'
-import { artifactProtection } from './src/artifact-protection.js'
+import { createArtifactDelivery } from './src/artifact/delivery.js'
+import { artifactProtection } from './src/artifact/protection.js'
 import { createSettlementReporter } from './src/settlement.js'
 // P1 去重：正文（简报/回报/最后一条消息）只在宿主会话日志里存一份，台账留借条。
 import { createBodySource } from './src/session-body.js'
 import { createDeliveredSweeper } from './src/delivered.js'
-import { taskLabel } from './src/task-label.js'
+import { taskLabel } from './src/task/label.js'
 import { createMainSession } from './src/main-session.js'
 import { parseCoordinatorIds, serializeCoordinatorIds } from './src/coordinator-set.js'
 import { createOnboarding } from './src/onboarding.js'
 import { createDispatcher } from './src/dispatch.js'
-// P0-2 写域 chokepoint：派发层（spawn/send/queue preflight）注入同一个判定闭包（唯一判定在 write-gate）。
-import { decideDispatchGrant } from './src/write-gate.js'
+// P0-2 写域 chokepoint：派发层（spawn/send/queue preflight）注入同一个判定闭包（唯一判定在 write/gate）。
+import { decideDispatchGrant } from './src/write/gate.js'
 // 写域瞬时占位：cleanup/终态要强清占位；合并/并列视图日志走同一个 logger。
-import { releaseWriteHold, setWriteHoldLogger } from './src/write-hold.js'
-import { normalizePath } from './src/write-guard.js'
+import { releaseWriteHold, setWriteHoldLogger } from './src/write/hold.js'
+import { normalizePath } from './src/write/guard.js'
 // 清理 wrapper 的「有下游在等」判据与链式自动放行同源（只读台账）。
 import { listWaitingDependents } from './src/deps.js'
 import { createNotifier } from './src/notify.js'
@@ -66,7 +66,7 @@ import { startSnapshotLoop } from './src/snapshot.js'
 import { ensureDigest } from './src/digest.js'
 import { createPanelActions } from './src/panel-actions.js'
 import { createWorkbench } from './src/workbench.js'
-import { cleanupTaskWorktree, createWorktreeService } from './src/worktree.js'
+import { cleanupTaskWorktree, createWorktreeService } from './src/worktree/index.js'
 // 0.32.0 能力包：内置公众号包 + 运行时预设注册（P0 GO；失败降级静态兜底）。
 import { createPackStore } from './src/pack/store.js'
 import { buildPresetDefinition } from './src/pack/preset-template.js'
@@ -875,7 +875,7 @@ export async function apply(ctx, rawConfig = {}) {
   // 结算上报器：子会话结束/中断时把台账从 running 推到终态（S1）。
   // 队列/派发器后面才创建，这里用惰性引用；事件可能早于赋值，所以都走可选调用。
   let settlement
-  // P0-2：写域判定闭包（唯一判定在 write-gate；这里只补 db + 配置档位）。
+  // P0-2：写域判定闭包（唯一判定在 write/gate；这里只补 db + 配置档位）。
   // 任务不在台账（非编排会话）→ 放行；只读 / 显式 allowConcurrent → 放行。
   // `directory` 透传（v6 Z5）：非 isolated / 无 target 的 fallback 判定要用「本次真正派发的目录」。
   const writableRootJudge = ({ taskId, directory } = {}) => decideDispatchGrant({ db, taskId, directory, mode: config.sameDirGuard })

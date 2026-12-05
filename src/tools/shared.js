@@ -15,7 +15,6 @@ export const WAITING_STATUS = new Set(statusesWith('waiting'))
 // 注意 `resumable` ≠ `followup`：running 上续派不改状态（否则会撞 `running → running`）。
 export const RESUME_STATUS = new Set(statusesWith('resumable'))
 export const TERMINAL_STATUS = new Set(statusesWith('terminal'))
-export const RETRYABLE_STATUS = new Set(statusesWith('retryable'))
 
 export const labelOf = statusLabel
 export const short = (value, max = 40) => {

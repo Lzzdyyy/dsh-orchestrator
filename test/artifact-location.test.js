@@ -1,6 +1,6 @@
 // 产物位置唯一判据（artifact-location）：已登记产物可读、未登记仍拒、符号链接不放行。
 //
-// 这一组锁的是**审计 §2.1 方案 C** 的三条边界（改之前先读 src/artifact-location.js 文件头）：
+// 这一组锁的是**审计 §2.1 方案 C** 的三条边界（改之前先读 src/artifact/location.js 文件头）：
 //   1. 登记表不扩大读取面——只有被任务登记过的路径可读，同目录的未登记文件仍被拒；
 //   2. 登记表不借符号链接放行——登记一个指向别处的链接不等于登记了它的真实路径；
 //   3. 已登记目录放开子树（产物可以是目录），已登记文件只放开它自己。
@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   deliverableOf, isInside, isRegisteredArtifact, registeredArtifacts, registeredMatch,
-} from '../src/artifact-location.js'
+} from '../src/artifact/location.js'
 import { MAX_FILE_BYTES, readWorkspaceFile, renderWorkspaceRead, resolveWorkspaceTarget } from '../src/read-workspace.js'
 import { createTools } from '../src/tools.js'
 import { createTask, openLedger, setTaskArtifacts, transition } from '../src/ledger.js'

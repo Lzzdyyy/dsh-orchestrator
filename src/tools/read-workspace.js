@@ -2,7 +2,7 @@
 //
 // 读根固定插件工作区（`<state>/workspace`，不跟协调者 cwd 漂移）；纯路径逻辑与行窗口在 src/read-workspace.js。
 
-import { registeredArtifacts } from '../artifact-location.js'
+import { registeredArtifacts } from '../artifact/location.js'
 import { listTasks } from '../ledger.js'
 import { DEFAULT_LINES, MAX_LINES, readWorkspaceFile, renderWorkspaceRead } from '../read-workspace.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'

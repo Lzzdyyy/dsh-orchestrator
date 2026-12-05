@@ -1,9 +1,9 @@
-// `task_detail`：子会话读自己的任务创建详情（只读 + owner-only；渲染在 src/task-detail.js）。
+// `task_detail`：子会话读自己的任务创建详情（只读 + owner-only；渲染在 src/task/detail.js）。
 
 import { upstreamBrief } from '../deps.js'
 import { loadTaskPreferences, renderTaskPreferenceBlock } from '../preferences.js'
-import { renderTaskDetail } from '../task-detail.js'
-import { taskLabelWithRef } from '../task-label.js'
+import { renderTaskDetail } from '../task/detail.js'
+import { taskLabelWithRef } from '../task/label.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 export function createTaskDetailTool(deps) {

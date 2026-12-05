@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getTask, transition } from '../src/ledger.js'
 import { createSettlementReporter } from '../src/settlement.js'
-import { createArtifactDelivery } from '../src/artifact-delivery.js'
+import { createArtifactDelivery } from '../src/artifact/delivery.js'
 import { canTransition } from '../src/state.js'
 
 export const tempDir = () => mkdtempSync(join(tmpdir(), 'orchestrator-'))

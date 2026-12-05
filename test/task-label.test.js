@@ -4,7 +4,7 @@
 // 没有 ref 的行（旧库未回填 / 测试手搓）退回 4 位短后缀兜底，保证重名仍可区分。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { shortTaskId, taskLabel, taskLabelWithRef } from '../src/task-label.js'
+import { shortTaskId, taskLabel, taskLabelWithRef } from '../src/task/label.js'
 
 const task = (id, title, ref) => ({ id, title, ref })
 

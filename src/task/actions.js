@@ -5,13 +5,13 @@
 // 但「能不能重派 / 会不会撞写域 / 复用检出有没有被占」这串判定必须只有一份——两份已经各漏过一次闸门。
 //
 // 本模块只读台账与写域门面，不建任务、不投递、不写日志（拒绝时把日志细节交给调用方自己记）。
-import { listTasks, retryChainIds } from './ledger.js'
-import { dependencyState, validateDepends } from './deps.js'
-import { retryWorktreeOf } from './worktree.js'
-import { decideCreate, decideRegrant } from './write-gate.js'
-import { checkoutRejection } from './write-guard.js'
-import { taskLabelWithRef } from './task-label.js'
-import { statusesWith } from './status-facts.js'
+import { listTasks, retryChainIds } from '../ledger.js'
+import { dependencyState, validateDepends } from '../deps.js'
+import { retryWorktreeOf } from '../worktree/index.js'
+import { decideCreate, decideRegrant } from '../write/gate.js'
+import { checkoutRejection } from '../write/guard.js'
+import { taskLabelWithRef } from './label.js'
+import { statusesWith } from '../status-facts.js'
 
 const RETRYABLE = new Set(statusesWith('retryable'))
 

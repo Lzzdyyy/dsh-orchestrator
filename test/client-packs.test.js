@@ -30,7 +30,7 @@ test('P4 面板源码：端点走 api.js，安装带 planHash，环境变量是 
 
 test('P4 端点与常量：pack-* 端点写全，面板 key/轮询间隔与 client.js 同源', () => {
   const api = clientSource()
-  for (const endpoint of ['pack-snapshot', 'pack-describe', 'pack-open', 'pack-install', 'pack-uninstall', 'pack-delete', 'pack-env-copy', 'pack-env-set']) {
+  for (const endpoint of ['pack-snapshot', 'pack-open', 'pack-install', 'pack-uninstall', 'pack-delete', 'pack-env-copy', 'pack-env-set']) {
     assert.ok(api.includes(`'${endpoint}'`), `api.js 缺少端点 ${endpoint}`)
   }
   const constants = api

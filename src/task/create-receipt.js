@@ -10,10 +10,10 @@
 //
 // 纪律：所有句子逐字搬自重构前的 tools.js 与 copy.js（文案是契约，schema/回执快照测试会拦任何一字之差）。
 import { fileURLToPath } from 'node:url'
-import { specOf } from './acceptance.js'
+import { specOf } from '../acceptance.js'
 import {
   ACCESS_FULL, TASK_CHAIN_WAITING_NOTE, planCreateReceipt,
-} from './copy.js'
+} from '../copy.js'
 
 /**
  * 任务 brief 快照（台账 `brief_json` 的原文来源；子会话只能读到它，不能改它）。
@@ -48,7 +48,7 @@ export function briefOf({ args, draft, experience, workspaceIndexEntries }) {
     ...(draft.fullAccess ? { access: 'full' } : {}),
     ...(experience === undefined ? {} : { experience }),
     workspaceIndexEntries,
-    workspaceIndexScript: workspaceIndexEntries === undefined ? undefined : fileURLToPath(new URL('../scripts/workspace-index.mjs', import.meta.url)),
+    workspaceIndexScript: workspaceIndexEntries === undefined ? undefined : fileURLToPath(new URL('../../scripts/workspace-index.mjs', import.meta.url)),
   }
 }
 

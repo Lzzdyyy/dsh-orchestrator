@@ -17,8 +17,8 @@ import { createNotifier } from '../src/notify.js'
 import { reconcileSummary } from '../src/reconcile.js'
 import { idleSummary } from '../src/watchdog.js'
 import { sanitizeUserFacing } from '../src/user-facing.js'
-import { taskRefOf } from '../src/task-ref.js'
-import { taskLabel, taskLabelWithRef } from '../src/task-label.js'
+import { taskRefOf } from '../src/task/ref.js'
+import { taskLabel, taskLabelWithRef } from '../src/task/label.js'
 import { clientSource, endReportedTurn, sampleBrief, serverSource, tempDir } from './helpers.js'
 
 /** 裸编号形态（`t-` + 至少 4 位小写字母/数字）：用户面出现即判定泄漏。

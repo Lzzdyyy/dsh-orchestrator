@@ -10,7 +10,7 @@
 // 产物 → 交付（P6）：通知里只列「present 能接住」的绝对路径，并明确要求协调者在自己回合里交付。
 // 判据与平台一致（reports/t0.1-probes.md §3.3 + D6/D7）：present 用 lstat 判 type，目录 / 符号链接 /
 // 不存在一律被拒；平台单次硬上限 8，本插件按「1-4 个最关键的、最多 4 个」收敛成产品上限。
-import { deliverableOf as artifactKindOf } from './artifact-location.js'
+import { deliverableOf as artifactKindOf } from './artifact/location.js'
 // P1-C 文案单源：交付指令与 task_detail / 文档 / 协调者 policy 共用 src/copy.js 的句子。
 import { ADVANCE_NOTICE_HINT, DELIVERED_HINT, DELIVERY_LINES, PENDING_DECISION_NOTICE, PROGRESS_NOTICE_HINT } from './copy.js'
 
@@ -106,7 +106,7 @@ const SKIP_LABEL = {
 
 // present 先 lstat 判 type、再 stat 判存在（dsh-tool-present/src/index.ts:88-93）：
 // 只有「存在的普通文件」能交付；目录、符号链接、缺失的路径都会让整次 present 失败。
-// 判定在 src/artifact-location.js 的 deliverableOf：与 read_workspace 的产物判定同一模块，
+// 判定在 src/artifact/location.js 的 deliverableOf：与 read_workspace 的产物判定同一模块，
 // 否则「能不能交付」和「能不能读」会各写一份类型表（审计 §2.5 指出的三套口径）。
 const classifyPath = artifactKindOf
 
