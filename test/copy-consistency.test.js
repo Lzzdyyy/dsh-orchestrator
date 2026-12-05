@@ -85,7 +85,7 @@ test('policy 技能路由：重构 → refactor，其余 → karpathy-guidelines
 
 // 任务组判据（2026-12-01 用户方向「相关任务应尽量放在同一个任务组里，便于管理与观察」）。
 // 落点选 `task_create.group` 的字段描述：工具 schema 每回合随工具目录进协调者上下文，
-// 位置就在「派发那一刻 + group 参数旁」，既不用占 L1 硬规则段（实测 1135/1170 已无余量），
+// 位置就在「派发那一刻 + group 参数旁」，既不用占 L1 硬规则段（实测 1135/1170；2026-12-05 worker 指针句后 1271/1310，余 39），
 // 也不会出现 policy 与工具描述两套说法。三条新增规则（技能路由 ×2 + 任务组）各占各的落点、互不覆盖。
 test('任务组判据：task_create.group 描述给可执行判据（同需求/依赖链同组，跨需求不同组）', () => {
   const tool = createTools({ db: {}, config: loadConfig({}) }).find(item => item.name === 'task_create')
@@ -510,4 +510,3 @@ test('面板文案与服务端同值：STATUS_LABEL / PLAN_STATE_LABEL 不在客
   }
   assert.equal(clientStatus.missing, '缺失')
 })
-

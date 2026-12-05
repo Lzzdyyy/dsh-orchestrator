@@ -64,6 +64,7 @@ test('schema 快照：五个 task_* + plan_save 的入参结构冻结（仍是 t
   const expected = {
     task_create: {
       title: { type: 'string' }, goal: { type: 'string' }, constraints: { type: 'array', items: 'string' },
+      worker: { type: 'object' },
       acceptance: { type: 'array', items: 'string' }, checks: { type: 'array', items: 'object' },
       refs: { type: 'array', items: 'string' }, user_verbatim: { type: 'string' }, teamTaskId: { type: 'string' },
       target: { type: 'string' }, readOnly: { type: 'boolean' }, planFirst: { type: 'boolean' },

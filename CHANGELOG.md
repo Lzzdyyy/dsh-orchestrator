@@ -1,5 +1,17 @@
 # Changelog
 
+## 未发布（2026-12-05）—— `task_create` 新增 `worker`：按任务钉住原生 worker 的 provider/model（fail closed）
+
+**一句话**：给协调者一个 opt-in 入口，按任务指定子会话用的原生 provider/model（可选 `reasoningEffort`）；不传时行为与现在完全一致。创建期只校验形状（`INVALID_WORKER`），**授权与路由在派发期按宿主判**：pin 必须落在宿主写进协调者会话的授权集合内（`subagent/model-selection-policy`；该设置关闭、或会话建立于开启之前时，只能等于父 Agent 当前路由），再由宿主 `llm.resolveCallConfig` 解析——任一步对不上就**拒绝派发**（`WORKER_NOT_AUTHORIZED` / `WORKER_ROUTE_UNAVAILABLE` / `WORKER_UNSUPPORTED` / `WORKER_START_CANCELLED` / `WORKER_START_FAILED`），**不回退默认 worker**——宁可这张卡不派，也不错派。
+
+**改了什么**（PR #5 `feat/native-worker-pin`）：
+- 工具面：`task_create` 入参新增可选 `worker`（必填 `provider` + `model`，可选 `reasoningEffort`）；规范化后的 pin 落 `brief.worker`，派发时成为子会话 spec 的 `agentOptions`；队列按 `brief.worker` 透传，钉住任务被取消/停机时清行、不标 failed。
+- 授权面：pin 走宿主会话授权（`subagent/model-selection-policy` 白名单；判定规则与 `subagent` 工具同规，不 import 宿主包），越界报新码 `WORKER_NOT_AUTHORIZED`。读不到会话事件通道时钉模型整体不可用（`WORKER_UNSUPPORTED`），绝不静默放行。
+- 契约同步：`test/contract-snapshot.test.js` 的 `task_create` 指纹加 `worker`（对象）；`test/task-chain-policy.test.js` 的 schema 预算 3500 → 3620（实测 3317 → 3595，+278）；协调者 L1「派发与交付」加一句 `worker` 指针（`test/policy-budget.test.js` 同步：hard 1170→1310、总量 2600→2740、minimal 1480→1620）；`docs/TOOLS.md` 的 `task_create` 行补 `worker`。
+- **非 downgrade-safe（作者声明）**：钉住任务在 pin-unaware 版本上会被 legacy retry 静默丢掉 pin、按默认 worker 派发；回滚前先停止新建钉住任务，并把排队/可重试的钉住任务 drain 或显式取消。
+
+**验证**：`pnpm test` 全绿（原 2 条红：schema 快照 / schema 预算）；`node scripts/check-docs.mjs`（1800/1800）；`node scripts/check-version.mjs`（首条版本仍 0.50.1）。
+
 ## 0.50.1（2026-12-04）—— `task_create` 的权限互斥改报工具错误（不再伪装成成功文本）
 
 **一句话**：`task_create` 传了互斥的权限参数（`planFirst` + `readOnly`、`access:"full"` + `readOnly`、`access:"full"` + `planFirst`）时，原来把拒绝原因当普通**成功返回值**交给模型——模型看到「文本返回」就以为工具调用没问题，既不建任务也不停下来，于是它换着参数反复重试或静默降级。本版这三处互斥拒绝改为**抛出工具错误**：宿主把调用标成失败，错误文案带「未创建任务 / 不要用相同参数重试 / 不要改成更高权限 / 无法省略冲突字段就停下告知用户」；`task_create` 自己的兜底 `catch` 只对普通的执行期异常仍返回文本，权限冲突这类错误原样上抛。
