@@ -1307,12 +1307,12 @@ export async function apply(ctx, rawConfig = {}) {
       contextSnapshot: () => contextObserver.snapshot(),
       // t-a79e12d8：客户端轮询「跳到新主会话 / 一条可读提示」的进程内待办（读 + ack，不碰台账）。
       mainNav,
-      // 0.36.0：会话头「设为协调者」= **加入名单并提升为主**（旧协调者留在名单里，仍可派活/收回报）
-      // + 重建日报（跟新的主协调者）+ 清压力提醒。
+      // 0.36.0：会话头「设为协调者」= 加入协调者名单（旧协调者留在名单里，仍可派活/收回报）。
+      // 2026-12-06：**不提升为主** → 主协调者没变就不清压力提醒、不重建日报；
+      // 只有名单原本为空、它成为首位时才补一次日报。
       adoptSession: async ({ sessionId }) => {
         const result = await mainSession.adoptSession({ sessionId, source: 'panel' })
-        if (result?.ok === true && result.unchanged !== true) {
-          contextObserver.clearAlert({ reason: 'adopted' })
+        if (result?.ok === true && result.unchanged !== true && result.primary === result.sessionId) {
           try { await ensureDigestFor(result.sessionId) } catch (error) {
             warnings(`dsh-orchestrator: 新协调者会话的日报重建失败：${error?.message ?? error}`)
           }

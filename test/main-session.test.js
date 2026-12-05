@@ -548,7 +548,7 @@ const adoptMain = (db, f, extras = {}) => createMainSession({
   ...extras,
 })
 
-test('adopt：加入名单并提升为主（旧会话留在名单）+ 记审计 + 台账 preset 标记', async () => {
+test('adopt：加入名单但**不提升为主**（主协调者不动）+ 记审计 + 不碰台账 preset 标记', async () => {
   const db = await ledger()
   const f = adoptFake({ live: ['session-old', 'session-new-target'] })
   setMainSessionId(db, 'session-old')
@@ -560,15 +560,15 @@ test('adopt：加入名单并提升为主（旧会话留在名单）+ 记审计 
     ok: true,
     sessionId: 'session-new-target',
     previous: 'session-old',
-    ids: ['session-new-target', 'session-old'],
-    primary: 'session-new-target',
+    ids: ['session-old', 'session-new-target'],
+    primary: 'session-old',
     added: true,
     promoted: false,
     evicted: null,
   })
-  assert.equal(getMainSessionId(db), 'session-new-target')
-  assert.deepEqual(getCoordinatorIds(db), ['session-new-target', 'session-old'], '旧协调者留在名单里')
-  assert.equal(getMainSessionPreset(db), PRESET_ID)
+  assert.equal(getMainSessionId(db), 'session-old', '主协调者不换')
+  assert.deepEqual(getCoordinatorIds(db), ['session-old', 'session-new-target'], '新会话追加到末位')
+  assert.equal(getMainSessionPreset(db), 'stale-marker', '首位没变 → 不重写 preset 标记')
   assert.deepEqual(f.renamed, [], '旧会话不改名')
   assert.deepEqual(f.created, [], 'adopt 不建会话')
   const adopted = logs.find(([event]) => event === 'main.session.adopted')
@@ -578,22 +578,21 @@ test('adopt：加入名单并提升为主（旧会话留在名单）+ 记审计 
   db.close()
 })
 
-test('adopt：已在名单里的会话再设一次只提升为主，不重复占名额', async () => {
+test('adopt：已在名单里的会话再设一次什么都不改（不重排、不重复占名额）', async () => {
   const db = await ledger()
   const f = adoptFake({ live: ['s-a', 's-b', 's-c', 's-d'] })
   setCoordinatorIds(db, ['s-a', 's-b', 's-c', 's-d'])
   const main = adoptMain(db, f)
   const result = await main.adoptSession({ sessionId: 's-b' })
   assert.equal(result.ok, true)
-  assert.equal(result.added, false)
-  assert.equal(result.promoted, true)
-  assert.equal(result.evicted, null, '提升已有成员不腾位')
-  assert.deepEqual(result.ids, ['s-b', 's-a', 's-c', 's-d'])
-  assert.equal(getMainSessionId(db), 's-b')
+  assert.equal(result.unchanged, true)
+  assert.deepEqual(result.ids, ['s-a', 's-b', 's-c', 's-d'])
+  assert.equal(getMainSessionId(db), 's-a', '主协调者不换')
+  assert.deepEqual(getCoordinatorIds(db), ['s-a', 's-b', 's-c', 's-d'])
   db.close()
 })
 
-test('adopt：名单已满 4 个 → 淘汰最早成员腾位，新会话成为主协调者', async () => {
+test('adopt：名单已满 4 个 → 淘汰最早成员腾位，新会话排末位，主协调者不动', async () => {
   const db = await ledger()
   setCoordinatorIds(db, ['s-1', 's-2', 's-3', 's-4'])
   const f = adoptFake({ live: ['s-1', 's-9'] })
@@ -602,8 +601,8 @@ test('adopt：名单已满 4 个 → 淘汰最早成员腾位，新会话成为�
   const result = await main.adoptSession({ sessionId: 's-9' })
   assert.equal(result.ok, true, '满员不能再要求用户先手动退出')
   assert.equal(result.evicted, 's-4')
-  assert.deepEqual(getCoordinatorIds(db), ['s-9', 's-1', 's-2', 's-3'])
-  assert.equal(getMainSessionId(db), 's-9')
+  assert.deepEqual(getCoordinatorIds(db), ['s-1', 's-2', 's-3', 's-9'])
+  assert.equal(getMainSessionId(db), 's-1', '主协调者不换')
   const adopted = logs.find(([event]) => event === 'main.session.adopted')
   assert.equal(adopted?.[1]?.evicted, 's-4', '审计要写明腾位淘汰了谁')
   db.close()
@@ -670,7 +669,7 @@ test('adopt：未登记工作区的会话拒绝（ADOPT_NOT_COCKPIT，文案不�
   db.close()
 })
 
-test('adopt：其他已登记工作区（用户仓库）里的会话接受：前插名单 + 钉只读 + 旧协调者保留', async () => {
+test('adopt：其他已登记工作区（用户仓库）里的会话接受：追加名单 + 钉只读 + 主协调者不动', async () => {
   const db = await ledger()
   const f = adoptFake({ live: ['session-old', 'session-repo'], cwd: REPO, workspaces: repoWorkspaces() })
   const pinned = []
@@ -679,10 +678,10 @@ test('adopt：其他已登记工作区（用户仓库）里的会话接受：前
   const main = adoptMain(db, f, { permissionPresets: () => permissions })
   const result = await main.adoptSession({ sessionId: 'session-repo' })
   assert.equal(result.ok, true)
-  assert.deepEqual(result.ids, ['session-repo', 'session-old'])
-  assert.equal(result.primary, 'session-repo')
-  assert.equal(getMainSessionId(db), 'session-repo', 'main_session_id 同步首位')
-  assert.equal(getMainSessionPreset(db), PRESET_ID)
+  assert.deepEqual(result.ids, ['session-old', 'session-repo'])
+  assert.equal(result.primary, 'session-old')
+  assert.equal(getMainSessionId(db), 'session-old', 'main_session_id 仍是首位')
+  assert.equal(getMainSessionPreset(db), undefined, '首位没变 → 不写 preset 标记')
   assert.deepEqual(pinned, [['session-repo', 'read-only']], '跨工作区照样钉只读')
   db.close()
 })
@@ -694,7 +693,7 @@ test('adopt：已登记工作区的子目录会话也接受（resolveByPath 只�
   const main = adoptMain(db, f)
   const result = await main.adoptSession({ sessionId: 'session-sub' })
   assert.equal(result.ok, true)
-  assert.equal(result.primary, 'session-sub')
+  assert.equal(result.primary, 'session-old')
   db.close()
 })
 
@@ -746,7 +745,8 @@ test('adopt：空白会话被拉回协调者预设后才接受', async () => {
   const result = await main.adoptSession({ sessionId: 'session-blank' })
   assert.equal(result.ok, true)
   assert.deepEqual(f.selected, [['session-blank', PRESET_ID]])
-  assert.equal(getMainSessionId(db), 'session-blank')
+  assert.deepEqual(getCoordinatorIds(db), ['session-old', 'session-blank'], '拉回预设后追加进名单')
+  assert.equal(getMainSessionId(db), 'session-old', '主协调者不换')
   db.close()
 })
 

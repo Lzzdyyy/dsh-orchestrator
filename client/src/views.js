@@ -155,7 +155,7 @@ export function createViews({
   // 会话头入口（0.25.0，2026-11-22 收敛为三种角色）：
   //   - 主会话 → 「任务」按钮（打开任务面板）；
   //   - 普通根会话（官方新建会话 / 能力包会话 / schedule 新建会话…）→ 「设为协调者」按钮
-  //     （把**当前会话**设为协调者；只切指针，旧会话保留可回看）；
+  //     （把**当前会话**加入协调者名单；不改主协调者，旧会话保留可回看）；
   //   - 子智能体会话（origin=subagent）→ **两个入口都不渲染**（闸门给 'hidden'，组件返回 null）。
   // 三个形态共用一个槽位（conversation.header.leading 是 single），按 hooks.mainView 的角色切换。
   const AdoptButton = ({ adopt, readSessionId, refreshRole }) => {
@@ -188,7 +188,7 @@ export function createViews({
     return (
       <button
         type="button"
-        title={error === null ? '把当前会话设为协调者（台账/任务/偏好都不搬；旧会话保留可回看）' : error}
+        title={error === null ? '把当前会话加入协调者名单（不改主会话；台账/任务/偏好都不搬）' : error}
         aria-label="设为协调者"
         className={`orch-btn orch-btn--entry${error === null ? '' : ' orch-btn--danger'}`}
         onClick={run}

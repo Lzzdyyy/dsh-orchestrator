@@ -243,7 +243,8 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
       return json(panelFailure('OPEN_MAIN_FAILED', { reason: result?.error ?? '创建主会话失败' }), 500)
     }
     if (endpoint === 'adopt-session') {
-      // 0.36.0：把已有会话设为协调者 = **加入名单并提升为主**（旧协调者留在名单里，不改名、不归档）。
+      // 0.36.0：把已有会话设为协调者 = 加入名单（旧协调者留在名单里，不改名、不归档）。
+      // 2026-12-06：不提升为主——主协调者（ids[0]）保持不动，`promoted` 恒为 false。
       if (typeof adoptSession !== 'function') return json(panelFailure('ADOPT_UNAVAILABLE'), 500)
       const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
       if (sessionId === '') return json(panelFailure('ADOPT_NO_SESSION'), 409)

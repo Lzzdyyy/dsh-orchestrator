@@ -111,7 +111,7 @@ export const openMainOnce = () => {
   return run
 }
 
-// 0.25.0 / 0.36.0：把指定会话设为协调者（会话头「设为协调者」= 加入名单并提升为主）。
+// 0.25.0 / 0.36.0：把指定会话设为协调者（会话头「设为协调者」= 加入协调者名单，不改主协调者）。
 // 服务端不改名、不归档、不退役旧会话；失败返回稳定 code（宿主渲染中文文案）。
 export const adoptCoordinator = async sessionId => {
   const response = await fetch(ROUTE, {

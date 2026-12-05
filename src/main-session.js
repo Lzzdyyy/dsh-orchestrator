@@ -3,7 +3,7 @@
 // 0.25.0（B' → 宿主自压 + 插件只提醒 + 手动 adopt）：
 //   - 「主会话轮换」（超阈值自动归档旧会话、切到干净会话）**整套删除**；
 //   - 会话可以并存多个，`settings.main_session_id` 仍然是「谁是主协调者」的唯一指针；
-//   - 换协调者只有两条路：①用户在会话头点「设为协调者」（adopt 一个已有会话）
+//   - 换主协调者只有两条路：①用户在会话头点「设为协调者」（adopt 一个已有会话）
 //     ②压力提醒卡里选「新建协调者会话」（插件代建一个空白协调者会话再切过去）。
 //     两条路都**只切指针**：旧会话不改名、不归档、不退役，用户随时可以回去看。
 //
@@ -13,6 +13,11 @@
 //   - `dropSession` = 退出名单（删首位则下一位升主；删光等价「尚未打开主会话」，下次 open 重建）；
 //   - `open()` 只开/重建**主协调者**；首位失效重建时**原位替换**首位，名单长度不增长；
 //   - 名单上限 4（`MAX_COORDINATORS` 常量，不进配置面）；满员再 adopt / 压力代建都淘汰最早成员腾位。
+//
+// 2026-12-06（用户拍板）：**adopt 不再提升为主**——「设为协调者」只把会话加入名单（追加到末位），
+// 主协调者（首位）保持不动。主协调者只由两条路产生/更新：①`open()`（左侧「主会话」：没有就创建、
+// 有就复用）；②`createCoordinatorSession()`（上下文压力到阈值时代建并提升为主）。
+// 名单原本为空时 adopt 进来的会话自然成为首位（否则会出现「有协调者但没有主协调者」）。
 //
 // 回归修复（点「主会话」变成新建会话）：`open()` 以前只看「首位会话的 agent 在不在当前进程里」——
 // 宿主重启后所有 agent 都不在，于是每次点「主会话」都新建一个空会话并把台账首位换过去。现在改问持久层
@@ -89,6 +94,16 @@ export function createMainSession({
     const evicted = current.length >= MAX_COORDINATORS ? current[current.length - 1] : undefined
     const ids = setCoordinatorIds(db, [sessionId, ...current].slice(0, MAX_COORDINATORS))
     return { ids, added: !existing, promoted: existing, evicted }
+  }
+  // 加入名单但**不提升为主**（追加到末位，首位 = 主协调者原样不动）；已在名单里 = 什么都不改。
+  // 满 4 个时让最早加入的成员（末位）退出腾位（会话保留，不改名不归档）——首位永远不被腾掉。
+  const joinCoordinator = sessionId => {
+    const before = currentIds()
+    if (before.includes(sessionId)) return { ids: before, added: false, promoted: false, evicted: undefined, unchanged: true }
+    const evicted = before.length >= MAX_COORDINATORS ? before[before.length - 1] : undefined
+    const kept = evicted === undefined ? before : before.slice(0, -1)
+    const ids = setCoordinatorIds(db, [...kept, sessionId])
+    return { ids, added: true, promoted: false, evicted }
   }
   // worker 预设只认 spawn provider（fork 不满足 capabilities.agentPreset）；不静默降级、不改用户配置。
   const spawnProvider = config?.spawnProvider ?? 'spawn'
@@ -248,7 +263,8 @@ export function createMainSession({
   /**
    * 把已有会话设为协调者（会话头「设为协调者」/ 提醒卡）。
    *
-   * 0.36.0：**加入名单并提升为主**（不再替换指针）——旧协调者留在名单里，仍有任务入口与工具权限。
+   * 0.36.0：加入名单（不再替换指针）——旧协调者留在名单里，仍有任务入口与工具权限。
+   * 2026-12-06：**不提升为主**——只把会话追加到名单末位，主协调者（首位）不动；已在名单里则什么都不改。
    * 不改名、不归档、不退役。校验（失败给可读 code，宿主路由渲染文案）：
    *   `ADOPT_NO_SESSION` 会话不存在/未加载；
    *   `ADOPT_NOT_COCKPIT` 不在任何已登记工作区（指挥舱也算；错误码沿用旧名，只改了文案）；
@@ -263,8 +279,8 @@ export function createMainSession({
   const adoptSession = async ({ sessionId, source = 'panel' } = {}) => {
     if (typeof sessionId !== 'string' || sessionId === '') return { ok: false, code: 'ADOPT_NO_SESSION' }
     const previous = currentId() ?? null
-    // 已经是主协调者：什么都不用做（不再重复写台账、不再钉权限）。
-    if (sessionId === previous) return { ok: true, sessionId, previous, unchanged: true, ids: currentIds() }
+    // 已经是协调者（名单成员，含主协调者）：什么都不用做（不重排、不写台账、不钉权限）。
+    if (currentIds().includes(sessionId)) return { ok: true, sessionId, previous, unchanged: true, ids: currentIds() }
     if (mutating) return { ok: false, code: 'ADOPT_BUSY' }
     mutating = true
     try {
@@ -293,8 +309,10 @@ export function createMainSession({
       }
       let outcome
       try {
-        outcome = promoteCoordinator(sessionId)
-        setMainSessionPreset(db, PRESET_ID)
+        outcome = joinCoordinator(sessionId)
+        // 主协调者没变 → 不碰台账 preset 标记（它是「首位会话是协调者预设」的判据）；
+        // 只有名单原本为空、这次进来的会话成为首位时才补写。
+        if (outcome.ids[0] === sessionId) setMainSessionPreset(db, PRESET_ID)
       } catch (error) {
         return { ok: false, code: 'ADOPT_FAILED', params: { reason: `${error?.message ?? error}` } }
       }
