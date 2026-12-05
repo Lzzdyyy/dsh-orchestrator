@@ -320,6 +320,7 @@ test('worker 预设不再遮 memory_note（keep-only）：context/task_detail/ta
   assert.match(rowText, /^\s+deny:\s*$/m, 'worker 预设用遮挡式 deny 点掉 capability_pack')
   assert.doesNotMatch(rowText, /- memory_note\s*\n\s+keep:/, 'deny 名单里不应出现 memory_note')
   assert.match(rowText, /- capability_pack\s*$/m, 'worker 预设应遮住 capability_pack')
+  assert.match(rowText, /- role_manage\s*$/m, 'worker 预设应遮住角色库管理（写入是授权面）')
   assert.doesNotMatch(rowText, /^\s+allow:/m, 'worker 预设不能用 allow 补集（会把全局工具全遮掉）')
   // 正向声明：这些全局工具必须对子会话出生即可用（preset-tools 挂载后校验并写 preset.keep 审计）。
   for (const tool of ['context', 'task_detail', 'task_report', 'memory_note']) {
@@ -449,7 +450,7 @@ test('原生自动化只挂协调者预设，四工具显式保留', () => {
   }
 })
 
-test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专属工具，keep 声明 7 个任务工具', () => {
+test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专属工具，keep 声明 8 个任务工具', () => {
   const source = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   const coordinator = presetPlugins(source, 'dsh-orchestrator-coordinator')
   const worker = presetPlugins(source, 'dsh-orchestrator-worker')
@@ -481,9 +482,9 @@ test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专�
   for (const name of ['read', 'glob', 'grep', 'skill', 'present', 'ask_user_question']) {
     assert.doesNotMatch(text, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `${name} 是预设自有工具，不应进 deny/keep 名单`)
   }
-  // keep：7 个全局任务工具正向声明「出生即可用」（挂载后校验并写 preset.keep 审计）。
+  // keep：8 个全局任务工具正向声明「出生即可用」（挂载后校验并写 preset.keep 审计）。
   const keepBlock = text.split(/^\s+keep:\s*$/m)[1] ?? ''
-  for (const name of ['task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace']) {
+  for (const name of ['task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace', 'role_manage']) {
     assert.match(keepBlock, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `协调者 keep 缺少 ${name}`)
   }
   assert.doesNotMatch(keepBlock, /^\s+- working_directory\s*$/m, 'working_directory 不能进 keep（deny 与 keep 冲突会被 preset-tools 直接抛错）')

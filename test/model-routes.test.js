@@ -174,9 +174,9 @@ test('12 条路由：全量返回（不截断），每条都带 inPolicy 与档�
   }
 })
 
-test('护栏：工具数 13，且 docs/TOOLS.md 工具表与 createTools 逐项一致', () => {
+test('护栏：工具数 14，且 docs/TOOLS.md 工具表与 createTools 逐项一致', () => {
   const names = createTools({}).map(tool => tool.name)
-  assert.equal(names.length, 13, 'createTools 必须返回 13 个工具（新增 model_routes）')
+  assert.equal(names.length, 14, 'createTools 必须返回 14 个工具（新增 model_routes / role_manage）')
   assert.ok(names.includes('model_routes'))
   const documented = toolNamesOf(readFileSync(new URL('../docs/TOOLS.md', import.meta.url), 'utf8'))
   assert.equal(documented.length, names.length,

@@ -27,6 +27,7 @@ const FINGERPRINTS = {
   artifact_save: 'c1fff54d3edec71f961b0908b84561cea87f88b679c977b0e019e50905f34931',
   capability_pack: '5a0e7412c544e15d53e2df3218f35ead656a1dc592b402bc149b523ee15dab5c',
   model_routes: '5e9f3a66bbbcb56e99f4c57bbe70582e3ec05cba58d1a84d61feb94339c6c559',
+  role_manage: 'bff9030a8c026d486e74b6f57297da852f2bdf7242e3d194b42528b2164cc756',
 }
 
 const fingerprintOf = parameters => createHash('sha256').update(JSON.stringify(parameters)).digest('hex')

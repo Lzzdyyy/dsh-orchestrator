@@ -89,6 +89,8 @@ import { normalizeTaskCreate, TASK_CREATE_SCHEMA } from './task-create-args.js'
 import { briefOf, receiptOf } from './task-create-receipt.js'
 // 只读工具：本会话可派发的 provider/model/effort（会话冻结策略 + 宿主 llm 注册表）。
 import { createModelRoutesTool } from './model-routes.js'
+// 角色库管理（只协调者可见）：list/save/delete；写入走 src/roles.js#saveRoles（唯一写入口）。
+import { createRoleManageTool } from './role-tool.js'
 
 const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
 const CONTEXT_MODES = ['history', 'project', 'workspaces']
@@ -167,7 +169,7 @@ function taskLine(db, task, { staleMinutes = 30 } = {}) {
   return parts.join('｜')
 }
 
-export function createTools({ db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd, sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree, taskOfAgent, capabilityPacks, llm, runAcceptance = runChecks }) {
+export function createTools({ db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd, sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree, taskOfAgent, capabilityPacks, llm, roles, persistRoles, runAcceptance = runChecks }) {
   const staleMinutes = config?.staleMinutes ?? 30
   const coordinatorSession = config?.coordinatorSession ?? 'unknown'
   // P9：宿主侧 git 能力（测试注入 fake；生产用 execFile）。普通任务一次都不会调用它。
@@ -1423,7 +1425,9 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
       // 入参面（schema + 互斥/枚举/范围/校验/角色/Team 板/目录/依赖 归一）全在 src/task-create-args.js：
       // 新增一个只做校验的参数只改那里一处，拒绝的审计日志统一在这里写一次。
       const normalized = normalizeTaskCreate(args, {
-        config, log, agentId, callId, sanitizeFacing, defaultDir,
+        // 角色表传运行时视图（index 注入的 volatile 读取器）：保存后无需重启即能查到新角色。
+        config: typeof roles === 'function' ? { ...config, roles: roles() } : config,
+        log, agentId, callId, sanitizeFacing, defaultDir,
         validateDepends: values => validateDepends(db, values),
         inferTarget: input => inferWorkspaceTarget(input, workspaceList()),
         linkTeamTask: teamTaskId => (typeof teamBoard?.link === 'function'
@@ -2533,6 +2537,10 @@ export function createTools({ db, dispatcher, queue, notifier, config, coordinat
     // 只读：本会话可派发的 provider/model/effort（协调者专用；worker/包会话由 preset-tools deny 掉）。
     // 数据源只有会话冻结策略 + 宿主 llm 注册表；不读配置、不写任何东西、不加常驻提示词。
     createModelRoutesTool({ llm }),
+
+    // 角色库管理（协调者专用；worker/包会话由 preset-tools deny 掉）：
+    // 写入统一走注入的 persistRoles → src/roles.js#saveRoles → 宿主 configEditor.edit。
+    createRoleManageTool({ roles, persistRoles, llm, requireMain }),
 
   ]
 }

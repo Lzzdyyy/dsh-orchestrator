@@ -114,7 +114,7 @@
                 # 只允许子会话用（worker 预设不遮），协调者需要这类能力就派子任务。
                 - subagent_codex
                 - subagent_claude_code
-              # 正向声明：这 7 个全局工具必须对协调者「出生即可用」；挂载后校验并写 preset.keep 审计。
+              # 正向声明：这 8 个全局工具必须对协调者「出生即可用」；挂载后校验并写 preset.keep 审计。
               # （preset 自有工具如 present / ask_user_question / schedule_* 不受 deny 影响，不列在这里。）
               keep:
                 - task_create
@@ -126,6 +126,8 @@
                 - read_workspace
                 # 0.32.0：能力包工厂只对协调者开放（worker 与包会话也在 preset-tools 里 deny 掉）。
                 - capability_pack
+                # 角色库管理（写入是授权面）只对协调者开放（worker 与包会话也在 preset-tools 里 deny 掉）。
+                - role_manage
     - id: orchestrator-worker-preset
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -216,9 +218,11 @@
             config:
           # 0.32.0：能力包工厂只属于协调者；子会话与包会话都不该创建/修改包。
           # 0.52.0：model_routes（只读列本会话可派发路由）同理只属于协调者。
+          # role_manage（改角色库 = 改以后任务的默认路由）同理只属于协调者。
           deny:
             - capability_pack
             - model_routes
+            - role_manage
               keep:
                 - context
                 - task_detail

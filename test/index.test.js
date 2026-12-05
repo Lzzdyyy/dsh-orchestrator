@@ -209,7 +209,7 @@ test('inject 不再硬依赖 agentTeams（缺服务也要能激活）', () => {
 test('profile 没有 agentTeams 也能 apply：工具/路由照常注册，subagent 可用', withHome(async () => {
   const f = fakeCtx({ withAgentTeams: false })
   await apply(f.ctx, {})
-  assert.equal(f.registered.length, 13)
+  assert.equal(f.registered.length, 14)
   assert.equal(f.routes.length, 1)
   assert.equal(f.warnings.some(message => /agentTeams|waiting for service/.test(message)), false)
 }))
@@ -219,7 +219,7 @@ test('旧配置键（backend）仍能加载：warn 一次、工具照常注册�
   resetDeprecatedKeyWarnings()
   const f = fakeCtx({ withAgentTeams: false })
   await assert.doesNotReject(() => apply(f.ctx, { backend: 'team' }))
-  assert.equal(f.registered.length, 13)
+  assert.equal(f.registered.length, 14)
   assert.ok(f.warnings.some(message => /配置键 backend 已删除/.test(message)), f.warnings.join(' | '))
 }))
 
@@ -231,15 +231,43 @@ test('缺 systemPrompt 时 warn，guard 仍然安装', withHome(async () => {
   assert.equal(guards.length, 1)
 }))
 
-test('apply 注册 13 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +model_routes，遗忘并入 memory_note），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
+test('apply 注册 14 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +model_routes，+role_manage，遗忘并入 memory_note），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
   const { ctx, registered } = fakeCtx()
   await apply(ctx, { coordinatorSession: 's-1' })
-  assert.equal(registered.length, 13)
+  assert.equal(registered.length, 14)
   assert.deepEqual(registered.map(tool => tool.name).sort(),
-    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status'])
+    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'role_manage', 'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status'])
   assert.deepEqual(readdirSync(home), ['state'])
   // 0.32.0：capability-packs 根在启动时建好（purgeUnregistered 需要 packs/tools/.trash 存在）。
   assert.deepEqual(readdirSync(join(home, 'state', 'orchestrator')).filter(file => !file.startsWith('tasks.sqlite')), ['capability-packs', 'logs', 'snapshots'])
+}))
+
+test('role_manage：volatile 引用 + .get() 让保存后的角色在同一进程立即可见（list / L1 / task_create）', withHome(async () => {
+  // 宿主的 volatile 包装：只暴露 get()；configEditor.edit 写回后引用原地返回新值（真实 Loader 的语义）。
+  const roleState = { text: '' }
+  const rolesWrapper = { get: () => roleState.text }
+  const configEditor = {
+    async edit(entry, mutator) {
+      roleState.text = mutator({ roles: roleState.text }).roles
+      return true
+    },
+  }
+  const f = fakeCtx({ extraServices: { configEditor } })
+  f.ctx.fiber = { entry: { options: { id: 'dsh-orchestrator' } } }
+  await apply(f.ctx, { coordinatorSession: 's-1', roles: rolesWrapper })
+  const roleTool = f.registered.find(tool => tool.name === 'role_manage')
+  const saved = JSON.parse(await roleTool.execute({ action: 'save', id: 'review', responsibility: '审查代码' }, { agent: f.agent }))
+  assert.equal(saved.ok, true)
+  assert.equal(saved.applied, 'immediate', '回读拿到新值 = 不重启即生效')
+  assert.equal(roleState.text.includes('"review"'), true, '写入走 configEditor.edit，roles 落回配置串')
+  const listed = JSON.parse(await roleTool.execute({ action: 'list' }, { agent: f.agent }))
+  assert.deepEqual(listed.roles.map(role => role.id), ['review'])
+  // L1 角色目录与 task_create 的角色查表读同一份运行时视图。
+  const l1 = f.promptContexts.find(entry => entry.name === 'orchestrator:coordinator-policy')
+  assert.match(l1.text({ agent: f.agent }), /review/)
+  const create = f.registered.find(tool => tool.name === 'task_create')
+  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'review', readOnly: true }, { agent: f.agent })
+  assert.match(created, /已创建|任务/)
 }))
 
 test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确定性整理（日志留计数）', withHome(async home => {
@@ -401,7 +429,7 @@ test('apply 给 createPanelActions 传 artifactCwd：面板「重派」的产物
 test('无 coordinatorSession：warn 但工具注册；派活给「先打开主会话」提示', withHome(async () => {
   const { ctx, registered, warnings } = fakeCtx()
   await apply(ctx, {})
-  assert.equal(registered.length, 13)
+  assert.equal(registered.length, 14)
   assert.ok(warnings.some(message => /尚未打开主会话/.test(message)))
   const create = registered.find(tool => tool.name === 'task_create')
   const text = await create.execute({ title: 't', goal: 'g', acceptance: ['a'] })
@@ -692,7 +720,7 @@ test('主会话保留四个原生自动化工具，团队工具仍被 guard 硬�
   }
   const create = f.registered.find(tool => tool.name === 'task_create')
   assert.match(await create.execute({ title: 'new/new_once', goal: 'g', acceptance: ['a'] }, { agent: otherRoot }), /主会话/)
-  assert.equal(f.registered.length, 13, '不在 host plane 注册自动化包装')
+  assert.equal(f.registered.length, 14, '不在 host plane 注册自动化包装')
 }))
 
 test('自动化诊断在边界重查、warning 去重、恢复可见且不污染其他会话', withHome(async () => {
@@ -858,7 +886,7 @@ test('缺 tools.guard 时 warn 不崩，10 工具照常注册', withHome(async (
   delete ctx.tools.guard
   await apply(ctx, {})
   assert.ok(warnings.some(message => /tools\.guard/.test(message)))
-  assert.equal(registered.length, 13)
+  assert.equal(registered.length, 14)
 }))
 
 test('系统提示只渲染给已绑定协调者，绑定后下一步生效', withHome(async () => {
@@ -1735,7 +1763,7 @@ test('P2-4 快照：装了官方板就下发只读行，且读板不创建任务
   assert.equal('description' in body.teamBoard.rows[0], false)
   // 只读：快照只调 isEnabled/listTasks，绝不写官方板。
   assert.deepEqual(agentTeams.calls.filter(([kind]) => kind === 'updateTask'), [])
-  assert.equal(f.registered.length, 13, '新增执行者 artifact_save')
+  assert.equal(f.registered.length, 14, '新增执行者 artifact_save')
   await f.disposers.at(-1)?.()
 }))
 

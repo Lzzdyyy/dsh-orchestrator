@@ -30,6 +30,8 @@ export const PACK_DENY_TOOLS = Object.freeze([
   'capability_pack',
   // 只读的「本会话可派发路由」只属于协调者：包会话没有编排职责。
   'model_routes',
+  // 角色库管理同样是协调者的授权面：包会话不能改以后任务的默认路由。
+  'role_manage',
 ])
 
 /** 包会话声明「出生即可用」的全局只读上下文工具（不派活、只读）。 */

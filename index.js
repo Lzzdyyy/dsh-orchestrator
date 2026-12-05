@@ -1,8 +1,8 @@
 // dsh-orchestrator：协调者会话 + 子任务。唯一写入是 $DSH_HOME/state/orchestrator。
 import { join } from 'node:path'
-import { loadConfig, DEFAULT_WORKER_PRESET } from './src/config.js'
+import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
 // 角色库唯一读入口（Step 5）：L1 角色目录、W1 职责段都从这里取；配置串只在该模块解析一次。
-import { roleOfTask, rolesOf } from './src/roles.js'
+import { roleOfTask, rolesOf, saveRoles } from './src/roles.js'
 import { createHostCapabilities } from './src/host-capabilities.js'
 import { Config, unwrapVolatile } from './src/config-schema.js'
 import {
@@ -266,6 +266,16 @@ export async function apply(ctx, rawConfig = {}) {
   // Cordis 会把 `Config` 里标了 volatile 的字段包成带 `.get()` 的对象传进来（见 src/config-schema.js
   // 文件头第 3 条）。不解包的话 loadConfig 的类型判断会全部失效、用户的配置被无声丢弃。
   const flatConfig = unwrapVolatile(rawConfig)
+  // 角色库运行时视图：保留 volatile 引用、每次读 `.get()`——`configEditor.edit` 写入后 Loader 原地更新
+  // 引用，所以同一进程的下一次 list / task_create / L1 渲染就能看到新角色（无需重启、无需重载插件）。
+  const rolesRef = rawConfig?.roles
+  const rolesText = () => {
+    const value = rolesRef !== null && typeof rolesRef === 'object' && typeof rolesRef.get === 'function'
+      ? rolesRef.get()
+      : rolesRef
+    return typeof value === 'string' ? value.trim() : ''
+  }
+  const currentRoles = () => parseRoles(rolesText())
   // 已删除的配置键（P1-A 41 → 35）在加载时各 warn 一次：旧 profile 不用改也能跑，但用户能看见哪个键失效了。
   const config = loadConfig(flatConfig, { onWarn: warnings })
   // P0-2b：宿主耦合统一走访问层（10 类）。首片接线「日志路径 + 版本自检」，P2-4 接线 `agentTeams`
@@ -828,7 +838,8 @@ export async function apply(ctx, rawConfig = {}) {
         : renderPreferenceBlock(loadPreferences(db), {
           maxChars: config.preferencesMaxChars,
         })
-      return [renderCoordinatorPolicy(config), preferences, capability]
+      // roles 传运行时视图：`role_manage` 保存后 L1 角色目录下一回合就能看到新 id（默认无角色时逐字不变）。
+      return [renderCoordinatorPolicy({ ...config, roles: currentRoles() }), preferences, capability]
         .filter(part => part !== '')
         .join('\n\n')
     },
@@ -1146,11 +1157,14 @@ export async function apply(ctx, rawConfig = {}) {
 
   // 只读工具 model_routes 的数据源之一（宿主 llm 注册表）：服务晚于插件加载才就绪，所以惰性取。
   const llmService = () => ctx.get?.('llm')
+  // 相对产物/项目上下文默认跟主会话目录；主会话重建后 getter 自动取到新目录。
+  const coordinatorCwd = () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace')
+  // 角色库写入口：`role_manage` 与将来的角色 UI 共用（→ src/roles.js#saveRoles → configEditor.edit）。
+  const persistRoles = nextRoles => saveRoles({ editor: ctx.get?.('configEditor'), entry: ctx.fiber?.entry, nextRoles })
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
     workspaces: () => service('workspaceRegistry'),
-    // 相对产物/项目上下文默认跟主会话目录；主会话重建后 getter 自动取到新目录。
-    defaultCwd: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
+    defaultCwd: coordinatorCwd,
     // 产物根 / 受控读根固定在插件工作区（不跟协调者 cwd 漂移）：协调者在用户仓库里时，
     // 派任务的 artifacts 与 plan_save/artifact_save 的文档都还落这里，不往用户仓库写。
     artifactCwd: pluginWorkspaceDir,
@@ -1173,6 +1187,9 @@ export async function apply(ctx, rawConfig = {}) {
     // 0.32.0：能力包工厂工具（capability_pack）。
     capabilityPacks: packService,
     llm: llmService,
+    // 角色库管理（role_manage）：运行时角色视图 + 唯一写入口（保存后不重启即生效）。
+    roles: currentRoles,
+    persistRoles,
   }).map(tool => ctx.tools.register(tool))
 
   // task_report done 所在回合的 workspace/changes 事件在 turn stopping 时才追加：
