@@ -3,13 +3,13 @@
 // done 仍是不可逆终态；delivered 是唯一允许「追问复用原会话」的收尾态。
 //
 // 为什么单独一个模块：确认有两条触发路径（工具层 / 面板）和一条兜底（超时 sweeper），
-// 加上链式自动放行（`chain:'auto'` 的交付钩子）共四条，必须做**同一件事**（迁移 + 交接确认 + 审计消息 +
+// 加上链式自动放行（交付钩子：有 waiting_dep 下游在等就放行）共四条，必须做**同一件事**（迁移 + 交接确认 + 审计消息 +
 // 释放可写根 + goal 收口 + 检出清理 + 队列补位），否则会出现「工具确认了但检出没清理 / 下游不推进」的分叉。
 // P2-3 交接契约 v1：四条路径各自传 `by`（coordinator / panel / timeout / chain），
 // 落 `tasks.accepted_by` / `accepted_at` 并发一条 `task.handoff.confirmed` JSONL（见 src/handoff.js）。
 import { addMessage, getTask, listTasks, setTaskAccepted, transition } from './ledger.js'
 import { statusLabel } from './state.js'
-// 链式自动放行（chain:'auto'）：交付钩子要知道「有没有 waiting_dep 下游在等」——判据只读台账。
+// 链式自动放行（默认行为）：交付钩子要知道「有没有 waiting_dep 下游在等」——判据只读台账。
 import { listWaitingDependents } from './deps.js'
 // S10'：close（确认交付）是终态动作，允许强清该任务的写域占位（owner token 只用于在途投递的 finally）。
 import { releaseWriteHold } from './write-hold.js'
@@ -28,7 +28,7 @@ export const DELIVERED_SWEEP_INTERVAL_MS = 60_000
 export const CLOSE_REASONS = Object.freeze({
   coordinator: 'coordinator',
   timeout: 'timeout',
-  // 链式自动放行（`task_create.chain:'auto'`）：交付时仍有 waiting_dep 下游 → 自动确认完成。
+  // 链式自动放行（默认行为）：交付时仍有 waiting_dep 下游 → 自动确认完成。
   // 与 coordinator 区分是刻意的：台账不能写「协调者确认」而实际没人确认。
   chain: 'chain',
 })
@@ -127,10 +127,10 @@ export function closeDelivered({
 }
 
 /**
- * 链式自动放行（用户 2026-11-23 拍板，参数名固定 `chain: 'auto'`）。
+ * 链式自动放行（2026-12-05 起是默认行为；`task_create.chain:'auto'` 保留为兼容参数，不再影响结果）。
  *
- * 语义只有一条：**带标记的任务交付（落 delivered）时，若台账里还有 `waiting_dep` 的下游依赖它，
- * 就立刻复用 `closeDelivered` 收成 done**。没有下游 / 不带标记 → 一个字节都不变（仍等确认）。
+ * 语义只有一条：**任务交付（落 delivered）时，若台账里还有 `waiting_dep` 的下游依赖它，
+ * 就立刻复用 `closeDelivered` 收成 done**。没有下游 → 一个字节都不变（仍等确认）。
  *
  * 为什么做成独立函数而不是给 `closeDelivered` 加分支：`closeDelivered` 是「确认」侧的唯一入口
  * （工具 / 面板 / 超时 / 链式自动放行四条路径），加分支等于让确认动作自己判断要不要确认；这里把判据放在**交付侧**，
@@ -141,14 +141,14 @@ export const CHAIN_AUTO = 'auto'
 export const CHAIN_AUTO_FIELD = 'chain'
 
 /**
- * 自动放行门控（纯读，不写库）。
+ * 自动放行门控（纯读，不写库）。判据只看**客观事实**：产物阶段完整 / 已交付 / 仍有下游在等——
+ * `brief.chain` 不参与（`chain:'auto'` 保留为兼容参数，传不传结果一样）。
  *
  * @param {object} task 台账任务行（`getTask` 的产物）
- * @returns {{ok:boolean, reason?:'no-chain'|'not-delivered'|'no-waiting-dependent', waiting:string[]}}
+ * @returns {{ok:boolean, reason?:'not-delivered'|'no-waiting-dependent', waiting:string[]}}
  */
 export function chainAutoGate(db, task) {
   if (task?.artifact_stage?.mode !== 'git' && task?.artifact_stage?.complete === false) return { ok: false, reason: 'artifacts-incomplete', waiting: [] }
-  if (task?.brief?.[CHAIN_AUTO_FIELD] !== CHAIN_AUTO) return { ok: false, reason: 'no-chain', waiting: [] }
   if (task.status !== 'delivered') return { ok: false, reason: 'not-delivered', waiting: [] }
   const waiting = listWaitingDependents(db, task.id)
   if (waiting.length === 0) return { ok: false, reason: 'no-waiting-dependent', waiting }
@@ -156,7 +156,7 @@ export function chainAutoGate(db, task) {
 }
 
 /**
- * 带 `chain:'auto'` 的交付是否要立刻放行；要就复用 `closeDelivered` 收成 done。
+ * 交付（落 delivered）后有下游在等是否要立刻放行；要就复用 `closeDelivered` 收成 done。
  *
  * 调用方（settlement / task_report）在**交付落库之后、发通知之前**调用；幂等由 `closeDelivered` 保证：
  * 已经 done → `already:true`（`closed:false`），并发/重复事件不会二次写 `accepted_*`、不会二次晋升。

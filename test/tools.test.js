@@ -2036,7 +2036,7 @@ test('依赖：前置未完成时建 waiting_dep、不派发；前置 done 后�
   assert.match(detail, /dep\.md/)
 })
 
-test('依赖：前置运行中时下游 waiting_dep，前置交付并确认后晋升；前置失败时下游自动失败', async () => {
+test('依赖：前置运行中时下游 waiting_dep，前置交付（有下游在等 → 自动收）后晋升；前置失败时下游自动失败', async () => {
   const { db, dispatcher, tools } = await setup()
   const first = await call(tools, 'task_create', sampleBrief({ title: '前置A' }))
   assert.match(first, /已派发/)
@@ -2052,10 +2052,10 @@ test('依赖：前置运行中时下游 waiting_dep，前置交付并确认后�
 
   await call(tools, 'task_report', { task_id: dep.id, status: 'done', summary: 'A 完成' }, { agent: { id: dep.session_id } })
   await new Promise(resolve => setTimeout(resolve, 10))
-  // 交付但未确认：下游仍在等（依赖就绪只认 done）。
-  assert.equal(listTasks(db).find(task => task.title === '下游B').status, 'waiting_dep')
-  await call(tools, 'task_message', { action: 'close', task_id: dep.id })
-  await new Promise(resolve => setTimeout(resolve, 10))
+  // A（2026-12-05）：交付时仍有下游在等 → 自动收成 done（不必再 close），下游随即晋升。
+  const closed = getTask(db, dep.id)
+  assert.equal(closed.status, 'done')
+  assert.equal(closed.accepted_by, 'chain')
   const promoted = listTasks(db).find(task => task.title === '下游B')
   assert.equal(promoted.status, 'running')
   assert.equal(dispatcher.calls.filter(callRow => callRow[0] === 'spawn').length, 2)

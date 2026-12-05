@@ -72,7 +72,7 @@ test('任务链段只留一句判据 + 技能指针：细则句不再摊在 L1�
     assert.equal(block.includes(line), false, `L1 段不该再摊开细则句：${line.slice(0, 24)}…`)
   }
   // 细则确实有落点：技能文件承载展开版，工具描述仍逐字同源（下面那条用例锁工具描述）。
-  for (const fragment of ['建链时机', '不是阻塞等待', '前置失败 → 下游自动 failed', '不算 done', '必须用 dependsOn 串行', 'chain: "auto"']) {
+  for (const fragment of ['建链时机', '不是阻塞等待', '前置失败 → 下游自动 failed', '不算 done', '必须用 dependsOn 串行', '有下游在等就自动确认完成']) {
     assert.ok(SKILL.includes(fragment), `技能文件缺少细则：${fragment}`)
   }
 })

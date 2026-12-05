@@ -96,7 +96,7 @@
 
 `done` 是不可逆终态，但「子会话说做完了」不等于「用户验收过」。状态机在 `running` 与 `done` 之间加了 `delivered`（已交付待确认）：
 
-- **进入**：`task_report done`，或结算 `completed` 且没上报过 progress（`SETTLE_MAP`）。**例外（链式自动放行，`task_create.chain:'auto'`）**：交付时台账里若仍有 `waiting_dep` 的下游依赖它，交付钩子（`src/delivered.js` 的 `chainAutoGate` + `autoCloseChainDelivered`）在**同一同步段**立刻复用 `closeDelivered`（`reason`/`by` 都是 `chain`）收成 `done`——`accepted_by='chain'`、`accepted_kind='delivery'`、`close_reason='chain'`；没有下游 / 不带标记则停在 `delivered` 等确认。
+- **进入**：`task_report done`，或结算 `completed` 且没上报过 progress（`SETTLE_MAP`）。**默认行为（链式自动放行）**：交付时台账里若仍有 `waiting_dep` 的下游依赖它，交付钩子（`src/delivered.js` 的 `chainAutoGate` + `autoCloseChainDelivered`）在**同一同步段**立刻复用 `closeDelivered`（`reason`/`by` 都是 `chain`）收成 `done`——`accepted_by='chain'`、`accepted_kind='delivery'`、`close_reason='chain'`；没有下游则停在 `delivered` 等确认。`task_create.chain:'auto'` 保留为兼容参数（传不传结果一样）。
 - **出口 1 · 确认**：`task_message({action:'close'})`（或面板「确认交付」）→ `done`，`close_reason=coordinator`；超过 `deliveredTimeoutMinutes`（默认 60）由 sweeper 自动收成 `done`，`close_reason=timeout`。
 - **出口 2 · 追问**：`task_message` 投递成功 → `running`，复用同一个子会话（**可写根不释放**），完成后再次交付。
 - **出口 3 · 停止/丢失**：`stop` → `cancelled`；追问时子会话不可达 → `orphaned`。
@@ -117,7 +117,7 @@
 | `task_message({action:'close'})`（`src/tools.js`） | `coordinator` | `coordinator` |
 | 面板「确认交付」（`src/panel-actions.js`） | `panel` | `coordinator` |
 | 超时 sweeper（`src/delivered.js`） | `timeout` | `timeout` |
-| 链式自动放行（交付钩子，`src/delivered.js`） | `chain` | `chain` |
+| 链式自动放行（交付钩子，`src/delivered.js`：交付时仍有下游在等） | `chain` | `chain` |
 
 ### 契约字段
 

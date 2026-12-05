@@ -1,5 +1,10 @@
 # Changelog
 
+## 未发布（链可靠推进：有下游即自动收 / 异常即续跑 / 写域占用转等待）
+
+**行为变化**（逐条独立提交，每条都在 message 里写明）：
+- **A · 自动收成默认**：`chainAutoGate` 去掉 `brief.chain` 门控——交付（`delivered`）时只要台账里还有 `waiting_dep` 下游就自动收 `done`（`accepted_by=chain`、`close_reason=chain`）；没有下游仍停在「已交付待确认」。`task_create.chain:'auto'` 保留为兼容参数，传不传结果一样。
+
 ## 0.51.0（2026-12-05）—— `task_create` 新增 `worker`：按任务钉住原生 worker 的 provider/model（fail closed）
 
 **一句话**：给协调者一个 opt-in 入口，按任务指定子会话用的原生 provider/model（可选 `reasoningEffort`）；不传时行为与现在完全一致。**形状、授权与路由统一在派发期判**（坏形状 `INVALID_WORKER`，建任务时不预校验）：pin 必须落在宿主写进协调者会话的授权集合内（`subagent/model-selection-policy`；该设置关闭、或会话建立于开启之前时，只能等于父 Agent 当前路由），再由宿主 `llm.resolveCallConfig` 解析——任一步对不上就**拒绝派发**（`INVALID_WORKER` / `WORKER_NOT_AUTHORIZED` / `WORKER_ROUTE_UNAVAILABLE` / `WORKER_UNSUPPORTED` / `WORKER_START_CANCELLED` / `WORKER_START_FAILED`），**不回退默认 worker**——宁可这张卡不派，也不错派。

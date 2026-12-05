@@ -268,7 +268,7 @@ export function createSettlementReporter({
     } catch (failure) {
       log('task.settle.before-notify-failed', { taskId: task.id, detail: { error: failure?.message ?? String(failure) } })
     }
-    // 链式自动放行（chain:'auto'）：交付时仍有 waiting_dep 下游 → 同一同步段里复用 closeDelivered 收成 done。
+    // 链式自动放行（默认行为：交付时仍有下游在等）：同一同步段里复用 closeDelivered 收成 done。
     // 放在通知之前：通知要是「已完成」口径，不能让协调者去 confirm 一个已经 done 的任务。
     // 下游晋升不在这里另调 promoteDependents——closeDelivered 的 pump 就是 queue.pump（开头就晋升）。
     let chainAuto = { closed: false }

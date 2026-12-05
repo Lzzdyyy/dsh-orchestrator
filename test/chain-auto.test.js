@@ -1,14 +1,15 @@
-// 链式自动放行（`task_create({ chain: 'auto' })`，用户 2026-11-23 拍板的名字）。
+// 链式自动放行（2026-12-05 起是默认行为；`task_create({ chain: 'auto' })` 保留为兼容参数）。
 //
-// 语义只有一条：**带标记的任务交付（落 delivered）时，若台账里还有 waiting_dep 的下游依赖它，
+// 语义只有一条：**任务交付（落 delivered）时，若台账里还有 waiting_dep 的下游依赖它，
 // 就复用 closeDelivered 收成 done**（accepted_by='chain'、accepted_kind='delivery'、close_reason='chain'），
-// 下游由 queue.pump 开头的 promoteDependents 自动晋升。没有下游 / 不带标记 → 一个字节都不变（仍等确认）。
+// 下游由 queue.pump 开头的 promoteDependents 自动晋升。没有下游 → 一个字节都不变（仍等确认）；
+// `chain` 传不传结果一样（参数只留给老调用方兼容）。
 //
 // 这组用例锁五件事：
 //   1. 参数面：只认显式 'auto'（非法值可读拒绝）、标记只进 brief 快照（不加 DB 列、不迁移）；
-//   2. 门控：无标记 / 非 delivered / 无下游 / 下游非 waiting_dep 都不放行；
+//   2. 门控：非 delivered / 无下游 / 下游非 waiting_dep 都不放行（判据不看 brief.chain）；
 //   3. 两条交付路径（task_report 的 done 分支、settlement 的 completed 分支）都走同一个钩子；
-//   4. 默认不变：不带标记的链、带标记但无下游的链都停在「已交付待确认」；
+//   4. 没有下游的交付停在「已交付待确认」（带不带 chain 都一样）；
 //   5. 幂等与互斥：重复 done / 迟到结算 / 面板确认都不重复 close，超时 sweeper 不会二次 close。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -132,12 +133,12 @@ test('task_create.chain：只进 brief 快照，不加 DB 列、不传与旧行�
 
 // ---- 门控 --------------------------------------------------------------------
 
-test('chainAutoGate：无标记 / 非 delivered / 无下游 / 下游非 waiting_dep 都不放行', async () => {
+test('chainAutoGate：非 delivered / 无下游 / 下游非 waiting_dep 都不放行（不看 brief.chain）', async () => {
   const db = await openLedger(tempDir())
   const make = (brief, extra = {}) => createTask(db, { brief, coordinatorSession: 's-1', ...extra })
 
   const plain = make(sampleBrief({ title: '无标记' }), { status: 'delivered' })
-  assert.deepEqual(chainAutoGate(db, getTask(db, plain.id)), { ok: false, reason: 'no-chain', waiting: [] })
+  assert.deepEqual(chainAutoGate(db, getTask(db, plain.id)), { ok: false, reason: 'no-waiting-dependent', waiting: [] }, '不带 chain 的任务没有下游 → 仍等确认（不再要求标记）')
 
   const running = make(sampleBrief({ title: '带标记但没交付', chain: CHAIN_AUTO }), { status: 'running' })
   assert.equal(chainAutoGate(db, getTask(db, running.id)).reason, 'not-delivered')
@@ -207,17 +208,20 @@ test('task_report done + chain 但无下游 → 保持 delivered（不猜「将�
   assert.deepEqual(env.pushed.filter(item => item.taskId === upstream.id).map(item => item.status), ['delivered'])
 })
 
-test('task_report done + 不带 chain + 有下游 → 默认行为完全不变（仍等确认）', async () => {
+test('task_report done + 不带 chain + 有下游 → 也自动 done（默认行为，不再需要标记）', async () => {
   const env = await setup()
   const { upstream, downstream } = await buildChain(env, { chain: null })
   const text = await reportDone(env, upstream)
   await wait()
 
-  assert.equal(getTask(env.db, upstream.id).status, 'delivered')
-  assert.equal(getTask(env.db, downstream.id).status, 'waiting_dep', '不带标记的链仍然被 delivered 挡住')
-  assert.equal(recentMessages(env.db, upstream.id, 10).filter(row => row.kind === 'close').length, 0)
+  const closed = getTask(env.db, upstream.id)
+  assert.equal(closed.status, 'done')
+  assert.equal(closed.accepted_by, 'chain')
+  assert.equal(closed.close_reason, 'chain')
+  assert.equal(getTask(env.db, downstream.id).status, 'running', '不带标记的链同样由队列晋升')
+  assert.equal(recentMessages(env.db, upstream.id, 10).filter(row => row.kind === 'close').length, 1)
   assert.match(text, /交付请求已记录/)
-  assert.deepEqual(env.pushed.filter(item => item.taskId === upstream.id).map(item => item.status), ['delivered'])
+  assert.deepEqual(env.pushed.filter(item => item.taskId === upstream.id).map(item => item.status), ['done'])
 })
 
 // ---- 交付路径 2：settlement completed ---------------------------------------
