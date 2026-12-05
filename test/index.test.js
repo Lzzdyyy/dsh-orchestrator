@@ -1182,6 +1182,8 @@ test('重启对账：running 子会话不 live 标 orphaned；waiting 不 live �
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   const runningTask = createTask(ledger, { brief: { title: '跑着', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' })
   transition(ledger, runningTask.id, 'running', { sessionId: 'c-run', target: 'c-run' })
+  // 自动续跑（B）不适用：检出已清理 → 仍按旧口径标 orphaned（续跑路径见 test/reconcile.test.js）。
+  ledger.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run('cleaned', runningTask.id)
   const waitingTask = createTask(ledger, { brief: { title: '等授权', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' })
   transition(ledger, waitingTask.id, 'running', { sessionId: 'c-wait', target: 'c-wait' })
   transition(ledger, waitingTask.id, 'waiting_auth')
@@ -1212,6 +1214,8 @@ test('S2 启动对账：running 无活跃子会话 → orphaned + 一条汇总�
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   const ghost = createTask(ledger, { brief: { title: '幽灵任务', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' })
   transition(ledger, ghost.id, 'running', { sessionId: 'c-run', target: 'c-run' })
+  // 自动续跑（B）不适用：检出已清理 → 仍按旧口径标 orphaned 并进汇总（续跑路径见 test/reconcile.test.js）。
+  ledger.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run('cleaned', ghost.id)
   const waiting = createTask(ledger, { brief: { title: '等授权', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' })
   transition(ledger, waiting.id, 'running', { sessionId: 'c-wait', target: 'c-wait' })
   transition(ledger, waiting.id, 'waiting_auth')
@@ -1275,6 +1279,8 @@ test('S2 启动时协调者未加载：汇总保留待发，agent/created 后补
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   const ghost = createTask(ledger, { brief: { title: '幽灵任务', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' })
   transition(ledger, ghost.id, 'running', { sessionId: 'c-run', target: 'c-run' })
+  // 自动续跑（B）不适用：检出已清理 → 仍按旧口径标 orphaned（续跑路径见 test/reconcile.test.js）。
+  ledger.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run('cleaned', ghost.id)
   ledger.close()
 
   const s1 = makeAgent('s-1')

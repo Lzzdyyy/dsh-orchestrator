@@ -1035,6 +1035,8 @@ export async function apply(ctx, rawConfig = {}) {
     labelFor: task => taskLabel(task, { all: listTasks(db) }),
     // G1：对账标 orphaned 时同步收口平台 goal（agent 已不 live，桥只写台账镜像）。
     onOrphaned: task => { void goalBridge.clear(task.id, task.session_id) },
+    // B：重启对账发现的孤儿先自动续跑一次（与结算共用同一个实例）；用尽落 waiting_user，下游不连坐。
+    autoResume: input => autoResumer.autoResume(input),
   })
 
   settlement = createSettlementReporter({

@@ -37,6 +37,9 @@ const TRIGGER_LABELS = Object.freeze({
   reconcile: '重启对账',
 })
 
+/** 「这一轮为什么结束」的默认表述（重启对账那条会传自己的口径，不冒充 stopReason=error）。 */
+const DEFAULT_SITUATION = '会话异常结束（stopReason=error）'
+
 /**
  * 自动续跑门控（纯读，不写库）。
  *
@@ -94,7 +97,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
   }
 
   /** 落 `waiting_user`：留住任务与下游（下游仍是 waiting_dep），问题/选项进台账给协调者判。 */
-  const landWaitingUser = ({ task, reason, trigger, from = 'running' }) => {
+  const landWaitingUser = ({ task, reason, trigger, situation, from = 'running' }) => {
     const triggerLabel = TRIGGER_LABELS[trigger] ?? trigger
     const question = `${reason}；要接着做请追加消息（会续跑原会话），或 retry 重派、stop 取消这条链`
     const options = ['task_message 追加消息接着干（续跑原会话）', 'retry 重派新任务', 'stop 停掉这条链']
@@ -111,7 +114,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
       addMessage(db, task.id, {
         kind: 'settle',
         rendered: `[结算] 等待你决定：${reason}`,
-        meta: { status: 'waiting_user', stopReason: 'error', trigger, from, options },
+        meta: { status: 'waiting_user', stopReason: 'error', trigger, situation, from, options },
       })
     } catch (failure) {
       log('task.auto-resume.message-failed', { taskId: task.id, detail: { error: failure?.message ?? String(failure) } })
@@ -119,13 +122,13 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
     notify(next, 'blocked', `${reason}（任务与下游都保留，不会连坐）`, { question, options })
     log('task.auto-resume.waiting-user', {
       taskId: task.id,
-      detail: { trigger, triggerLabel, reason, resumeCount: next.resume_count ?? 0 },
+      detail: { trigger, triggerLabel, reason, situation, resumeCount: next.resume_count ?? 0 },
     })
     return { handled: true, action: 'waiting-user', reason, task: next }
   }
 
   /** 后台投递：成功留 running；失败落 waiting_user（绝不标 failed、不动下游）。 */
-  const deliver = async ({ task, seq, body, trigger, releaseHold }) => {
+  const deliver = async ({ task, seq, body, trigger, situation, releaseHold }) => {
     try {
       const sent = await dispatcher.sendReliable(
         task.target,
@@ -155,9 +158,9 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
       log('task.auto-resume', {
         taskId: task.id,
         sessionId: task.session_id,
-        detail: { trigger, triggerLabel, attempt, stopReason: 'error', from: task.status },
+        detail: { trigger, triggerLabel, attempt, situation, from: task.status },
       })
-      notify(updated ?? task, 'progress', `会话异常结束（stopReason=error），已自动续跑同一会话（第 ${attempt} 次，由${triggerLabel}触发）；链继续，下游保持等待`)
+      notify(updated ?? task, 'progress', `${situation}，已自动续跑同一会话（第 ${attempt} 次，由${triggerLabel}触发）；链继续，下游保持等待`)
     } catch (error) {
       const reason = `自动续跑投递失败：${error?.message ?? String(error)}`
       try { setMessageDelivery(db, task.id, seq, 'failed', { error: reason }) } catch { /* 借条改不动不阻断落点 */ }
@@ -169,7 +172,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
         sessionId: task.session_id,
         detail: { trigger, reason, code: error?.code ?? null },
       })
-      landWaitingUser({ task: getTask(db, task.id) ?? task, reason, trigger, from: task.status })
+      landWaitingUser({ task: getTask(db, task.id) ?? task, reason, trigger, situation, from: task.status })
     } finally {
       releaseHold()
     }
@@ -182,16 +185,18 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
    * @param {object} input.task 台账任务行（结算器/对账器手上的当前行）
    * @param {'error'} [input.stopReason]
    * @param {string} [input.trigger] 触发来源（dispatcher / lifecycle / startup-recovery / reconcile）
+   * @param {string} [input.situation] 「这一轮为什么结束」的表述（重启对账传自己的口径）
    * @returns {{handled:boolean, action?:'auto-resumed'|'waiting-user', reason?:string, task?:object}}
    */
-  const autoResume = ({ task, stopReason = 'error', trigger = 'dispatcher' } = {}) => {
+  const autoResume = ({ task, stopReason = 'error', trigger = 'dispatcher', situation = DEFAULT_SITUATION } = {}) => {
     const gate = autoResumeGate(task, { stopReason })
     if (gate.ok !== true) {
       if (gate.reason === 'exhausted') {
         return landWaitingUser({
           task,
-          reason: `会话异常结束（stopReason=error），自动续跑已用过 ${AUTO_RESUME_LIMIT} 次仍未收尾`,
+          reason: `${situation}，自动续跑已用过 ${AUTO_RESUME_LIMIT} 次仍未收尾`,
           trigger,
+          situation,
         })
       }
       return { handled: false, reason: gate.reason }
@@ -203,6 +208,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
         task,
         reason: `自动续跑被写域判定拦下（${regrant.mode}）：${regrant.text.split('\n')[0]}`,
         trigger,
+        situation,
       })
     }
     let seq
@@ -210,7 +216,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
     try {
       body = resumePrompt(task, {
         history: countTaskMessages(db, task.id),
-        fromLabel: '因会话异常结束（stopReason=error）中断',
+        fromLabel: `因${situation}中断`,
       })
       const row = compactMessage('resume', body)
       // 借条行先落、hold 后占（与手动续跑同序：addMessage 抛错不留泄漏的 hold）。
@@ -242,7 +248,7 @@ export function createAutoResumer({ db, dispatcher, config = {}, logger, notifie
       clearInterval(heartbeat)
       try { releaseWriteHold(task.id, ownerToken) } catch { /* 释放失败只影响 TTL */ }
     }
-    void deliver({ task, seq, body, trigger, releaseHold })
+    void deliver({ task, seq, body, trigger, situation, releaseHold })
     log('task.auto-resume.requested', { taskId: task.id, sessionId: task.session_id, detail: { trigger, seq } })
     return { handled: true, action: 'auto-resumed', task }
   }

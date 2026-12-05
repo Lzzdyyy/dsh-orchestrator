@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { openLedger, createTask, getTask, transition } from '../src/ledger.js'
 import { reconcileOrphans, createStartupReconciler, reconcileSummary } from '../src/reconcile.js'
 import { createDispatcher } from '../src/dispatch.js'
+import { createAutoResumer } from '../src/auto-resume.js'
 import { tempDir, sampleBrief, markDone } from './helpers.js'
 
 const setup = async () => {
@@ -289,3 +290,105 @@ test('S2 汇总文案：超过上限折叠为「另有 N 个」，空列表返�
   assert.equal(reconcileSummary(undefined), null)
 })
 
+// ---- B（链可靠推进）：重启对账也纳入自动续跑 ----
+
+const resumeSetup = async ({ resumeCount = 0, worktreeState } = {}) => {
+  const db = await openLedger(tempDir())
+  const sends = []
+  const logs = []
+  const pushed = []
+  const dispatcher = {
+    catalog: async () => [],
+    async sendReliable(...args) { sends.push(args); return { messageId: 'm-reconcile-1' } },
+  }
+  const autoResumer = createAutoResumer({
+    db,
+    dispatcher,
+    logger: { log: (event, fields) => logs.push([event, fields]) },
+    notifier: { push: item => pushed.push(item) },
+    labelFor: task => task.title,
+  })
+  // 模拟「重启后台账还在 running，子会话已不 live」。
+  const task = createTask(db, { brief: sampleBrief({ title: '重启孤儿' }), coordinatorSession: 's-1' })
+  transition(db, task.id, 'running', { sessionId: 'c-old', target: 'c-old' })
+  for (let index = 0; index < resumeCount; index += 1) db.prepare('UPDATE tasks SET resume_count = resume_count + 1 WHERE id = ?').run(task.id)
+  if (worktreeState !== undefined) db.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run(worktreeState, task.id)
+  const downstream = createTask(db, {
+    brief: sampleBrief({ title: '下游' }), coordinatorSession: 's-1', dependsOn: [task.id], status: 'waiting_dep',
+  })
+  return { db, task: getTask(db, task.id), downstream, dispatcher, sends, logs, pushed, autoResumer }
+}
+
+test('B（重启）：模拟重启发现孤儿 → 自动续跑同一会话一次（任务 id 不变、仍 running），下游不连坐', async () => {
+  const f = await resumeSetup()
+  const result = await reconcileOrphans({
+    db: f.db,
+    dispatcher: f.dispatcher,
+    coordinatorSessionId: 's-1',
+    isLive: () => false,
+    autoResume: input => f.autoResumer.autoResume(input),
+  })
+  assert.deepEqual(result.ids, [], '自动续跑成立时不再标 orphaned')
+  assert.deepEqual(result.resumed, [f.task.id])
+  const after = getTask(f.db, f.task.id)
+  assert.equal(after.id, f.task.id, '任务 id 不变（续跑不是重派）')
+  assert.equal(after.status, 'running')
+  assert.equal(after.resume_count, 1)
+  assert.equal(f.sends.length, 1)
+  assert.equal(f.sends[0][0], 'c-old', '冷恢复的是原会话')
+  const logged = f.logs.find(([event]) => event === 'task.auto-resume')
+  assert.equal(logged[1].detail.trigger, 'reconcile', '审计写明触发来源')
+  assert.match(f.pushed[0].summary, /重启对账发现子会话已不活跃/)
+  assert.equal(getTask(f.db, f.downstream.id).status, 'waiting_dep')
+  f.db.close()
+})
+
+test('B（重启）：预算已用尽 → 落 waiting_user（不标 orphaned）、下游保持 waiting_dep', async () => {
+  const f = await resumeSetup({ resumeCount: 1 })
+  const result = await reconcileOrphans({
+    db: f.db,
+    dispatcher: f.dispatcher,
+    coordinatorSessionId: 's-1',
+    isLive: () => false,
+    autoResume: input => f.autoResumer.autoResume(input),
+  })
+  assert.deepEqual(result.ids, [])
+  assert.deepEqual(result.paused, [f.task.id])
+  assert.equal(f.sends.length, 0, '预算用尽不再投递')
+  const after = getTask(f.db, f.task.id)
+  assert.equal(after.status, 'waiting_user')
+  assert.match(after.question, /自动续跑已用过 1 次/)
+  assert.equal(f.pushed[0].status, 'blocked')
+  assert.equal(getTask(f.db, f.downstream.id).status, 'waiting_dep')
+  f.db.close()
+})
+
+test('B（重启）：不可续跑（检出已清理）→ 仍标 orphaned（保持旧口径），不误伤汇总', async () => {
+  const f = await resumeSetup({ worktreeState: 'cleaned' })
+  const result = await reconcileOrphans({
+    db: f.db,
+    dispatcher: f.dispatcher,
+    coordinatorSessionId: 's-1',
+    isLive: () => false,
+    autoResume: input => f.autoResumer.autoResume(input),
+  })
+  assert.deepEqual(result.ids, [f.task.id])
+  assert.equal(getTask(f.db, f.task.id).status, 'orphaned')
+  assert.equal(f.sends.length, 0)
+  f.db.close()
+})
+
+test('B（重启）：不注入 autoResume = 旧口径（全部标 orphaned，仍走汇总）', async () => {
+  const f = await resumeSetup()
+  const reconciler = createStartupReconciler({
+    db: f.db,
+    dispatcher: f.dispatcher,
+    isLive: () => false,
+    notifier: { summary: async () => ({ delivered: true }) },
+    labelFor: task => task.title,
+  })
+  const result = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
+  assert.equal(result.count, 1)
+  assert.equal(getTask(f.db, f.task.id).status, 'orphaned')
+  f.db.close()
+})

@@ -10,6 +10,9 @@
 //   - 终态任务不在扫描范围，重复启动天然幂等；
 //   - catalog 读不到只 warn：running 的 liveness 判定照做，其余保留现状；
 //   - 标记完发一条汇总通知（不是每个任务一条），协调者晚加载时保留待发，加载后补发一次。
+// 自动续跑（B，2026-12-05）：注入 `autoResume` 时，「running 但会话不 live」**先冷恢复同一会话一次**
+// （与结算的异常结束同一入口 `src/auto-resume.js`），成功则任务留在 running、不进汇总；预算用尽落
+// `waiting_user`（下游保持 waiting_dep、不连坐，也不进 orphaned 汇总）；不适用才走原口径标 orphaned。
 import { getTask, listTasks, transition } from './ledger.js'
 import { statusesWith } from './status-facts.js'
 
@@ -28,7 +31,9 @@ const REASON_GONE = '子会话在目录里查不到（可能已被删除）'
 const needsCheck = task => task.session_id !== null && task.session_id !== undefined
   && (LIVENESS_STATUSES.has(task.status) || CATALOG_STATUSES.has(task.status))
 
-export async function reconcileOrphans({ db, dispatcher, coordinatorSessionId, coordinatorIds, isLive, logger, onWarn = () => {} }) {
+export async function reconcileOrphans({
+  db, dispatcher, coordinatorSessionId, coordinatorIds, isLive, logger, onWarn = () => {}, autoResume,
+}) {
   const active = listTasks(db).filter(needsCheck)
   if (active.length === 0) return { count: 0, ids: [], tasks: [], skipped: 'nothing-active' }
   // 0.36.0 多协调者：catalog 必须按**整份名单**求并集——副协调者派出的子会话不在主协调者的目录里，
@@ -68,10 +73,32 @@ export async function reconcileOrphans({ db, dispatcher, coordinatorSessionId, c
   }
 
   const marked = []
+  // 自动续跑（B）：重启对账发现的「running 但会话不 live」先冷恢复同一会话一次（任务 id 不变），
+  // 用尽预算 → waiting_user（下游保持 waiting_dep）。不适用（无会话/检出已清/已交付待收集）→ 仍标 orphaned。
+  const resumed = []
+  const paused = []
   for (const { task, reason } of candidates) {
     // 扫描与迁移之间状态可能已被结算/面板动作推进：以最新状态为准，别把刚落地的 done 再标 orphaned。
     const current = getTask(db, task.id)
     if (current === undefined || current.status !== task.status || !needsCheck(current)) continue
+    if (typeof autoResume === 'function') {
+      let outcome
+      try {
+        outcome = autoResume({
+          task: current,
+          stopReason: 'error',
+          trigger: 'reconcile',
+          situation: `重启对账发现子会话已不活跃（${reason}）`,
+        })
+      } catch (error) {
+        onWarn(`dsh-orchestrator: 任务 ${task.id} 自动续跑失败（按原口径标 orphaned）：${error?.message ?? error}`)
+      }
+      if (outcome?.handled === true) {
+        if (outcome.action === 'auto-resumed') resumed.push(task.id)
+        else paused.push({ id: task.id, status: outcome.task?.status ?? 'waiting_user' })
+        continue
+      }
+    }
     try {
       // v0.24：死因也落 last_stop_reason —— 孤儿任务的默认出口是 resume（冷恢复原会话），
       // 续跑文案要能说出「上一轮为什么停」。
@@ -90,11 +117,19 @@ export async function reconcileOrphans({ db, dispatcher, coordinatorSessionId, c
       detail: {
         checked: active.length,
         orphaned: marked.map(task => task.id),
+        autoResumed: resumed,
+        waitingUser: paused.map(item => item.id),
         catalog: known === undefined ? 'unavailable' : 'ok',
       },
     })
   } catch { /* 日志失败不影响对账 */ }
-  return { count: marked.length, ids: marked.map(task => task.id), tasks: marked }
+  return {
+    count: marked.length,
+    ids: marked.map(task => task.id),
+    tasks: marked,
+    resumed,
+    paused: paused.map(item => item.id),
+  }
 }
 
 export const RECONCILE_SUMMARY_MAX = 10
@@ -139,6 +174,8 @@ export function createStartupReconciler({
   notifier,
   labelFor,
   onOrphaned = () => {},
+  // B：自动续跑钩子（index.js 注入 `autoResumer.autoResume`）。不注入 = 旧口径（全部标 orphaned）。
+  autoResume,
   maxSummary = RECONCILE_SUMMARY_MAX,
 } = {}) {
   // 已标 orphaned、但汇总还没送到的任务快照。
@@ -208,7 +245,7 @@ export function createStartupReconciler({
 
   const reconcile = async ({ coordinatorSessionId, coordinatorIds } = {}) => {
     const result = await reconcileOrphans({
-      db, dispatcher, coordinatorSessionId, coordinatorIds, isLive, logger, onWarn,
+      db, dispatcher, coordinatorSessionId, coordinatorIds, isLive, logger, onWarn, autoResume,
     })
     if (Array.isArray(result.tasks) && result.tasks.length > 0) {
       const known = new Set(pending.map(task => task.id))
