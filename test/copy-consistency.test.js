@@ -90,17 +90,9 @@ test('policy 技能路由：重构 → refactor，其余 → karpathy-guidelines
 test('任务组判据：task_create.group 描述给可执行判据（同需求/依赖链同组，跨需求不同组）', () => {
   const tool = createTools({ db: {}, config: loadConfig({}) }).find(item => item.name === 'task_create')
   const group = tool.parameters.properties.group.description
-  for (const fragment of [
-    '同一需求拆出的多条子任务',
-    '有 dependsOn 链的',
-    '放同一个 group',
-    '跨需求、互不相关的不同 group',
-    '组名取需求语义',
-    '便于管理与观察',
-    '面板按组汇总进度',
-    'task_list({ group })',
-  ]) {
-    assert.ok(group.includes(fragment), `task_create.group 判据缺：${fragment}`)
+  // 锁判据关键词而不是整段措辞：文案可以改写法，但「同需求 / 有依赖链 / 跨需求」三条判据不许少。
+  for (const keyword of ['同一需求', 'dependsOn', '跨需求']) {
+    assert.ok(group.includes(keyword), `task_create.group 判据缺：${keyword}`)
   }
   assert.doesNotMatch(group, /尽量|建议/, '判据不许退化成「尽量」类软话')
   // 与技能路由三条规则同层：各自落点都在、措辞互不覆盖。

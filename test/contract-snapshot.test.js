@@ -6,7 +6,8 @@
 // 面板、外部脚本）而不自知。
 //
 // 断言分三块：
-//   1. schema 快照：五个 task_* + plan_save 的入参结构逐字冻结；
+//   1. schema 契约：五个 task_* + plan_save 的**既有**参数仍在且 {type, enum, items} 不变（新增参数放行），
+//      `required` 与「不许新增标识参数」冻结；
 //   2. 回执行结构：task_status / task_list / task_create 的行前缀与顺序冻结（值允许是 tk-）；
 //   3. 任务行结构：`ref` 是**新增**字段，`id` 等原有字段一个不少（台账读取面不被改写）。
 import test from 'node:test'
@@ -58,9 +59,10 @@ const schemaFingerprint = parameters => {
   return out
 }
 
-test('schema 快照：五个 task_* + plan_save 的入参结构冻结（仍是 task_id 一个标识参数）', async () => {
+test('schema 契约：六个工具的既有参数仍在、形状不变，required 与标识参数冻结（新增参数放行）', async () => {
   const { db, tools } = await setup()
-  // 冻结值：改这里 = 改工具接口，必须同步协调者提示词、README 与 docs/TOOLS.md。
+  // 冻结值：删参数/改类型 = 改工具接口，必须同步协调者提示词、README 与 docs/TOOLS.md。
+  // 方向是「既有键必须命中」而不是「整表相等」：新增参数是接口扩展，不该和「改契约」变成同一个动作。
   const expected = {
     task_create: {
       title: { type: 'string' }, goal: { type: 'string' }, constraints: { type: 'array', items: 'string' },
@@ -104,8 +106,15 @@ test('schema 快照：五个 task_* + plan_save 的入参结构冻结（仍是 t
   }
   for (const [name, schema] of Object.entries(expected)) {
     assert.ok(tools[name], `工具应存在：${name}`)
-    assert.deepEqual(schemaFingerprint(tools[name].parameters), schema, `${name} 入参结构变了`)
+    const actual = schemaFingerprint(tools[name].parameters)
+    for (const [key, shape] of Object.entries(schema)) {
+      assert.ok(Object.hasOwn(actual, key), `${name}.${key} 参数被删了`)
+      assert.deepEqual(actual[key], shape, `${name}.${key} 入参结构变了`)
+    }
   }
+  // required 冻结：顶层不声明必填；worker 的必填键仍是 provider + model（放宽 = 调用方可以少传）。
+  assert.equal(tools.task_create.parameters.required, undefined, 'task_create 不该新增顶层 required')
+  assert.deepEqual(tools.task_create.parameters.properties.worker.required, ['provider', 'model'], 'worker 必填键变了')
   // 五个 task_* 的标识参数仍叫 task_id，且**没有**新增任何「引用专用」参数（值层面放宽，schema 零变化）。
   for (const name of ['task_status', 'task_message', 'task_detail', 'task_report', 'plan_save']) {
     const keys = Object.keys(tools[name].parameters.properties)

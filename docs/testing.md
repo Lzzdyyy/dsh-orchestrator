@@ -14,7 +14,7 @@
 | `pnpm run check:client` | `node --check dist/client.js`（构建产物语法） | exit 0 |
 | `pnpm run check:client-size` | `dist/client.js` 字节数 ≤ **200 KiB**（`scripts/check-client-size.mjs`） | exit 0 |
 | `pnpm run check:version` | `package.json` / README / CHANGELOG 三处版本口径 | exit 0 |
-| `pnpm run check:docs` | 文档行数预算（**1,800**）+ README 首屏结构 + 参考表（`docs/CONFIG.md` / `docs/TOOLS.md`）与代码同源 + 文档链接与内链可达 | exit 0（详见 §3.4） |
+| `pnpm run check:docs` | 文档行数预算（**1,830**）+ README 首屏结构 + 参考表（`docs/CONFIG.md` / `docs/TOOLS.md`）与代码同源 + 文档链接与内链可达 | exit 0（详见 §3.4） |
 | `npm pack --dry-run` | 包内容与 `package.json.files` | 含 `README`/`CHANGELOG`/`docs/testing.md`，不含被删文档与调试预设 |
 | `node --test test/<file>.test.js` | 单文件复跑（先跑 `pnpm run build`，客户端用例读 `dist/client.js`） | 同上 |
 | `node docs/probes/<probe>.mjs` | 宿主契约探针（升级 DSH 后按 `docs/probes/` 逐条重跑） | 探针自报 PASS/FAIL |
@@ -38,7 +38,7 @@
 | G6 | 错误全转可读中文 | 每个失败路径：不存在 id、非法参数、底层抛错 | 中文可读；无 `SQLITE_`、`TypeError`、`at …` 堆栈、`undefined` 字面 |
 | G7 | 依赖收窄 | 源码扫描 `ctx.` / `agentTeams.` | 派活只走 `startActivation`（+ 子会话 `task_report` 链路），不偷用未声明的服务 |
 | G8 | 工具面 / 配置面 | `Object.keys(loadConfig({}))`、`createTools({}).length`、`cordis.patch.yml` 的 `preset-tools` deny/keep 与预设行 | 配置 25 键；全局工具 12 个（协调者可见 8 + worker 专属 4）；协调者另有 `read_workspace` 与预设自有的 `skill`；**协调者不挂 `tool-fs` / `tool-fs-search`（无 `read`/`glob`/`grep`）**；直连子代理协调者硬拦、子会话可用；deny/keep 名单与工具表一致 |
-| G9 | 文档面 | `pnpm run check:docs` | 见 §3.4（总行数 ≤1,800、README 首屏四要素、参考表同源、内链可达） |
+| G9 | 文档面 | `pnpm run check:docs` | 见 §3.4（总行数 ≤1,830、README 首屏四要素、参考表同源、内链可达） |
 | G10 | **面板体积闸门** | `pnpm run check:client-size`（`pretest` / `prepublishOnly` 已跑） | `dist/client.js` ≤ **200 KiB**；200 KiB 之下按子预算表（脚本头部，合计 = 200）逐块核算，某一页超了先删重复渲染/收敛样式，再谈抬预算。**为什么从 95 调到 148**：工作台 v1 要新增总览/任务组/组工作台/排期/自动化五页与常驻只读 dock，平台只 serve 一个 `client.js`（无代码分割），全功能实测 143–146 KiB；先定 128 KiB 实测不够（差 12–16 KiB），用户拍板保留全功能 → 148 KiB。**0.32.0 能力包面板**（独立 main panel + 侧栏入口 + 安装确认卡 + EnvVarsCard）没有代码分割，只能加进同一个产物 → 用户拍板抬到 **160 KiB**。**0.33.0 自动化创建入口**（删自定义表单、加「创建自动化」按钮 + 主会话预填 + 会话头角色判定）是**净减**，不抬预算。**0.35.0 引用 chip**（正文 `tk-xxxxxx` 渲染成任务名 chip）无代码分割 → 用户拍板抬到 **164 KiB**。**首轮（原 0.36.3）关系图视图**（`dependencyGraph` 布局 + `GraphView` SVG 边，无代码分割）实测 173,475 B 超 168 KiB 1,443 B、删尽新增样式仍超 504 B → 用户拍板 168 → **172 KiB**。**v2（原 0.36.4）关系图交互重设计**（干道 `mainIds` + `impactOf` 影响面高亮 + 层带 + 跨层绕行 + 图例 + 卡片事实行，不是换皮）实测 177,298 B 超 172 KiB 1,170 B → 用户拍板 172 → **176 KiB**。**0.37.0 界面系统重做**（公共设计系统 + 五页重排 + 看板三档 + ConfirmDialog 收敛，无代码分割）基线 179,149 B → 用户拍板 176 → **200 KiB**（可用增量 25,651 B，按页分配；实测见 CHANGELOG 0.37.0 段） |
 
 ## 3. 断言口径（测试怎么写）
@@ -78,8 +78,8 @@
 
 ### 3.4 `scripts/check-docs.mjs` 校验什么
 
-1. **行数预算**：`README.md` + `docs/*.md`（顶层，不含 `docs/superpowers/`、`docs/probes/`）总行数 ≤ **1800**；
-   超了直接打印「多几行、最大的是哪几篇」，并列出各文件行数。P2-6 从 2,250 降到 1,800：预算不是目标，是天花板。
+1. **行数预算**：`README.md` + `docs/*.md`（顶层，不含 `docs/superpowers/`、`docs/probes/`）总行数 ≤ **1830**；
+超了直接打印「多几行、最大的是哪几篇」，并列出各文件行数。P2-6 收过一次，R6 抬到 1,830：预算不是目标，是天花板。
 2. **README 首屏结构**：前 60 行必须有一句话定位、兼容基线（含 `rc.5`）、带版本号的安装命令、demo 入口；
    README 不许再出现已删除的 `keepAlive*` 配置键（迁移只在 CHANGELOG / LIMITATIONS 里讲）。
 3. **配置参考表 == 代码**：`docs/CONFIG.md` 的 `## 配置` 表里反引号键集合必须与 `loadConfig({})` 的键集合完全一致（缺一行/多一行都红）；README 的「常用项」表只能列真键，且必须链到 `docs/CONFIG.md`。

@@ -98,7 +98,12 @@ test('task_create 入参 schema 总量不超预算（细节留给 description �
   const size = [...JSON.stringify(parameters)].length
   // 2026-12-05（PR #5）：可选 worker（provider/model/reasoningEffort 三段）实测 +278（3317 → 3595）；
   // 压缩 description 必须把三条字段说明全删光才可能贴近 3500（删光仍 3511，还得再删 required），按契约流程抬到 3620（余 25）。
-  assert.ok(size <= 3620, `task_create schema 回涨到 ${size} 字符`)
+  // 2026-12-05（R6）：可选 role +83（3595 → 3678），按契约流程抬到 3700；单参数 ≤220 防「一个参数讲一千字」。
+  assert.ok(size <= 3700, `task_create schema 回涨到 ${size} 字符`)
+  for (const [key, spec] of Object.entries(parameters.properties)) {
+    const length = [...(spec.description ?? '')].length
+    assert.ok(length <= 220, `${key} 的 description 回涨到 ${length} 字`)
+  }
 })
 
 test('waiting_dep 创建回执写明「自动晋升、不占回合」', () => {
