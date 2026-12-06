@@ -279,7 +279,7 @@ test('P9 文案：task_create 说明、多分支询问、task_detail 都给正�
   assert.match(ask, /worktreeBase/)
   const detail = worktreeDetailLines({ worktree_state: 'created', worktree_path: 'C:/w', worktree_branch: 'orch/t-1', worktree_base: 'main' })
   assert.match(detail[0], /【worktree 隔离】/)
-  assert.match(detail[1], /不要切分支/)
+  assert.match(detail[1], /除非任务目标或协调者明确授权，否则不切分支、不合并、不 push/)
   assert.deepEqual(worktreeDetailLines({ worktree_state: 'none' }), [])
   assert.equal(isWorktreeTask({ worktree_state: 'degraded' }), true)
   assert.equal(isWorktreeTask({ worktree_state: 'none' }), false)

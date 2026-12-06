@@ -381,7 +381,7 @@ export function worktreeDetailLines(task = {}) {
   const branch = trim(task.worktree_branch)
   return [
     `【worktree 隔离】检出目录 ${path || '(未知)'}｜分支 ${branch || '(未知)'}｜基线 ${trim(task.worktree_base) || 'default'}`,
-    '- 你就在这份检出目录里干活：产物路径都落在它下面，用户的工作树里没有这些改动；合并/提交到主线由用户决定（你不要切分支、不要 merge、不要 push）。',
+    '- 你就在这份检出目录里干活：产物路径都落在它下面，用户的工作树里没有这些改动；合并/提交到主线由用户决定（除非任务目标或协调者明确授权，否则不切分支、不合并、不 push）。',
   ]
 }
 
