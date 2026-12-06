@@ -120,16 +120,19 @@ export const isRegisteredPath = (realPath, registered) => {
  *
  * @param {string} realPath 已 `realpathSync` 的路径
  * @param {{files: Set<string>, dirs: string[], owners: Map}} registered `registeredArtifacts` 的产物
+ * @param {{alreadyReal?: boolean}} [options] `alreadyReal`：调用方已解析过真实路径（工作区命中分支、目录条目），
+ *   跳过本函数里重复的一遍 `realpathSync`
  * @returns {{taskId: string, ref: string, label: string, viaDir?: string} | undefined} 命中返回登记信息
  */
-export function registeredMatch(realPath, registered) {
+export function registeredMatch(realPath, registered, { alreadyReal = false } = {}) {
   const raw = text(realPath)
   if (raw === '' || registered === null || registered === undefined) return undefined
   const files = registered.files
   if (!(files instanceof Set) || files.size === 0) return undefined
   // 输入按真实路径归一：调用方可能给词法路径（`/var/…`），登记表里是真实路径（`/private/var/…`）。
   // 真实路径解析失败（已删除）时退回词法路径——它在登记表里本来就不该命中。
-  const absolute = realPathOf(raw) ?? resolve(raw)
+  // 调用方已 realpath 过（read-workspace 的命中分支与目录条目）就不再来一遍：等价调用，纯省开销。
+  const absolute = alreadyReal ? raw : (realPathOf(raw) ?? resolve(raw))
   if (files.has(absolute)) return registered.owners.get(absolute) ?? { taskId: '', ref: '', label: '' }
   for (const dir of Array.isArray(registered.dirs) ? registered.dirs : []) {
     if (isInside(dir, absolute)) {
