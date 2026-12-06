@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.53.0（2026-12-06）—— 角色预设用例修红 + 标题计数判重重放 + 写作口径收敛 + worktree 小尾巴改措辞
+
+**一句话**：本版没有对外行为变化，四件事都是「让已有的东西更准」——把一条在 Desktop 宿主上必红的用例修掉、把任务标题判重从「解析全表任务行」换成「读标题计数」、把计划侧简洁口径收敛到唯一载体并去掉协调者提示里的字母数字代号、把 `task_detail` 里 worktree 隔离块那句一刀切的「不要 merge / 不要 push」改成授权条件式措辞。
+
+**改了什么**：
+- **角色预设用例修红**（`d345173`）：`test/plugin/index.test.js` 的「六个内置 + 一个自定义，不重复」原来数全部注册预设，本机 Desktop 宿主多注册两个能力包预设（`dsh-orchestrator-pack-*`）时必红（期望 7 / 实际 9）。改成只数 `dsh-orchestrator-role-` 前缀；能力包预设另开一条用例，自设 `ELECTRON_RUN_AS_NODE` 信号、用完还原，不依赖跑测机器环境。
+- **标题计数判重重放**（`c1ffa4e`）：`src/ledger/tasks.js` 新增 `titleCountsOf(db)`（只读 `title` 列的标题→条数计数）；`taskLabel(task, { counts })` 在 `counts` 是 Map 时按条数 > 1 判重；`src/tools/deps.js` / `src/tools/plan-save.js` / `src/wiring/lifecycle.js` 三处 `labelFor` 与 `src/queue.js` 四处通知不再解析全表任务行。**行为不变。**
+- **写作口径**（`19d9464` / `63bbb7a` / `fb3dd45`）：计划侧简洁口径 `PLAN_CONCISE_RULE` 只被 L3 计划阶段说明引用，`plan_save` 工具描述恢复为指向 L3 的中性短句；协调者侧硬规则段、交互三闸门段、`skills/dispatch-gates`、`skills/grill-me` 去掉 `T0-T3` / `R0-R2` / `B1-B4` 代号，改用可读档位名，判据正文一字未改；堵塞项四类与追加调整三档补可读名称。L1 八段 / 总量 / minimal / W1 预算均未超限（hard 1311、gates 430、总量 2704、minimal 1605、W1 1325）。
+- **集成批重放**（`5c7999b` / `a3e94e2` / `7a03d69`）：产物 stage 收集与摘要记忆化、`read_workspace` 登记表惰性求值、台账写入可选 `{ reread: false }`、链接判据收口到 `src/artifact/store.js`、`artifacts_json` 三写合一、删掉生产未注入的结算 `beforeNotify` 死钩子。**行为不变**（同一 fixture 八个落点的 `artifacts_json` 改前改后 SHA256 相同）。
+- **worktree 小尾巴**：`task_detail` 的「worktree 隔离」通用块里那句「合并/提交到主线由用户决定（你不要切分支、不要 merge、不要 push）」改成「合并/提交到主线由用户决定（除非任务目标或协调者明确授权，否则不切分支、不合并、不 push）」——任务目标或协调者明确授权发版/合并时，子会话不再被通用块拦住；其余文案一字未动，`test/worktree/worktree-request.test.js` 的逐字断言同步。
+- 版本：root 0.52.0 → 0.53.0（`README.md` 四处版本点位同步）；`engines.dsh` 基线未动。
+
+**验证**：`pnpm test` 全绿（含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`pnpm run check:version` 核对 0.53.0 三处一致。`npm publish` 交给 release workflow（推 `v0.53.0` tag 触发），本地不发布。
+
 ## 0.52.0（2026-12-06）—— 链可靠推进 + 阶段 2 执行模式原子字段 + 角色预设通道接线 + 中断续派修复
 
 **行为变化**（逐条独立提交，每条都在 message 里写明）：
