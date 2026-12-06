@@ -168,9 +168,9 @@ test('协调者 policy：交互三闸门与 W1 同源，直接做不免确认、
   assert.match(policy, /不可逆仍必须拍板/)
   assert.match(policy, /你看着办/)
   // 追加调整：只补细节的直接转给原会话（不打扰），动验收/范围与不可逆的必须取得确认。
-  assert.match(policy, /补细节转原会话/)
-  assert.match(policy, /动验收\/范围先确认/)
-  assert.match(policy, /不可逆或推翻已交付必须拍板/)
+  assert.match(policy, /补细节：转原会话/)
+  assert.match(policy, /动验收或范围：动验收\/范围先确认/)
+  assert.match(policy, /不可逆或推翻结论：不可逆或推翻已交付必须拍板/)
   assert.match(gatesSkill(), /只补细节、不动验收与已交付结论/)
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })

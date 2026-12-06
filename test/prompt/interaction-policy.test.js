@@ -83,9 +83,9 @@ test('「不算堵塞项」清单在 dispatch-gates 技能：进度、能否关�
 test('追加调整按影响分三档：R0 直接转 / R1 先评估再确认 / R2 必须拍板', () => {
   const text = section()
   // 常驻一句：三档关键词必须在（判据可判定），细节与评估三行在技能里。
-  assert.match(text, /补细节转原会话/)
-  assert.match(text, /动验收\/范围先确认/)
-  assert.match(text, /不可逆或推翻已交付必须拍板/)
+  assert.match(text, /补细节：转原会话/)
+  assert.match(text, /动验收或范围：动验收\/范围先确认/)
+  assert.match(text, /不可逆或推翻结论：不可逆或推翻已交付必须拍板/)
   assert.match(text, /评估三行见 skill\(\{ name: 'dispatch-gates' \}\)/)
   const skill = gatesSkill()
   assert.match(skill, /只补细节、不动验收与已交付结论 → 直接 task_message 转给原会话/)
