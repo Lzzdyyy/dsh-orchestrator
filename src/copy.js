@@ -102,6 +102,17 @@ const NO_DIRECT_HUMAN = '子会话没有直接人类，批准会悬空'
 const SCRATCH_TEXT = '临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）'
 
 /**
+ * 计划正文的简洁口径（Codex 式可自检锚点，**不设字数上限**）：只在这里定义一次，只由
+ * `PLAN_FIRST_DETAIL`（L3 计划阶段说明）引用——工具描述与 schema 只留参数语义，不带文风。
+ */
+export const PLAN_CONCISE_RULE = '正文求简洁（可自检锚点，不设字数上限）：3–5 个短小节（现状 / 关键改动 / 验证 / 假设，范围边界不必要时不单列）；'
+  + '步骤一句一事、每句不超过 5–7 个词；路径最多 3 个，除非多写才能避免误改；'
+  + 'bullet 写短句、不加解释性子 bullet；按子系统或行为归并，不逐文件罗列；'
+  + '不写分支逐条逻辑、重复的不变量与「不受影响」的清单，不为简单任务凑步骤；'
+  + '计划必须决策完备、不留待定给实现者，假设与默认值单列；用户要求更细再展开。'
+  + '不逐字贴代码、不留 TBD 占位（步骤级即可）；本插件的计划以本句为准，通用「写计划」技能要求「每步贴完整代码」时不适用。'
+
+/**
  * 计划阶段（planFirst）的原子句：下面所有对外文案都从这里拼，别再各写一份。
  *
  * 计划模式在平台侧是**软引导**（只注入一段提示），真正拦住**仓库**写入的是「未登记的 target 可写根」；
@@ -120,6 +131,8 @@ export const PLAN_PHASE_LINES = Object.freeze({
   saveEntry: '计划用 plan_save、阶段报告用 artifact_save：路径固定、不接受自定义路径、禁止逃逸，也不要用 write/edit/pwsh 硬写。',
   reportCall: 'task_report 报 blocked',
   reportSummaryShort: REPORT_SUMMARY_SHORT,
+  // 计划正文的简洁口径：只给 L3 计划阶段说明用（见 PLAN_CONCISE_RULE）。
+  concise: PLAN_CONCISE_RULE,
   reportSummary: REPORT_SUMMARY,
   reportQuestion: REPORT_QUESTION,
   reportRule: `summary 只写 ${REPORT_SUMMARY}；question 写「${REPORT_QUESTION}」，`
@@ -136,6 +149,7 @@ export const PLAN_FIRST_DETAIL = [
   PLAN_PHASE_LINES.explore,
   `- 探索完先落盘计划：调 ${PLAN_PHASE_LINES.saveCall} 把计划正文（Markdown）写入${planDocPathText()}，插件自动登记为任务产物。`
     + PLAN_PHASE_LINES.saveEntry,
+  `- 计划正文口径：${PLAN_PHASE_LINES.concise}`,
   `- 再用 ${PLAN_PHASE_LINES.reportCall} 上报：${PLAN_PHASE_LINES.reportRule}`,
   PLAN_PHASE_LINES.options,
   `- ${PLAN_PHASE_LINES.noExitPlanMode}`,
@@ -368,8 +382,8 @@ export const PROGRESS_NOTICE_HINT = 'progress 只是进度信号、不是终态�
  * 自己查得清的事实）都该按建议继续，否则「少打扰」只是一句空话。L1 的 B1–B4 展开是这四类的解释，
  * 不重抄本句；两处引用同一个常量。
  */
-export const BLOCKER_RULE = '已确认的验收/范围/方案不可达、需要新授权（权限/远端写/发布/删数据/不可逆）、'
-  + '子会话报 blocked 且选项要用户定、事实在你的工具面外查不到'
+export const BLOCKER_RULE = '验收不可达：已确认的验收/范围/方案不可达、需要新授权：（权限/远端写/发布/删数据/不可逆）、'
+  + '子会话卡住：子会话报 blocked 且选项要用户定、事实查不到：事实在你的工具面外查不到'
 
 // ── 任务子会话（W1 per-turn policy）的句子 ─────────────────────────────────────
 // 背景（t-4f7ce108，用户原话：「协调者预设有 policy，但任务执行者却没有……将静态提示词内容都统一移入

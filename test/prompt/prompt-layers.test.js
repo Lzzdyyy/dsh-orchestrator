@@ -72,8 +72,8 @@ test('L1 承担全部协调者规则（每回合重渲染的那一层）', () =>
   assert.match(policy, /## 同写域并发防护/)
   // 0.26.0：交互三闸门是 L1 的独立一段（判级 / 堵塞项 / 追加评估）。
   assert.match(policy, /## 交互三闸门/)
-  assert.match(policy, /T0 直答/)
-  assert.match(policy, /R0 补细节/)
+  assert.match(policy, /直答＝不动文件/)
+  assert.match(policy, /补细节：转原会话/)
   // owns 要登记这些条，否则「谁该说什么」的分层表与实现脱节。
   const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
   assert.ok(l1.owns.some(item => item.includes('交互三闸门')), 'L1 owns 应登记交互三闸门')

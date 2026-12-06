@@ -154,7 +154,7 @@ test('协调者 policy：需要拍板必须用 ask_user_question 结构化提问
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })
 
-test('协调者 policy：交互三闸门与 W1 同源，T1 不免确认、追加调整先评估', () => {
+test('协调者 policy：交互三闸门与 W1 同源，直接做不免确认、追加调整先评估', () => {
   const policy = renderCoordinatorPolicy({})
   assert.ok(policy.includes('## 交互三闸门'), 'L1 缺少交互三闸门段落')
   // 四类堵塞项与评估要素都只从 copy.js 取（W1 policy / task_message 描述共用同一句）。
@@ -163,15 +163,15 @@ test('协调者 policy：交互三闸门与 W1 同源，T1 不免确认、追加
   assert.equal(policy.includes(CHANGE_REVIEW_FIELDS), false, 'L1 不该再重抄评估三行（落点是 dispatch-gates）')
   assert.ok(renderWorkerPolicy().includes(BLOCKER_RULE), 'W1 的执行期上报与 L1 的堵塞项不同源')
   assert.equal(renderBrief({ taskRef: 'tk-1a2b3c' }).includes(BLOCKER_RULE), false, 'brief 不再内联堵塞项口径（归 W1）')
-  // 判级不是免确认：T1 不提问，但不可逆最低 T2、必须拍板（正向断言保留，别被反向断言挤掉）。
-  assert.match(policy, /T1 不是「不问就干」/)
+  // 判级不是免确认：直接做不提问，但不可逆最低先确认、必须拍板（正向断言保留，别被反向断言挤掉）。
+  assert.match(policy, /直接做不是「不问就干」/)
   assert.match(policy, /不可逆仍必须拍板/)
   assert.match(policy, /你看着办/)
-  // 追加调整：R0 直接转给原会话（不打扰），R1/R2 必须取得确认。
-  assert.match(policy, /R0 补细节转原会话/)
-  assert.match(policy, /R1 动验收\/范围先确认/)
-  assert.match(policy, /R2 不可逆或推翻已交付必须拍板/)
-  assert.match(gatesSkill(), /R0 只补细节、不动验收与已交付结论/)
+  // 追加调整：只补细节的直接转给原会话（不打扰），动验收/范围与不可逆的必须取得确认。
+  assert.match(policy, /补细节：转原会话/)
+  assert.match(policy, /动验收或范围：动验收\/范围先确认/)
+  assert.match(policy, /不可逆或推翻结论：不可逆或推翻已交付必须拍板/)
+  assert.match(gatesSkill(), /只补细节、不动验收与已交付结论/)
   assertNoConflicts('COORDINATOR_POLICY', policy)
 })
 

@@ -24,7 +24,7 @@ export function createPlanSaveTool(deps) {
   const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   return wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
     task_id: str('任务编号，创建时给过'),
-    content: str('计划正文（Markdown）：目标、步骤、要改的文件、验证方式、风险与待拍板问题'),
+    content: str('计划正文（Markdown）；写法见任务详情里的计划阶段说明'),
   }), async (args, exec) => {
     // 版本 B：与其余 task_* 同一个解析入口（t-xxxx 或 tk-），路径不再由入参拼（防逃逸也从根上去掉了）。
     const found = findTaskInput(args.task_id)
@@ -42,7 +42,7 @@ export function createPlanSaveTool(deps) {
       return `计划被拒绝：任务「${labelFor(task)}」属于子会话 ${task.target ?? task.session_id}，当前调用方不是它。`
     }
     const raw = typeof args.content === 'string' ? args.content.trim() : ''
-    if (raw === '') return '计划正文不能为空：把目标、步骤、要改的文件、验证方式写进 content。'
+    if (raw === '') return '计划正文不能为空：按任务详情里计划阶段说明的口径写。'
     // 出口清洗：正文会原样进 reports/plans/ 下的文档（用户直接打开的文件），写入前把台账已知编号换成 tk-。
     const content = sanitizeFacing(raw)
     if (content.length > MAX_PLAN_CHARS) {
