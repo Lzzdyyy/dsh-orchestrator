@@ -90,7 +90,7 @@ test('①b 硬规则段只放工具边界与派发/交付，不再承载分级�
   // 工具数量/旧工具迁移表属于工具面文档，不再常驻每回合提示词。
   assert.doesNotMatch(COORDINATOR_POLICY, /12 个工具|旧 task_/)
   // 判级表与计划批准细则各有唯一所有者，硬规则段只留短指针。
-  assert.equal(COORDINATOR_POLICY.includes('| T0 直答 |'), false)
+  assert.equal(COORDINATOR_POLICY.includes('| 直答 |'), false)
   assert.equal(COORDINATOR_POLICY.includes('options 固定四项'), false)
   assert.equal(COORDINATOR_POLICY.includes('renderDecisionSummary'), false)
 })
@@ -99,7 +99,7 @@ test('①c 结构重排：下沉的细节不再回到常驻段（反回涨），
   const policy = renderCoordinatorPolicy({})
   // 判级全表 / 不算堵塞项清单 / 追加 R0–R2 细节 / 四选一选项 / 拍板仪式 / 推进会细节：都在技能里。
   for (const detail of [
-    '| T0 直答 |', '不算堵塞项', 'R0 只补细节、不动验收与已交付结论', 'D1/D2', 'renderDecisionSummary',
+    '| 直答 |', '不算堵塞项', '只补细节、不动验收与已交付结论', 'D1/D2', 'renderDecisionSummary',
     '上述顺序不能换', '回到第 2 步', PLAN_APPROVAL_OPTIONS_TEXT, '软门禁', '不重复轰炸',
   ]) {
     assert.equal(policy.includes(detail), false, `L1 不该再摊开细节：${detail}`)

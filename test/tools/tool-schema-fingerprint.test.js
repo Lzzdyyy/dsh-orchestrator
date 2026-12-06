@@ -29,7 +29,9 @@ const FINGERPRINTS = {
   context: '40aed2ffd43344474af797e2dbe3d58cd668322f0960c15286e9625a7ee7420d',
   memory_note: '4d80cddf7f5d202f2396144bc358b36b44d7ba858dd29295a9e7e54d656217d5',
   task_report: '5115c2350e36477276a4f2e30b6c8eec370a628ad497e6417f1e59b88bc9a089',
-  plan_save: 'fa600be82f2752f12bac6a766e95d04ce048dd32c31f523d60a31b3062194f0d',
+  // 2026-12-06 计划侧简洁口径：`content` 的描述文案从「目标、步骤、要改的文件、验证方式、风险与待拍板问题」
+  //  改成引用 `src/copy.js` 的 `PLAN_CONCISE_RULE`（不逐文件罗列）——只改描述文本，参数名/类型未动。
+  plan_save: 'a2e58f2308fda6e109c304bfcf4abfe764f7a9a7b4ca094edb82c9aa0a082252',
   artifact_save: 'c1fff54d3edec71f961b0908b84561cea87f88b679c977b0e019e50905f34931',
   capability_pack: '5a0e7412c544e15d53e2df3218f35ead656a1dc592b402bc149b523ee15dab5c',
   model_routes: '5e9f3a66bbbcb56e99f4c57bbe70582e3ec05cba58d1a84d61feb94339c6c559',

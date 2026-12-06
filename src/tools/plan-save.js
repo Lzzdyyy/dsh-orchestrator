@@ -3,7 +3,7 @@
 import { listTasks, setTaskArtifacts, setTaskPlanPath } from '../ledger.js'
 import { saveArtifactDocument } from '../artifact/store.js'
 import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
-import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
+import { PLAN_CONCISE_RULE, PLAN_SAVE_TOOL_DESC } from '../copy.js'
 import { isPlanTask } from '../plan-mode.js'
 import { statusesWith } from '../status-facts.js'
 import { taskLabel } from '../task/label.js'
@@ -24,7 +24,7 @@ export function createPlanSaveTool(deps) {
   const labelFor = task => taskLabel(task, { all: listTasks(db) })
   return wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
     task_id: str('任务编号，创建时给过'),
-    content: str('计划正文（Markdown）：目标、步骤、要改的文件、验证方式、风险与待拍板问题'),
+    content: str(`计划正文（Markdown）：${PLAN_CONCISE_RULE}`),
   }), async (args, exec) => {
     // 版本 B：与其余 task_* 同一个解析入口（t-xxxx 或 tk-），路径不再由入参拼（防逃逸也从根上去掉了）。
     const found = findTaskInput(args.task_id)
@@ -42,7 +42,7 @@ export function createPlanSaveTool(deps) {
       return `计划被拒绝：任务「${labelFor(task)}」属于子会话 ${task.target ?? task.session_id}，当前调用方不是它。`
     }
     const raw = typeof args.content === 'string' ? args.content.trim() : ''
-    if (raw === '') return '计划正文不能为空：把目标、步骤、要改的文件、验证方式写进 content。'
+    if (raw === '') return '计划正文不能为空：按 content 描述的简洁口径写（现状 / 关键改动 / 验证 / 假设）。'
     // 出口清洗：正文会原样进 reports/plans/ 下的文档（用户直接打开的文件），写入前把台账已知编号换成 tk-。
     const content = sanitizeFacing(raw)
     if (content.length > MAX_PLAN_CHARS) {

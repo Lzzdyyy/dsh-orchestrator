@@ -42,21 +42,21 @@ test('交互闸门是 L1 的独立一段：排硬规则之后、worktree 与写�
 test('判级一句常驻、全表在 dispatch-gates 技能（同一需求沿用已判级别）', () => {
   // 常驻：四个级别各自可判定的触发词都在同一句里。
   const text = section()
-  for (const level of ['T0 直答', 'T1 直接做', 'T2 先确认', 'T3 先计划']) {
+  for (const level of ['直答', '直接做', '先确认', '先计划']) {
     assert.ok(text.includes(level), `L1 判级一句缺少 ${level}`)
   }
   assert.match(text, /判级（沿用已判级别；全表见 skill\(\{ name: 'dispatch-gates' \}\)）/, 'L1 判级句必须带技能指针')
-  assert.match(text, /T3 先计划＝跨仓库、≥5 文件、迁移、不可逆、推远端或写仓库外/, 'T3 判据必须可判定')
+  assert.match(text, /先计划＝跨仓库、≥5 文件、迁移、不可逆、推远端或写仓库外/, '先计划判据必须可判定')
   // 全表只在技能里：四行 + 表头 + 「判级只做一次」的口径。
   const skill = gatesSkill()
-  for (const level of ['T0 直答', 'T1 直接做', 'T2 先确认', 'T3 先计划']) {
+  for (const level of ['直答', '直接做', '先确认', '先计划']) {
     assert.ok(skill.includes(`| ${level} |`), `dispatch-gates 判级表缺少 ${level} 行`)
   }
   assert.match(skill, /\| 级别 \| 判据（任一命中） \| 动作 \|/)
   assert.match(skill, /同一需求后续轮次沿用已判级别，不重复确认/)
-  assert.match(skill, /T3 可多轮/, 'T3 可多轮追问同一计划会话的细则应留在技能里')
+  assert.match(skill, /先计划可多轮/, '先计划可多轮追问同一计划会话的细则应留在技能里')
   // 反回涨：判级表不许回到每回合都在的 L1。
-  assert.equal(text.includes('| T0 直答 |'), false, 'L1 不该再摊开判级表（落点是 dispatch-gates 技能）')
+  assert.equal(text.includes('| 直答 |'), false, 'L1 不该再摊开判级表（落点是 dispatch-gates 技能）')
 })
 
 test('堵塞项四类与 W1 同源：L1 与 W1 都逐字引用 copy.js 的 BLOCKER_RULE', () => {
@@ -83,14 +83,14 @@ test('「不算堵塞项」清单在 dispatch-gates 技能：进度、能否关�
 test('追加调整按影响分三档：R0 直接转 / R1 先评估再确认 / R2 必须拍板', () => {
   const text = section()
   // 常驻一句：三档关键词必须在（判据可判定），细节与评估三行在技能里。
-  assert.match(text, /R0 补细节转原会话/)
-  assert.match(text, /R1 动验收\/范围先确认/)
-  assert.match(text, /R2 不可逆或推翻已交付必须拍板/)
+  assert.match(text, /补细节转原会话/)
+  assert.match(text, /动验收\/范围先确认/)
+  assert.match(text, /不可逆或推翻已交付必须拍板/)
   assert.match(text, /评估三行见 skill\(\{ name: 'dispatch-gates' \}\)/)
   const skill = gatesSkill()
-  assert.match(skill, /R0 只补细节、不动验收与已交付结论 → 直接 task_message 转给原会话/)
-  assert.match(skill, /R1 动到验收\/范围\/方案 → 先给评估 \+ ask_user_question 拿确认/)
-  assert.match(skill, /R2 不可逆、权限、推翻已交付结论 → 必须拍板/)
+  assert.match(skill, /只补细节、不动验收与已交付结论 → 直接 task_message 转给原会话/)
+  assert.match(skill, /动到验收\/范围\/方案 → 先给评估 \+ ask_user_question 拿确认/)
+  assert.match(skill, /不可逆、权限、推翻已交付结论 → 必须拍板/)
   // 评估三行与 task_message 描述同源（影响面 → 风险 → 建议）：技能逐字承载，schema 侧逐字一致。
   assert.ok(skill.includes(CHANGE_REVIEW_FIELDS), '评估要素必须逐字落进 dispatch-gates 技能')
   const taskMessage = createTools({ db: {}, config: loadConfig({}) }).find(tool => tool.name === 'task_message')
@@ -107,15 +107,15 @@ test('顺序闸门：先评估、再确认、最后才通知子任务（顺序�
   assert.doesNotMatch(text + skill, /追加消息即被视为批准|收到追加消息即视为批准/, `旧口径「追加即批准」不许再出现`)
 })
 
-test('T1 不是免确认挡箭牌：不可逆最低 T2，且必须拍板', () => {
+test('直接做不是免确认挡箭牌：不可逆最低先确认，且必须拍板', () => {
   const text = section()
-  assert.match(text, /T1 不是「不问就干」/)
-  assert.match(text, /不可逆动作永远不算 T1（最低 T2）/)
+  assert.match(text, /直接做不是「不问就干」/)
+  assert.match(text, /不可逆动作永远不算直接做（最低先确认）/)
   assert.match(text, /不可逆仍必须拍板/)
   // 「你看着办」最多降一档，不能降掉不可逆的拍板。
-  assert.match(text, /至多把 T2 降一档/)
+  assert.match(text, /至多把先确认降一档/)
   // 这条也必须在技能正文里可复查（细节层与常驻层不矛盾）。
-  assert.match(gatesSkill(), /不可逆动作永远不算 T1（最低 T2）/)
+  assert.match(gatesSkill(), /不可逆动作永远不算直接做（最低先确认）/)
 })
 
 test('推进循环：一句判据在 L1、细则在 approval-flow，与「少打扰 / 不催关闭」不冲突也不重复', () => {
@@ -299,6 +299,6 @@ test('两个新技能已注册且能加载：目录 / frontmatter / 预设作用
   const text = policy()
   assert.match(text, /判级\/堵塞\/追加评估 → dispatch-gates/)
   assert.match(text, /拍板、推进、通知 → approval-flow/)
-  assert.match(readBundledSkill('dispatch-gates').whenToUse, /T0 直答|T1 直接做/)
+  assert.match(readBundledSkill('dispatch-gates').whenToUse, /直答|直接做/)
   assert.match(readBundledSkill('approval-flow').whenToUse, /待拍板|计划批准/)
 })
