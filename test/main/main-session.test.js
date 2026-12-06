@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import { openLedger, createTask, getSetting, getMainSessionId, setMainSessionId, getMainSessionPreset, setMainSessionPreset, setSetting, getCoordinatorIds, setCoordinatorIds } from '../../src/ledger.js'
 import { createMainSession, PRESET_ID } from '../../src/main-session.js'
 import { panelFailure } from '../../src/action-errors.js'
@@ -32,7 +31,7 @@ const fake = ({ live = new Set() } = {}) => {
   }
 }
 
-const ledger = () => openLedger(mkdtempSync(join(tmpdir(), 'orch-main-')))
+const ledger = () => openLedger(tempDir('orch-main-'))
 
 test('无主会话时创建（工作区 + 预设）并写台账', async () => {
   const db = await ledger()
@@ -306,7 +305,7 @@ test('resolveByPath 异步 reject（指挥舱目录还不存在）时先 mkdir �
   try {
     // 平台 resolveByPath 是 async，目录不存在时 realpath reject ENOENT；同步 try/catch 接不住。
     f.workspaces.resolveByPath = () => Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' }))
-    const workspacePath = join(mkdtempSync(join(tmpdir(), 'orch-ws-')), 'workspace')
+    const workspacePath = join(tempDir('orch-ws-'), 'workspace')
     const main = createMainSession({ db, config: {}, agents: f.agents, sessionController: f.sessionController, workspaces: f.workspaces, workspacePath, workspaceName: '指挥舱' })
     const result = await main.open()
     assert.equal(result.ok, true)
@@ -833,7 +832,7 @@ test('open：取不到旧主协调者 cwd 时回落指挥舱工作区', async ()
 
 test('open：原 cwd 还不是宿主工作区时先建目录、用目录名登记（不硬写「指挥舱」）', async () => {
   const db = await ledger()
-  const repo = mkdtempSync(join(tmpdir(), 'orch-repo-'))
+  const repo = tempDir('orch-repo-')
   const f = adoptFake({ live: [] })
   f.sessions.set('session-gone', { id: 'session-gone', header: { id: 'session-gone', cwd: repo } })
   setCoordinatorIds(db, ['session-gone'])

@@ -3,8 +3,6 @@
 // （plan_first / plan_state），所以这里既断运行期调用，也断台账视图。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLedger, createTask, getTask, listTasks, recentMessages, transition, setPlanState, setTaskPlanPath } from '../../src/ledger.js'
 import { createTools } from '../../src/tools.js'
@@ -113,7 +111,7 @@ test('P8 台账：默认 false/none；planFirst 落库 planning', async () => {
 })
 
 test('P8 台账：旧库自动补 plan_first/plan_state，旧行读成 false/none', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-plan-legacy-'))
+  const dir = tempDir('orch-plan-legacy-')
   const { DatabaseSync } = await import('node:sqlite')
   const legacy = new DatabaseSync(join(dir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
@@ -135,7 +133,7 @@ test('P8 台账：旧库自动补 plan_first/plan_state，旧行读成 false/non
 })
 
 test('P0-4 台账：旧库补 accepted_kind，旧行读成 null；planning+waiting_user 的旧行回填 planning→waiting_user', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-plan-backfill-'))
+  const dir = tempDir('orch-plan-backfill-')
   const { DatabaseSync } = await import('node:sqlite')
   const legacy = new DatabaseSync(join(dir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (

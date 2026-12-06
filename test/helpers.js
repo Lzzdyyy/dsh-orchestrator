@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +7,35 @@ import { createSettlementReporter } from '../src/settlement.js'
 import { createArtifactDelivery } from '../src/artifact/delivery.js'
 import { canTransition } from '../src/state.js'
 
-export const tempDir = () => mkdtempSync(join(tmpdir(), 'orchestrator-'))
+const createdTempDirs = new Set()
+
+const LEFTOVER_CLEANUP = "const { readFileSync, rmSync } = require('node:fs'); const list = process.argv[1]; for (const dir of JSON.parse(readFileSync(list, 'utf8'))) { try { rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 }) } catch {} } try { rmSync(list, { force: true }) } catch {}"
+
+/** 测试临时目录：登记进本进程，进程退出后统一删除，跑完不在系统临时目录留垃圾。 */
+export const tempDir = (prefix = 'orchestrator-') => {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  createdTempDirs.add(dir)
+  return dir
+}
+
+process.on('exit', () => {
+  const stuck = []
+  for (const dir of createdTempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    } catch {
+      stuck.push(dir)
+    }
+  }
+  if (stuck.length === 0) return
+  // 退出这一刻本进程还占着句柄（典型是测试没关的台账 sqlite），Windows 上删不掉：
+  // 交给脱离的子进程，等本进程真的退出、句柄释放后再删。
+  try {
+    const list = join(tmpdir(), `orchestrator-cleanup-${process.pid}.json`)
+    writeFileSync(list, JSON.stringify(stuck), 'utf8')
+    spawn(process.execPath, ['-e', LEFTOVER_CLEANUP, list], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+  } catch {}
+})
 
 const sourceFilesOf = (base, extensions) => readdirSync(base, { recursive: true })
   .map(name => String(name).replace(/\\/g, '/'))

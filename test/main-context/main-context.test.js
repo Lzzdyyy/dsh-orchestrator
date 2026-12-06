@@ -7,16 +7,14 @@
 //      路由到旧会话的作用域上。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import { openLedger, getSetting } from '../../src/ledger.js'
 import {
   ALERT_OPTION_CONTINUE, ALERT_OPTION_CREATE, ALERT_OPTION_LATER, DEFERRED_TASK_STATUSES, MAIN_CONTEXT_ALERT_KEY,
   createContextObserver, decideAlert, readAlertState, readContextPressure,
 } from '../../src/main-context.js'
 
-const ledger = () => openLedger(mkdtempSync(join(tmpdir(), 'orch-context-')))
+const ledger = () => openLedger(tempDir('orch-context-'))
 
 /** 造一个存活会话 + agent（宿主真实形状：agent.session.header.id）。 */
 const liveSession = (id, { pressureTokens = 8000, contextWindow = 16000 } = {}) => {

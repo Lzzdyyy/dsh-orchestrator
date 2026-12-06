@@ -9,8 +9,7 @@
 // 是内容问题）——后者在存量抽样里允许出现，但绝不能被当成前者（文案与统计都分开）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   deliverableOf, isInside, isRegisteredArtifact, registeredArtifacts, registeredMatch,
@@ -26,8 +25,8 @@ import { canCreateFileSymlink, sampleBrief, SYMLINK_SKIP_REASON, tempDir } from 
  * 复现真实台账的 78.7%——产物落在 target 里，工作区里没有它。
  */
 function locationFixture() {
-  const workspace = mkdtempSync(join(tmpdir(), 'orch-loc-ws-'))
-  const target = mkdtempSync(join(tmpdir(), 'orch-loc-target-'))
+  const workspace = tempDir('orch-loc-ws-')
+  const target = tempDir('orch-loc-target-')
   mkdirSync(join(workspace, 'reports'), { recursive: true })
   mkdirSync(join(target, 'reports'), { recursive: true })
   mkdirSync(join(target, 'diag'), { recursive: true })
@@ -35,7 +34,7 @@ function locationFixture() {
   writeFileSync(join(target, 'reports', 'preference-mechanism-plan.md'), '# 偏好机制方案\n\n正文\n', 'utf8')
   writeFileSync(join(target, 'reports', 'unregistered.md'), '# 没登记过的文件\n', 'utf8')
   writeFileSync(join(target, 'diag', 'snap.json'), '{"ok":true}\n', 'utf8')
-  const secretDir = mkdtempSync(join(tmpdir(), 'orch-loc-secret-'))
+  const secretDir = tempDir('orch-loc-secret-')
   writeFileSync(join(secretDir, 'secret.yaml'), 'token: should-never-be-read\n', 'utf8')
   return { workspace, target, secretDir }
 }
@@ -117,7 +116,7 @@ test('已登记目录放开子树（产物可以是目录），未登记目录�
   // 不把整条用例判失败，也不假装验过。
   if (!canCreateFileSymlink()) return t.skip(SYMLINK_SKIP_REASON)
   // 目录里的符号链接指向未登记位置 → 条目标 readable:false（标记与真实判定同源）。
-  const outside = mkdtempSync(join(tmpdir(), 'orch-loc-out-'))
+  const outside = tempDir('orch-loc-out-')
   writeFileSync(join(outside, 'x.txt'), 'x', 'utf8')
   symlinkSync(join(outside, 'x.txt'), join(target, 'diag', 'link-out.txt'))
   const relisted = readWorkspaceFile({ root: workspace, path: join(target, 'diag'), registered })

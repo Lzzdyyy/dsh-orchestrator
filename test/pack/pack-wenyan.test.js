@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import {
   buildWenyanArgs, classifyWenyanFailure, draftRecordPath, duplicateDraftPrompt, parseMediaId,
   parsePublishResult, publishDraft, readDraftRecord, renderSmoke, renderToFile, resolveInvocation,
@@ -21,7 +21,7 @@ const INVOCATION = Object.freeze({
   appDataDir: 'C:/state/packs/wechat-mp-article/.state/wenyan',
 })
 
-const workDir = () => mkdtempSync(join(tmpdir(), 'dsh-wenyan-'))
+const workDir = () => tempDir('dsh-wenyan-')
 
 test('P5 调用解析：未装 / 失败 / 入口丢失 / 正常四种形态', () => {
   assert.equal(resolveInvocation(undefined).code, 'CLI_NOT_INSTALLED')

@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import { apply } from '../../index.js'
 import { taskCard } from '../../src/card.js'
 
@@ -12,7 +11,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 process.env.DSH_ORCH_NOTIFY_MERGE_MS = '5'
 
 test('集成冒烟：建任务 → 子会话 → 回报 → 卡片 → 交付通知 → 确认完成', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'orch-smoke-'))
+  const home = tempDir('orch-smoke-')
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   const coordinator = {
@@ -145,7 +144,7 @@ test('集成冒烟：建任务 → 子会话 → 回报 → 卡片 → 交付通
 // 子会话先 task_report(progress) 给部分结论再继续跑」时，主会话必须**立刻**收到这条部分结论，
 // 而不是像 0.25.0 那样（progress=silent）等到 15 分钟看门狗才知道有事。
 test('追问后子会话先报 progress：主会话立刻收到；后续 progress 按水位合并（端到端）', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'orch-progress-'))
+  const home = tempDir('orch-progress-')
   const previous = process.env.DSH_HOME
   process.env.DSH_HOME = home
   const coordinator = {

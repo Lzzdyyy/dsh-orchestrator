@@ -5,8 +5,7 @@
 // 主会话身份校验与审计日志在 src/tools.js。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   DEFAULT_LINES, MAX_ENTRIES, MAX_FILE_BYTES, MAX_READ_CHARS,
@@ -19,8 +18,8 @@ import { canCreateFileSymlink, SYMLINK_SKIP_REASON, tempDir } from '../helpers.j
 
 /** 搭一个「主会话工作区 + 工作区外的敏感文件」的临时布局。 */
 function workspaceFixture() {
-  const root = mkdtempSync(join(tmpdir(), 'orch-ws-'))
-  const outside = mkdtempSync(join(tmpdir(), 'orch-outside-'))
+  const root = tempDir('orch-ws-')
+  const outside = tempDir('orch-outside-')
   mkdirSync(join(root, 'reports'), { recursive: true })
   mkdirSync(join(root, 'diag'), { recursive: true })
   writeFileSync(join(root, 'reports', 'plan.md'), '# 计划\n\n第一步\n第二步\n', 'utf8')

@@ -1,11 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
-import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON } from '../helpers.js'
+import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON, tempDir } from '../helpers.js'
 import {
   Config,
   configSchemaAvailable,
@@ -195,7 +194,7 @@ test('真实模块加载：无 schemastery、无可用锚点 → Config=undefine
   if (!canSpawnWithPipes()) return t.skip(PIPE_SPAWN_SKIP_REASON)
   // 子进程 + 临时目录副本：让 createRequire 的插件自身路径与宿主兜底同时失效，
   // 走的是**真实模块加载**代码，不是注入替身——证明 warn 真的会出现在进程输出里。
-  const dir = mkdtempSync(join(tmpdir(), 'orch-config-schema-'))
+  const dir = tempDir('orch-config-schema-')
   try {
     copyFileSync(new URL('../../src/config-schema.js', import.meta.url), join(dir, 'config-schema.js'))
     copyFileSync(new URL('../../src/config-fields.js', import.meta.url), join(dir, 'config-fields.js'))

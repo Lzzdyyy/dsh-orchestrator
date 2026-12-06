@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import { openLedger, setSetting, getSetting } from '../../src/ledger.js'
 import { redactRemote, scanWorkspaces, saveWorkspaceIndex, loadWorkspaceIndex, registeredWorkspaces } from '../../src/workspace/scan.js'
 import { createOnboarding, onboardingKey, ONBOARDING_PROMPT } from '../../src/onboarding.js'
@@ -36,7 +36,7 @@ test('只扫描登记名单，单项非仓库/不存在/无权限继续，git只
 
 
 test('spawn blocked (EPERM) falls back to fs and still reports real git state', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'orch-index-fs-'))
+  const root = tempDir('orch-index-fs-')
   const { execFileSync } = await import('node:child_process')
   const repo = join(root, 'repo')
   execFileSync('git', ['init', '-q', repo])
@@ -54,7 +54,7 @@ test('spawn blocked (EPERM) falls back to fs and still reports real git state', 
 })
 
 test('名单持久化到settings保留别名和采样，验证覆盖/身份，手写记忆不变', async () => {
-  const db = await openLedger(mkdtempSync(join(tmpdir(), 'orch-index-')))
+  const db = await openLedger(tempDir('orch-index-'))
   const task = { id: 't-index', read_only: true, brief: { workspaceIndexEntries: entries } }
   const snapshot = saveWorkspaceIndex(db, task, JSON.stringify(result()))
   assert.deepEqual(loadWorkspaceIndex(db), snapshot)
@@ -69,7 +69,7 @@ test('名单持久化到settings保留别名和采样，验证覆盖/身份，�
 })
 
 test('索引快照与成功标记写入失败时原子回滚', async () => {
-  const db = await openLedger(mkdtempSync(join(tmpdir(), 'orch-index-atomic-')))
+  const db = await openLedger(tempDir('orch-index-atomic-'))
   setSetting(db, 'workspace_repo_index', 'old')
   const task = { id: 't-atomic', read_only: true, brief: { workspaceIndexEntries: entries } }
   const failingDb = {
@@ -89,7 +89,7 @@ test('索引快照与成功标记写入失败时原子回滚', async () => {
 })
 
 test('欢迎等待预设恢复信号；失败/缺选择服务不投递，并发只一次', async () => {
-  const db = await openLedger(mkdtempSync(join(tmpdir(), 'orch-ready-')))
+  const db = await openLedger(tempDir('orch-ready-'))
   let resolve
   const ready = new Promise(done => { resolve = done })
   let calls = 0
@@ -111,7 +111,7 @@ test('欢迎等待预设恢复信号；失败/缺选择服务不投递，并发�
 })
 
 test('首次启动一次，老会话重开不欢迎，失败可重试、不并发重复', async () => {
-  const db = await openLedger(mkdtempSync(join(tmpdir(), 'orch-welcome-')))
+  const db = await openLedger(tempDir('orch-welcome-'))
   let count = 0
   let fail = true
   const agent = { steer(message) { if (fail) throw new Error('not ready'); count += 1; assert.match(message.content[0].text, /介绍后立即调用 task_create/)} }

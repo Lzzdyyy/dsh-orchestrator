@@ -1,16 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   MAX_CHECKS, MAX_OUTPUT_BYTES, acceptanceCountText, acceptanceDetailBlock, acceptanceFailureText,
   acceptanceGapOf, acceptancePassText, acceptanceStatusLines, checksOf, commandText, executionDirOf, normalizeChecks, runChecks,
 } from '../../src/acceptance.js'
-import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON } from '../helpers.js'
+import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON, tempDir } from '../helpers.js'
 
-const dir = () => mkdtempSync(join(tmpdir(), 'orch-accept-'))
+const dir = () => tempDir('orch-accept-')
 
 // 假子进程：只实现 runChecks 真正用到的接口（stdout/stderr/on/kill/exitCode）。
 const fakeChild = ({ stdout = '', stderr = '', code = 0, error, hang = false } = {}) => {

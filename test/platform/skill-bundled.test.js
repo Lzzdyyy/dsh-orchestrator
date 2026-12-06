@@ -4,9 +4,9 @@
 //   2. `src/skill-bundled.js` 把正文注册成**预设作用域**的运行时技能，失败只 warn、不让预设挂载崩。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import {
   BUNDLED_SKILL_NAMES, apply, inject, name, readBundledSkill,
 } from '../../src/skill-bundled.js'
@@ -136,7 +136,7 @@ test('config.skills 只注册子集（worker 预设用：不把编排指引泄�
 
 test('SKILL.md 缺失只 warn、不抛、不注册：技能是增强项，不能让预设挂载失败', () => {
   const { ctx, registered, warnings } = fakeSkillCtx()
-  apply(ctx, { skills: ['grill-me'], skillPaths: { 'grill-me': join(mkdtempSync(join(tmpdir(), 'orch-skill-')), 'missing.md') } })
+  apply(ctx, { skills: ['grill-me'], skillPaths: { 'grill-me': join(tempDir('orch-skill-'), 'missing.md') } })
   assert.equal(registered.length, 0)
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /grill-me 技能加载失败/)
@@ -169,7 +169,7 @@ test('apply 在注册失败时也只 warn（平台校验拒绝不影响预设启
 })
 
 test('技能正文随文件走：改 SKILL.md（临时副本）就能换正文，模块不内嵌副本', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-skill-'))
+  const dir = tempDir('orch-skill-')
   const file = join(dir, 'SKILL.md')
   writeFileSync(file, '---\nname: grill-me\ndescription: 临时描述\nwhenToUse: 临时\n---\n# grill-me\n临时正文', 'utf8')
   const { ctx, registered } = fakeSkillCtx()

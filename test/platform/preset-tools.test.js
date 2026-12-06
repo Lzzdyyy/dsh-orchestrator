@@ -1,12 +1,12 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { tempDir } from '../helpers.js'
 import { apply, name } from '../../preset-tools.js'
 
 // 审计日志目录通过 config.stateDir 注入临时目录，不改 process.env（避免与 index.test 的 DSH_HOME 交错）。
-const logHome = mkdtempSync(join(tmpdir(), 'orch-preset-log-'))
+const logHome = tempDir('orch-preset-log-')
 const logStateDir = join(logHome, 'state', 'orchestrator')
 const applyIsolated = (ctx, config = {}) => apply(ctx, { stateDir: logStateDir, ...config })
 after(() => { rmSync(logHome, { recursive: true, force: true }) })

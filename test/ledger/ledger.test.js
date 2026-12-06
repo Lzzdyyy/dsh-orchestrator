@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openLedger, createTask, getTask, listTasks, listHistoryTasks, listPendingQueue, countPending, transition, touchTask, addMessage, setMessageDelivery, addNotification, deleteTask, getSetting, setSetting, bindSettingOnce, rebindSetting, getMainSessionId, setMainSessionId, setCoordinatorIds, getCoordinatorIds, addCoordinatorId, removeCoordinatorId, setTaskArtifacts, setTaskLastMessage, setTaskLastFailure, setTaskAcceptance, markReportExpected, clearReportExpected } from '../../src/ledger.js'
@@ -220,7 +219,7 @@ test('迁移兼容：旧库（无 report_expected_at）自动补列，存量行�
 })
 
 test('损坏账本给出可读中文错误，不泄漏 SQLITE_ 或堆栈', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orchestrator-corrupt-'))
+  const dir = tempDir('orchestrator-corrupt-')
   writeFileSync(join(dir, 'tasks.sqlite'), 'this is not a sqlite database at all')
   await assert.rejects(
     () => openLedger(dir),
@@ -263,7 +262,7 @@ test('落盘范围仅限传入目录', async () => {
 })
 
 test('tasks 表有 target_dir，旧库自动补列', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-ledger-'))
+  const dir = tempDir('orch-ledger-')
   const db = await openLedger(dir)
   const cols = db.prepare('PRAGMA table_info(tasks)').all().map(row => row.name)
   assert.ok(cols.includes('target_dir'))
@@ -277,7 +276,7 @@ test('tasks 表有 target_dir，旧库自动补列', async () => {
 })
 
 test('旧库缺 target_dir 时自动 ALTER 补列', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-ledger-old-'))
+  const dir = tempDir('orch-ledger-old-')
   const { DatabaseSync } = await import('node:sqlite')
   const legacy = new DatabaseSync(join(dir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
@@ -309,7 +308,7 @@ test('access：默认 null（沿用会话策略）、显式 full 落库、坏值
 
 test('access：旧库自动补列，历史行按默认（null）', async () => {
   const { DatabaseSync } = await import('node:sqlite')
-  const legacyDir = mkdtempSync(join(tmpdir(), 'orch-ledger-access-legacy-'))
+  const legacyDir = tempDir('orch-ledger-access-legacy-')
   const legacy = new DatabaseSync(join(legacyDir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL, brief_json TEXT NOT NULL,
@@ -336,7 +335,7 @@ test('read_only：默认 false、显式 true 落库、旧库自动补列', async
   db.close()
 
   const { DatabaseSync } = await import('node:sqlite')
-  const legacyDir = mkdtempSync(join(tmpdir(), 'orch-ledger-ro-legacy-'))
+  const legacyDir = tempDir('orch-ledger-ro-legacy-')
   const legacy = new DatabaseSync(join(legacyDir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL, brief_json TEXT NOT NULL,
@@ -409,7 +408,7 @@ test('多协调者名单：读侧三级回落、写侧同步 main_session_id、�
 
 
 test('tasks 表有 artifacts_json，旧库自动补列，旧行按空数组', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'orch-ledger-art-'))
+  const dir = tempDir('orch-ledger-art-')
   const db = await openLedger(dir)
   const cols = db.prepare('PRAGMA table_info(tasks)').all().map(row => row.name)
   assert.ok(cols.includes('artifacts_json'))
@@ -418,7 +417,7 @@ test('tasks 表有 artifacts_json，旧库自动补列，旧行按空数组', as
   db.close()
 
   const { DatabaseSync } = await import('node:sqlite')
-  const legacyDir = mkdtempSync(join(tmpdir(), 'orch-ledger-art-legacy-'))
+  const legacyDir = tempDir('orch-ledger-art-legacy-')
   const legacy = new DatabaseSync(join(legacyDir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL, brief_json TEXT NOT NULL,
@@ -497,7 +496,7 @@ test('artifacts_json 损坏或非数组时读回空数组', async () => {  const
 
 test('B1 last_message_json：旧库自动补列、坏 JSON 当没有、同正文回落幂等', async () => {
   const { DatabaseSync } = await import('node:sqlite')
-  const legacyDir = mkdtempSync(join(tmpdir(), 'orch-ledger-lm-legacy-'))
+  const legacyDir = tempDir('orch-ledger-lm-legacy-')
   const legacy = new DatabaseSync(join(legacyDir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL, brief_json TEXT NOT NULL,
@@ -533,7 +532,7 @@ test('B1 last_message_json：旧库自动补列、坏 JSON 当没有、同正文
 
 test('last_failure_json：结构化快照只写镜像列、坏 JSON 当没有、旧库自动补列', async () => {
   const { DatabaseSync } = await import('node:sqlite')
-  const legacyDir = mkdtempSync(join(tmpdir(), 'orch-ledger-lf-legacy-'))
+  const legacyDir = tempDir('orch-ledger-lf-legacy-')
   const legacy = new DatabaseSync(join(legacyDir, 'tasks.sqlite'))
   legacy.exec(`CREATE TABLE tasks (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, goal TEXT NOT NULL, brief_json TEXT NOT NULL,

@@ -1,12 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { apply, inject, name, COORDINATOR_DENY } from '../../index.js'
 import { resetDeprecatedKeyWarnings } from '../../src/config.js'
 import { openLedger, listTasks } from '../../src/ledger.js'
-import { pluginSource, waitUntil } from '../helpers.js'
+import { pluginSource, tempDir, waitUntil } from '../helpers.js'
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -188,7 +187,7 @@ function fakeCtx({ agent = makeAgent('s-1'), agents, spawnResult = { member: { i
 
 function withHome(fn) {
   return async () => {
-    const home = mkdtempSync(join(tmpdir(), 'orch-home-'))
+    const home = tempDir('orch-home-')
     const previous = process.env.DSH_HOME
     process.env.DSH_HOME = home
     try {
@@ -1162,8 +1161,8 @@ test('结算唤醒：容量 1 时第二个任务排队，第一个 settle 后自
   const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
   // F（v6 §3.3）：无 target 的任务按协调者 cwd 归一，两条无 target 会判「同一目录」被拒（G5）。
   // 这条用例要测的是「容量 1 的排队补位」，所以显式给两个不同 target。
-  const dirA = mkdtempSync(join(tmpdir(), 'orch-wake-a-'))
-  const dirB = mkdtempSync(join(tmpdir(), 'orch-wake-b-'))
+  const dirA = tempDir('orch-wake-a-')
+  const dirB = tempDir('orch-wake-b-')
   await byName.task_create.execute({ title: 'A', goal: 'g', acceptance: ['a'], target: dirA, group: '测试' }, { agent: s1 })
   const second = await byName.task_create.execute({ title: 'B', goal: 'g', acceptance: ['a'], target: dirB, group: '测试' }, { agent: s1 })
   assert.match(second, /排队/)

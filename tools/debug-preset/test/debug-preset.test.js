@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { tempDir } from '../../../test/helpers.js'
 import {
   DEBUG_PRESET_ID,
   DEBUG_PRESET_ORDER,
@@ -74,8 +74,6 @@ const CORDIS_PATCH = `# 随包发货示例
       - id: tool-fs
         name: '@deepseek-ai/dsh-tool-fs'
 `
-
-const tempDir = () => mkdtempSync(join(tmpdir(), 'orch-debug-preset-'))
 
 function writeSource(dir, text = CORDIS_PATCH) {
   const path = join(dir, 'cordis.patch.yml')

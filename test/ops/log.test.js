@@ -1,11 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createLogger } from '../../src/log.js'
+import { tempDir } from '../helpers.js'
 
-const tempDir = () => mkdtempSync(join(tmpdir(), 'orch-log-'))
 const lines = file => readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line))
 
 test('按天写 jsonl，字段齐全，goal/summary 截断，不落 user_verbatim', () => {
