@@ -34,30 +34,30 @@ export const BRANCH_TYPES = Object.freeze([
   'feat', 'fix', 'docs', 'refactor', 'chore', 'test', 'perf', 'build', 'ci', 'style', 'revert',
 ])
 /** slug：小写 ASCII kebab（单词间单个连字符，不许大写/下划线/点/首尾或连续连字符）。 */
-export const BRANCH_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-export const BRANCH_SLUG_MAX = 40
+const BRANCH_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const BRANCH_SLUG_MAX = 40
 // 全名长度不用单独设限：type 最长 7（refactor）+ '/' + slug ≤40 → 最坏 49 字符，天然低于 git 的实用上限。
 
 /**
  * 命名规则说明：错误文案与协调者 L1 提示词共用同一批事实（类型清单只有这一处）。
  * 不带句末句号——工具层返回时会补一个「。」。
  */
-export const BRANCH_FORMAT_HINT = '隔离任务的分支名由你按 <type>/<slug> 传入（插件不再默认 orch/<taskId>、不猜名字、不自动改名）。'
+const BRANCH_FORMAT_HINT = '隔离任务的分支名由你按 <type>/<slug> 传入（插件不再默认 orch/<taskId>、不猜名字、不自动改名）。'
   + `type 白名单：${BRANCH_TYPES.join(' | ')}；`
   + `slug：小写 ASCII kebab（1–${BRANCH_SLUG_MAX} 字符，如 login-retry）。`
   + '正例：worktreeBranch: "fix/mirror-poll-cache"；反例：worktreeBranch: "orch/t-1a2b3c4d"（旧默认，不再接受）'
 
 export const WORKTREE_POLICIES = Object.freeze(['required', 'auto', 'off'])
-export const WORKTREE_MODES = Object.freeze(['new', 'continue'])
-export const WORKTREE_CLEANUPS = Object.freeze(['off', 'checkout-only', 'full'])
+const WORKTREE_MODES = Object.freeze(['new', 'continue'])
+const WORKTREE_CLEANUPS = Object.freeze(['off', 'checkout-only', 'full'])
 /** 决策来源：协调者传字段 / 配置兜底 / 都没说（面板要能回答「谁决定的」）。 */
-export const WORKTREE_SOURCES = Object.freeze(['task', 'config', 'default'])
+const WORKTREE_SOURCES = Object.freeze(['task', 'config', 'default'])
 
 export const REQUIRED_SKIP_HINT = '配置声明 required，但本次未隔离（协调者判断）；若属漏传请重派'
 export const OFF_BUILD_HINT = '配置声明 off，按协调者要求建了隔离（不拦截）'
 export const IMPLICIT_HINT = '按 worktree 相关字段推定要隔离（未显式传 worktree:true）'
 export const DEGRADE_HINT = '目标不是 git 仓库，隔离已降级为普通模式；产物落在你当前工作树'
-export const NO_CHECKOUT_HINT = '没有可复用的检出：改 worktreeMode="new" 或先派一个任务'
+const NO_CHECKOUT_HINT = '没有可复用的检出：改 worktreeMode="new" 或先派一个任务'
 export const CLEANUP_HINT = 'worktreeCleanup 默认 "off"（检出与分支都保留）；"checkout-only" 只删检出、保留分支；"full" 连分支一起删'
 /** 缺 worktreeBranch 的拒绝文案（worktreePolicy=required 兜底时同样适用：配置不包办名字）。 */
 export const BRANCH_REQUIRED_HINT = `worktreeBranch 必填：${BRANCH_FORMAT_HINT}`
@@ -66,7 +66,7 @@ export const BRANCH_REQUIRED_HINT = `worktreeBranch 必填：${BRANCH_FORMAT_HIN
 export const askBranchHint = days => `仓库里近 ${days} 天有多个活跃分支：请 ask_user_question 让用户选基线，再带 worktreeBase 重调 task_create（本次未创建任务）`
 
 /** 面板 / 任务卡小标：只有真的隔离了才出现。 */
-export const WORKTREE_LIST_MARKER = '隔离'
+const WORKTREE_LIST_MARKER = '隔离'
 
 
 /**

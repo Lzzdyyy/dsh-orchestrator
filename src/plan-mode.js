@@ -33,7 +33,7 @@ export const PLAN_STATE_LABEL = {
 }
 
 /** 列表行「计划中」小标（只在未批准的三态出现；已批准/已结束不加）。 */
-export const PLAN_LIST_MARKER = '计划中'
+const PLAN_LIST_MARKER = '计划中'
 
 /**
  * 批准前的三个态：运行期都还是只读（`task_detail` 权限、并行策略例外、消息回执都按它判断）。
@@ -56,9 +56,6 @@ export const planStateOf = task => {
   const state = task?.plan_state
   return PLAN_STATES.includes(state) ? state : 'none'
 }
-
-/** 计划是否还在「批准前」（planning / waiting_user / revising）：这几态的运行期沙箱都是只读。 */
-export const planInPhase = task => isPlanTask(task) && UNAPPROVED_PLAN_STATES.includes(planStateOf(task))
 
 /**
  * 投递参数用的运行期沙箱口径（P0-2，审计 2026-11-23）：`dispatch.send` 的 `readOnly` 该传什么。
@@ -88,7 +85,7 @@ export const dispatchReadOnly = task =>
  * 返回 `'read-only'`：其余（已批准计划任务 / 只读任务 / 普通任务）。
  *
  * 判定口径必须与 `dispatchReadOnly` 的 plan 半边**逐字对齐**（同样是 `!== 'approved'`）：
- * 用 `planInPhase`（只含三态）会在 `plan_state='none'` 的旧行上留下「readOnly===true 但模式 read-only」
+ * 只按「未批准三态」判定会在 `plan_state='none'` 的旧行上留下「readOnly===true 但模式 read-only」
  * 的空档——那不是安全问题，但会让这些旧计划任务继续写不了 scratch。
  */
 export const planPhaseMode = task =>

@@ -35,10 +35,10 @@ export const invalid = (code, message, extra = {}) => ({ ok: false, code, messag
 const routeList = routes => routes.map(route => ({ provider: route.provider, model: route.model }))
 
 /** 归一：只留六键、键序固定 —— revision 与回读比对都按它算（投影元数据与键序都不参与）。 */
-export const normalizeRoles = roles => (Array.isArray(roles) ? roles : []).map(roleFieldsOf)
+const normalizeRoles = roles => (Array.isArray(roles) ? roles : []).map(roleFieldsOf)
 
 /** 整表版本（快照下发、保存必带）：两个页面各读一份旧表时，后保存的那个不再静默覆盖前者。 */
-export const revisionOf = roles => createHash('sha256').update(JSON.stringify(normalizeRoles(roles))).digest('hex').slice(0, 16)
+const revisionOf = roles => createHash('sha256').update(JSON.stringify(normalizeRoles(roles))).digest('hex').slice(0, 16)
 
 /**
  * 授权判定（**与派发期同一判据**）：四态拒派码来自 `policyCodeOf`，白名单判定来自
@@ -80,7 +80,7 @@ function allowedRoutesOf(policy, parent) {
  * @param {object[]} roles 已解析的角色表
  * @param {object} [agent] 协调者 agent（读白名单与父路由；缺省 = 读不到策略）
  */
-export function roleViewOf(roles, agent) {
+function roleViewOf(roles, agent) {
   const policy = readAllowedRoutes(agent?.session ?? agent)
   const parent = parentRouteOf(agent)
   return {
@@ -149,7 +149,7 @@ async function effortsOf(llm, provider, model, signal) {
  * 目录读不到就拒（不静默放行一条可能跑不起来的路由）。
  * @returns {Promise<object | undefined>} `invalid(...)` 或 undefined（合法）
  */
-export async function catalogProblemOf(llm, worker, signal) {
+async function catalogProblemOf(llm, worker, signal) {
   if (typeof llm?.listProviders !== 'function' || typeof llm?.listModels !== 'function') {
     return invalid('ROLES_CATALOG_UNAVAILABLE', '读不到宿主模型目录（llm 服务缺 listProviders/listModels），无法校验路由；稍后重试')
   }
@@ -270,23 +270,23 @@ export function createRoleWriteGuard() {
 }
 
 /** 保存后回读比对：读回来不是这张表就说明本进程还没拿到新值（需重载插件），如实回报。 */
-export const appliedOf = (roles, nextRoles) => (
+const appliedOf = (roles, nextRoles) => (
   JSON.stringify(normalizeRoles(roles())) === JSON.stringify(normalizeRoles(nextRoles)) ? 'immediate' : 'reload-required'
 )
 
-export const APPLIED_NOTE = Object.freeze({
+const APPLIED_NOTE = Object.freeze({
   immediate: '已写入配置并立即生效（本次未重启、未重载插件）',
   'reload-required': '配置已写入，但本进程读回来仍是旧值（版本不匹配）：需重载插件后才生效',
 })
 
-export const RELOAD_REQUIRED_MESSAGE = '角色表已写入配置但本进程尚未生效：需重载插件后才能继续修改（重载前不再接受新的写入）'
+const RELOAD_REQUIRED_MESSAGE = '角色表已写入配置但本进程尚未生效：需重载插件后才能继续修改（重载前不再接受新的写入）'
 
 /**
  * 整表校验（`roles-save` 的前置层）：形状/重复/职责/宿主目录，**问题一次报全**，
  * 每条带 `index` + `field`，UI 才能把错误内联到对应输入框下。
  * @returns {Promise<{ roles?: object[], problems?: object[], code?: string }>}
  */
-export async function validateRoleTable({ nextRoles, llm, signal } = {}) {
+async function validateRoleTable({ nextRoles, llm, signal } = {}) {
   const problems = []
   if (!Array.isArray(nextRoles)) {
     return { code: 'ROLES_INVALID', problems: [{ field: 'roles', code: 'ROLES_INVALID', message: 'roles 必须是数组（整表替换）' }] }

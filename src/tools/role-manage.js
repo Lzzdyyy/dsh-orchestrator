@@ -25,7 +25,7 @@ import {
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
-export const ROLE_MANAGE_TOOL = 'role_manage'
+const ROLE_MANAGE_TOOL = 'role_manage'
 
 const ROLE_ACTIONS = ['list', 'save', 'delete']
 
@@ -138,7 +138,7 @@ async function executeDelete(args, { roles, persistRoles, llm, agent, signal, gu
 }
 
 /** 首句说清「做什么 + 写哪」；三个 action 都归约到「算好整张表 → 一次写」。 */
-export const ROLE_MANAGE_TOOL_DESC = '管理专家角色库（配置键 roles；协调者专用）：单工具三动作 list / save / delete，'
+const ROLE_MANAGE_TOOL_DESC = '管理专家角色库（配置键 roles；协调者专用）：单工具三动作 list / save / delete，'
   + '写入统一走 plugins 配置编辑（不写第二份存储、不碰 profile YAML）。'
   + '角色表 = 六个内置角色（plan/research/implement/fix/refactor/review）+ 自定义角色：内置永远存在，'
   + '同 id 的 save 是覆盖、delete 是恢复默认（内置删不掉）。'

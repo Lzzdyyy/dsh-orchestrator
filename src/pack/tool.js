@@ -11,7 +11,7 @@
 
 import { MEASURED_INSTALL } from './install.js'
 
-export const CAPABILITY_PACK_ACTIONS = Object.freeze([
+const CAPABILITY_PACK_ACTIONS = Object.freeze([
   'list', 'describe', 'create', 'update', 'delete', 'open', 'install', 'uninstall', 'health', 'export-static',
 ])
 

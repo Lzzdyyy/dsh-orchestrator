@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { WENYAN_CLI_ID } from './manifest.js'
 
 /** 能力包预设的默认排序（协调者 80 / worker 81 / 能力包 200：排在自定义组靠后）。 */
-export const PACK_PRESET_ORDER = 200
+const PACK_PRESET_ORDER = 200
 
 /** 包会话**不该有**的全局工具（编排与台账只属于协调者/任务子会话）。 */
 export const PACK_DENY_TOOLS = Object.freeze([
@@ -35,7 +35,7 @@ export const PACK_DENY_TOOLS = Object.freeze([
 ])
 
 /** 包会话声明「出生即可用」的全局只读上下文工具（不派活、只读）。 */
-export const PACK_KEEP_TOOLS = Object.freeze(['context'])
+const PACK_KEEP_TOOLS = Object.freeze(['context'])
 
 /**
  * 凭据回退规则（平台相关）：插件只管「声明的 ref 在会话里拿得到」，怎么用由包技能决定。

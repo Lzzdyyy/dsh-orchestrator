@@ -33,7 +33,7 @@ export const DEFAULT_MAX_ITEMS = 24
 /** 单条规则的字数上限（写入侧截断，渲染侧不再二次切半句）。 */
 export const MAX_RULE_CHARS = 120
 
-export const PREFERENCE_CATEGORIES = Object.freeze(['delegation', 'workflow', 'review', 'collab', 'style', 'general'])
+const PREFERENCE_CATEGORIES = Object.freeze(['delegation', 'workflow', 'review', 'collab', 'style', 'general'])
 const CATEGORY_LABEL = Object.freeze({
   delegation: '派发', workflow: '流程', review: '评审', collab: '协作', style: '风格', general: '通用',
 })

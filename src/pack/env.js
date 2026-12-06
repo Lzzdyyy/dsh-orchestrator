@@ -19,7 +19,7 @@ import { execFileSync, spawn } from 'node:child_process'
 export const ENV_REF = /^[A-Z_][A-Z0-9_]*$/
 
 /** `setx` 的值上限（Windows 文档：1024 字符）。 */
-export const SETX_MAX_CHARS = 1024
+const SETX_MAX_CHARS = 1024
 
 /**
  * 平台用户环境里是否已有该变量：Windows 看 `reg query HKCU\Environment` 的退出码，

@@ -198,7 +198,7 @@ export const CONFIG_FIELDS = Object.freeze([
 ])
 
 /** 可编辑字段（页面上给输入控件的那些）。 */
-export const EDITABLE_FIELDS = Object.freeze(CONFIG_FIELDS.filter(field => field.readonly !== true))
+const EDITABLE_FIELDS = Object.freeze(CONFIG_FIELDS.filter(field => field.readonly !== true))
 
 /** 按 key 索引的字段表，便于 schema / 表单 / 单测 O(1) 查。 */
 export const FIELD_BY_KEY = Object.freeze(

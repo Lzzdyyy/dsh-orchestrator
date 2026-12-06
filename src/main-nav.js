@@ -21,14 +21,14 @@ import { text } from './util.js'
 export const MAIN_NAV_TTL_MS = 5 * 60_000
 
 /** 待办种类：`navigate` = 跳到 sessionId；`notice` = 只显示一段可读文字（不跳转）。 */
-export const MAIN_NAV_KINDS = Object.freeze(['navigate', 'notice'])
+const MAIN_NAV_KINDS = Object.freeze(['navigate', 'notice'])
 
 /**
  * 需要给用户看的中文文案（服务端产出、客户端原样显示，避免两边各写一份而漂移）。
  * 失败态都由**代建结果**决定，不是猜的：`ADOPT_CREATE_FAILED` = create 失败（零处置，旧主会话还在）；
  * `ADOPT_FAILED` = 新会话已建好但指针没切（旧主会话仍在位，新会话留着可用）。
  */
-export const MAIN_NAV_TEXT = Object.freeze({
+const MAIN_NAV_TEXT = Object.freeze({
   pointerFailed: reason => `新建的协调者会话已建好，但主会话指针没切成功（旧主会话保持不动）：${reason}。可稍后重试，或在会话列表里手动打开它。`,
   createFailed: reason => `新建协调者会话失败（旧主会话保持不动）：${reason}。可稍后重试。`,
   busy: () => '另一次协调者切换正在进行，本次没有新建（旧主会话保持不动）。可稍后再试。',

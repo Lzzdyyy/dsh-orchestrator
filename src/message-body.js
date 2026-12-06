@@ -8,12 +8,12 @@ import { renderBriefForTask } from './brief.js'
 import { HOST_BODY_NO_MATCH, HOST_LOG_MISSING, bodyDigest, bodySummary } from './session-body.js'
 
 /** 正文类消息：只有这几类做了「只存借条」。其余（settle / acceptance / close / delivery_failed）保持原样。 */
-export const BODY_KINDS = Object.freeze(['brief', 'followup', 'resume', 'report'])
+const BODY_KINDS = Object.freeze(['brief', 'followup', 'resume', 'report'])
 
 const BODY_KIND_SET = new Set(BODY_KINDS)
 
 /** 是否正文类消息（决定写入侧要不要瘦身）。 */
-export const isBodyKind = kind => BODY_KIND_SET.has(kind)
+const isBodyKind = kind => BODY_KIND_SET.has(kind)
 
 /** 正文为空时 `rendered` 的兜底占位（列是 NOT NULL，也不能是空串：面板会显示成空白行）。 */
 const EMPTY_RENDERED = Object.freeze({

@@ -33,7 +33,7 @@ export function packPaths(stateDir) {
 }
 
 /** 校验「目标确实在 base 之内」，防 ../ 造成的越界（返回绝对路径）。 */
-export function assertInside(base, target) {
+function assertInside(base, target) {
   const root = resolve(base)
   const full = resolve(target)
   const rel = relative(root, full)
@@ -45,7 +45,7 @@ export function assertInside(base, target) {
 }
 
 /** 原子写文本：同目录 `.tmp-*` → rename。rename 失败时清掉临时文件并抛原错。 */
-export function atomicWriteFile(file, content) {
+function atomicWriteFile(file, content) {
   mkdirSync(dirname(file), { recursive: true })
   const tmp = `${file}.tmp-${process.pid.toString(36)}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   writeFileSync(tmp, content, 'utf8')
@@ -58,7 +58,7 @@ export function atomicWriteFile(file, content) {
 }
 
 /** 原子写 JSON（格式化 + 末尾换行；人类可读，方便用户手改/排障）。 */
-export function atomicWriteJson(file, value) {
+function atomicWriteJson(file, value) {
   atomicWriteFile(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 

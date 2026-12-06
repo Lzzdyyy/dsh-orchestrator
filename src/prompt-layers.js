@@ -50,7 +50,7 @@ import {
 } from './copy.js'
 // W1（任务子会话 per-turn policy）的句子只在 copy.js 定义一次，本模块只负责分层归属与渲染顺序。
 import {
-  BLOCKED_HINT, CONFIRM_HINT, WORKER_CONTEXT_HINT, WORKER_MEMORY_HINT, WORKER_PERMISSION_HINT, WORKER_POLICY_HEADING,
+  WORKER_CONTEXT_HINT, WORKER_MEMORY_HINT, WORKER_PERMISSION_HINT, WORKER_POLICY_HEADING,
   WORKER_POLICY_LINES,
 } from './copy.js'
 
@@ -353,15 +353,6 @@ export const LAYER_NAME = Object.freeze(Object.fromEntries(PROMPT_LAYERS.map(lay
 /** present 的产品上限（L1 规则与通知 hint 共用）。 */
 export const PRESENT_MAX_FILES = 4
 export const PRESENT_LIMIT_TEXT = `1-${PRESENT_MAX_FILES} 个最关键的`
-
-/** W1 的两条回报指引（句子在 copy.js，这里只按层出口，供测试/文档按层引用）。 */
-export const LAYER_W1_HINTS = Object.freeze({
-  blocked: BLOCKED_HINT,
-  confirm: CONFIRM_HINT,
-})
-
-/** 旧名兼容（P1-C 起 W1 才拥有这两个句子）：外部按 LAYER_L2_HINTS 读仍然拿到同一份措辞。 */
-export const LAYER_L2_HINTS = LAYER_W1_HINTS
 
 /**
  * 层归属自检：某段文案是否只出现在它该在的层。

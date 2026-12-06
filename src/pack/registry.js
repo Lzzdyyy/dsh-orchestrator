@@ -9,7 +9,7 @@ import { isObject, text } from '../util.js'
 // 这里只有纯函数（不碰磁盘），落盘由 src/pack/store.js 负责：同一份归一化逻辑给
 // 「读旧文件」「写新文件」「测试」三方复用，不会写出两种形状。
 
-export const REGISTRY_SCHEMA_VERSION = 1
+const REGISTRY_SCHEMA_VERSION = 1
 
 
 /** 空 registry（新装/文件缺失时的唯一形态）。 */

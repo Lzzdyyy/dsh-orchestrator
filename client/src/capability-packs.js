@@ -62,7 +62,7 @@ const copyText = async text => {
 }
 
 /** 安装确认卡：默认焦点在「取消」；确认后带 planHash 执行。 */
-export function InstallCard({ pack, cli, onCancel, onDone }) {
+function InstallCard({ pack, cli, onCancel, onDone }) {
   const plan = cli.plan
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(null)
@@ -107,7 +107,7 @@ export function InstallCard({ pack, cli, onCancel, onDone }) {
 }
 
 /** 环境变量段：只显示存在性；复制命令 / 由插件设置（二次确认）。 */
-export function EnvSection({ pack, onRefresh }) {
+function EnvSection({ pack, onRefresh }) {
   const [copied, setCopied] = useState(null)
   const [editing, setEditing] = useState(null)
   const [value, setValue] = useState('')
@@ -183,7 +183,7 @@ export function EnvSection({ pack, onRefresh }) {
   )
 }
 
-export function PackCard({ pack, onChanged, openSession }) {
+function PackCard({ pack, onChanged, openSession }) {
   const [confirming, setConfirming] = useState(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(null)

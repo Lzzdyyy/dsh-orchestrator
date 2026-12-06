@@ -15,7 +15,7 @@ export class TaskCreatePermissionConflict extends Error {
 export const objectSchema = properties => ({ type: 'object', properties, additionalProperties: false })
 export const str = description => ({ type: 'string', description })
 export const strList = description => ({ type: 'array', items: { type: 'string' }, description })
-export const textOutput = {
+const textOutput = {
   schema: { type: 'string' },
   render: (_args, value) => [{ type: 'text', text: value === undefined ? '' : String(value) }],
 }

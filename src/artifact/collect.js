@@ -8,7 +8,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { sessionEventsOf } from '../session-events.js'
 
 /** 产物库单任务上限（与 ledger.MAX_TASK_ARTIFACTS 对齐；本模块不反向依赖 ledger）。 */
-export const MAX_AUTO_ARTIFACTS = 50
+const MAX_AUTO_ARTIFACTS = 50
 
 const existsAt = path => {
   try {

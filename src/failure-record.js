@@ -5,10 +5,10 @@
 import { TOOL_FAILURE_HEAD_MAX, redactHomePath } from './child-tool-failure.js'
 import { text } from './util.js'
 
-export const FAILURE_RECORD_VERSION = 1
+const FAILURE_RECORD_VERSION = 1
 
 /** 记录来源：watcher 判定为 denied/env，子会话在 task_report.failure 里自报为 reported。 */
-export const FAILURE_KINDS = Object.freeze(['denied', 'env', 'reported'])
+const FAILURE_KINDS = Object.freeze(['denied', 'env', 'reported'])
 
 const FAILURE_ACTIONS = new Set([
   'escalate_sandbox',

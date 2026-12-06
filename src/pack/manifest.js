@@ -23,19 +23,19 @@ export const PACK_ID = /^[a-z0-9][a-z0-9-]{1,63}$/
 export const PRESET_ID = /^[a-z0-9][a-z0-9-]*$/
 export const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 export const ENV_REF = /^[A-Z_][A-Z0-9_]*$/
-export const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/
-export const NPM_PACKAGE = /^(@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/
+const NPM_PACKAGE = /^(@[a-z0-9-][a-z0-9._-]*\/)?[a-z0-9-][a-z0-9._-]*$/
 
 /** 允许的 registry（供应链白名单）：只有 npm 官方；装包时再以 `--registry` 显式覆盖。 */
-export const REGISTRY_ALLOWLIST = Object.freeze(['https://registry.npmjs.org'])
+const REGISTRY_ALLOWLIST = Object.freeze(['https://registry.npmjs.org'])
 
 /** 第一版只支持 pnpm + 包内安装 + Desktop。 */
-export const CLI_MANAGERS = Object.freeze(['pnpm'])
-export const CLI_SCOPES = Object.freeze(['pack-local'])
-export const PLATFORMS = Object.freeze(['desktop'])
-export const ENV_KINDS = Object.freeze(['secret', 'plain'])
-export const HEALTH_KINDS = Object.freeze(['files', 'command', 'env'])
-export const PUBLISHERS = Object.freeze(['builtin', 'factory'])
+const CLI_MANAGERS = Object.freeze(['pnpm'])
+const CLI_SCOPES = Object.freeze(['pack-local'])
+const PLATFORMS = Object.freeze(['desktop'])
+const ENV_KINDS = Object.freeze(['secret', 'plain'])
+const HEALTH_KINDS = Object.freeze(['files', 'command', 'env'])
+const PUBLISHERS = Object.freeze(['builtin', 'factory'])
 
 /** 内置公众号包的 CLI 标识（技能正文与安装器共用，避免两处写死字符串）。 */
 export const WENYAN_CLI_ID = 'wenyan'

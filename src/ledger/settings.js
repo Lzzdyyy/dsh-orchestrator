@@ -35,10 +35,10 @@ export function rebindSetting(db, key, expected, next) {
 }
 
 /** 主会话 settings 键：名单首位（主协调者）的镜像；0.36.0 起真源是下面的名单键。 */
-export const MAIN_SESSION_KEY = 'main_session_id'
+const MAIN_SESSION_KEY = 'main_session_id'
 
 /** 协调者名单：有序 JSON 数组，`[0]` = 主协调者。多协调者的**真源**（0.36.0）。 */
-export const MAIN_SESSION_IDS_KEY = 'main_session_ids'
+const MAIN_SESSION_IDS_KEY = 'main_session_ids'
 
 export function getMainSessionId(db) {
   return getSetting(db, MAIN_SESSION_KEY)
@@ -104,7 +104,7 @@ export function removeCoordinatorId(db, sessionId) {
 }
 
 /** 主会话创建时用的预设：复用判断以台账为准，不依赖平台读回（真机会漂移）。 */
-export const MAIN_SESSION_PRESET_KEY = 'main_session_preset'
+const MAIN_SESSION_PRESET_KEY = 'main_session_preset'
 
 export function getMainSessionPreset(db) {
   return getSetting(db, MAIN_SESSION_PRESET_KEY)

@@ -17,7 +17,7 @@ import { validateManifest, validateSkillMarkdown } from './manifest.js'
 import { exportStaticPreset } from './preset-template.js'
 
 /** 内置包目录：随插件包发（package.json files 里有 `packs/`）。 */
-export function builtinPacksDir() {
+function builtinPacksDir() {
   return fileURLToPath(new URL('../../packs/', import.meta.url))
 }
 

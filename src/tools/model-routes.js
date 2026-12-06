@@ -14,13 +14,13 @@ import { parentRouteOf, policyKindOf, readAllowedRoutes, routePairOf } from '../
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
-export const MODEL_ROUTES_TOOL = 'model_routes'
+const MODEL_ROUTES_TOOL = 'model_routes'
 
 /** 无冻结策略（老会话 / 设置关闭）时的说明：只有父会话自己的路由可派。 */
-export const NO_OTHER_MODEL_NOTE = '未授权其它模型：会话没有冻结策略，只有父会话自己的 provider/model 可派'
+const NO_OTHER_MODEL_NOTE = '未授权其它模型：会话没有冻结策略，只有父会话自己的 provider/model 可派'
 
 /** llm 注册表不可用时给原因，不编造 effort 档位。 */
-export const REGISTRY_UNAVAILABLE_REASON = 'llm 服务不可用（ctx.get("llm") 没有 resolveModelInfo）'
+const REGISTRY_UNAVAILABLE_REASON = 'llm 服务不可用（ctx.get("llm") 没有 resolveModelInfo）'
 
 /** 宿主 llm 注册表：拿不到（服务缺失/形状不对）返回 undefined。 */
 const registryOf = llm => (typeof llm?.resolveModelInfo === 'function' ? llm : undefined)
@@ -58,7 +58,7 @@ async function effortsOf(registry, route, signal) {
  * @param {AbortSignal} [options.signal]
  * @returns {Promise<object>} 结构化结果（见上）
  */
-export async function listModelRoutes({ agent, llm, provider, signal } = {}) {
+async function listModelRoutes({ agent, llm, provider, signal } = {}) {
   const policy = readAllowedRoutes(agent?.session ?? agent)
   // 四态的取值/错误码/文案都来自 worker-authorizer 的 POLICY_KINDS（新增 kind 只改那一处）。
   const kind = policyKindOf(policy.kind)
@@ -101,7 +101,7 @@ export async function listModelRoutes({ agent, llm, provider, signal } = {}) {
 }
 
 /** 首句说清「返回什么」；参数面只有一个可选过滤，越少越好。 */
-export const MODEL_ROUTES_TOOL_DESC = '返回本会话可派发的 provider/model/effort 档位（只读）：数据源只有会话冻结策略 subagent/model-selection-policy 与宿主 llm 注册表，不读配置文件、不写任何东西。不传参数列出全部可派发路由（每条带 provider/model、是否在冻结策略内 inPolicy、efforts 档位与默认档 defaultEffort）；provider 只列该 provider 下的路由。无策略的老会话只返回父路由并注明未授权其它模型；注册表不可用或策略事件损坏时给原因/错误码。'
+const MODEL_ROUTES_TOOL_DESC = '返回本会话可派发的 provider/model/effort 档位（只读）：数据源只有会话冻结策略 subagent/model-selection-policy 与宿主 llm 注册表，不读配置文件、不写任何东西。不传参数列出全部可派发路由（每条带 provider/model、是否在冻结策略内 inPolicy、efforts 档位与默认档 defaultEffort）；provider 只列该 provider 下的路由。无策略的老会话只返回父路由并注明未授权其它模型；注册表不可用或策略事件损坏时给原因/错误码。'
 
 /**
  * @param {object} deps 统一工具上下文（见 src/tools/deps.js）

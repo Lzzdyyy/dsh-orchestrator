@@ -18,26 +18,26 @@
 // 这些是 rc 级私有契约：全部走 `host-capabilities` 惰性访问，形状变了就整段降级，不「模拟成功」。
 
 /** 只读快照一次最多下发多少行（官方板本身有 maxTasks=256；面板一屏用不完，别把快照撑大）。 */
-export const TEAM_BOARD_MAX_ROWS = 100
+const TEAM_BOARD_MAX_ROWS = 100
 
 /** 反写结果里「不算错误、也不需要打扰用户」的降级码（只记日志）。 */
 export const TEAM_BOARD_UNAVAILABLE = 'TEAM_BOARD_UNAVAILABLE'
 export const TEAM_BOARD_DISABLED = 'TEAM_BOARD_DISABLED'
 /** 官方 CAS 冲突码（宿主 `TeamError.code`）：只重读一次，仍冲突就记 `team.board.stale` 后停手。 */
 export const TEAM_BOARD_STALE = 'TEAM_TASK_STALE_REVISION'
-export const TEAM_BOARD_NOT_FOUND = 'TEAM_TASK_NOT_FOUND'
-export const TEAM_BOARD_INVALID_STATE = 'TEAM_TASK_INVALID_TRANSITION'
+const TEAM_BOARD_NOT_FOUND = 'TEAM_TASK_NOT_FOUND'
+const TEAM_BOARD_INVALID_STATE = 'TEAM_TASK_INVALID_TRANSITION'
 export const TEAM_BOARD_UNLINKED = 'TEAM_BOARD_UNLINKED'
 
 /** 官方任务状态 → 中文（只用于显示；插件不改官方状态）。 */
-export const BOARD_STATUS_LABEL = Object.freeze({
+const BOARD_STATUS_LABEL = Object.freeze({
   pending: '待认领',
   in_progress: '进行中',
   completed: '已完成',
   deleted: '已删除',
 })
 
-export const boardStatusLabel = status =>
+const boardStatusLabel = status =>
   typeof status === 'string' && Object.hasOwn(BOARD_STATUS_LABEL, status) ? BOARD_STATUS_LABEL[status] : (typeof status === 'string' && status !== '' ? status : '未知')
 
 const messageOf = error => {
@@ -49,10 +49,10 @@ const messageOf = error => {
 const errorCodeOf = error => typeof error?.code === 'string' && error.code !== '' ? error.code : undefined
 
 /** 台账列 revision 归一：只认非负整数；旧库/手工改库的怪值按「不知道」处理（宁可拒绝 CAS，也不猜）。 */
-export const normalizeRevision = value => Number.isSafeInteger(value) && value >= 0 ? value : null
+const normalizeRevision = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 
 /** 只读可用性：只要有 `isEnabled` + `listTasks` 就算可读（反写另外要求 `updateTask`）。 */
-export function teamBoardAvailable(service) {
+function teamBoardAvailable(service) {
   return service !== null && service !== undefined
     && typeof service.isEnabled === 'function'
     && typeof service.listTasks === 'function'

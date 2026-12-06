@@ -18,10 +18,10 @@ import { cliEnvironment } from './install.js'
 import { text } from '../util.js'
 
 /** 文颜默认主题（技能与确认卡文案共用）。 */
-export const DEFAULT_THEME = 'default'
+const DEFAULT_THEME = 'default'
 
 /** 草稿记录文件名（相对工作目录）。 */
-export const DRAFT_RECORD = join('out', 'draft.json')
+const DRAFT_RECORD = join('out', 'draft.json')
 
 const TAIL = 8 * 1024
 
@@ -124,7 +124,7 @@ export function parsePublishResult({ exitCode, stdout = '', stderr = '' } = {}) 
  * 默认执行器：stdout 可直接落文件（render），也可捕获为文本（publish/version）。
  * 返回 `{ code, timedOut, stdout, stderrTail, bytes, error }`；不抛。
  */
-export function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() } = {}) {
+function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() } = {}) {
   return async ({ command, args, env, cwd, stdoutFile }) => {
     const dir = join(tmpRoot, `dsh-wenyan-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`)
     mkdirSync(dir, { recursive: true })
@@ -192,7 +192,7 @@ const readTail = file => {
 }
 
 /** 组装子进程环境：APPDATA/LOCALAPPDATA 固定到包内 `.state/wenyan`（不设时退回调用方 env）。 */
-export function invocationEnv(invocation, env = process.env) {
+function invocationEnv(invocation, env = process.env) {
   return cliEnvironment({ toolsDir: dirname(invocation.entry), appDataDir: invocation.appDataDir, env })
 }
 

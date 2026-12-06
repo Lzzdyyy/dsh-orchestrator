@@ -13,7 +13,7 @@ const EFFORT_DELIBERATE = Object.freeze(['high', 'max', 'medium', 'low'])
 /** 偏重执行的档位序列：实现/重构以中等强度为主。 */
 const EFFORT_EXECUTE = Object.freeze(['medium', 'high', 'low', 'max'])
 
-export const BUILTIN_ROLES = Object.freeze([
+const BUILTIN_ROLES = Object.freeze([
   Object.freeze({
     id: 'plan',
     name: '计划',
@@ -82,7 +82,7 @@ export const roleFieldsOf = role => ({
 })
 
 /** 两个角色是否等价（只比六键；worker 逐字段比）。 */
-export function sameRole(left, right) {
+function sameRole(left, right) {
   if (left === undefined || right === undefined) return left === right
   const a = roleFieldsOf(left)
   const b = roleFieldsOf(right)

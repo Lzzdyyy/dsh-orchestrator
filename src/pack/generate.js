@@ -13,11 +13,11 @@ import { normalizeRelativePath, relativePathProblem, skillRelPath, validateManif
 import { isObject, text } from '../util.js'
 
 /** 工厂生成的包默认版本（升级由用户改 draft.version）。 */
-export const FACTORY_DEFAULT_VERSION = '0.1.0'
+const FACTORY_DEFAULT_VERSION = '0.1.0'
 
 
 /** 单条技能的默认骨架：draft 只给 name/description 时也能产出可用技能。 */
-export function defaultSkillBody({ name, description }) {
+function defaultSkillBody({ name, description }) {
   return [
     `# ${description || name}`,
     '',
@@ -36,7 +36,7 @@ export function defaultSkillBody({ name, description }) {
 }
 
 /** 组装一份 SKILL.md 文本（frontmatter + 正文）。 */
-export function renderSkillMarkdown({ name, description, whenToUse, content }) {
+function renderSkillMarkdown({ name, description, whenToUse, content }) {
   const body = text(content) === '' ? defaultSkillBody({ name, description }) : text(content)
   const lines = ['---', `name: ${name}`, `description: ${description}`]
   if (text(whenToUse) !== '') lines.push(`whenToUse: ${whenToUse}`)

@@ -13,11 +13,11 @@
  *     『主会话』」——指针由服务端切好了，用户手点也能到；
  *   - 轮询请求失败静默（不打扰正在对话的用户）。
  */
-export const MAIN_NAV_POLL_MS = 5000
-export const MAIN_NAV_MAX_ATTEMPTS = 3
+const MAIN_NAV_POLL_MS = 5000
+const MAIN_NAV_MAX_ATTEMPTS = 3
 
 /** 跳转失败的可读提示（面板顶部显示；末尾告诉用户手动入口在哪）。 */
-export const navJumpFailedText = reason => `新主会话已建好，但自动跳转失败：${reason}。请从左侧会话列表打开「主会话」。`
+const navJumpFailedText = reason => `新主会话已建好，但自动跳转失败：${reason}。请从左侧会话列表打开「主会话」。`
 
 /**
  * @param {object} opts

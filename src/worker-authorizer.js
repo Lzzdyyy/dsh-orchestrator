@@ -15,7 +15,7 @@ import { sessionEventsOf } from './session-events.js'
 const WORKER_POLICY_EVENT = 'subagent/model-selection-policy'
 
 /** worker pin 的三个键：形状校验（dispatch）与角色默认路由（parseRoles）都从这里取，不再各写一份白名单。 */
-export const WORKER_PIN_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort'])
+const WORKER_PIN_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort'])
 
 /**
  * 判「为什么不是合法 worker pin」：合法返回 `undefined`，否则返回一句可读原因。
@@ -178,7 +178,7 @@ export function workerRouteAllowed(routes, parentRoute, pin) {
  * 参数形状与宿主一致：`reasoningEffort` 省略即不传（由子 Agent 自己解析模型默认）。
  * @throws 宿主 LlmError（NO_ADAPTER / UNSUPPORTED_REASONING_EFFORT / INVALID_MODEL_* …）或 AbortError。
  */
-export async function preflightWorkerRoute(llm, pin, signal) {
+async function preflightWorkerRoute(llm, pin, signal) {
   await llm.resolveCallConfig({
     provider: pin.provider,
     model: pin.model,

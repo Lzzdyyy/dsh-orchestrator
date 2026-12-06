@@ -52,7 +52,7 @@ const signatureOf = (tasks, at) => {
  * @param at - 判定「最近」的时钟（默认 Date.now；测试注入）。
  * @returns {{tasks: object[], signature: string}|null} 响应不完整时 null（调用方保留上一份）。
  */
-export const normalizeFeedSnapshot = (body, at = Date.now()) => {
+const normalizeFeedSnapshot = (body, at = Date.now()) => {
   if (body === null || typeof body !== 'object' || body.ok !== true) return null
   const tasks = (Array.isArray(body.tasks) ? body.tasks : [])
     .filter(task => task !== null && typeof task === 'object')

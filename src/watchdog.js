@@ -12,11 +12,11 @@ import { statusesWith } from './status-facts.js'
 import { noticeIdentity } from './notify.js'
 
 // 只看 running（`watchdog` 能力）：waiting_user / waiting_auth 是故意停下的，终态不在巡检范围。
-export const WATCHDOG_STATUSES = new Set(statusesWith('watchdog'))
+const WATCHDOG_STATUSES = new Set(statusesWith('watchdog'))
 // 默认 5 分钟巡检一次、running 空闲 15 分钟才告警（两个值都可由配置覆盖）。
 export const DEFAULT_WATCHDOG_INTERVAL_MINUTES = 5
 export const DEFAULT_WATCHDOG_IDLE_MINUTES = 15
-export const WATCHDOG_SUMMARY_MAX = 10
+const WATCHDOG_SUMMARY_MAX = 10
 const MINUTE_MS = 60_000
 
 const positiveMinutes = (value, fallback) =>
@@ -25,12 +25,12 @@ const positiveMinutes = (value, fallback) =>
 const minutesOf = ms => Math.max(1, Math.round((Number.isFinite(ms) ? ms : 0) / MINUTE_MS))
 
 /** 巡检范围内的任务（running）。 */
-export function runningTasks(db) {
+function runningTasks(db) {
   return listTasks(db).filter(task => WATCHDOG_STATUSES.has(task.status))
 }
 
 /** 最近一条消息时间；没有消息返回 undefined（空表 MAX() 是 null）。 */
-export function lastMessageAt(db, taskId) {
+function lastMessageAt(db, taskId) {
   const row = db.prepare('SELECT MAX(at) AS at FROM messages WHERE task_id = ?').get(taskId)
   return Number.isFinite(row?.at) ? row.at : undefined
 }

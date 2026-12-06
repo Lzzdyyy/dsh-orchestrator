@@ -21,7 +21,7 @@ const PREFIX = 'tk-'
 export const TASK_REF_ALPHABET = '23456789abcdefghjkmnpqrstuvwxyz'
 
 /** token 长度（不含前缀）。 */
-export const TASK_REF_LENGTH = 6
+const TASK_REF_LENGTH = 6
 
 /** token 形状（`tk-` + 6 位；校验用超集，生成才受字母表约束）。 */
 export const TASK_REF_RE = new RegExp(`^${PREFIX}[0-9a-z]{${TASK_REF_LENGTH}}$`)
@@ -30,7 +30,7 @@ export const TASK_REF_RE = new RegExp(`^${PREFIX}[0-9a-z]{${TASK_REF_LENGTH}}$`)
 export const TASK_ID_RE = /^t-[0-9a-z]{4,32}$/
 
 /** 撞号/并发冲突时的重试上限（31⁶ ≈ 8.9×10⁸，上限只是兜底）。 */
-export const TASK_REF_MAX_ATTEMPTS = 3
+const TASK_REF_MAX_ATTEMPTS = 3
 
 // ── 可读错误文案（统一格式：说清「下一步怎么做」，不泄内部结构） ──────────────────
 export const TASK_REF_MISSING = '缺少任务引用：task_list 的回执里有「任务名称（tk-xxxxxx）」，把那个引用抄过来。'

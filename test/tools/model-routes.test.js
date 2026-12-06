@@ -2,7 +2,7 @@
 //
 // 五条覆盖：有策略 / 无策略 / 注册表不可用 / 策略损坏 / provider 过滤；
 // 每条只锁返回结构的关键字段（不锁全文，避免文案微调就红）。
-// 最后一条是工具护栏：工具数 13 且与 docs/TOOLS.md 工具表逐项一致（不许删断言绕过）。
+// 最后一条是工具护栏：工具数 14 且与 docs/TOOLS.md 工具表逐项一致（不许删断言绕过）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

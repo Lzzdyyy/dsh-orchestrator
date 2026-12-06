@@ -22,7 +22,7 @@ import { text } from './util.js'
 export const PLAN_SUBDIR = join('reports', 'plans')
 
 /** 计划文档扩展名。 */
-export const PLAN_EXT = '.md'
+const PLAN_EXT = '.md'
 
 /** 计划正文上限（字符）。超过就拒绝，不静默截断——截断的计划比没有更危险。 */
 export const MAX_PLAN_CHARS = 200_000
@@ -34,7 +34,7 @@ export const PLAN_STEM_MAX = 60
 export const PLAN_PATH_MAX = 240
 
 /** 重名后缀上限：`<stem>-2.md` … `<stem>-20.md`，超出回落「未命名任务-<n>」。 */
-export const PLAN_SUFFIX_MAX = 20
+const PLAN_SUFFIX_MAX = 20
 
 /** 清洗后为空时的兜底名。 */
 export const PLAN_FALLBACK_NAME = '未命名任务'

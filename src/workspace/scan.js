@@ -7,7 +7,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { runGit } from '../worktree.js'
 import { getSetting, setSetting } from '../ledger.js'
 
-export const WORKSPACE_INDEX_KEY = 'workspace_repo_index'
+const WORKSPACE_INDEX_KEY = 'workspace_repo_index'
 export const INDEX_TITLE = '工作区与仓库索引'
 export const workspaceIndexSavedKey = taskId => `workspace_index_saved:${taskId}`
 

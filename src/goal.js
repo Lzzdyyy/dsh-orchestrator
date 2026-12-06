@@ -9,8 +9,8 @@ import { getTask, setTaskGoalState } from './ledger.js'
 export const GOAL_CAPABILITY_METHODS = ['get', 'create', 'disarm', 'edit', 'complete', 'clear']
 
 /** 轮次预算：默认 0（不续跑），上限 50（与 task_create.goalRounds 的 schema 一致）。 */
-export const GOAL_ROUNDS_DEFAULT = 0
-export const GOAL_ROUNDS_MAX = 50
+const GOAL_ROUNDS_DEFAULT = 0
+const GOAL_ROUNDS_MAX = 50
 
 const noop = () => {}
 const MAX_OBJECTIVE_CHARS = 2000

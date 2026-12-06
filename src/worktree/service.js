@@ -14,13 +14,13 @@ import { worktreeHasCap, worktreeStatesWith } from './facts.js'
 import { text as trim } from '../util.js'
 
 /** 单条 git 命令的超时（宿主侧，探测/建树都在派发前，不能拖住派发）。 */
-export const GIT_TIMEOUT_MS = 5000
+const GIT_TIMEOUT_MS = 5000
 
 /** 检出目录位置：`<repoRoot>/.agents/worktrees/<taskId>`（与平台默认一致，且在 target 之内）。 */
-export const WORKTREES_DIR = join('.agents', 'worktrees')
+const WORKTREES_DIR = join('.agents', 'worktrees')
 
 /** 写进 `.git/info/exclude` 的条目：不污染用户被跟踪的 `.gitignore`。 */
-export const EXCLUDE_ENTRY = '.agents/'
+const EXCLUDE_ENTRY = '.agents/'
 
 /**
  * 一行 exclude 内容是否等价于「忽略 `.agents/`」。
@@ -30,7 +30,7 @@ export const EXCLUDE_ENTRY = '.agents/'
  * （`.agents`、`.agents/`、`/.agents/`、`.agents/**`），并容忍行尾空白、CRLF 与首行 BOM
  * （Windows 编辑器/复制粘贴常见）——但 `!.agents`（排除语法反例）不算已忽略。
  */
-export function isAgentsExcludeLine(line) {
+function isAgentsExcludeLine(line) {
   const value = String(line ?? '').replace(/^\uFEFF/, '').trim()
   if (value === '' || value.startsWith('#') || value.startsWith('!')) return false
   const normalized = value.replace(/^\/+/, '').replace(/\/+$/, '')
@@ -38,7 +38,7 @@ export function isAgentsExcludeLine(line) {
 }
 
 /** 追加行沿用文件既有行尾（CRLF 文件继续 CRLF；空文件/纯 LF 用 LF），不混入另一种换行。 */
-export function newlineOf(text) {
+function newlineOf(text) {
   if (text.includes('\r\n')) return '\r\n'
   if (text.includes('\n')) return '\n'
   if (text.includes('\r')) return '\r'
@@ -49,7 +49,7 @@ const EXCLUDE_LINE_SPLIT = /\r\n|\r|\n/
 const ENDS_WITH_NEWLINE = /(?:\r\n|\r|\n)$/
 
 /** 失败分类（与 master-plan §4.5 一致）：协调者据此给用户可读解释。 */
-export const WORKTREE_FAILURE_TEXT = Object.freeze({
+const WORKTREE_FAILURE_TEXT = Object.freeze({
   NOT_A_REPO: '目标目录不是 git 仓库',
   BASE_NOT_FOUND: '基线分支/提交不存在',
   BRANCH_INVALID: '分支名不合法（git check-ref-format 不通过）',

@@ -36,7 +36,7 @@ export function bodySummary(text, max = BODY_SUMMARY_CHARS) {
 }
 
 /** 内容块 → 纯文本（与 last-message.js 的 messageText 同口径，这里独立一份便于纯函数测试）。 */
-export function textOfContent(content) {
+function textOfContent(content) {
   if (typeof content === 'string') return content.trim()
   if (!Array.isArray(content)) return ''
   return content
@@ -53,7 +53,7 @@ export function assistantText(event) {
 }
 
 /** 一条 `user/message` 事件的正文。 */
-export function userText(event) {
+function userText(event) {
   if (event?.type !== 'user/message') return ''
   return textOfContent(event.data?.content)
 }
@@ -82,7 +82,7 @@ export function lastAssistantText(events) {
 
 // task_report 的工具名与渲染口径必须与 tools.js / settlement.js 一致：
 // 台账里 report 行的 rendered 就是 `[${status}] ${summary}`（旧行原样保存）。
-export const REPORT_TOOL = 'task_report'
+const REPORT_TOOL = 'task_report'
 
 /** 把一次 task_report 调用渲染成台账里的同一句（冷读与写入两侧共用）。 */
 export function renderReportText(status, summary) {

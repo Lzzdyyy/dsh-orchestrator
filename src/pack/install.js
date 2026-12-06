@@ -35,14 +35,14 @@ export const MEASURED_INSTALL = Object.freeze({
 })
 
 /** 安装超时（计划：10 分钟；冷装实测 4 分钟，留足网络波动余量）。 */
-export const INSTALL_TIMEOUT_MS = 10 * 60 * 1000
+const INSTALL_TIMEOUT_MS = 10 * 60 * 1000
 
 /** 尾部日志上限（`install.json` 里只留这么多，避免把状态文件撑爆）。 */
-export const TAIL_BYTES = 8 * 1024
+const TAIL_BYTES = 8 * 1024
 
 
 /** 取 node 候选：`DSH_NODE_EXECUTABLE` → 宿主 primary runtime → 当前 execPath → PATH。 */
-export function resolveNodeCandidates({ env = process.env, exists = existsSync, execPath = process.execPath } = {}) {
+function resolveNodeCandidates({ env = process.env, exists = existsSync, execPath = process.execPath } = {}) {
   const out = []
   const push = (command, extraEnv, source) => {
     if (text(command) === '') return
@@ -63,7 +63,7 @@ export function resolveNodeCandidates({ env = process.env, exists = existsSync, 
 }
 
 /** 取 pnpm 候选：宿主 primary runtime 的 pnpm.mjs → PATH 的 pnpm。 */
-export function resolvePnpm({ env = process.env, exists = existsSync } = {}) {
+function resolvePnpm({ env = process.env, exists = existsSync } = {}) {
   if (text(env.DSH_PRIMARY_RUNTIME) !== '') {
     const script = join(env.DSH_PRIMARY_RUNTIME, 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
     if (exists(script)) return { kind: 'script', path: script, source: 'primary-runtime' }
@@ -102,7 +102,7 @@ export function buildInstallCommand({ node, pnpm, cli, toolsDir }) {
 }
 
 /** 计划哈希：绑定「包名@版本 + registry + integrity + 完整 argv」；计划变了哈希就变，旧确认失效。 */
-export function planHashOf({ cli, command }) {
+function planHashOf({ cli, command }) {
   const payload = JSON.stringify({
     package: cli.install.package,
     version: cli.install.version,
@@ -175,7 +175,7 @@ export function readTail(file, max = TAIL_BYTES) {
  * 生产用 runner：spawn（shell:false）+ 文件 fd 输出（受限期也不依赖命名管道），超时 kill。
  * 返回 `{ code, signal, timedOut, tail }`；不抛（调用方按 code/error 判失败）。
  */
-export function createProcessRunner({ timeoutMs = INSTALL_TIMEOUT_MS, tmpRoot = tmpdir() } = {}) {
+function createProcessRunner({ timeoutMs = INSTALL_TIMEOUT_MS, tmpRoot = tmpdir() } = {}) {
   return async ({ command, args, env, cwd }) => {
     const stamp = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
     const dir = join(tmpRoot, `dsh-pack-${stamp}`)
