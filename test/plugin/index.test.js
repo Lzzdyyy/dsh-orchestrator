@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { apply, inject, name, COORDINATOR_DENY } from '../../index.js'
-import { resetDeprecatedKeyWarnings } from '../../src/config.js'
 import { openLedger, listTasks } from '../../src/ledger.js'
 import { pluginSource, tempDir, waitUntil } from '../helpers.js'
 
@@ -215,7 +214,6 @@ test('profile 没有 agentTeams 也能 apply：工具/路由照常注册，subag
 
 test('旧配置键（backend）仍能加载：warn 一次、工具照常注册、按默认值运行', withHome(async () => {
   // P1-A：backend 键已删除（team 后端在 P0-1 删除）。旧 profile 不改也能跑，但必须看到弃用提示。
-  resetDeprecatedKeyWarnings()
   const f = fakeCtx({ withAgentTeams: false })
   await assert.doesNotReject(() => apply(f.ctx, { backend: 'team' }))
   assert.equal(f.registered.length, 14)

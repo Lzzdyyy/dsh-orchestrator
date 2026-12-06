@@ -21,7 +21,7 @@ export function wireHandoff({ db, dir, logger, warnings }) {
     if (to === 'delivered') {
       try { emitHandoffDelivered(getTask(db, taskId)) } catch { /* 事件失败是旁路，不影响迁移 */ }
     }
-  })
+  }, { db })
   // 确认侧（四条路径共用 closeDelivered，含链式自动放行）走同一个进程级 sink：交付事件也从这里出，
   // 少一处「忘接就不发事件」的可能（与上面观察者是同一套做法）。
   const disposeHandoffSink = setHandoffSink(handoffLog)

@@ -10,7 +10,7 @@ import { openLedger, createTask, getTask, setTaskAcceptance, transition } from '
 import { CLOSE_REASONS, autoCloseChainDelivered, closeDelivered, createDeliveredSweeper } from '../../src/delivered.js'
 import {
   ACCEPTED_BY, HANDOFF_CONTRACT_VERSION, HANDOFF_EVENT, HANDOFF_FIELDS, acceptedByLabel, acceptedByOf,
-  createHandoffLog, handoffOf, handoffOfTask, handoffSnapshot, handoffStatusLines, setHandoffSink,
+  createHandoffContext, createHandoffLog, handoffOf, handoffOfTask, handoffSnapshot, handoffStatusLines, setHandoffSink,
 } from '../../src/handoff.js'
 import { createTools } from '../../src/tools.js'
 import { loadConfig } from '../../src/config.js'
@@ -199,6 +199,31 @@ test('JSONL：落 stateDir/handoff/ 按天分文件，字段与契约一致，�
   assert.ok(files.includes(rotatedName))
   assert.equal(readLines(stateDir, rotatedName).length, 1)
   db.close()
+})
+
+test('交接事件上下文：两个独立实例各收各的记录，互不可见', () => {
+  const receivedA = []
+  const receivedB = []
+  const task = { id: 't-aaaa1111' }
+  const contextA = createHandoffContext({
+    delivered: value => { receivedA.push(['delivered', value.id]); return value },
+    confirmed: value => { receivedA.push(['confirmed', value.id]); return value },
+  })
+  const contextB = createHandoffContext({
+    delivered: value => { receivedB.push(['delivered', value.id]); return value },
+  })
+
+  assert.notEqual(contextA.delivered(task), null)
+  assert.equal(contextB.confirmed(task), null, 'B 没接 confirmed 时静默 no-op')
+  assert.deepEqual(receivedA, [['delivered', task.id]])
+  assert.deepEqual(receivedB, [], 'A 的写入不会出现在 B 里')
+
+  // 解绑只影响自己的 sink，另一个上下文照常收事件。
+  const unbind = contextA.setSink(null)
+  assert.equal(contextA.delivered(task), null)
+  unbind()
+  assert.notEqual(contextA.delivered(task), null)
+  assert.deepEqual(receivedB, [])
 })
 
 test('快照与 task_status：精简字段、未确认文案、确认后带确认人/时间', async () => {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask, getTask, listTasks, listHistoryTasks, listPendingQueue, countPending, transition, touchTask, addMessage, setMessageDelivery, addNotification, deleteTask, getSetting, setSetting, bindSettingOnce, rebindSetting, getMainSessionId, setMainSessionId, setCoordinatorIds, getCoordinatorIds, addCoordinatorId, removeCoordinatorId, setTaskArtifacts, setTaskLastMessage, setTaskLastFailure, setTaskAcceptance, markReportExpected, clearReportExpected } from '../../src/ledger.js'
+import { openLedger, createTask, getTask, listTasks, listHistoryTasks, listPendingQueue, countPending, transition, setTransitionObserver, touchTask, addMessage, setMessageDelivery, addNotification, deleteTask, getSetting, setSetting, bindSettingOnce, rebindSetting, getMainSessionId, setMainSessionId, setCoordinatorIds, getCoordinatorIds, addCoordinatorId, removeCoordinatorId, setTaskArtifacts, setTaskLastMessage, setTaskLastFailure, setTaskAcceptance, markReportExpected, clearReportExpected } from '../../src/ledger.js'
 import { tempDir, sampleBrief, markDone } from '../helpers.js'
 
 test('建表、WAL 与幂等打开', async () => {
@@ -101,6 +101,57 @@ test('非法状态迁移被拒绝且不落库', async () => {
   assert.equal(after.status, 'cancelled')
   assert.equal(after.updated_at, before.updated_at)
   db.close()
+})
+
+test('迁移观察者按台账隔离：每个实例只收到自己的迁移', async () => {
+  const dbA = await openLedger(tempDir())
+  const dbB = await openLedger(tempDir())
+  const seenA = []
+  const seenB = []
+  const unbindA = setTransitionObserver(event => seenA.push(event), { db: dbA })
+  const unbindB = setTransitionObserver(event => seenB.push(event), { db: dbB })
+  try {
+    const taskA = createTask(dbA, { brief: sampleBrief({ title: 'A' }), coordinatorSession: 's-1' })
+    const taskB = createTask(dbB, { brief: sampleBrief({ title: 'B' }), coordinatorSession: 's-1' })
+    transition(dbA, taskA.id, 'running', { sessionId: 'c-a' })
+    transition(dbB, taskB.id, 'running', { sessionId: 'c-b' })
+    assert.deepEqual(seenA.map(event => `${event.taskId}:${event.from}->${event.to}`), [`${taskA.id}:pending->running`])
+    assert.deepEqual(seenB.map(event => `${event.taskId}:${event.from}->${event.to}`), [`${taskB.id}:pending->running`])
+
+    // 解绑只影响自己的台账：A 的后续迁移不再通知，B 照常。
+    unbindA()
+    transition(dbA, taskA.id, 'cancelled')
+    transition(dbB, taskB.id, 'cancelled')
+    assert.equal(seenA.length, 1)
+    assert.equal(seenB.length, 2)
+  } finally {
+    unbindA()
+    unbindB()
+    dbA.close()
+    dbB.close()
+  }
+})
+
+test('迁移观察者读到迁移后的任务行：patch 写入的 session_id 是新的，不是迁移前快照', async () => {
+  const db = await openLedger(tempDir())
+  const task = createTask(db, { brief: sampleBrief({ title: '观察者' }), coordinatorSession: 's-1' })
+  const seen = []
+  const unbind = setTransitionObserver(event => seen.push(event), { db })
+  try {
+    // pending → running 时通过 patch 写 session_id：观察者必须看到新会话，而不是迁移前的 null。
+    transition(db, task.id, 'running', { sessionId: 'c-new' })
+    assert.equal(seen.length, 1)
+    assert.equal(seen[0].sessionId, 'c-new')
+    assert.equal(seen[0].from, 'pending')
+    assert.equal(seen[0].to, 'running')
+    assert.equal(getTask(db, task.id).session_id, 'c-new')
+    // 后续迁移不传 sessionId：观察者沿用行上的会话。
+    transition(db, task.id, 'cancelled')
+    assert.equal(seen[1].sessionId, 'c-new')
+  } finally {
+    unbind()
+    db.close()
+  }
 })
 
 test('不存在任务抛可读中文错误', async () => {

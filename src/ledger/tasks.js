@@ -263,15 +263,33 @@ const nextPlanStateOnTransition = (task, to) => {
 // 状态迁移的审计观察者：`transition` 是**全部**状态变化的唯一入口（19 个调用点），
 // 在这里挂一次观察者就能覆盖全部迁移，不必让每个调用方自己记得写日志
 // （0.19.x 的 19 个调用点里只有 6 个有对应日志，审计 §4.5 把「状态为什么变」列为最大可观测性缺口）。
-// 用模块级 sink 而不是给 `transition` 加参数：调用签名不动，19 个调用点零改动。
+// 观察者状态挂在 WeakMap（key = 台账 db）而不是模块级变量：两个台账实例互不可见，
+// db 被回收时观察者一并释放（与 ledger/db.js 的 artifactStoreRoots 同一套做法）。
 // P2-3 起观察者在 **UPDATE 落库之后** 触发：订阅方（交接事件）要能读到迁移后的任务行
 // （`delivered_at` 就是这次 UPDATE 写的），否则会拿到迁移前的快照。
-let transitionObserver = null
+const transitionObservers = new WeakMap()
+// 兼容旧调用：未绑定台账的默认观察者（生产装配用 `{ db }` 绑定到具体台账）。
+let defaultTransitionObserver = null
 
-/** 注册迁移观察者（index.js 启动时接 logger；测试不注册即静默）。返回解绑函数。 */
-export function setTransitionObserver(observer) {
-  transitionObserver = typeof observer === 'function' ? observer : null
-  return () => { if (transitionObserver === observer) transitionObserver = null }
+/**
+ * 注册迁移观察者（index.js 启动时接 logger；测试不注册即静默）。返回解绑函数。
+ * 传 `{ db }` 注册到该台账实例（两个台账互不可见）；省略则注册默认观察者（兼容旧调用）。
+ */
+export function setTransitionObserver(observer, { db } = {}) {
+  const normalized = typeof observer === 'function' ? observer : null
+  if (db === null || db === undefined) {
+    const previous = defaultTransitionObserver
+    defaultTransitionObserver = normalized
+    return () => { if (defaultTransitionObserver === normalized) defaultTransitionObserver = previous }
+  }
+  const had = transitionObservers.has(db)
+  const previous = had ? transitionObservers.get(db) : undefined
+  transitionObservers.set(db, normalized)
+  return () => {
+    if (transitionObservers.get(db) !== normalized) return
+    if (had) transitionObservers.set(db, previous)
+    else transitionObservers.delete(db)
+  }
 }
 
 export function transition(db, id, to, patch = {}) {
@@ -294,19 +312,23 @@ export function transition(db, id, to, patch = {}) {
   values.push(id)
   db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values)
   // 观察者失败绝不能影响迁移本身（日志/事件是旁路）；放在落库之后，订阅方能读到新行。
-  if (transitionObserver !== null) {
+  // 重读一次拿到迁移后的行（payload 里的 sessionId 可能就在这次 patch 里写入）——返回值也复用它。
+  const updated = getTask(db, id)
+  // 按台账实例取：该 db 上显式注册的观察者优先，否则用兼容的默认观察者。
+  const observer = transitionObservers.has(db) ? transitionObservers.get(db) : defaultTransitionObserver
+  if (observer !== null && observer !== undefined) {
     try {
-      transitionObserver({
+      observer({
         taskId: id,
         from: task.status,
         to,
-        sessionId: task.session_id ?? null,
+        sessionId: updated?.session_id ?? null,
         reason: typeof patch.error === 'string' ? patch.error : null,
         closeReason: patch.closeReason ?? null,
       })
     } catch { /* 日志旁路 */ }
   }
-  return getTask(db, id)
+  return updated
 }
 
 /** 记录子会话显式上报的交付产物（数组，元素 {path,label,exists}）；不改任务状态。
@@ -317,7 +339,7 @@ export const MAX_TASK_ARTIFACTS = 50
  * 按 path 合并 + 截断。`position:'back'`（默认）= 首次出现位置优先、同路径新值覆盖（显式回报）；
  * `position:'front'` = 新条目排前（阶段快照），同路径仍取 current 的值——两者都必须逐字保持。
  */
-export function mergeArtifacts(current, incoming, { max = MAX_TASK_ARTIFACTS, position = 'back' } = {}) {
+function mergeArtifacts(current, incoming, { max = MAX_TASK_ARTIFACTS, position = 'back' } = {}) {
   const order = []
   const byPath = new Map()
   const feed = items => {

@@ -54,7 +54,7 @@ const PRESENT_MAX_FILES = 4
  * 完成通知的合并窗口（毫秒）。P2-2 起**固定**：配置键 `mergeWindowMs` 已删除——
  * 5 秒是 UX 阈值（同批任务合并成一条消息），不是需要现场调参的策略。
  */
-export const NOTIFY_MERGE_WINDOW_MS = 5000
+const NOTIFY_MERGE_WINDOW_MS = 5000
 
 /**
  * 合并窗口的生效值：生产恒为 {@link NOTIFY_MERGE_WINDOW_MS}。
@@ -62,7 +62,7 @@ export const NOTIFY_MERGE_WINDOW_MS = 5000
  * 唯一的旁路是环境变量 `DSH_ORCH_NOTIFY_MERGE_MS`（单测/冒烟用）：观察「合并后的一条消息」
  * 不必真等 5 秒。它**只调窗口、不改语义**，也不进插件配置面（配置键已删，不再有用户可调项）。
  */
-export function notifyMergeWindowMs(env = process.env) {
+function notifyMergeWindowMs(env = process.env) {
   const raw = Number(env?.DSH_ORCH_NOTIFY_MERGE_MS)
   return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : NOTIFY_MERGE_WINDOW_MS
 }
@@ -76,10 +76,10 @@ export function notifyMergeWindowMs(env = process.env) {
  * 与 `NOTIFY_MERGE_WINDOW_MS` 一样**固定**、不进插件配置面（不是需要现场调参的策略）；
  * 单测/冒烟用环境变量 `DSH_ORCH_PROGRESS_MS` 只调窗口、不改语义。
  */
-export const NOTIFY_PROGRESS_WATERMARK_MS = 60_000
+const NOTIFY_PROGRESS_WATERMARK_MS = 60_000
 
 /** 水位生效值：生产恒为 {@link NOTIFY_PROGRESS_WATERMARK_MS}，只有测试环境变量旁路。 */
-export function notifyProgressWatermarkMs(env = process.env) {
+function notifyProgressWatermarkMs(env = process.env) {
   const raw = Number(env?.DSH_ORCH_PROGRESS_MS)
   return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : NOTIFY_PROGRESS_WATERMARK_MS
 }
@@ -308,6 +308,42 @@ const advanceHint = batch => (batch.some(item => ADVANCE_STATUSES.has(item.statu
   ? `\n  ${ADVANCE_NOTICE_HINT}`
   : '')
 
+/**
+ * 一批（目标已一致）通知的文案：纯函数，只读 `batch`，不碰水位 / 定时器 / 投递。
+ * 抽出来是为了把「渲染」和 flushGroup 里的「记水位 → 投递 → 失败撤回」分开。
+ */
+function renderBatchText(batch) {
+  const label = status => DONE_LABEL[status] ?? '完成'
+  const labelOfItem = item => (isProgress(item) ? progressLabel(item) : label(item.status))
+  // progress 没有产物交付/隔离/问题语义，只报「还在跑 + 到哪了」，别把中间文件写成交付候选。
+  const detailOf = item => (isProgress(item)
+    ? ''
+    : `${questionBlock(item)}${worktreeBlock(item)}${artifactBlock(item)}${deliveredBlock(item)}`)
+  const allDone = batch.every(item => item.status === 'done')
+  const allProgress = batch.every(isProgress)
+  const allSettled = batch.every(item => item.status === 'done' || item.status === 'delivered')
+  return batch.length === 1
+    ? `任务「${nameOf(batch[0])}」${labelOfItem(batch[0])}：${batch[0].summary}${detailOf(batch[0])}${progressHint(batch)}${advanceHint(batch)}`
+    : `${batch.length} 个任务${allDone ? '完成' : (allProgress ? PROGRESS_LABEL : (allSettled ? DELIVERY_LINES.state : '状态更新'))}：\n${batch.map(line).join('\n')}${batchHint(batch)}${deliveredBatchHint(batch)}${progressHint(batch)}${advanceHint(batch)}`
+}
+
+/**
+ * progress 的路由判定（纯）：只回答「这条该走哪条路」，不做任何副作用（判定顺序即优先级）。
+ * - `'answered'`：追问后的第一条 → 立刻送（不看水位、不等合并窗口）。
+ * - `'deliver'`：首条 / 已过水位 → 进 5 秒合并窗口。
+ * - `'defer'`：水位内 → 只留最新一条，到水位线补投。
+ *
+ * @param {{answeredFollowup?: boolean, taskId?: string}} item
+ * @param {number | undefined} last 同任务上一次**尝试投递**的时刻（没送过 = undefined）
+ * @param {number} now
+ * @param {number} watermarkMs
+ */
+function routeProgress(item, last, now, watermarkMs) {
+  if (item.answeredFollowup === true) return 'answered'
+  if (last === undefined || now - last >= watermarkMs) return 'deliver'
+  return 'defer'
+}
+
 export function createNotifier({
   send,
   record = () => {},
@@ -502,7 +538,10 @@ export function createNotifier({
    * 3. 水位内 → 只留最新一条，到水位线补投；被压住的这一条写 `skipped + progress_watermark`。
    */
   const pushCoalesced = item => {
-    if (item.answeredFollowup === true) {
+    const now = Date.now()
+    const last = progressWatermark.get(item.taskId)
+    const route = routeProgress(item, last, now, progressWatermarkMs)
+    if (route === 'answered') {
       // 追问的答案比水位重要：它已经把积压的旧 progress 覆盖掉，还应该立刻送。
       progressPending.delete(item.taskId)
       bufferize(item)
@@ -510,9 +549,7 @@ export function createNotifier({
       void flush()
       return
     }
-    const now = Date.now()
-    const last = progressWatermark.get(item.taskId)
-    if (last === undefined || now - last >= progressWatermarkMs) {
+    if (route === 'deliver') {
       bufferize(item)
       return
     }
@@ -523,18 +560,7 @@ export function createNotifier({
 
   /** 投一批（目标已一致）：渲染文案 → 记水位 → 投递 → 失败撤回水位。 */
   const flushGroup = batch => {
-    const label = status => DONE_LABEL[status] ?? '完成'
-    const labelOfItem = item => (isProgress(item) ? progressLabel(item) : label(item.status))
-    // progress 没有产物交付/隔离/问题语义，只报「还在跑 + 到哪了」，别把中间文件写成交付候选。
-    const detailOf = item => (isProgress(item)
-      ? ''
-      : `${questionBlock(item)}${worktreeBlock(item)}${artifactBlock(item)}${deliveredBlock(item)}`)
-    const allDone = batch.every(item => item.status === 'done')
-    const allProgress = batch.every(isProgress)
-    const allSettled = batch.every(item => item.status === 'done' || item.status === 'delivered')
-    const text = batch.length === 1
-      ? `任务「${nameOf(batch[0])}」${labelOfItem(batch[0])}：${batch[0].summary}${detailOf(batch[0])}${progressHint(batch)}${advanceHint(batch)}`
-      : `${batch.length} 个任务${allDone ? '完成' : (allProgress ? PROGRESS_LABEL : (allSettled ? DELIVERY_LINES.state : '状态更新'))}：\n${batch.map(line).join('\n')}${batchHint(batch)}${deliveredBatchHint(batch)}${progressHint(batch)}${advanceHint(batch)}`
+    const text = renderBatchText(batch)
     // 水位按「尝试投递时刻」先记：异步 send 期间到达的同任务 progress 不该再单独送一条。
     // 投递没成功（skipped/failed）就撤回——否则一次「主会话没打开」会把接下来的 progress 也压住。
     const startedAt = Date.now()

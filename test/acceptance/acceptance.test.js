@@ -334,6 +334,42 @@ test('runChecks：输出只留尾部且标记截断', async () => {
   rmSync(cwd, { recursive: true, force: true })
 })
 
+test('runChecks：输出上限按 UTF-8 字节计（多字节截到字节预算内，且不切断代理对）', async () => {
+  const cwd = dir()
+  const hasLoneSurrogate = value => {
+    for (let index = 0; index < value.length; index += 1) {
+      const code = value.charCodeAt(index)
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = value.charCodeAt(index + 1)
+        if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+        index += 1
+      } else if (code >= 0xdc00 && code <= 0xdfff) return true
+    }
+    return false
+  }
+  // 10 个汉字 = 30 字节；旧实现按 UTF-16 码元计数（10 ≤ 12）根本不会截断。
+  const cjk = await runChecks({
+    checks: [check('中文', ['node', 'cjk.js'])],
+    cwd,
+    maxOutputBytes: 12,
+    spawnImpl: () => fakeChild({ stdout: '汉'.repeat(10) }),
+  })
+  assert.equal(cjk.results[0].truncated, true)
+  assert.equal(cjk.results[0].outputTail, '汉'.repeat(4))
+  assert.ok(Buffer.byteLength(cjk.results[0].outputTail, 'utf8') <= 12)
+  // 2 个 emoji = 8 字节 / 4 码元；字节预算 6 只能留下 1 个，且不能切出半个代理对。
+  const emoji = await runChecks({
+    checks: [check('表情', ['node', 'emoji.js'])],
+    cwd,
+    maxOutputBytes: 6,
+    spawnImpl: () => fakeChild({ stdout: '😀😀' }),
+  })
+  assert.equal(emoji.results[0].truncated, true)
+  assert.equal(emoji.results[0].outputTail, '😀')
+  assert.equal(hasLoneSurrogate(emoji.results[0].outputTail), false)
+  rmSync(cwd, { recursive: true, force: true })
+})
+
 test('runChecks：没有执行目录 / 目录不存在 → 不执行、全判失败（不回落主会话目录）', async () => {
   const calls = []
   const spawnImpl = () => { calls.push(1); return fakeChild() }

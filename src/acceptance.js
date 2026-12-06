@@ -20,20 +20,20 @@ import { text } from './util.js'
 /** 单任务最多几条检查（再多就该拆任务了，也避免交付时长时间阻塞）。 */
 export const MAX_CHECKS = 5
 /** argv 最多几个元素（含命令本身）。 */
-export const MAX_ARGV_ITEMS = 16
+const MAX_ARGV_ITEMS = 16
 /** 单个 argv 元素字符上限。 */
-export const MAX_ARG_CHARS = 2000
+const MAX_ARG_CHARS = 2000
 /** 整条命令（argv 拼起来）的字符上限。 */
-export const MAX_COMMAND_CHARS = 4000
-export const DEFAULT_TIMEOUT_MS = 120_000
-export const MIN_TIMEOUT_MS = 1_000
-export const MAX_TIMEOUT_MS = 600_000
-/** stdout / stderr 各留最后这么多字符（口径按字节近似，够排查即可）。 */
+const MAX_COMMAND_CHARS = 4000
+const DEFAULT_TIMEOUT_MS = 120_000
+const MIN_TIMEOUT_MS = 1_000
+const MAX_TIMEOUT_MS = 600_000
+/** stdout / stderr 各留最后这么多 UTF-8 字节（按码点回退，不切断代理对）。 */
 export const MAX_OUTPUT_BYTES = 4096
 /** 超时先 SIGTERM，这么久还没退出再 SIGKILL。 */
-export const KILL_GRACE_MS = 5_000
+const KILL_GRACE_MS = 5_000
 /** 失败文案里给最后几行输出。 */
-export const FAILURE_OUTPUT_LINES = 10
+const FAILURE_OUTPUT_LINES = 10
 const MAX_NAME_CHARS = 80
 const CHECK_FIELDS = new Set(['name', 'command', 'timeoutMs', 'skipIfMissing'])
 
@@ -191,9 +191,25 @@ export function executionDirOf(task) {
 }
 
 // 只留尾部：输出可能很大（构建日志），全存会把台账撑爆。
-const tail = (value, maxChars) => {
+// 预算按 UTF-8 字节计（与 MAX_OUTPUT_BYTES 的名字一致）；从尾部按码点回退，绝不切断代理对。
+const tail = (value, maxBytes) => {
   const input = String(value ?? '')
-  return input.length <= maxChars ? input : input.slice(-maxChars)
+  if (Buffer.byteLength(input, 'utf8') <= maxBytes) return input
+  let bytes = 0
+  let start = input.length
+  while (start > 0) {
+    const low = input.charCodeAt(start - 1)
+    let width = 1
+    if (low >= 0xdc00 && low <= 0xdfff && start >= 2) {
+      const high = input.charCodeAt(start - 2)
+      if (high >= 0xd800 && high <= 0xdbff) width = 2
+    }
+    const size = Buffer.byteLength(input.slice(start - width, start), 'utf8')
+    if (bytes + size > maxBytes) break
+    bytes += size
+    start -= width
+  }
+  return input.slice(start)
 }
 
 const failureBase = check => ({
@@ -239,6 +255,30 @@ function unsafeArgNote(plan) {
 }
 
 /**
+ * 一条检查的结果形状（纯）：把收尾时刻的 patch / 输出 / 超时与截断标志组装成台账行。
+ *
+ * `endedAt` 由调用点给（调用点只调一次 `now()`，口径与旧实现一致：收尾时的时刻减 `startedAt`）。
+ * 身份字段（name / command / argv）来自 `failureBase(check)`，由调用点展开在前面。
+ */
+function shapeCheckResult({ patch = {}, stdout, stderr, timedOut, truncated, startedAt, endedAt }) {
+  const outputTail = [patch.note ?? '', stdout, stderr === '' ? '' : `[stderr]\n${stderr}`]
+    .filter(part => part !== '').join('\n')
+  const exitCode = Number.isInteger(patch.exitCode) ? patch.exitCode : null
+  return {
+    exitCode,
+    signal: patch.signal ?? null,
+    timedOut,
+    skipped: patch.skipped === true,
+    missing: patch.missing === true,
+    truncated,
+    durationMs: Math.max(0, endedAt - startedAt),
+    outputTail,
+    error: patch.error ?? null,
+    ok: patch.skipped !== true && timedOut !== true && patch.error === undefined && exitCode === 0,
+  }
+}
+
+/**
  * 跑一条检查。永远 resolve（不抛）：交付流程不能因为子进程怪异行为整段崩掉。
  * spawnImpl 可注入（测试用），签名与 node:child_process.spawn 相同。
  * `platform` / `env` / `isFile` 只用于决定 Windows 的解析与 ComSpec 边界（测试可注入以跨平台覆盖）。
@@ -261,7 +301,7 @@ function runOne(check, {
 
     const collect = (stream, chunk) => {
       const next = (stream === 'stdout' ? stdout : stderr) + chunk.toString('utf8')
-      if (next.length > maxOutputBytes) truncated = true
+      if (Buffer.byteLength(next, 'utf8') > maxOutputBytes) truncated = true
       if (stream === 'stdout') stdout = tail(next, maxOutputBytes)
       else stderr = tail(next, maxOutputBytes)
     }
@@ -275,21 +315,10 @@ function runOne(check, {
       if (child !== undefined && child.exitCode === null && child.killed !== true) {
         try { child.kill('SIGKILL') } catch { /* 已经没了 */ }
       }
-      const outputTail = [patch.note ?? '', stdout, stderr === '' ? '' : `[stderr]\n${stderr}`]
-        .filter(part => part !== '').join('\n')
-      const exitCode = Number.isInteger(patch.exitCode) ? patch.exitCode : null
+      const endedAt = now()
       resolve({
         ...base,
-        exitCode,
-        signal: patch.signal ?? null,
-        timedOut,
-        skipped: patch.skipped === true,
-        missing: patch.missing === true,
-        truncated,
-        durationMs: Math.max(0, now() - startedAt),
-        outputTail,
-        error: patch.error ?? null,
-        ok: patch.skipped !== true && timedOut !== true && patch.error === undefined && exitCode === 0,
+        ...shapeCheckResult({ patch, stdout, stderr, timedOut, truncated, startedAt, endedAt }),
       })
     }
 

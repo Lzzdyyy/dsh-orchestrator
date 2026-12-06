@@ -13,7 +13,15 @@ const FAILED_DEP = new Set(['failed', 'cancelled', 'orphaned'])
 const MAX_DEPENDS = 20
 
 const labelOf = statusLabel
-const short = (value, max = 100) => {
+/**
+ * 摘要：只取第一行、去首尾空白，超长截断加省略号。
+ *
+ * 这里是**唯一实现**（原 `src/tools/shared.js` 另有一份逐字相同的副本，默认上限 40）：
+ * 那边改成 `import { short as shortText } from '../deps.js'` 再 `export const short = (value, max = 40) => shortText(value, max)`
+ * ——注意别直接 re-export：`task-list.js` 有两处依赖默认上限 40，直接 re-export 会把截断从 40 字放宽到 100 字。
+ * `src/panel-actions.js` 的同名小工具**不合并**：它把全部空白压成一个空格（跨行摘要），与这里「只取第一行」语义不同。
+ */
+export const short = (value, max = 100) => {
   const text = String(value ?? '').split('\n')[0].trim()
   return text.length > max ? `${text.slice(0, max)}…` : text
 }
@@ -71,6 +79,23 @@ export function dependencyState(db, task) {
 }
 
 /**
+ * 单个 waiting_dep 任务的判定（纯）：只回答「该走哪条路」，写库 / 入队 / 日志全留在调用点。
+ *
+ * `blockedByWriteDomain` 是**惰性**回调：只有依赖全部就绪（ready）时才调用，
+ * 与旧口径一致——缺前置 / 前置失败 / 还没就绪的任务根本不会去问写域。
+ *
+ * @param {{missing: Array, failed: Array, ready: boolean}} state dependencyState(db, task)
+ * @param {() => boolean} blockedByWriteDomain 返回 `true` = 写域被占，不迁移、不入队
+ * @returns {'fail-missing' | 'fail-failed' | 'wait' | 'defer' | 'promote'}
+ */
+function promoteDecision(state, blockedByWriteDomain) {
+  if (state.missing.length > 0) return 'fail-missing'
+  if (state.failed.length > 0) return 'fail-failed'
+  if (!state.ready) return 'wait'
+  return blockedByWriteDomain() === true ? 'defer' : 'promote'
+}
+
+/**
  * 把 waiting_dep 任务推进到 pending（依赖全 done）或 failed（依赖失败/丢失）；
  * 循环到稳定，才能把失败沿依赖链传播下去。返回晋升/失败的任务 id。
  *
@@ -88,7 +113,8 @@ export function promoteDependents(db, { enqueue = () => {}, log = () => {}, canP
     let changed = false
     for (const task of waiting) {
       const state = dependencyState(db, task)
-      if (state.missing.length > 0) {
+      const decision = promoteDecision(state, () => typeof canPromote === 'function' && canPromote(task) === false)
+      if (decision === 'fail-missing') {
         // 用户面零裸编号：缺前置时**不**把 id 写进原因（它还会出现在 task_status 的「原因」行）。
         const reason = `前置任务已不存在（可能被删除）：${state.missing.length} 个`
         transition(db, task.id, 'failed', { error: reason })
@@ -97,7 +123,7 @@ export function promoteDependents(db, { enqueue = () => {}, log = () => {}, canP
         log('task.dep.failed', { taskId: task.id, detail: { reason, missing: state.missing.map(item => item.id) } })
         continue
       }
-      if (state.failed.length > 0) {
+      if (decision === 'fail-failed') {
         const names = state.failed.map(dep => `「${taskLabelWithRef(dep)}」（${labelOf(dep.status)}）`).join('、')
         const reason = `前置任务未完成：${names}`
         transition(db, task.id, 'failed', { error: reason })
@@ -106,8 +132,8 @@ export function promoteDependents(db, { enqueue = () => {}, log = () => {}, canP
         log('task.dep.failed', { taskId: task.id, detail: { reason } })
         continue
       }
-      if (!state.ready) continue
-      if (typeof canPromote === 'function' && canPromote(task) === false) {
+      if (decision === 'wait') continue
+      if (decision === 'defer') {
         deferred.push(task.id)
         log('task.dep.deferred', { taskId: task.id, detail: { reason: 'write-domain', dependsOn: task.depends_on } })
         continue

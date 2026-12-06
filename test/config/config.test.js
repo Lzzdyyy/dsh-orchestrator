@@ -24,7 +24,11 @@ test('记忆/快照配置合法覆盖，非法值回落', () => {
   assert.equal(config.memoryInject, false)
   assert.equal(config.memoryLimit, 7)
   assert.equal(config.snapshotRetentionDays, 3)
-  const bad = loadConfig({ memoryLimit: 0, snapshotRetentionDays: Number.NaN })
+  // 越下界（0 / 负数 / (0,1)）夹到下界 1，与其余数值键同一口径；非有限数仍回落默认。
+  const low = loadConfig({ memoryLimit: 0, snapshotRetentionDays: -3 })
+  assert.equal(low.memoryLimit, 1)
+  assert.equal(low.snapshotRetentionDays, 1)
+  const bad = loadConfig({ memoryLimit: Number.NaN, snapshotRetentionDays: Number.NaN })
   assert.equal(bad.memoryLimit, 3)
   assert.equal(bad.snapshotRetentionDays, 7)
   assert.equal(loadConfig({ memoryInject: 'no' }).memoryInject, true)
@@ -122,7 +126,9 @@ test('专家角色库：配置了但 worker 形状非法的角色逐个 warn（�
 test('loadConfig 覆盖合法值、忽略非法值', () => {
   const config = loadConfig({ staleMinutes: 10, memoryLimit: 0 })
   assert.equal(config.staleMinutes, 10)
-  assert.equal(config.memoryLimit, 3)
+  // 越下界夹到下界 1（与其余数值键同口径）；非有限数才回落默认。
+  assert.equal(config.memoryLimit, 1)
+  assert.equal(loadConfig({ memoryLimit: Number.NaN }).memoryLimit, 3)
 })
 
 test('loadConfig 无参调用返回默认值', () => {
@@ -170,7 +176,9 @@ test('workerPreset 默认 worker 预设；合法覆盖去空格；非法 id 回�
 test('maxQueue 默认 50，非法回落；autoResumeQueue 默认开', () => {
   assert.equal(loadConfig({}).maxQueue, 50)
   assert.equal(loadConfig({ maxQueue: 3 }).maxQueue, 3)
-  assert.equal(loadConfig({ maxQueue: 0 }).maxQueue, 50)
+  // 越界夹到边界（1–10000，与字段表同源）；非数字/非有限数回落默认。
+  assert.equal(loadConfig({ maxQueue: 0 }).maxQueue, 1)
+  assert.equal(loadConfig({ maxQueue: 99999 }).maxQueue, 10000)
   assert.equal(loadConfig({ maxQueue: 'x' }).maxQueue, 50)
   assert.equal(loadConfig({}).autoResumeQueue, true)
   assert.equal(loadConfig({ autoResumeQueue: false }).autoResumeQueue, false)

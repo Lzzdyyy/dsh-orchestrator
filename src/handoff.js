@@ -190,30 +190,48 @@ export function createHandoffLog({
   }
 }
 
-// 进程级 sink：与 `ledger.setTransitionObserver` 同一套做法——`closeDelivered` 有三个调用方，
-// 与其给每个调用方都加一个参数（还会漏），不如启动时接一次、测试里换成假上报器。
-// 没接（测试/未装配）时事件是静默 no-op：JSONL 是旁路，绝不能反过来影响交付。
-let sink = null
+// 交接事件上下文：每个上下文自带 sink，闭包内的状态互不可见。
+// 生产装配仍走模块级 `setHandoffSink`（默认上下文）——`closeDelivered` 有四个调用方，
+// 与其给每个调用方都加一个参数（还会漏），不如启动时接一次；测试/多装配场景可各自建上下文隔离。
+const normalizeSink = next => next !== null && typeof next === 'object' ? next : null
 
-/** 接上 JSONL 上报器（index.js 启动时调一次）。返回解绑函数（测试/卸载用）。 */
-export function setHandoffSink(next) {
-  const normalized = next !== null && typeof next === 'object' ? next : null
-  const previous = sink
-  sink = normalized
-  return () => { if (sink === normalized) sink = previous }
-}
-
-const emitViaSink = (method, task) => {
-  if (sink === null) return null
-  try {
-    const result = sink[method]?.(task)
-    return result ?? null
-  } catch {
-    return null
+/**
+ * 新建一个交接事件上下文（instance-scoped sink）。
+ * @param {object | null} [initialSink] 初始上报器（`delivered` / `confirmed` 两个方法）
+ * @returns {{ setSink: (next: object | null) => () => void,
+ *   delivered: (task: object) => object | null, confirmed: (task: object) => object | null }}
+ */
+export function createHandoffContext(initialSink = null) {
+  let sink = normalizeSink(initialSink)
+  const emit = (method, task) => {
+    if (sink === null) return null
+    try {
+      const result = sink[method]?.(task)
+      return result ?? null
+    } catch {
+      return null
+    }
+  }
+  return {
+    /** 接上 JSONL 上报器；返回解绑函数（恢复接上前的 sink）。 */
+    setSink(next) {
+      const normalized = normalizeSink(next)
+      const previous = sink
+      sink = normalized
+      return () => { if (sink === normalized) sink = previous }
+    },
+    delivered: task => emit('delivered', task),
+    confirmed: task => emit('confirmed', task),
   }
 }
 
+// 兼容路径：状态在默认上下文实例里（不再是裸的模块级 `let sink`），其它上下文与本上下文互不可见。
+const defaultHandoffContext = createHandoffContext()
+
+/** 接上 JSONL 上报器（index.js 启动时调一次）。返回解绑函数（测试/卸载用）。 */
+export const setHandoffSink = next => defaultHandoffContext.setSink(next)
+
 /** 任务进入 delivered（交付）→ 写 `task.handoff.delivered`。 */
-export const emitHandoffDelivered = task => emitViaSink('delivered', task)
+export const emitHandoffDelivered = task => defaultHandoffContext.delivered(task)
 /** 任务被确认完成 → 写 `task.handoff.confirmed`（幂等关闭不重复发）。 */
-export const emitHandoffConfirmed = task => emitViaSink('confirmed', task)
+export const emitHandoffConfirmed = task => defaultHandoffContext.confirmed(task)

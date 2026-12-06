@@ -16,7 +16,7 @@ import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from './role-service.js'
 
 /**
  * 已删除的配置键（P1-A 41 → 35、P2-2 35 → 28、0.25.0 29 → 22）→ 迁移提示。
- * 读到就 warn 一次（进程级按 key 去重），**值一律不回填**：旧配置不会「看起来还在」，
+ * 读到就 warn 一次（按配置实例去重，见 createConfigState），**值一律不回填**：旧配置不会「看起来还在」，
  * 而是明确告诉用户该改什么/哪个键已经不起作用。迁移说明见 CHANGELOG「0.23.0」段。
  */
 export const DEPRECATED_KEYS = Object.freeze({
@@ -48,21 +48,22 @@ export const DEPRECATED_KEYS = Object.freeze({
   worktreeBranchPrefix: '分支名改由 task_create.worktreeBranch 按 <type>/<slug> 传入（必填）；本次按默认值运行，请从 profile 删掉本键',
 })
 
-const warnedDeprecated = new Set()
-
-/** 测试用：清空「已 warn 过」的去重表（去重是进程级的，会跨用例生效）。 */
-export function resetDeprecatedKeyWarnings() {
-  warnedDeprecated.clear()
+/**
+ * 弃用键告警的去重表：每个配置实例一份，不再是模块级进程状态。
+ * 同一实例内同键只 warn 一次；跨多次 `loadConfig` 调用需要共享去重时把同一份 state 传入。
+ */
+export function createConfigState() {
+  return { warnedDeprecatedKeys: new Set() }
 }
 
-/** 命中旧键就各键 warn 一次；没有 onWarn（纯函数场景/单测）就静默。 */
-function warnDeprecatedKeys(raw, onWarn) {
+/** 命中旧键就各键 warn 一次（按 state 去重）；没有 onWarn（纯函数场景/单测）就静默。 */
+function warnDeprecatedKeys(raw, onWarn, warnedDeprecatedKeys) {
   if (typeof onWarn !== 'function') return
   if (raw === null || typeof raw !== 'object') return
   for (const [key, note] of Object.entries(DEPRECATED_KEYS)) {
     if (!Object.prototype.hasOwnProperty.call(raw, key)) continue
-    if (warnedDeprecated.has(key)) continue
-    warnedDeprecated.add(key)
+    if (warnedDeprecatedKeys.has(key)) continue
+    warnedDeprecatedKeys.add(key)
     onWarn(`dsh-orchestrator: 配置键 ${key} 已删除（${note}）；本次按默认值运行，请从 profile 里删掉它`)
   }
 }
@@ -86,14 +87,24 @@ const nonEmpty = (value, fallback) =>
 const positive = (value, fallback) =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 
-// 分钟数：只认正整数，1–1440（一天）；超界夹到边界，其余回落默认。
-const minutes = (value, fallback) => {
-  const valid = positive(value, undefined)
-  return valid === undefined ? fallback : Math.min(1440, Math.max(1, Math.floor(valid)))
-}
+/**
+ * 数值夹取：有限数夹到 [min, max]；不是有限数（缺省 / 字符串 / NaN / ±Infinity）回落 fallback。
+ *
+ * `floor`（默认 true）：整数键向下取整后夹取；比例类键（`contextPressureThreshold`）传 `false` 保留小数。
+ * 只负责「夹取 + 回落」这一件事：各调用点的**合法性口径不同**（有的先判 `> 0`），合法性判断留在调用点，
+ * 不要在这里替它们统一。
+ */
+const clampNumber = (value, min, max, fallback, { floor = true } = {}) =>
+  Number.isFinite(value) ? Math.min(max, Math.max(min, floor ? Math.floor(value) : value)) : fallback
 
-export function loadConfig(raw = {}, { onWarn } = {}) {
-  warnDeprecatedKeys(raw, onWarn)
+// 队列安全阀上界：与 `src/config-fields.js` 里 `maxQueue` 字段声明的区间（1–10000）同源。
+const MAX_QUEUE = 10_000
+
+// 分钟数：只认正整数，1–1440（一天）；超界夹到边界，其余回落默认。
+const minutes = (value, fallback) => clampNumber(positive(value, undefined), 1, 1440, fallback)
+
+export function loadConfig(raw = {}, { onWarn, state } = {}) {
+  warnDeprecatedKeys(raw, onWarn, (state ?? createConfigState()).warnedDeprecatedKeys)
   const config = { ...DEFAULTS }
   for (const key of Object.keys(DEFAULTS)) {
     config[key] = positive(raw?.[key], DEFAULTS[key])
@@ -114,22 +125,17 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
   if (config.roles !== '' && roles.length === 0 && typeof onWarn === 'function') {
     onWarn('dsh-orchestrator: 配置键 roles 没有解析出任何专家角色（应为 JSON 数组，每项含 id 与 responsibility）；本次按「没有角色」运行')
   }
-  config.maxQueue = Number.isFinite(raw?.maxQueue) && raw.maxQueue >= 1 ? Math.floor(raw.maxQueue) : 50
+  // 队列安全阀：1–10000，越界夹到边界，其余回落默认 50（与其余数值键同一口径）。
+  config.maxQueue = clampNumber(raw?.maxQueue, 1, MAX_QUEUE, 50)
   config.autoResumeQueue = raw?.autoResumeQueue !== false
   config.coordinatorSession = nonEmpty(raw?.coordinatorSession, undefined)
-  // 记忆注入默认开，只有显式 false 才关；条数限制在 1-10，快照保留 1-30 天。
+  // 记忆注入默认开，只有显式 false 才关；条数 1-10、快照保留 1-30 天（越界夹到边界，其余回落默认）。
   config.memoryInject = raw?.memoryInject !== false
-  config.memoryLimit = Number.isFinite(raw?.memoryLimit) && raw.memoryLimit >= 1
-    ? Math.min(10, Math.floor(raw.memoryLimit))
-    : DEFAULTS.memoryLimit
-  config.snapshotRetentionDays = Number.isFinite(raw?.snapshotRetentionDays) && raw.snapshotRetentionDays >= 1
-    ? Math.min(30, Math.floor(raw.snapshotRetentionDays))
-    : DEFAULTS.snapshotRetentionDays
+  config.memoryLimit = clampNumber(raw?.memoryLimit, 1, 10, DEFAULTS.memoryLimit)
+  config.snapshotRetentionDays = clampNumber(raw?.snapshotRetentionDays, 1, 30, DEFAULTS.snapshotRetentionDays)
   // 记忆生命周期（2026-11-29）：状态/快照类事实的过期天数（0 = 关闭，不写 expires_at）。
   // 启动时按当前值重算已有状态事实（不只影响新写入）；只碰 memories 事实层，不碰偏好单一事实源。
-  config.memoryStateTtlDays = Number.isFinite(raw?.memoryStateTtlDays)
-    ? Math.min(MAX_STATE_TTL_DAYS, Math.max(0, Math.floor(raw.memoryStateTtlDays)))
-    : DEFAULT_STATE_TTL_DAYS
+  config.memoryStateTtlDays = clampNumber(raw?.memoryStateTtlDays, 0, MAX_STATE_TTL_DAYS, DEFAULT_STATE_TTL_DAYS)
   // 每日日报默认关闭；配置 HH:MM 才启用（例如 "09:00"）。
   config.digestAt = typeof raw?.digestAt === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.digestAt.trim())
     ? raw.digestAt.trim()
@@ -154,34 +160,31 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
   config.worktreePolicy = WORKTREE_POLICIES.includes(raw?.worktreePolicy) ? raw.worktreePolicy : 'auto'
   // 分支前缀（worktreeBranchPrefix）0.35.0 起删除：名字归协调者（task_create.worktreeBranch）。
   // 「近期活跃分支」窗口（天）：1–90，越界夹到边界，非法回落 7。
-  config.worktreeRecentDays = Number.isFinite(raw?.worktreeRecentDays)
-    ? Math.min(90, Math.max(1, Math.floor(raw.worktreeRecentDays)))
-    : 7
+  config.worktreeRecentDays = clampNumber(raw?.worktreeRecentDays, 1, 90, 7)
   // 偏好（审计 §5.3 待定项 3）：**字数为主约束、条数为安全阀**。
   // 纯条数防不住「一条 2000 字」，纯字数防不住「100 条各 10 字」的碎片化。
   // 条数上限 P2-2 起固定为 preferences.js 的 DEFAULT_MAX_ITEMS（12），只留字数可配。
   // preferencesInject:false 让整段消失（默认开：出厂种子就是给协调者用的）。
   config.preferencesInject = raw?.preferencesInject !== false
-  config.preferencesMaxChars = Number.isFinite(raw?.preferencesMaxChars)
-    ? Math.min(4000, Math.max(200, Math.floor(raw.preferencesMaxChars)))
-    : DEFAULT_PREFERENCE_MAX_CHARS
+  config.preferencesMaxChars = clampNumber(raw?.preferencesMaxChars, 200, 4000, DEFAULT_PREFERENCE_MAX_CHARS)
   // 协调者 policy 渲染（C3）：两个键都只影响提示词渲染，不改变执行层行为。
   // 预算口径 2000–20000：低于 2000 连「硬规则 + 拍板流程」都放不下（这两段永不降级），
   // 高于 20000 没有实际意义（八段全量约 7.6k）。非法值回落默认，不让坏配置把 policy 渲染成空。
-  config.policyMaxChars = Number.isFinite(raw?.policyMaxChars)
-    ? Math.min(POLICY_MAX_CHARS_MAX, Math.max(POLICY_MAX_CHARS_MIN, Math.floor(raw.policyMaxChars)))
-    : POLICY_MAX_CHARS_DEFAULT
+  config.policyMaxChars = clampNumber(raw?.policyMaxChars, POLICY_MAX_CHARS_MIN, POLICY_MAX_CHARS_MAX, POLICY_MAX_CHARS_DEFAULT)
   // 档位只有两档：full（八段全渲染）/ minimal（只留硬规则 + 拍板流程）；拼错一律回落 full
   // （宁可多渲染，也不要因为一个拼写错误让协调者丢掉判断口径）。
   config.promptProfile = POLICY_PROFILES.includes(raw?.promptProfile) ? raw.promptProfile : POLICY_PROFILE_DEFAULT
   // 主会话上下文压力提醒（0.25.0）：**插件自己的提醒阈值**，与宿主 compaction-basic 的
   // thresholdRatio（默认 0.8）无关——改这里不会改变宿主压缩行为，只决定什么时候弹问题卡。
   // 口径：0.1–0.95，越界夹到边界，非法值（非数字/非正数）回落默认 0.4。
+  // 它是**比例**，不能向下取整（0.75 夹完仍是 0.75），所以 clampNumber 传 `floor: false`。
   // 注意它**不是**判定「要不要压缩」的阈值（插件不压缩），只是提醒用户的触发点。
-  const threshold = positive(raw?.contextPressureThreshold, CONTEXT_PRESSURE_THRESHOLD_DEFAULT)
-  config.contextPressureThreshold = Math.min(
+  config.contextPressureThreshold = clampNumber(
+    positive(raw?.contextPressureThreshold, CONTEXT_PRESSURE_THRESHOLD_DEFAULT),
+    CONTEXT_PRESSURE_THRESHOLD_MIN,
     CONTEXT_PRESSURE_THRESHOLD_MAX,
-    Math.max(CONTEXT_PRESSURE_THRESHOLD_MIN, threshold),
+    CONTEXT_PRESSURE_THRESHOLD_DEFAULT,
+    { floor: false },
   )
   // 能力包（0.32.0）：三个布尔开关。默认「启用 + 面板可见 + Desktop-only」；
   // 只有显式 false / true 才改（与 autoResumeQueue 同口径，非法值与不传等价）。
