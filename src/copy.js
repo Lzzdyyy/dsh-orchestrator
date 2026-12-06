@@ -316,7 +316,7 @@ export const PARALLEL_LINES = Object.freeze({
   cost: '代价（并行前跟用户说清楚）：① 产物在各自分支的检出里，**合并由用户决定**——并行越多合并面越大，'
     + '别把同一批文件拆成两条并行；② 每个检出都是空目录，子会话要先装依赖'
     + '（`pnpm install` / `npm install` / `uv sync`，只装不升），第一个任务会慢一点；③ 并发 `git commit` 会争 `.git` 锁',
-  exceptions: '例外（不必隔离）：**只读任务**（`readOnly: true`）与**计划阶段**（`planFirst: true` 批准前）不改**仓库文件**（计划阶段只写 `$TMPDIR`/scratch 临时文件），'
+  exceptions: '例外（不必隔离）：**只读任务**（`sandbox: "readonly"`）与**计划阶段**（`gate: "plan"` 批准前）不改**仓库文件**（计划阶段只写 `$TMPDIR`/scratch 临时文件），'
     + '同目录并行也不冲突，直接派；**同一 worktree 检出永远只能一个任务在写**——'
     + '`worktreeMode:"continue"` 复用或同一条链上的任务必须 dependsOn 串行',
   align: '与三段口径的关系（一致，不互相推翻）：① 「同写域并发防护」默认**拒绝**同目录并行，'

@@ -173,7 +173,7 @@ test('出口：错误文案（工具层）零裸编号、零内部结构', async
 test('出口：计划文档（文件名 + 头部 + 回执）零裸编号', async () => {
   const mainDir = join(tempDir(), 'main')
   const { db, tools } = await setup({ mainDir })
-  const created = await asMain(tools, 'task_create', sampleBrief({ title: '计划出口', goal: 'g', planFirst: true }))
+  const created = await asMain(tools, 'task_create', sampleBrief({ title: '计划出口', goal: 'g', gate: 'plan' }))
   assert.doesNotMatch(created, BARE_ID, created)
   const ref = created.match(REF)[0]
   const task = listTasks(db)[0]

@@ -108,10 +108,18 @@ export function renderTaskDetail(task = {}, { dependencies = '', experience, art
   // 给用户的回复里自然会用名称；台账内部编号（t-xxxx）仍然一个字都不出现。
   const title = single(brief.title ?? task.title)
   const ref = text(task.ref)
+  // 阶段 2：原子字段 + 两个推导事实的投影。存量任务（brief 无新键）按台账三列与计划状态现算，口径与创建期一致。
+  const sandbox = text(brief.sandbox) !== '' ? text(brief.sandbox) : (readOnly ? 'readonly' : (brief.access === 'full' || task.access === 'full' ? 'full' : 'write'))
+  const gate = text(brief.gate) !== '' ? text(brief.gate) : (planTask ? 'plan' : 'none')
+  const rootsGranted = sandbox !== 'readonly' && !(gate === 'plan' && planning)
+  const writableRoot = rootsGranted ? 'target' : 'none'
+  const artifactDir = rootsGranted ? 'staging' : 'none'
+  const modeSource = text(brief.modeSource)
   const lines = [
     `任务：${title === '' ? '（未命名）' : title}（${ref === '' ? '引用未生成' : ref}）`,
     `状态：${statusLabel(task.status)}${readOnly ? '｜只读' : (fullAccess ? '｜完整访问' : '')}`,
     `目标：${text(brief.goal ?? task.goal)}`,
+    `执行模式：sandbox=${sandbox}｜gate=${gate}｜可写根=${writableRoot}｜产物目录=${artifactDir}${modeSource === '' ? '' : `｜来源=${modeSource}`}`,
   ]
   // 子会话自己的上次工具失败：只读快照，避免它把同一条被拒命令再试一遍。
   if (task.last_failure !== null && task.last_failure !== undefined) {

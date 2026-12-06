@@ -17,7 +17,10 @@ import { createTools } from '../../src/tools.js'
  *  2026-12-05 链可靠推进 A：`chain` 的描述文案从「带标记才自动放行」改成「默认有下游即自动放行、参数仅兼容」
  *  （`src/copy.js` 的 CHAIN_AUTO_TOOL_DESC），因此 task_create 指纹随之更新——只改描述文本，参数名/类型/enum 未动。 */
 const FINGERPRINTS = {
-  task_create: '9827dfce057a4526bdf0f6481dd54ba41a712f52f507e992618192dc175c3388',
+  // 2026-12-06 阶段 2（角色预设化）：权限参数面一次性切换——删 readOnly / planFirst / access 三字段，
+  // 加两个原子字段 sandbox（write/readonly/full）与 gate（none/plan），worktree / goalRounds 描述里的
+  // 互斥措辞跟着换；其余参数名/类型/枚举一字未动。
+  task_create: '3c86345077a492d097e04b0f750f75057708e73fde82f1f4bcd7a014d94999e3',
   task_list: '79067e52efd48f4f3af816c9cda860d4ad4d99fe9cbd555683778e739ceb095e',
   task_status: '61ed08508452326ff3b1e42320485b263a24b0320f2603cf880caa9ca8937e17',
   task_detail: '4ff73b6258b82c764a097651abd4595855ff4bb204b9c3d6953d71d487ef1bf3',
@@ -33,7 +36,8 @@ const FINGERPRINTS = {
   // 2026-12-05 内置角色 + 目录校验：描述改为「内置六角色 + 自定义角色 / 宿主目录校验 / save·delete 必带 revision」，
   // 并新增 `revision` 参数（整表乐观并发，与面板同一份判据）。
   // 2026-12-06 文案去工程术语：`worker` 描述里的「不钉路由」改成「默认继承 worker」，只改描述文本，参数名/类型未动。
-  role_manage: '20de9511905d94c4df58a6064ff96cb11a7605d3573bafc7597b5e1a1b8c5d9a',
+  // 2026-12-06 阶段 2：save 增两个可选枚举参数 sandbox / gate（角色默认），描述同步。
+  role_manage: '5062ddc7fba50d60ecc125e1d836f2681c6e10d1927882e580ce7cb4d5248839',
 }
 
 const fingerprintOf = parameters => createHash('sha256').update(JSON.stringify(parameters)).digest('hex')

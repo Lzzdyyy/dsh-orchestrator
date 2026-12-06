@@ -341,7 +341,7 @@ test('与超时 sweeper 互斥：先被超时收成 done(timeout) 后，自动�
 
 test('只读任务：chain 照常自动放行，read_only 与沙箱标记不变', async () => {
   const env = await setup()
-  await call(env.tools, 'task_create', { ...sampleBrief({ title: '只读上游' }), chain: CHAIN_AUTO, readOnly: true })
+  await call(env.tools, 'task_create', { ...sampleBrief({ title: '只读上游' }), chain: CHAIN_AUTO, sandbox: 'readonly' })
   const upstream = byTitle(env.db, '只读上游')
   await call(env.tools, 'task_create', { ...sampleBrief({ title: '只读下游' }), dependsOn: [upstream.id] })
   assert.equal(getTask(env.db, upstream.id).read_only, true)
@@ -355,7 +355,7 @@ test('只读任务：chain 照常自动放行，read_only 与沙箱标记不变'
 
 test('计划任务：chain 可创建，但不改计划批准路径（批准仍只认 action:approve）', async () => {
   const env = await setup()
-  await call(env.tools, 'task_create', { ...sampleBrief({ title: '计划链上游' }), chain: CHAIN_AUTO, planFirst: true })
+  await call(env.tools, 'task_create', { ...sampleBrief({ title: '计划链上游' }), chain: CHAIN_AUTO, gate: 'plan' })
   const task = byTitle(env.db, '计划链上游')
   assert.equal(task.plan_first, true)
   assert.equal(task.brief.chain, 'auto')

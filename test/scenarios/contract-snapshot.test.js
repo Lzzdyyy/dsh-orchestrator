@@ -71,8 +71,11 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
       role: { type: 'string' },
       acceptance: { type: 'array', items: 'string' }, checks: { type: 'array', items: 'object' },
       refs: { type: 'array', items: 'string' }, user_verbatim: { type: 'string' }, teamTaskId: { type: 'string' },
-      target: { type: 'string' }, readOnly: { type: 'boolean' }, planFirst: { type: 'boolean' },
-      access: { type: 'string', enum: ['full'] }, dependsOn: { type: 'array', items: 'string' },
+      target: { type: 'string' },
+      // 阶段 2：权限参数面换成两个原子字段（readOnly / planFirst / access 真删）。
+      sandbox: { type: 'string', enum: ['write', 'readonly', 'full'] },
+      gate: { type: 'string', enum: ['none', 'plan'] },
+      dependsOn: { type: 'array', items: 'string' },
       // 链式自动放行（用户 2026-11-23 拍板）：只认 'auto'，标记只进 brief 快照。
       chain: { type: 'string', enum: ['auto'] },
       group: { type: 'string' }, goalRounds: { type: 'number' }, writeScopes: { type: 'array', items: 'string' },

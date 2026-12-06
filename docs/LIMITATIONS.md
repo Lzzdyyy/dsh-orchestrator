@@ -31,7 +31,7 @@
 - **brief 只有引用和指引，详情要自己取（T1）**：brief 只有 `【任务引用】`（`tk-`）+ 三条回报指引；子会话第一个动作应当是 `task_detail`。若它跳过，只能靠 `get_goal` 与自身上下文；前提是工具表里有 `task_detail`——换成自带 allow 名单的 `workerPreset` 时要把它列进 allow。
 - **子会话不能直接问用户**：`userQuestions.ask` 的 `assertLiveRoot` 对 `origin === 'subagent'` 抛 `DELEGATED_CALLER`。要拍板只能交回协调者：`blocked`/`needs_auth` 带 `question` + `options`；`done` **不支持** `question`/`options`（`clearTaskQuestion` 会把它们清空），要点必须写进 `summary`。
 - **`blocked` 上报不等于授权**：它只是把决策点交回协调者；子会话不能因为「报过 blocked」就自行推进，也不能拿它绕过推送前双审查或人工确认门禁。
-- **检查跑在宿主进程，不是沙箱**：`checks` 按宿主权限执行（命令只来自协调者的 `task_create`，子会话无法注入）。cwd 固定为任务 target / 检出目录，**不继承主会话目录**；没有 `target` 或 `readOnly` 的任务不接受 `checks`。环境差异（命令不存在、CI 专用命令）用 `skipIfMissing`，不是绕过闸门。
+- **检查跑在宿主进程，不是沙箱**：`checks` 按宿主权限执行（命令只来自协调者的 `task_create`，子会话无法注入）。cwd 固定为任务 target / 检出目录，**不继承主会话目录**；没有 `target` 或 `sandbox:'readonly'` 的任务不接受 `checks`。环境差异（命令不存在、CI 专用命令）用 `skipIfMissing`，不是绕过闸门。
 - **Windows 上 `pnpm`/`npm`/`npx`/`yarn` 是 `*.cmd` shim**：无扩展名命令先按 PATH × PATHEXT 找到真实 `.cmd`/`.exe` 入口（同名的无扩展名 bash shim 不认），`.cmd`/`.bat` 经 ComSpec `/d /s /c` 执行、命令行从 argv 逐项转义；解析不到时按「命令不存在」记账，错误里列出查找过的候选路径（不再只是干巴巴一句 ENOENT）。参数里带**双引号或控制字符**时直接判失败：cmd 没有引号转义语法，拼下去就是注入面——这类参数请改用 `.exe` 入口或去掉（`skipIfMissing` 不覆盖这种情况）。
 - **超时/失败语义**：超时先 SIGTERM、5 秒后 SIGKILL；失败即拒绝交付（状态不变），**确认交付与超时 sweeper 都不重跑**检查。**配了 `checks` 的任务必须 `task_report({status:'done'})` 才算交付**：子会话自然结束（`completed`）时结算会先查「本轮通过验收的证据」（`acceptance.ok` 且 `attempts` 匹配），没有就落 `failed` 并写明「验收未执行/本轮未通过」，用 `resume` 续跑补报或 `retry` 重派；`aborted`/`error`/`refusal` 与只报过 `progress` 的 `orphaned` 不受影响。
 - **worktree 装依赖提示只是「允许装」**：`【worktree 依赖】` 只在隔离任务里出现，措辞限定「只安装不升级」；插件不代为执行、不保证锁文件不变。
@@ -86,7 +86,7 @@
 - **钉只读 ≠ 锁权限**：协调者会话的 `permission preset` 显式钉成宿主出厂预设 `read-only`（沙箱只读 + 审批 ask），徽标与实际工具面一致。但宿主没有锁权限选择器的 API：`/permission` 或输入区选择器**仍能切走**（宿主 `locked` 只针对 agent 预设的 `agentPresets.select`，不覆盖权限预设），插件只在下次「打开主会话」、adopt、协调者 `agent/created` 重建时把漂移拉回（`main.session.permission-pinned`）。用户切走后到下一个观察点之前，徽标如实显示他选的值。
 - **需要宿主预设表含 `read-only`**：DSH 出厂表（`@deepseek-ai/dsh-permission-presets` 在 0.2.2 系列 profile 里）有 `read-only`（沙箱只读 + 审批 ask）。被改成只剩 `workspace-write`/`danger-full-access` 的 profile 里 `set` 会抛 `unknown preset`，插件记 `main.session.permission-pin-failed` 并保持宿主默认徽标——不挡打开主会话、不挡派单。
 - **旧主会话与升级**：升级前创建的主会话仍是 `workspace-write`；下次打开、重启后协调者 `agent/created`、或 adopt 时钉成只读。插件不改宿主全局 `permission.defaultPreset`（那会连普通新会话一起变只读）。
-- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `src/dispatch.js` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`access:'full'` 照旧 `danger-full-access`。
+- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `src/dispatch.js` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
 
 ## 主会话上下文维护（0.25.0）
 
@@ -110,7 +110,7 @@
 - 四个实际工具为 `schedule_create`/`schedule_list`/`schedule_view`/`schedule_edit`，没有单独 delete/pause/enable；仅核实 **0.2.2-rc.3** 的 RRULE/target/depth 契约，旧 `schedule_update`/`schedule_delete` 不兼容，不提供假工具或自动适配。
 - **Host-wide**：可管理其他会话创建的任务；写操作必须用户**明确授权**、确认目标与范围，日期/时间/时区不明先问；宿主提示不是对用户意图的硬验证。编辑用最新 `updatedAt` 为 `expectedUpdatedAt`，冲突先重读。
 - **本次自动编排只支持 `this_session`**：「这个会话」= **创建自动化时所在的协调者会话**（面板会带当前会话 id，服务端校验它仍是协调者名单成员；未带时回落主协调者）。`new`/`new_once` 是普通 root 会话，不在名单里，不能 `task_create`；目标会话退出名单后该自动化到点没人处理（面板标「目标会话已不是协调者」，不自动改授权），也不转发、不自改名单。
-- **默认 worker 不开放**，`access:full` 不增加工具、不绕过委派校验或审批。自定义组合可能有 schema，但宿主委托 depth 校验仍返回 `subagent_session`（冷恢复/full 也不能绕过）。
+- **默认 worker 不开放**，`sandbox:'full'` 不增加工具、不绕过委派校验或审批。自定义组合可能有 schema，但宿主委托 depth 校验仍返回 `subagent_session`（冷恢复/full 也不能绕过）。
 - `coordinatorSession` 自定义组合不强行换预设：仅已有原生工具才可用。缺 Schedule 服务/定义在主会话边界给去重 warning 与能力缺失 policy，恢复后再检查；编排继续，不能模拟自动化成功。
 - Host 必须运行；回执只代表投递，不代表模型/子任务完成。崩溃可能重复投递，删除不撤回已排队消息，不承诺 exactly-once。
 - 回滚插件不会自动清除已授权的原生自动化；安装/加载与彻底重启另需授权（刷新页面不足）。
@@ -121,7 +121,7 @@
 - rc.3 子会话沙箱根取父会话目录（平台缺陷）：插件给 target 登记可写根，但 Windows 上只对 harness 文件工具（read/write/edit）生效，`pwsh`/`bash` 写 target 仍被拒；`target` 不要用符号链接。
 - worker 不强制 chdir：`danger-full-access` 下模型给目标目录外的绝对路径仍可能写成功；硬约束只能调回 `workspace-write`。
 - 升级 DSH 后必须重跑 `docs/probes/*` 契约探针（平台入参形状变过 rc.1 → rc.3）。
-- **per-task 完整访问（`access:'full'`）**：等于本会话 `sandbox/mode = danger-full-access`，`fs`/`pwsh`/`bash` 全部解封——**写权限等于模型能改的一切**，没有额外护栏。首回合窗口同样存在。平台在派发时把父会话自己的沙箱覆盖按 `source:'delegation'` 种进子会话：父会话是 `danger-full-access` 时**所有**子任务默认完整访问（不是插件给的，`access` 只能往上设）。Windows 下只解除沙箱，**不解除平台审批/权限预设**，也不改 `chdir`。
+- **per-task 完整访问（`sandbox:'full'`）**：等于本会话 `sandbox/mode = danger-full-access`，`fs`/`pwsh`/`bash` 全部解封——**写权限等于模型能改的一切**，没有额外护栏。首回合窗口同样存在。平台在派发时把父会话自己的沙箱覆盖按 `source:'delegation'` 种进子会话：父会话是 `danger-full-access` 时**所有**子任务默认完整访问（不是插件给的，`sandbox` 只能往上设）。Windows 下只解除沙箱，**不解除平台审批/权限预设**，也不改 `chdir`。
 - **子会话工具失败监听的三条边界**：① 外部子会话（codex / claude code / ACP / DSH-SDK 独立进程）的工具事件不在本进程，插件收不到，只能靠子会话自报（W1 要求权限/环境失败用 `task_report.failure` 结构化上报）；② 判定靠 stderr 文本兜底，模型自己往 stderr 打「Permission denied」会被判 denied——通知写「疑似」，插件不改任务状态、不自动重派；③ 去重表只在内存，`(taskId, tool, category)` 的 10 分钟窗口不落库，插件重启后同一失败允许再报一次（窗口是固定常量，没有配置键）；任务行只保留最近一次结构化快照，不存历史。
 
 ## 协调者读产物（`read_workspace`）
@@ -136,7 +136,7 @@
 
 ## 协调者不读整机文件（read/glob/grep 已移除）
 
-- **读取面只有 `read_workspace`**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭，无开关），工具表里没有 `read` / `glob` / `grep`。要读整机文件、检索或核对代码就派一条 `readOnly:true` 子任务（走 `task_create` 的台账与验收），协调者自己只读工作区 ∪ 已登记产物；凭据类文件（`~/.dsh/.credentials.yaml`、`.env`、SSH key、token）不读进主会话，也没有执行层拦截。
+- **读取面只有 `read_workspace`**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭，无开关），工具表里没有 `read` / `glob` / `grep`。要读整机文件、检索或核对代码就派一条 `sandbox:'readonly'` 子任务（走 `task_create` 的台账与验收），协调者自己只读工作区 ∪ 已登记产物；凭据类文件（`~/.dsh/.credentials.yaml`、`.env`、SSH key、token）不读进主会话，也没有执行层拦截。
 - **直连子代理工具只允许子会话用**：`subagent_codex` / `subagent_claude_code` 会跳过台账、验收与回报，所以 L1 要求协调者只走 `task_create`，`COORDINATOR_DENY` 与预设 `deny` 同时硬拦；worker 预设不遮，子会话照常可用。需要这类能力就派子任务。
 - **IM / 外发风险**：读进上下文的正文可能随「最终助手文字」同步到外部且不可撤回（与 `read_workspace` 同一条风险）。涉密文件不要读进主会话。
 - **写仍然没有工具**：协调者预设没挂 `tool-fs` / `tool-bash` / `tool-pwsh`，写路径只由钉死的 `read-only` 权限预设（沙箱写全拒）兜底，**不是**「审批门禁」；用户手切 `full` 也不改工具面。
@@ -147,7 +147,7 @@
 
 - **状态能力表只有一份**（`src/status-facts.js` 的 `STATUS_CAPS`）：新增状态只改这张表，其余引用自动跟上。**死边已删**：`running→done`、`orphaned→pending` 从未有调用点（要「直接完成」走 `running→delivered→done`）；v0.24 反过来给 `resume` 重开了 `failed→running` / `orphaned→running` / `done→running`（`done` 只认 `close_reason='timeout'`）。
 - **`failed` 不是流程终态但已收尾**：`terminal:false`（能重派）、`releases:true`（释放资源）；对失败任务「停止」是幂等成功（`already:true`），不会被改成「已取消」。
-- **续跑（`resume`）的边界**：只续 `failed` / `orphaned` / 自动收尾的 `done`（超时 `timeout` 与链式自动放行 `chain`）；`cancelled`（用户主动停）与**人确认过的** `done`（`coordinator` / `panel`）不续。只读/计划任务续跑后沙箱仍按原样（`readOnly` 就还是只读）；历史消息 > 60 条只**建议** `retry`（冷恢复要重放历史，可能比新派贵），不拦截；子会话不可达时报错回退、**不静默新建任务**。
+- **续跑（`resume`）的边界**：只续 `failed` / `orphaned` / 自动收尾的 `done`（超时 `timeout` 与链式自动放行 `chain`）；`cancelled`（用户主动停）与**人确认过的** `done`（`coordinator` / `panel`）不续。只读/计划任务续跑后沙箱仍按原样（`sandbox:'readonly'` 就还是只读）；历史消息 > 60 条只**建议** `retry`（冷恢复要重放历史，可能比新派贵），不拦截；子会话不可达时报错回退、**不静默新建任务**。
 - **自动续跑只覆盖 `stopReason=error`、且只有 1 次**（预算只记自动续跑，手动 resume 不占）：`max-tokens` / `refusal` 仍直接落 `failed`；`delivery_pending`（已交付待收集）与无会话/检出已清的任务不自动续跑。用尽或投递失败落 `waiting_user`（带问题/选项），下游保持 `waiting_dep` 不连坐；要接着做用 `task_message` 追加消息（= 续跑原会话），确认跑偏才 `retry`。
 - **worktree 状态转移会校验**（`WORKTREE_TRANSITIONS`）：非法转移抛错而不是静默写入。
 - **提示词五层各有独占职责**（`src/prompt-layers.js` 的 `PROMPT_LAYERS`）；`layerViolations` 是机器可读归层探针，测试用它防「删掉的重叠又抄回来」。
@@ -170,7 +170,7 @@
 - **文档版本**：`plan_save`/`artifact_save` 保存新版本，批准以最新计划路径为准；没有版本对比或审批流 UI。产物目录绑定创建时主会话工作区，后续不重定位；历史路径不搬移。
 - **文档保存是宿主受限工具，不是沙箱写例外**：校验任务归属、名称与固定产物根；只读任务不能用文件工具或 shell 绕过工作区只读；计划阶段可写 `$TMPDIR`/scratch，但写仓库同样会被拒。
 - **计划阶段的可写面无法再窄化**：`workspace-write` 的根 = 子会话 `header.cwd`（指挥舱）+ 登记的 target 可写根 + `/tmp` + `os.tmpdir()`，宿主按 mode 门禁给整套，插件没法只放行 scratch——所以计划阶段能写指挥舱 `workspace/`（含 artifacts 暂存），但产物真源 `artifact-store/` 在 workspace 之外、仍不可写。可接受但不理想。
-- **两处真相**：平台会话日志的 `plan/mode` 是运行期事实，台账 `plan_state` 是编排视图；重启/压缩后平台投影会恢复，台账靠续派/终态事件对齐，极端时序下可能短暂滞后。`planFirst` 与 `readOnly` 创建期互斥。
+- **两处真相**：平台会话日志的 `plan/mode` 是运行期事实，台账 `plan_state` 是编排视图；重启/压缩后平台投影会恢复，台账靠续派/终态事件对齐，极端时序下可能短暂滞后。`gate:'plan'` 与 `sandbox:'readonly'` 创建期互斥。
 
 ## worktree 隔离（P9）
 

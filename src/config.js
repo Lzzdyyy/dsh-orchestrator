@@ -12,6 +12,7 @@ import {
   POLICY_MAX_CHARS_DEFAULT, POLICY_MAX_CHARS_MAX, POLICY_MAX_CHARS_MIN, POLICY_PROFILE_DEFAULT, POLICY_PROFILES,
 } from './prompt-layers.js'
 import { pickWorkerPin, workerPinProblem } from './worker-authorizer.js'
+import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from './role-service.js'
 
 /**
  * 已删除的配置键（P1-A 41 → 35、P2-2 35 → 28、0.25.0 29 → 22）→ 迁移提示。
@@ -200,6 +201,8 @@ export function loadConfig(raw = {}, { onWarn } = {}) {
  *   - `worker`：可选，只认 provider/model/reasoningEffort 三键、值必须非空且无首尾空白
  *     （判据与派发期形状校验同源，见 worker-authorizer 的 workerPinProblem）；形状非法时**保留职责、
  *     只丢默认路由**（等价于「没配 worker」），并按下述口径 warn，不静默。
+ *   - `sandbox` / `gate`：可选的角色默认（枚举与 `task_create` 同源）；取值非法时**保留角色、
+ *     只丢这一键**（等价于「不提供默认」）并 warn，不静默。
  * 非法项（非对象 / id 不合法 / 职责为空 / 重复 id）一律丢弃；整串解析不出角色时返回 `[]`。
  * @param {unknown} text 配置里的 JSON 字符串。
  * @param {{ onWarn?: (message: string) => void }} [options] 告警出口（load 期传 loadConfig 的 onWarn）
@@ -231,11 +234,24 @@ export function parseRoles(text, { onWarn } = {}) {
       onWarn(`dsh-orchestrator: 专家角色「${name}」的 worker 形状非法（${problem}）；已保留职责、忽略默认路由`)
     }
     const worker = problem === undefined && item.worker !== undefined ? pickWorkerPin(item.worker) : undefined
+    // 角色默认两键（阶段 2）：只做枚举形状校验；非法值丢键 + warn，角色本身保留。
+    const mode = {}
+    for (const [key, values] of [['sandbox', ROLE_SANDBOX_VALUES], ['gate', ROLE_GATE_VALUES]]) {
+      if (item[key] === undefined) continue
+      if (typeof item[key] === 'string' && values.includes(item[key])) {
+        mode[key] = item[key]
+        continue
+      }
+      if (typeof onWarn === 'function') {
+        onWarn(`dsh-orchestrator: 专家角色「${name}」的 ${key} 取值非法（只接受 ${values.join(' / ')}）；已忽略该键`)
+      }
+    }
     roles.push({
       id,
       name,
       responsibility,
       ...(worker === undefined ? {} : { worker }),
+      ...mode,
     })
   }
   return roles

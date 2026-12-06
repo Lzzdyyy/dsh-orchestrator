@@ -314,12 +314,12 @@ test('原生自动化 policy 与文档锁住真实工具、授权及会话边界
     assert.match(text, /Host-wide/, `${file} 没写 Host-wide 边界`)
     assert.match(text, /明确授权|确认时间/, `${file} 没写「需要用户明确授权」`)
   }
-  // access:'full' 的边界说明：L1 不再重述，落点是 task_create.access 描述（工具面文档里也各有一份）。
-  const accessDesc = createTools({ db: {}, config: loadConfig({}) })
-    .find(tool => tool.name === 'task_create').parameters.properties.access.description
-  assert.match(accessDesc, /只改沙箱/, 'task_create.access 描述缺「只改沙箱」')
-  assert.match(accessDesc, /不增加工具/, 'task_create.access 描述缺「不增加工具」')
-  assert.match(accessDesc, /不绕审批/, 'task_create.access 描述缺「不绕审批」')
+  // 完整访问的边界说明：L1 不再重述，落点是 task_create.sandbox 描述（工具面文档里也各有一份）。
+  const sandboxDesc = createTools({ db: {}, config: loadConfig({}) })
+    .find(tool => tool.name === 'task_create').parameters.properties.sandbox.description
+  assert.match(sandboxDesc, /只改沙箱/, 'task_create.sandbox 描述缺「只改沙箱」')
+  assert.match(sandboxDesc, /不增加工具/, 'task_create.sandbox 描述缺「不增加工具」')
+  assert.match(sandboxDesc, /不绕审批/, 'task_create.sandbox 描述缺「不绕审批」')
   assert.equal(policy.includes('只改沙箱'), false, 'L1 不该再重复 access 的沙箱边界（落点是 schema）')
 })
 

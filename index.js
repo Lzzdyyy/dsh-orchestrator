@@ -631,6 +631,8 @@ export async function apply(ctx, rawConfig = {}) {
     onWarn: warnings,
     log: (event, fields) => logger.log(event, fields),
   })
+  // 角色预设通道：把生效角色表整表注册成宿主 agent 预设（缺服务 / 坏行只 warn，不阻断加载）。
+  await rolePresets.sync(currentRoles())
   const dispatcher = createDispatcher({
     subagents: host.subagents(),
     getAgent: resolveCoordinator,
@@ -773,6 +775,7 @@ export async function apply(ctx, rawConfig = {}) {
   // 角色库写入口 + 写闸门 + 面板/工具读口：src/wiring/roles.js。
   const { persistRoles, roleGuard, effectiveRoles, readRoles, readRolesCatalog, writeRoles } = wireRoles({
     ctx, currentRoles, resolveCoordinator, coordinatorAgentOf, resolvedCoordinatorIds, llmService,
+    onRolesSaved: () => rolePresets.sync(effectiveRoles()),
   })
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
@@ -872,6 +875,7 @@ export async function apply(ctx, rawConfig = {}) {
     for (const pack of builtinPackState) {
       try { await presetRegistry.unregister(pack.definition.id) } catch { /* 卸载期撤销失败不阻断 */ }
     }
+    try { await rolePresets.unregisterAll() } catch { /* 卸载期撤销失败不阻断 */ }
     try { db.close() } catch { /* 关闭失败不影响已完成的写入 */ }
   })
 }

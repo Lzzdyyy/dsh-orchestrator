@@ -20,7 +20,8 @@ export const BUILTIN_ROLES = Object.freeze([
     responsibility: '只读探索后交一份可执行计划：现状、步骤、风险、验收标准、待拍板项；'
       + '用 plan_save 落计划，遇到堵塞项如实报 blocked。不实现、不自批。',
     effortPreference: EFFORT_DELIBERATE,
-    taskMode: Object.freeze({ readOnly: true, planFirst: true }),
+    sandbox: 'write',
+    gate: 'plan',
   }),
   Object.freeze({
     id: 'research',
@@ -28,7 +29,8 @@ export const BUILTIN_ROLES = Object.freeze([
     responsibility: '只读取证：把事实、推断、未知分开写清，给出候选方案与各自的代价/风险和一条建议；'
       + '不改文件、不实现。',
     effortPreference: EFFORT_DELIBERATE,
-    taskMode: Object.freeze({ readOnly: true, planFirst: false }),
+    sandbox: 'readonly',
+    gate: 'none',
   }),
   Object.freeze({
     id: 'implement',
@@ -36,14 +38,16 @@ export const BUILTIN_ROLES = Object.freeze([
     responsibility: '按已批准的计划做最小必要改动：不扩大范围、不顺手重构无关代码；'
       + '改完自验（能跑检查就跑）并如实回报做了什么、没做什么。',
     effortPreference: EFFORT_EXECUTE,
-    taskMode: Object.freeze({ readOnly: false, planFirst: false }),
+    sandbox: 'write',
+    gate: 'none',
   }),
   Object.freeze({
     id: 'fix',
     name: '修复',
     responsibility: '先复现再定位根因，只做最小修复并验证；复现不了或没修好要如实说，不给猜出来的结论。',
     effortPreference: EFFORT_DELIBERATE,
-    taskMode: Object.freeze({ readOnly: false, planFirst: false }),
+    sandbox: 'write',
+    gate: 'none',
   }),
   Object.freeze({
     id: 'refactor',
@@ -51,34 +55,39 @@ export const BUILTIN_ROLES = Object.freeze([
     responsibility: '只改结构不改行为：先记基线（测试/可观察行为），小步推进、每步可回滚；'
       + '不顺手加功能、不改公开契约。',
     effortPreference: EFFORT_EXECUTE,
-    taskMode: Object.freeze({ readOnly: false, planFirst: false }),
+    sandbox: 'write',
+    gate: 'none',
   }),
   Object.freeze({
     id: 'review',
     name: '复核',
     responsibility: '独立只读复核：不改代码、不给自己签发通过；逐条区分阻断项、建议项与误报，并给出依据。',
     effortPreference: EFFORT_DELIBERATE,
-    taskMode: Object.freeze({ readOnly: true, planFirst: false }),
+    sandbox: 'readonly',
+    gate: 'none',
   }),
 ])
 
 /** 按 id 取内置角色定义；不是内置 id 返回 undefined。 */
 export const builtinRoleOf = id => (typeof id === 'string' ? BUILTIN_ROLES.find(role => role.id === id) : undefined)
 
-/** 只留落盘/快照共用的四个键（投影元数据一律不进）。 */
+/** 只留落盘/快照共用的六个键（投影元数据一律不进）。 */
 export const roleFieldsOf = role => ({
   id: role.id,
   name: role.name,
   responsibility: role.responsibility,
   ...(role.worker === undefined || role.worker === null ? {} : { worker: role.worker }),
+  ...(role.sandbox === undefined ? {} : { sandbox: role.sandbox }),
+  ...(role.gate === undefined ? {} : { gate: role.gate }),
 })
 
-/** 两个角色是否等价（只比四键；worker 逐字段比）。 */
+/** 两个角色是否等价（只比六键；worker 逐字段比）。 */
 export function sameRole(left, right) {
   if (left === undefined || right === undefined) return left === right
   const a = roleFieldsOf(left)
   const b = roleFieldsOf(right)
   if (a.id !== b.id || a.name !== b.name || a.responsibility !== b.responsibility) return false
+  if (a.sandbox !== b.sandbox || a.gate !== b.gate) return false
   if (a.worker === undefined || b.worker === undefined) return a.worker === undefined && b.worker === undefined
   return a.worker.provider === b.worker.provider
     && a.worker.model === b.worker.model
@@ -123,7 +132,7 @@ export function storedRolesOf(rows) {
 }
 
 /**
- * **投影表**：生效表 + 只读元数据（`builtin` / `overridden` / `effortPreference` / `taskMode`）。
+ * **投影表**：生效表 + 只读元数据（`builtin` / `overridden` / `effortPreference`）。
  * 这些字段只给 UI 与内置默认路由解析用，回传保存前必须由 `client/src/role-payload.js` 剥掉。
  */
 export function decorateRoles(rows) {
@@ -135,7 +144,6 @@ export function decorateRoles(rows) {
       builtin: builtin !== undefined,
       overridden: builtin !== undefined && !sameRole(row, builtin),
       effortPreference: builtin === undefined ? [] : [...builtin.effortPreference],
-      taskMode: builtin === undefined ? { readOnly: false, planFirst: false } : { ...builtin.taskMode },
     }
   })
 }

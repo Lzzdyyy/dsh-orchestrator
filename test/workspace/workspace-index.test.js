@@ -123,7 +123,7 @@ test('首次启动一次，老会话重开不欢迎，失败可重试、不并�
   assert.equal((await onboarding.start('new')).ok, true)
   assert.equal((await onboarding.start('new')).skipped, true)
   assert.equal(count, 1)
-  assert.match(ONBOARDING_PROMPT, /readOnly:true,worktree:false/)
+  assert.match(ONBOARDING_PROMPT, /sandbox:'readonly',worktree:false/)
   assert.match(ONBOARDING_PROMPT, /先向用户简短介绍/)
   db.close()
 })

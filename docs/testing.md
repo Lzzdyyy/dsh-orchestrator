@@ -22,7 +22,7 @@
 
 - **干净副本**：复核在 worktree / 干净 clone 上做，只认自己跑出来的输出，不采信开发自测数字；记录「命令 + 关键输出 + 未过项」。
 - **先 `pnpm install`**：`node_modules/` 不入库，新检出目录直接 `pnpm test` 会 `vite: not found`。
-- **沙箱**：`vite build` 要写 `dist/` 并 spawn 子进程，DSH 默认沙箱里可能被拒；用 `access:'full'` 的子任务跑构建，或交给 CI/终端。
+- **沙箱**：`vite build` 要写 `dist/` 并 spawn 子进程，DSH 默认沙箱里可能被拒；用 `sandbox:'full'` 的子任务跑构建，或交给 CI/终端。
 - **两个面**：**开发与安装 = Desktop**（桌面 GUI + 本地 `link:` 装插件，见 [CONTRIBUTING](CONTRIBUTING.md)）；**真机验收 = Web 测试 profile**（隔离 `DSH_HOME` + 临时 profile + 无头浏览器/HTTP 断言，见 §7.0）。能自动化的一律走 web profile，只有确实自动化不了的才请用户手工验（§7.4）。
 - **不碰真实数据**：涉及台账/日志的用例一律走临时 `DSH_HOME`（`test/helpers.js`），真机冒烟也用临时 home。
 
@@ -56,7 +56,7 @@
   brief 不越权定义交付语义、计划/完整访问的原子句只允许在 `src/copy.js` 定义一次。
 - `test/prompt/prompt-layers.test.js` 锁分层：L1 policy / W1 任务执行者 policy / L2 brief / L3 task_detail / L4 onboarding / 通知 hint 各自独占，
   `layerViolations` 防「删掉的重叠又抄回来」（L2 探针会抓「W1 的静态句被抄回 brief」）；brief 行数为 **2 行基准（只给引用），
-  有任务名 +1、`access:'full'` +1 → 2–4 行**，静态提示（上报 / 交付 / 装依赖 / 主动读 `context`）只在 W1 出现一次。
+  有任务名 +1、`sandbox:'full'` +1 → 2–4 行**，静态提示（上报 / 交付 / 装依赖 / 主动读 `context`）只在 W1 出现一次。
 - `test/plugin/index.test.js` 锁 W1 注入：`orchestrator:worker-policy` 的 `order` 是 131（与 L1 的 130 分开注册）、
   只命中 `tasks.session_id` 属于任务的子会话（协调者、无关会话、孙会话都拿到空串）；隔离任务（台账
   `worktree_state=created`）多一句装依赖授权。worker 预设 persona 只剩身份一句，不再内联 `WORKER_CONTEXT_HINT`。
@@ -141,7 +141,7 @@
 | 侧栏入口 | 入口从 `panellist` 改 `footer.action`（Bot 模式隐藏面板列表），再改「插件」下方启动器 | `e4bb07e`；CHANGELOG `0.13.0` |
 | 只读子任务 | 只写目标 child session 的 `sandbox/mode`、不注册可写根、续派仍只读、文案/徽标 | `f515a4a`；CHANGELOG `0.14.0` |
 | 两段式交付 | `delivered` 独立态、超时收成 `done`、确认/追问同源门控、`canClose` | CHANGELOG `0.14.0` |
-| `access:'full'` | 只接受 `'full'`、与只读/计划互斥、不继承、可观测 | `scripts/verify-access-full.mjs`；CHANGELOG `0.14.0` |
+| `sandbox:'full'` | 只接受 `'full'`、与计划闸门互斥、不继承、可观测 | `scripts/verify-access-full.mjs`；CHANGELOG `0.14.0` |
 | 协调者读产物 | 工作区包含性 + 已登记产物并集、符号链接/`../` 拒绝、行窗口截断、审计日志 | CHANGELOG `0.15.0` |
 | 回复底部 chip | R1–R4 关联规则、6 个视觉态、点击定位、单实例 feed 与退避、历史轮次不渲染 | `docs/probes/qa-taskchip-dom.mjs`；CHANGELOG `0.16.0` |
 | P8 计划模式 | 仓库只读 + 可写 `$TMPDIR`/scratch（模式与授权解耦）、`plan_save` 唯一写入口、`exit_plan_mode` 拒绝；P0-4 起批准是显式 `task_message({action:'approve'})`（前置 + 审计 + 四态） | CHANGELOG `0.17.0` / `0.33.0`；`test/plan/plan-mode.test.js`；`scripts/verify-plan-scratch.mjs` |
@@ -160,7 +160,7 @@
 | P2-2 通知合并窗口 | 配置键删除后仍按 5 秒合并；测试用 `DSH_ORCH_NOTIFY_MERGE_MS` 旁路（只调窗口，不改语义） | `test/notify/notify.test.js`、`test/plugin/index.test.js` |
 | 追问必达 / progress 送达 | `report_expected_at` 置位与清标记、`answeredFollowup` 跳过水位与窗口、同任务水位尾沿补投、投递失败不占水位、每条 progress 都有 `notifications` 行；水位测试用 `DSH_ORCH_PROGRESS_MS` 旁路（只调水位，不改语义） | `test/notify/notify.test.js`、`test/tools/tools.test.js`、`test/ledger/ledger.test.js`、`test/recovery/resume.test.js`、`test/plugin/integration.test.js`（端到端：追问 → 先报 progress → 主会话立刻收到） |
 | 记忆优化 P0（0.25.1） | `history` 首行【检索范围】、`project` 多键（≤2）/`all`/未知名警告、质量门槛（多词 ≥2 命中或 score ≥2、停用词）、分层配额 2+1、日志层单独成块 ≤2 且排在事实层后、`task-log` 单项目 200 且事实层不淘汰、`done` 的 projectKey 取 `brief.target → repo_root → target_dir`、`docs/ARCHITECTURE.md` 默认 1200/`include` 4000 字、旧全局偏好迁移取更正版且不双写 | `test/memory/memory.test.js`、`test/tools/tools.test.js`、`test/memory/preferences.test.js`；CHANGELOG `0.25.1` 同批。另含偏好写入查重（归一化全等覆盖 / 近重复拒绝）、冲突回执与 `forget` 命中偏好 id 软停用（`disabledAt`、重写同一句恢复）用例 |
-| P2-1 可执行验收 | `task_create.checks`（1–5 条、argv、超时/跳过）、交付前执行且失败阻断、`readOnly` 拒绝配检查、台账 `acceptance_json` ALTER 幂等 | `test/acceptance/acceptance.test.js`、`test/tools/tools.test.js`、`test/ledger/ledger.test.js` |
+| P2-1 可执行验收 | `task_create.checks`（1–5 条、argv、超时/跳过）、交付前执行且失败阻断、`sandbox:'readonly'` 拒绝配检查、台账 `acceptance_json` ALTER 幂等 | `test/acceptance/acceptance.test.js`、`test/tools/tools.test.js`、`test/ledger/ledger.test.js` |
 | P2-3 交接契约 v1 | 三条确认路径的 `acceptedBy` + 链式自动放行（`chain`）、事件各一次、幂等关闭、存量行 NULL、字段表与代码同源 | `test/settlement/handoff.test.js`、`test/settlement/chain-auto.test.js`、`test/panel/host-route.test.js`、`scripts/check-docs.mjs` |
 | P2-4 官方 Team 板 | 只读快照透传 `revision`、`enabled:false` 不读板、CAS 冲突只重读一次、超时自动完成不反写 | `test/settlement/team-board.test.js`、`test/plugin/index.test.js` |
 | P2-5 面板 S9′ | esbuild minify + ≤95 KiB 闸门、官方板只读分区、交接区块、验收小标 | `test/client/client-build.test.js`、`test/client/client.test.js` |
@@ -229,8 +229,8 @@ dsh --profile verify web --no-open --port <空闲端口> --host 127.0.0.1
 | 2 | 子会话 `task_report done` | 协调者收到通知；`task_message({action:'close'})` 收成「已完成」 |
 | 3 | 交付后追问 | 复用同一个子会话，任务回「进行中」，完成后再次交付 |
 | 4 | `task_message({action:'stop'})` | 任务「已取消」，子会话被中断 |
-| 5 | 计划任务 `planFirst:true` | 只读沙箱；计划落任务产物目录 `docs/<任务名>-<版本>.md`；`blocked` 上报后**普通 message 不批准**，`task_message({action:'approve'})` 才切可写并落审计 |
-| 6 | 只读任务 `readOnly:true` | 写文件/写 shell 被拒且可读；续派仍只读 |
+| 5 | 计划任务 `gate:'plan'` | 只读沙箱；计划落任务产物目录 `docs/<任务名>-<版本>.md`；`blocked` 上报后**普通 message 不批准**，`task_message({action:'approve'})` 才切可写并落审计 |
+| 6 | 只读任务 `sandbox:'readonly'` | 写文件/写 shell 被拒且可读；续派仍只读 |
 | 7 | `worktree:true` + `worktreeBranch:"feat/smoke"` | 真的按传入名建出 `feat/smoke` 与检出；漏传 `worktreeBranch` 直接报错（带 type 白名单）；通知/`task_status` 标「隔离」；`git status` 无 `.agents/` |
 | 8 | 多分支仓库不给 `worktreeBase` | 任务不创建、返回候选，带基线重调后建树 |
 | 9 | 同目录并发派两条 | 默认拒绝并给四条出路（含 `dependsOn` 串行）；`allowConcurrent:true` 放行并标风险 |

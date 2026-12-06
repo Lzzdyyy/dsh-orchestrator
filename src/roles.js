@@ -47,7 +47,7 @@ export function resolveWorkerOf(task) {
 
 /**
  * 角色表的序列化（`config.roles` 的字符串表示）：形状与 `parseRoles` 的读入口径对齐，
- * 只写 id/name/responsibility/worker 四个键，多余字段不落盘。
+ * 只写 id/name/responsibility/worker/sandbox/gate 六个键，多余字段不落盘。
  */
 export function serializeRoles(roles) {
   if (!Array.isArray(roles) || roles.length === 0) return ''
@@ -56,6 +56,8 @@ export function serializeRoles(roles) {
     name: role.name,
     responsibility: role.responsibility,
     ...(role.worker === undefined ? {} : { worker: role.worker }),
+    ...(role.sandbox === undefined ? {} : { sandbox: role.sandbox }),
+    ...(role.gate === undefined ? {} : { gate: role.gate }),
   })))
 }
 

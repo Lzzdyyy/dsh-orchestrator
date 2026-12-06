@@ -7,9 +7,15 @@ import { saveRoles } from '../roles.js'
  *
  * @returns {{ persistRoles, roleGuard, effectiveRoles, readRoles, readRolesCatalog, writeRoles }}
  */
-export function wireRoles({ ctx, currentRoles, resolveCoordinator, coordinatorAgentOf, resolvedCoordinatorIds, llmService }) {
+export function wireRoles({ ctx, currentRoles, resolveCoordinator, coordinatorAgentOf, resolvedCoordinatorIds, llmService, onRolesSaved }) {
   // 角色库写入口：`role_manage` 与侧栏「专家角色」面板共用（→ src/roles.js#saveRoles → configEditor.edit）。
-  const persistRoles = nextRoles => saveRoles({ editor: ctx.get?.('configEditor'), entry: ctx.fiber?.entry, nextRoles })
+  const persistRoles = async nextRoles => {
+    const saved = await saveRoles({ editor: ctx.get?.('configEditor'), entry: ctx.fiber?.entry, nextRoles })
+    if (saved?.ok === true) {
+      try { await onRolesSaved?.() } catch { /* 预设重注册失败不影响已写入的角色表 */ }
+    }
+    return saved
+  }
   // 写闸门：`reload-required` 之后读回待生效表、后续写入全部拒绝（见 src/role-service.js#createRoleWriteGuard）。
   const roleGuard = createRoleWriteGuard()
   // **生效表的唯一读口**：有待重载的写入时回闸门记住的那份（= 已写进配置的新表），否则回运行时配置。

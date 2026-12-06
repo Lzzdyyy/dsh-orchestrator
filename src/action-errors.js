@@ -160,7 +160,7 @@ export const ACTION_ERRORS = Object.freeze({
   // 拒绝时不动沙箱、不写审计；文案要能直接告诉协调者「下一步等什么 / 该换哪个动作」。
   PLAN_APPROVE_NOT_PLAN: define({
     http: 409,
-    tool: ({ label }) => `任务「${label}」不是计划任务（planFirst），没有计划可批准；要推进直接 task_message 续派，要新活请 task_create。`,
+    tool: ({ label }) => `任务「${label}」不是计划任务（gate:"plan"），没有计划可批准；要推进直接 task_message 续派，要新活请 task_create。`,
   }),
   PLAN_APPROVE_NOT_WAITING: define({
     http: 409,

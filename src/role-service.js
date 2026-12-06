@@ -22,15 +22,19 @@ import {
 /** 角色 id 规则（与 `parseRoles` 的读入口径一致：小写字母/数字/连字符）。 */
 export const ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 
-/** 角色项允许的键（= `serializeRoles` 落盘的四个键）。 */
-const ROLE_KEYS = Object.freeze(['id', 'name', 'responsibility', 'worker'])
+/** 角色项允许的键（= `serializeRoles` 落盘的六个键）。 */
+const ROLE_KEYS = Object.freeze(['id', 'name', 'responsibility', 'worker', 'sandbox', 'gate'])
+
+/** 角色默认的两键取值（与 `task_create` 的 sandbox / gate 同一份枚举）。 */
+export const ROLE_SANDBOX_VALUES = Object.freeze(['write', 'readonly', 'full'])
+export const ROLE_GATE_VALUES = Object.freeze(['none', 'plan'])
 
 /** 校验失败：统一 `{ok:false, code, message, ...}`，让调用方一次改对。 */
 export const invalid = (code, message, extra = {}) => ({ ok: false, code, message, ...extra })
 
 const routeList = routes => routes.map(route => ({ provider: route.provider, model: route.model }))
 
-/** 归一：只留四键、键序固定 —— revision 与回读比对都按它算（投影元数据与键序都不参与）。 */
+/** 归一：只留六键、键序固定 —— revision 与回读比对都按它算（投影元数据与键序都不参与）。 */
 export const normalizeRoles = roles => (Array.isArray(roles) ? roles : []).map(roleFieldsOf)
 
 /** 整表版本（快照下发、保存必带）：两个页面各读一份旧表时，后保存的那个不再静默覆盖前者。 */
@@ -296,7 +300,7 @@ export async function validateRoleTable({ nextRoles, llm, signal } = {}) {
     }
     const unknown = Object.keys(item).find(key => !ROLE_KEYS.includes(key))
     if (unknown !== undefined) {
-      problems.push({ index, field: unknown, code: 'ROLES_INVALID', message: `不认识的键 ${unknown}（只认 id/name/responsibility/worker）` })
+      problems.push({ index, field: unknown, code: 'ROLES_INVALID', message: `不认识的键 ${unknown}（只认 id/name/responsibility/worker/sandbox/gate）` })
       continue
     }
     const id = typeof item.id === 'string' ? item.id.trim() : ''
@@ -318,6 +322,20 @@ export async function validateRoleTable({ nextRoles, llm, signal } = {}) {
       continue
     }
     const name = typeof item.name === 'string' && item.name.trim() !== '' ? item.name.trim() : id
+    // 两键可选：给了就必须命中枚举（角色默认会被 task_create 直接采用，非法值必须在这里拒）。
+    const modeKeys = [['sandbox', ROLE_SANDBOX_VALUES], ['gate', ROLE_GATE_VALUES]]
+    const mode = {}
+    let modeProblem = false
+    for (const [key, values] of modeKeys) {
+      if (item[key] === undefined) continue
+      if (typeof item[key] !== 'string' || !values.includes(item[key])) {
+        problems.push({ index, field: key, code: 'ROLE_MODE_INVALID', message: `${key} 只接受 ${values.join(' / ')}` })
+        modeProblem = true
+        continue
+      }
+      mode[key] = item[key]
+    }
+    if (modeProblem) continue
     let worker
     if (item.worker !== undefined) {
       const problem = workerPinProblem(item.worker)
@@ -327,7 +345,7 @@ export async function validateRoleTable({ nextRoles, llm, signal } = {}) {
       }
       worker = pickWorkerPin(item.worker)
     }
-    accepted.push({ index, role: { id, name, responsibility, ...(worker === undefined ? {} : { worker }) } })
+    accepted.push({ index, role: { id, name, responsibility, ...(worker === undefined ? {} : { worker }), ...mode } })
   }
   if (problems.length > 0) return { code: problems[0].code, problems }
   // 路由与 effort 看宿主目录：按角色逐个查，问题同样带 index（UI 按行内联）。

@@ -149,3 +149,38 @@ test('宿主没有 agentPresets 服务 → 注册失败但插件照常（不抛�
   assert.equal(registered.ok, false)
   assert.equal(registry.presetIdOf(role.id), undefined)
 })
+
+test('整表对齐：新增即注册、消失即撤回、职责改了重注册；坏行只 warn 不连坐', async () => {
+  const host = fakeHost()
+  const warned = []
+  const registry = createRolePresetRegistry({
+    agentPresets: () => host.service,
+    onWarn: message => warned.push(message),
+    log: () => {},
+  })
+  const smoke = { id: 'smoke', name: '冒烟', responsibility: '按指令做最小验证。' }
+  const probe = { id: 'probe', name: '探针', responsibility: '只读核对现状。' }
+
+  await registry.sync([smoke, probe])
+  assert.deepEqual(host.calls.map(item => item.id), ['dsh-orchestrator-role-smoke', 'dsh-orchestrator-role-probe'])
+  assert.equal(registry.presetIdOf('smoke'), 'dsh-orchestrator-role-smoke')
+
+  await registry.sync([smoke, probe])
+  assert.equal(host.calls.length, 2, '内容没变不重复注册')
+  assert.deepEqual(host.disposals, [])
+
+  const renamed = { ...smoke, responsibility: '按指令做最小验证，并如实回报。' }
+  await registry.sync([renamed, probe])
+  assert.deepEqual(host.disposals, ['dsh-orchestrator-role-smoke'], '职责改了先撤旧行')
+  assert.equal(host.calls.length, 3)
+  assert.equal(host.calls[2].description, '按指令做最小验证，并如实回报。')
+
+  await registry.sync([{ ...probe, responsibility: '含 {{model}} 插值' }, renamed])
+  assert.equal(warned.length, 1, '坏行只 warn')
+  assert.equal(registry.presetIdOf('probe'), 'dsh-orchestrator-role-probe', '坏行保留上一版已注册预设')
+  assert.equal(registry.presetIdOf('smoke'), 'dsh-orchestrator-role-smoke')
+
+  await registry.sync([renamed])
+  assert.deepEqual(host.disposals, ['dsh-orchestrator-role-smoke', 'dsh-orchestrator-role-probe'])
+  assert.equal(registry.presetIdOf('probe'), undefined, '角色被删就撤回，派发期回落 worker 预设')
+})

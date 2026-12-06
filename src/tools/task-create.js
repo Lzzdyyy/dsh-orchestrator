@@ -326,6 +326,19 @@ export function createTaskCreateTool(deps) {
         setTaskWorktree(db, task.id, { branch, path: checkout })
         worktreeRecord = { ...worktreeRecord, branch, path: checkout }
       }
+      // 阶段 2：原子字段与两个推导事实的插件日志（机器判据读这条，不读子会话自述）。
+      log('task.create.mode', {
+        taskId: task.id,
+        agentId,
+        detail: {
+          sandbox: draft.sandbox,
+          gate: draft.gate,
+          writableRoot: draft.writableRoot,
+          artifactDir: draft.artifactDir,
+          modeSource: draft.modeSource,
+          callId,
+        },
+      })
       log('task.create.created', {
         taskId: task.id,
         agentId,

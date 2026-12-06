@@ -739,12 +739,12 @@ test('P9 task_create：非 git 目录 → 降级普通模式（不报错），cw
   db.close()
 })
 
-test('P9 task_create：与 readOnly / planFirst 互斥，创建期拒绝且不建任务', async () => {
+test('P9 task_create：与 sandbox:"readonly" / gate:"plan" 互斥，创建期拒绝且不建任务', async () => {
   const target = tempDir()
   const { db, dispatcher, tools } = await setupTools()
-  const readOnly = await call(tools, 'task_create', sampleBrief({ title: '只读冲突', target, worktree: true, readOnly: true }), {})
-  assert.match(readOnly, /互斥|readOnly/)
-  const planned = await call(tools, 'task_create', sampleBrief({ title: '计划冲突', target, worktree: true, planFirst: true }), {})
+  const readOnly = await call(tools, 'task_create', sampleBrief({ title: '只读冲突', target, worktree: true, sandbox: 'readonly' }), {})
+  assert.match(readOnly, /互斥|只读/)
+  const planned = await call(tools, 'task_create', sampleBrief({ title: '计划冲突', target, worktree: true, gate: 'plan' }), {})
   assert.match(planned, /计划阶段不建隔离/)
   assert.equal(listTasks(db).length, 0)
   assert.equal(dispatcher.calls.length, 0)

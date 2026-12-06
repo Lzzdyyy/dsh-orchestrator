@@ -162,6 +162,29 @@ test('save：非法 id 拒绝（不写配置）并给字段级问题', async () 
   assert.deepEqual(h.state.saves, [])
 })
 
+test('save：sandbox / gate 两键落盘并被 list 读回；非法枚举拒绝；更新时未给则保留原值', async () => {
+  const h = harness()
+  const ok = await save(h, { id: 'ops', responsibility: 'x', sandbox: 'readonly', gate: 'none' })
+  assert.equal(ok.ok, true, JSON.stringify(ok))
+  assert.equal(h.state.roles[0].sandbox, 'readonly')
+  assert.equal(h.state.roles[0].gate, 'none')
+  const listed = await run(h, { action: 'list' })
+  const row = listed.roles.find(role => role.id === 'ops')
+  assert.equal(row.sandbox, 'readonly')
+  assert.equal(row.gate, 'none')
+
+  const kept = await save(h, { id: 'ops', responsibility: 'y' })
+  assert.equal(kept.ok, true, JSON.stringify(kept))
+  assert.equal(h.state.roles[0].sandbox, 'readonly', '更新时未给两键则保留原值')
+  assert.equal(h.state.roles[0].gate, 'none')
+
+  const bad = await save(h, { id: 'ops2', responsibility: 'x', sandbox: 'workspace-write' })
+  assert.equal(bad.ok, false)
+  assert.equal(bad.code, 'ROLES_INVALID')
+  assert.equal(bad.problems[0].code, 'ROLE_MODE_INVALID')
+  assert.equal(bad.problems[0].field, 'sandbox')
+})
+
 test('save：responsibility 为空拒绝', async () => {
   const h = harness()
   const result = await save(h, { id: 'ops' })

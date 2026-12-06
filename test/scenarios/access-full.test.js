@@ -1,4 +1,4 @@
-// per-task 完整访问（task_create({ access: 'full' })）：默认不动、显式生效、非法值/互斥拒绝、可观测。
+// per-task 完整访问（task_create({ sandbox: 'full' })）：默认不动、显式生效、非法值/互斥拒绝、可观测。
 // 只测插件自己的契约（台账 / brief / 派发参数 / 文案 / 通知 / 审计事件）；真实沙箱注入见 dispatch.test.js。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -63,12 +63,12 @@ async function setup() {
 
 const call = (tools, name, args, exec) => tools[name].execute(args, { agent: { id: 's-1' }, ...(exec ?? {}) })
 
-test('默认不受影响：不传 access 时台账/brief/派发/文案都不出现完整访问', async () => {
+test('默认不受影响：不传 sandbox 时台账/brief/派发/文案都不出现完整访问', async () => {
   const { db, dispatcher, tools, events } = await setup()
   await call(tools, 'task_create', sampleBrief({ title: '普通任务' }))
   const task = listTasks(db).find(item => item.title === '普通任务')
   assert.equal(task.access, null)
-  assert.equal(task.brief.access, undefined)
+  assert.equal(task.brief.sandbox, 'write')
   const spawn = dispatcher.calls.find(item => item.kind === 'spawn')
   assert.equal(spawn.access, undefined, '不传 access 就什么都不往派发层传')
   assert.equal(spawn.readOnly, false)
@@ -83,15 +83,15 @@ test('默认不受影响：不传 access 时台账/brief/派发/文案都不出�
   db.close()
 })
 
-test("access:'full'：台账/brief/派发/详情/列表/状态/通知/审计全部标出完整访问", async () => {
+test("sandbox:'full'：台账/brief/派发/详情/列表/状态/通知/审计全部标出完整访问", async () => {
   const { db, dispatcher, notifier, tools, events } = await setup()
-  const reply = await call(tools, 'task_create', { ...sampleBrief({ title: '构建发版' }), access: 'full' })
+  const reply = await call(tools, 'task_create', { ...sampleBrief({ title: '构建发版' }), sandbox: 'full' })
   assert.match(reply, /已派发/)
   assert.match(reply, /访问级别：完整/)
 
   const task = listTasks(db).find(item => item.title === '构建发版')
   assert.equal(task.access, 'full')
-  assert.equal(task.brief.access, 'full')
+  assert.equal(task.brief.sandbox, 'full')
   assert.equal(getTask(db, task.id).access, 'full')
 
   // 派发层只收到显式 'full'（默认策略照旧由会话决定）。
@@ -122,39 +122,35 @@ test("access:'full'：台账/brief/派发/详情/列表/状态/通知/审计全�
   db.close()
 })
 
-test('access 非法值：创建期报错并提示，不建任务、不派发', async () => {
+test('sandbox 非法值：创建期报错并提示，不建任务、不派发', async () => {
   const { db, dispatcher, tools } = await setup()
   for (const bad of ['workspace-write', 'read-only', 'true', 'FULL', 1, true]) {
-    const reply = await call(tools, 'task_create', { ...sampleBrief({ title: `非法 ${String(bad)}` }), access: bad })
-    assert.match(reply, /access 只接受 "full"/, `access=${String(bad)} 应被拒绝`)
-    assert.match(reply, /沿用当前会话策略/, '提示里要说清不传的语义')
+    const reply = await call(tools, 'task_create', { ...sampleBrief({ title: `非法 ${String(bad)}` }), sandbox: bad })
+    assert.match(reply, /sandbox 只接受/, `sandbox=${String(bad)} 应被拒绝`)
   }
   assert.equal(listTasks(db).length, 0, '非法值不建任务')
   assert.equal(dispatcher.calls.filter(item => item.kind === 'spawn').length, 0)
 
   // 空串/空白等价于没传（模型常用 "" 表示没有），不该报错。
-  const blank = await call(tools, 'task_create', { ...sampleBrief({ title: '空 access' }), access: '  ' })
+  const blank = await call(tools, 'task_create', { ...sampleBrief({ title: '空 sandbox' }), sandbox: '  ' })
   assert.match(blank, /已派发/)
-  assert.equal(listTasks(db).find(item => item.title === '空 access').access, null)
+  assert.equal(listTasks(db).find(item => item.title === '空 sandbox').access, null)
   db.close()
 })
 
-test("access:'full' 与 readOnly / planFirst 互斥（创建期拒绝，不建任务）", async () => {
+test("sandbox:'full' 与 gate:'plan' 互斥（创建期拒绝，不建任务）；与 sandbox:'readonly' 结构上不可表达", async () => {
   const { db, dispatcher, tools } = await setup()
   await assert.rejects(call(tools, 'task_create', {
-    ...sampleBrief({ title: '互斥-只读' }), access: 'full', readOnly: true,
-  }), /与只读（readOnly）互斥.*省略 access.*不要用相同参数重试/)
-  await assert.rejects(call(tools, 'task_create', {
-    ...sampleBrief({ title: '互斥-计划' }), access: 'full', planFirst: true,
-  }), /与计划模式（planFirst）互斥.*省略 access.*不要用相同参数重试/)
+    ...sampleBrief({ title: '互斥-计划' }), sandbox: 'full', gate: 'plan',
+  }), /与完整访问（sandbox:"full"）互斥.*不要用相同参数重试/)
   assert.equal(listTasks(db).length, 0)
   assert.equal(dispatcher.calls.filter(item => item.kind === 'spawn').length, 0)
   db.close()
 })
 
-test("access:'full'：续派与重派都沿用完整访问（不静默降级成默认策略）", async () => {
+test("sandbox:'full'：续派与重派都沿用完整访问（不静默降级成默认策略）", async () => {
   const { db, dispatcher, tools } = await setup()
-  await call(tools, 'task_create', { ...sampleBrief({ title: '续派' }), access: 'full' })
+  await call(tools, 'task_create', { ...sampleBrief({ title: '续派' }), sandbox: 'full' })
   const task = listTasks(db).find(item => item.title === '续派')
   await call(tools, 'task_message', { task_id: task.id, message: '继续' })
   const sent = dispatcher.calls.filter(item => item.kind === 'sendReliable').at(-1)
@@ -168,16 +164,16 @@ test("access:'full'：续派与重派都沿用完整访问（不静默降级成�
   const retried = listTasks(db).filter(item => item.retry_of === task.id)
   assert.equal(retried.length, 1)
   assert.equal(retried[0].access, 'full')
-  assert.equal(retried[0].brief.access, 'full')
+  assert.equal(retried[0].brief.sandbox, 'full')
   db.close()
 })
 
-test("access:'full' 与 worktree 不互斥（隔离是目录、沙箱是权限，两回事）", async () => {
+test("sandbox:'full' 与 worktree 不互斥（隔离是目录、沙箱是权限，两回事）", async () => {
   const { db, tools } = await setup()
   // 不是 git 仓库 → 降级普通模式，但创建期不该因为 access 被拒。
   // 分支名照旧必填（名字归协调者，降级是物理事实、不影响入参校验顺序）。
   const reply = await call(tools, 'task_create', {
-    ...sampleBrief({ title: '隔离+完整访问' }), target: tempDir(), access: 'full', worktree: true, worktreeBranch: 'chore/access-full-iso',
+    ...sampleBrief({ title: '隔离+完整访问' }), target: tempDir(), sandbox: 'full', worktree: true, worktreeBranch: 'chore/access-full-iso',
   })
   assert.doesNotMatch(reply, /互斥/)
   const task = listTasks(db).find(item => item.title === '隔离+完整访问')

@@ -236,9 +236,9 @@ async function setupTools(options = {}) {
 
 const mainCall = (tools, name, args, exec) => tools[name].execute(args, { agent: { id: 's-1' }, ...(exec ?? {}) })
 
-test('P8 task_create：planFirst 落库 + 派发透传 + 工具结果带批准指引', async () => {
+test('P8 task_create：gate:"plan" 落库 + 派发透传 + 工具结果带批准指引', async () => {
   const { db, dispatcher, tools } = await setupTools()
-  const text = await mainCall(tools, 'task_create', sampleBrief({ title: '计划A', goal: '目标A', planFirst: true }), {})
+  const text = await mainCall(tools, 'task_create', sampleBrief({ title: '计划A', goal: '目标A', gate: 'plan' }), {})
   assert.match(text, /已派发/)
   assert.match(text, /计划模式/)
   const [task] = listTasks(db, { active: true })
@@ -259,19 +259,18 @@ test('P8 task_create：planFirst 落库 + 派发透传 + 工具结果带批准�
   db.close()
 })
 
-test('P8 task_create：字符串 "true" 不生效（只认显式布尔）', async () => {
+test('P8 task_create：gate 非法值显式拒（不静默降级成普通任务）', async () => {
   const { db, tools } = await setupTools()
-  await mainCall(tools, 'task_create', sampleBrief({ title: '字符串', planFirst: 'true' }), {})
-  const [task] = listTasks(db, { active: true })
-  assert.equal(task.plan_first, false)
-  assert.equal(task.plan_state, 'none')
+  const text = await mainCall(tools, 'task_create', sampleBrief({ title: '字符串', gate: 'true' }), {})
+  assert.match(text, /gate 只接受/)
+  assert.equal(listTasks(db, { active: true }).length, 0)
   db.close()
 })
 
-test('P8 task_create：planFirst 与 readOnly 互斥，创建期拒绝且不建任务', async () => {
+test('P8 task_create：gate:"plan" 与 sandbox:"readonly" 互斥，创建期拒绝且不建任务', async () => {
   const { db, dispatcher, tools } = await setupTools()
   await assert.rejects(
-    mainCall(tools, 'task_create', sampleBrief({ title: '冲突', planFirst: true, readOnly: true }), {}),
+    mainCall(tools, 'task_create', sampleBrief({ title: '冲突', gate: 'plan', sandbox: 'readonly' }), {}),
     /互斥.*二选一.*不要用相同参数重试/,
   )
   assert.equal(listTasks(db).length, 0)

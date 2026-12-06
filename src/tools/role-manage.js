@@ -19,7 +19,9 @@
 // 角色库是授权面（worker 决定以后任务用哪个模型、responsibility 进别人的提示词），
 // 所以执行层 `requireMain` 只放行协调者名单成员；预设层再 deny 一次（纵深防御）。
 import { pickWorkerPin, workerPinProblem } from '../worker-authorizer.js'
-import { ROLE_ID_PATTERN, invalid, listRoles, saveRoleTable } from '../role-service.js'
+import {
+  ROLE_GATE_VALUES, ROLE_ID_PATTERN, ROLE_SANDBOX_VALUES, invalid, listRoles, saveRoleTable,
+} from '../role-service.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 
 /** 工具名（preset-tools 的 worker/能力包预设按这个名字遮挡）。 */
@@ -49,6 +51,16 @@ function mergeRole(args, base) {
     return { problems: [{ field: 'responsibility', code: 'ROLE_RESPONSIBILITY_REQUIRED', message: 'responsibility 不能为空' }] }
   }
   const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name.trim() : (base?.name ?? id)
+  // 两键可选：更新时未给则沿用原值（内置角色的默认也在这里保住），给了就必须是枚举值。
+  const mode = {}
+  for (const [key, values] of [['sandbox', ROLE_SANDBOX_VALUES], ['gate', ROLE_GATE_VALUES]]) {
+    const value = args[key] === undefined ? base?.[key] : args[key]
+    if (value === undefined) continue
+    if (typeof value !== 'string' || !values.includes(value)) {
+      return { problems: [{ field: key, code: 'ROLE_MODE_INVALID', message: `${key} 只接受 ${values.join(' / ')}` }] }
+    }
+    mode[key] = value
+  }
   const worker = args.worker === undefined ? base?.worker : args.worker
   if (worker !== undefined) {
     const problem = workerPinProblem(worker)
@@ -63,6 +75,7 @@ function mergeRole(args, base) {
       responsibility,
       // 形状已由 workerPinProblem 判过：用 pickWorkerPin 取同一份三键 pin（不另写一遍取值）。
       ...(worker === undefined ? {} : { worker: pickWorkerPin(worker) }),
+      ...mode,
     },
   }
 }
@@ -129,8 +142,9 @@ export const ROLE_MANAGE_TOOL_DESC = '管理专家角色库（配置键 roles；
   + '写入统一走 plugins 配置编辑（不写第二份存储、不碰 profile YAML）。'
   + '角色表 = 六个内置角色（plan/research/implement/fix/refactor/review）+ 自定义角色：内置永远存在，'
   + '同 id 的 save 是覆盖、delete 是恢复默认（内置删不掉）。'
-  + 'list 返回全部角色（id/name/responsibility/worker + 是否本会话可派发 dispatchable + 是否内置/已覆盖）；'
+  + 'list 返回全部角色（id/name/responsibility/worker/sandbox/gate + 是否本会话可派发 dispatchable + 是否内置/已覆盖）；'
   + 'save 按 id 新增或更新（更新时未给的字段沿用原值）：id 必须匹配 ^[a-z0-9][a-z0-9-]*$、responsibility 必填，'
+  + 'sandbox（write/readonly/full）与 gate（none/plan）是角色默认，task_create 显式传参可覆盖；'
   + 'worker.provider/model/reasoningEffort 必须在宿主模型目录里存在（跨会话资产，不看本会话白名单）；'
   + 'delete 按 id 删除（内置 = 恢复默认），不存在时回可用 id。'
   + 'save/delete 必须带 list 下发的 revision（整表乐观并发，不一致就拒绝、不静默覆盖别的页面）。'
@@ -165,6 +179,16 @@ export function createRoleManageTool(deps) {
       },
       additionalProperties: false,
       description: '可选：角色默认路由。不传 = 默认继承 worker（内置角色动态跟随协调者当前 provider/model）；更新时不传则保留原值',
+    },
+    sandbox: {
+      type: 'string',
+      enum: [...ROLE_SANDBOX_VALUES],
+      description: '可选：角色默认沙箱档位（task_create 不传 sandbox 时采用；显式传参可覆盖）；更新时不传则保留原值',
+    },
+    gate: {
+      type: 'string',
+      enum: [...ROLE_GATE_VALUES],
+      description: '可选：角色默认执行闸门（task_create 不传 gate 时采用；显式传参可覆盖）；更新时不传则保留原值',
     },
     revision: str('list 下发的整表版本（save/delete 必填）：与当前表不一致就拒绝，不静默覆盖'),
   }), async (args, exec) => {

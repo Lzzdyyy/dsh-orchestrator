@@ -151,7 +151,7 @@ test('native worker pins survive the ledger, authorize from the session event, a
   const { db, tools, queue } = await setup({ dispatcher })
   try {
     const pin = { provider: 'fixture', model: 'a', reasoningEffort: 'low' }
-    const create = (title, worker) => tools.task_create.execute(sampleBrief({ title, worker, readOnly: true }), { agent: parent })
+    const create = (title, worker) => tools.task_create.execute(sampleBrief({ title, worker, sandbox: 'readonly' }), { agent: parent })
     await create('unrouted')
     await create('first', pin)
     await create('second', { provider: 'fixture', model: 'b' })
@@ -304,7 +304,7 @@ test('专家角色默认路由：走同一条授权链（越界/不可兑现照�
   const { db, tools, queue } = await setup({ dispatcher, config: { roles } })
   try {
     const create = (title, args) => tools.task_create.execute(
-      sampleBrief({ title, readOnly: true, ...args }), { agent: parent },
+      sampleBrief({ title, sandbox: 'readonly', ...args }), { agent: parent },
     )
     await create('plain', {})
     await create('role review', { role: 'review' })
@@ -367,8 +367,9 @@ test('内置角色默认路由：动态继承协调者当前 provider/model 与�
     llm: () => llm,
   })
   try {
-    const create = (title, args) => tools.task_create.execute(sampleBrief({ title, readOnly: true, ...args }), { agent: parent })
-    await create('内置计划', { role: 'plan' })
+    const create = (title, args) => tools.task_create.execute(sampleBrief({ title, sandbox: 'readonly', ...args }), { agent: parent })
+    // 内置 plan 角色自带 gate:"plan" 默认（阶段 2）；这条用例只测默认路由，显式 gate:"none" 保持普通只读任务。
+    await create('内置计划', { role: 'plan', gate: 'none' })
     assert.deepEqual(specs.at(-1).agentOptions, { provider: 'fixture', model: 'a', reasoningEffort: 'high' },
       '没钉路由的内置角色继承协调者当前路由 + 偏好 effort')
     const task = listTasks(db).find(row => row.title === '内置计划')
@@ -878,19 +879,19 @@ test('task_create 只产生一条 task.create.created 事件（带 readOnly）',
   db.close()
 })
 
-test('task_create readOnly：显式 true 落库并进 brief；字符串/默认都不算只读', async () => {
+test('task_create sandbox:"readonly"：落库并进 brief；非法值显式拒（不静默降级）', async () => {
   const { db, dispatcher, notifier, tools } = await setup()
   const normal = await call(tools, 'task_create', sampleBrief({ title: '普通任务' }))
   assert.match(normal, /已派发/)
   const plain = listTasks(db).find(task => task.title === '普通任务')
   assert.equal(plain.read_only, false)
-  assert.equal(plain.brief.readOnly, undefined)
+  assert.equal(plain.brief.sandbox, 'write')
 
-  const readOnly = await call(tools, 'task_create', { ...sampleBrief({ title: '只读任务' }), readOnly: true })
+  const readOnly = await call(tools, 'task_create', { ...sampleBrief({ title: '只读任务' }), sandbox: 'readonly' })
   assert.match(readOnly, /已派发/)
   const ro = listTasks(db).find(task => task.title === '只读任务')
   assert.equal(ro.read_only, true)
-  assert.equal(ro.brief.readOnly, true)
+  assert.equal(ro.brief.sandbox, 'readonly')
   const spawns = dispatcher.calls.filter(item => item[0] === 'spawn')
   assert.equal(spawns.filter(item => item[5] === true).length, 1, '只有只读任务派发时 readOnly:true')
   // 续派：readOnly 也要透传给 sendReliable（让 dispatch 补设只读、不注册可写根）。
@@ -901,9 +902,9 @@ test('task_create readOnly：显式 true 落库并进 brief；字符串/默认�
   await call(tools, 'task_report', { task_id: ro.id, status: 'done', summary: '完成' }, { agent: { id: ro.session_id } })
   assert.equal(notifier.pushed.at(-1).readOnly, true)
 
-  const sneaky = await call(tools, 'task_create', { ...sampleBrief({ title: '字符串真值' }), readOnly: 'true' })
-  assert.match(sneaky, /已派发/)
-  assert.equal(listTasks(db).find(task => task.title === '字符串真值').read_only, false)
+  const sneaky = await call(tools, 'task_create', { ...sampleBrief({ title: '字符串真值' }), sandbox: 'true' })
+  assert.match(sneaky, /sandbox 只接受/)
+  assert.equal(listTasks(db).some(task => task.title === '字符串真值'), false)
 
   const list = await call(tools, 'task_list', { active: false })
   assert.match(list, /只读任务.*只读/)
@@ -1357,14 +1358,14 @@ test('task_create 拒绝不存在的绝对目录', async () => {
 })
 
 // P2-2：续跑改成「按任务声明 goalRounds」——参数校验必须在建任务前做完，且默认 0 = 行为不变。
-test('task_create.goalRounds：默认 0、只认 0–50 整数、与 planFirst 互斥', async () => {
+test('task_create.goalRounds：默认 0、只认 0–50 整数、与 gate:"plan" 互斥', async () => {
   const { db, tools } = await setup()
   const decimal = await call(tools, 'task_create', { ...sampleBrief({ title: 'g1' }), goalRounds: 8.5 })
   assert.match(decimal, /goalRounds 只接受 0–50 的整数/)
   const tooBig = await call(tools, 'task_create', { ...sampleBrief({ title: 'g2' }), goalRounds: 51 })
   assert.match(tooBig, /goalRounds 只接受 0–50 的整数/)
-  const plan = await call(tools, 'task_create', { ...sampleBrief({ title: 'g3' }), planFirst: true, goalRounds: 3 })
-  assert.match(plan, /计划模式（planFirst）不接受 goalRounds/)
+  const plan = await call(tools, 'task_create', { ...sampleBrief({ title: 'g3' }), gate: 'plan', goalRounds: 3 })
+  assert.match(plan, /计划闸门（gate:"plan"）不接受 goalRounds/)
   assert.equal(listTasks(db).length, 0, '非法参数不该建任务')
   const ok = await call(tools, 'task_create', { ...sampleBrief({ title: 'g4' }), goalRounds: 5 })
   assert.match(ok, /续跑：goalRounds=5/)
@@ -2490,10 +2491,10 @@ test('P0-1 集成：验收失败后子会话结束回合，结算不落 delivere
   db.close()
 })
 
-test('task_create.checks：与只读/沙箱策略一致——readOnly 任务不接受 checks', async () => {
+test('task_create.checks：与只读/沙箱策略一致——sandbox:"readonly" 任务不接受 checks', async () => {
   const { db, dispatcher, tools } = await setup()
   const text = await call(tools, 'task_create', sampleBrief({
-    title: '只读带检查', readOnly: true, target: tempDir(), checks: [{ command: ['node', '--test'] }],
+    title: '只读带检查', sandbox: 'readonly', target: tempDir(), checks: [{ command: ['node', '--test'] }],
   }))
   assert.match(text, /只读任务不接受 checks/)
   assert.equal(listTasks(db).length, 0)

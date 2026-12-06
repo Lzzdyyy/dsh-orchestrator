@@ -24,7 +24,7 @@
 - `cordis.patch.yml` 只在 coordinator plugins 挂原生 `schedule_create` / `schedule_list` / `schedule_view` / `schedule_edit`，预设自有工具不进入 `createTools`，也不受 `restrict` 的 deny/keep 影响。worker 不新增自动化挂载。
 - **工具面**：`createTools` 返回 14 个（协调者可见 10；worker 专属 4 个，另共用 `context`/受限 `memory_note`）。协调者另挂 `skill`、`present`、`schedule_*` 与全局 `read_workspace`；预设不挂 `tool-fs`/`tool-fs-search`（没有 `read`/`glob`/`grep`），直连子代理（`subagent_codex`/`subagent_claude_code`）协调者硬拦、子会话可用，都不计入全局工具数。旧入口并入 `task_message.action`、`task_list.view`、`context.mode`；旧名不注册，迁移提示来自 `src/tool-migrations.js`。
 - 缺能力诊断只针对唯一主会话：检查 `tools.get(name, agent)` 的可见定义与 `ctx.schedule`，缺失去重 warn + policy 提示；不改运行回合工具表，也不模拟自动化。
-- 只支持 `target:this_session`：Host 到期投递消息到**创建该自动化的协调者会话**（面板带当前会话 id，服务端校验它仍是名单成员；未带时回落主协调者），再由模型走 `task_create`。`new`/`new_once` 创建普通 root 会话，不是委托 worker、也不是协调者；**非名单成员**被 `requireMain` 拒绝。自动化本页的「创建」入口在协调者会话里走官方 `schedule_create`（0.33.0 起面板不自己建）。**默认 worker 不新增**挂载；`access:full` 不增加工具、不解除 `subagent_session`。沿用 Host-wide 管理、用户**明确授权**、RRULE 与 `expectedUpdatedAt` 冲突保护；用法见 [TOOLS 原生自动化工具](TOOLS.md#原生自动化工具)，边界见 [LIMITATIONS](LIMITATIONS.md#原生自动化)。
+- 只支持 `target:this_session`：Host 到期投递消息到**创建该自动化的协调者会话**（面板带当前会话 id，服务端校验它仍是名单成员；未带时回落主协调者），再由模型走 `task_create`。`new`/`new_once` 创建普通 root 会话，不是委托 worker、也不是协调者；**非名单成员**被 `requireMain` 拒绝。自动化本页的「创建」入口在协调者会话里走官方 `schedule_create`（0.33.0 起面板不自己建）。**默认 worker 不新增**挂载；`sandbox:'full'` 不增加工具、不解除 `subagent_session`。沿用 Host-wide 管理、用户**明确授权**、RRULE 与 `expectedUpdatedAt` 冲突保护；用法见 [TOOLS 原生自动化工具](TOOLS.md#原生自动化工具)，边界见 [LIMITATIONS](LIMITATIONS.md#原生自动化)。
 
 ### 入口可见性（U1）
 
@@ -60,15 +60,15 @@
 - **任务链规则进 L1（0.28.0；C2-3b 起只渲染判据一句）**：`renderTaskChainPolicy()`（`src/prompt-layers.js`，拼在推进循环之后、worktree/写域之前）把既有机制写成协调者每回合都读得到的判断口径——**L1 只渲染标题 + 一句判据**（`src/copy.js` 的 `TASK_CHAIN_CRITERIA`：「B 的输入是 A 的产物就在派 A 的同一回合建 `dependsOn`」），六条细则的完整展开（`TASK_CHAIN_LINES`：建链时机 / 晋升不占回合 / 前置失败传播 / 只认 `done` / 同检出串行 / `chain:'auto'` 自动放行）留在 `src/copy.js`，供 `task_create.dependsOn` 描述（`TASK_CHAIN_TOOL_DESC`）、`waiting_dep` 回执（`TASK_CHAIN_WAITING_NOTE`）与 `skills/orch-task-chain/SKILL.md` 逐字引用。**只改提示词与工具描述**：`deps.js`/`queue.js`/状态机/权限一行未动。
 - **并行策略进 L1（t-c8adaeb1；C2-3b 起只渲染判据一句）**：`renderParallelPolicy()`（`src/prompt-layers.js`，拼在任务链之后、worktree/写域之前）回答「没依赖时不要排队」——**L1 只渲染标题 + 一句判据**（`PARALLEL_CRITERIA`：互不依赖 / 无需复用同一子会话上下文 / 同写域会撞车三条同时满足 → 优先 `worktree:true` 隔离并行，不排 `dependsOn` 链），三条的完整口径与代价（合并由用户决定、检出要先装依赖、并发 commit 争 `.git` 锁）留在 `PARALLEL_LINES` 与 `skills/orch-parallel/SKILL.md`；与 worktree / 写域 / 任务链三段互相引用、不出现「默认先串行」。**C3 起 L1 整体受预算控制**：`policyMaxChars` 超限按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，`promptProfile` 分 `full`（八段）/ `minimal`（只留硬规则 + 拍板流程），**硬规则段与拍板流程段永不降级**。**只改提示词**：派发、队列、写域判定一行未动。
 - `group` 在 `task_create` 里**必填**（单条任务也要按需求语义命名）；`group_id` 只用于展示/过滤与 worktree 复用；`priority` 只影响队列顺序。
-- **同写域并发防护**（`src/write/guard.js`，默认拒绝）：`task_create` 在「去重 / 容量 / worktree 决定」之后、`createTask` 之前的**同一个同步段**里判定——新任务 target 与活跃未隔离任务的 target 相同或互相包含，或两者 `writeScopes` 重叠 → 按 `config.sameDirGuard` 处理（`require` 拒绝 / `warn` 只警告 / `off` 关闭）。不参与判定：`readOnly`、`requested/created/reused` 隔离任务、`dependsOn` 祖先、终态任务。例外是 `degraded`（不是 git 仓库而降级）：仍在原工作树里写，必须继续占目录。**`delivered`（已交付待确认）不占目录**：交付那一刻就释放该会话的可写根，同目录可以新派；要接着改用追问，追问回 `running` 前由 `decideFollowupGuard` 复判 target/写域（工具与面板同口径，被拒返回 `MESSAGE_WRITE_CONFLICT`、记 `task.followup.rejected`）。**隔离任务重新拿写根**（resume / 追问 / retry / 派发 chokepoint）只判它那份检出：`isolatedConflicts` 算「同一份检出（含 `worktreeMode:'continue'` 复用）」与「别人写进我的检出」，**原 target 不判**——检出天生在仓库根内（`<repo>/.agents/worktrees/<taskId>`），父子包含不是同一份工作树（0.34.x 修掉的误拦：仓库根任务在跑时隔离任务 resume/追问被拒）。唯一显式放行是 `allowConcurrent:true`（记 `task.create.concurrent-write`）。拒绝对应 `task.create.rejected`（`reason: same-dir | write-scope | checkout-busy`）。
+- **同写域并发防护**（`src/write/guard.js`，默认拒绝）：`task_create` 在「去重 / 容量 / worktree 决定」之后、`createTask` 之前的**同一个同步段**里判定——新任务 target 与活跃未隔离任务的 target 相同或互相包含，或两者 `writeScopes` 重叠 → 按 `config.sameDirGuard` 处理（`require` 拒绝 / `warn` 只警告 / `off` 关闭）。不参与判定：`sandbox:'readonly'`、`requested/created/reused` 隔离任务、`dependsOn` 祖先、终态任务。例外是 `degraded`（不是 git 仓库而降级）：仍在原工作树里写，必须继续占目录。**`delivered`（已交付待确认）不占目录**：交付那一刻就释放该会话的可写根，同目录可以新派；要接着改用追问，追问回 `running` 前由 `decideFollowupGuard` 复判 target/写域（工具与面板同口径，被拒返回 `MESSAGE_WRITE_CONFLICT`、记 `task.followup.rejected`）。**隔离任务重新拿写根**（resume / 追问 / retry / 派发 chokepoint）只判它那份检出：`isolatedConflicts` 算「同一份检出（含 `worktreeMode:'continue'` 复用）」与「别人写进我的检出」，**原 target 不判**——检出天生在仓库根内（`<repo>/.agents/worktrees/<taskId>`），父子包含不是同一份工作树（0.34.x 修掉的误拦：仓库根任务在跑时隔离任务 resume/追问被拒）。唯一显式放行是 `allowConcurrent:true`（记 `task.create.concurrent-write`）。拒绝对应 `task.create.rejected`（`reason: same-dir | write-scope | checkout-busy`）。
 
 ## 派单选项一览（`task_create`）
 
 | 参数 | 作用 |
 |---|---|
-| `planFirst` | 计划任务：**仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ plan-mode（软引导）**，流程顺序固定：①子会话只读探索 → ②`plan_save` 把计划落盘到 `reports/plans/<任务名>.md`（计划阶段唯一写入口；只有 `content`，插件原样落盘、不解析/不改写；文件名=任务名，安全化与同名 `-2` 见 `src/plan-doc.js`）→ ③`blocked` 只上报摘要 + **绝对路径** + question 里逐条列出的待拍板清单 → ④协调者**先**把摘要与绝对路径回给用户并 `present` 计划文档，**再**用 `ask_user_question` 请拍板（四选一「逐项确认 / 均按推荐 / 先看计划文档 / 放弃」）；选「逐项确认」按清单**一项一问**、答完先给决策汇总再做总批准核对（「均按推荐」必须用户明确点选）→ ⑤**计划批准必须由用户拍板、协调者不得自行批准**，批准动作只能是 `task_message({ action: 'approve' })`（切可写 + 落审计），再用 `task_message` 续派实现；普通 `message` 只记讨论/修订、不会批准。与 `readOnly` 互斥；批准顺序与失败分支见「计划阶段（P8）」 |
-| `readOnly` | 只读任务：只认显式 `true`，续派也**不会**转可写 |
-| `access: 'full'` | 这一条任务跑在 `danger-full-access`：沙箱不限制写入、`bash`/`pwsh` 解封。只接受 `'full'`，不继承、不改部署默认；与 `readOnly`/`planFirst` 互斥 |
+| `gate: 'plan'` | 计划任务：**仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ plan-mode（软引导）**，流程顺序固定：①子会话只读探索 → ②`plan_save` 把计划落盘到 `reports/plans/<任务名>.md`（计划阶段唯一写入口；只有 `content`，插件原样落盘、不解析/不改写；文件名=任务名，安全化与同名 `-2` 见 `src/plan-doc.js`）→ ③`blocked` 只上报摘要 + **绝对路径** + question 里逐条列出的待拍板清单 → ④协调者**先**把摘要与绝对路径回给用户并 `present` 计划文档，**再**用 `ask_user_question` 请拍板（四选一「逐项确认 / 均按推荐 / 先看计划文档 / 放弃」）；选「逐项确认」按清单**一项一问**、答完先给决策汇总再做总批准核对（「均按推荐」必须用户明确点选）→ ⑤**计划批准必须由用户拍板、协调者不得自行批准**，批准动作只能是 `task_message({ action: 'approve' })`（切可写 + 落审计），再用 `task_message` 续派实现；普通 `message` 只记讨论/修订、不会批准。只接受 `sandbox: 'write'`；批准顺序与失败分支见「计划阶段（P8）」 |
+| `sandbox: 'readonly'` | 只读任务：续派也**不会**转可写 |
+| `sandbox: 'full'` | 这一条任务跑在 `danger-full-access`：沙箱不限制写入、`bash`/`pwsh` 解封。不继承、不改部署默认；与 `gate: 'plan'` 互斥 |
 | `worktree` / `worktreeBase` / `worktreeBranch` / `worktreeMode` / `worktreeCleanup` | 在 `<repo>/.agents/worktrees/<taskId>` 独立检出里干活，产物在分支上、**合并由用户决定**；多活跃分支且没给基线时先返回候选让用户选 |
 | `goalRounds` | 1–50；`>0` 时交宿主 `dsh-goal-round-driver` 续跑，默认 0 = 不续跑（见「子会话目标（G1）与续跑」） |
 | `teamTaskId` | 关联官方 Team 板任务；**人/协调者确认交付**时按 CAS 反写官方任务 `complete`（超时自动完成不反写） |
@@ -176,7 +176,7 @@
 | 消息 | 每次跑都写 `messages.kind='acceptance'`（通过写「验收通过」，失败写完整失败清单） |
 | 面板 | detail 端点下发完整证据，抽屉「验收」区块逐条显示；`task_status` 有验收段；snapshot 只下发摘要（计数/ranAt） |
 
-**安全边界**（不做假安全，如实声明）：命令只来自协调者的 `task_create`（写进 brief 快照），`task_report` 没有任何命令参数，子会话无法注入或覆盖；执行用 `spawn(argv[0], argv.slice(1), { shell:false })`，不经 sh 拼串；**Windows 唯一例外**：无扩展名命令先按 PATH × PATHEXT 解析到 `.com/.exe/.bat/.cmd` 入口（`pnpm`/`npm` 的真实入口是 `*.cmd` shim，同目录的无扩展名 bash shim 不认），`.cmd/.bat` 由 ComSpec `/d /s /c` 执行且命令行从 argv 逐项转义（参数含双引号/控制字符直接判失败：cmd 没有引号转义语法，拼下去就是注入面）。cwd 固定为 `worktree_path ?? target_dir`，**不继承主会话目录**（没有 target 的任务创建阶段就拒绝配 `checks`）；**`readOnly:true` 的任务拒绝配 `checks`**（宿主进程执行保证不了只读）；环境变量继承插件进程；检查跑在**插件宿主进程**里，不是子会话沙箱——隔离任务只是 cwd 在检出目录，权限仍来自宿主。
+**安全边界**（不做假安全，如实声明）：命令只来自协调者的 `task_create`（写进 brief 快照），`task_report` 没有任何命令参数，子会话无法注入或覆盖；执行用 `spawn(argv[0], argv.slice(1), { shell:false })`，不经 sh 拼串；**Windows 唯一例外**：无扩展名命令先按 PATH × PATHEXT 解析到 `.com/.exe/.bat/.cmd` 入口（`pnpm`/`npm` 的真实入口是 `*.cmd` shim，同目录的无扩展名 bash shim 不认），`.cmd/.bat` 由 ComSpec `/d /s /c` 执行且命令行从 argv 逐项转义（参数含双引号/控制字符直接判失败：cmd 没有引号转义语法，拼下去就是注入面）。cwd 固定为 `worktree_path ?? target_dir`，**不继承主会话目录**（没有 target 的任务创建阶段就拒绝配 `checks`）；**`sandbox:'readonly'` 的任务拒绝配 `checks`**（宿主进程执行保证不了只读）；环境变量继承插件进程；检查跑在**插件宿主进程**里，不是子会话沙箱——隔离任务只是 cwd 在检出目录，权限仍来自宿主。
 
 **失败语义**：状态不迁移（保持 `running`）、不登记产物、不发交付通知；只落验收证据与 `kind='acceptance'` 消息，返回可读失败清单。子会话修完重报 `done`（会重跑），或报 `blocked`。确认交付与超时 sweeper **都不重跑**检查——确认是人的动作，不是再验一次。brief 里的 `checks` 无法解析时同样**拒绝交付**（fail-closed）。**结算侧同样 fail-closed**：`completed` 自然结束要落 `delivered` 前必须查「本轮通过验收的证据」（`acceptanceGapOf`：`ok===true` 且 `attempts` 匹配），没有就落 `failed` 并写死因（`task.settle.acceptance-gap`）——否则「不报 done」或「验收失败后再结束回合」都能绕过验收。
 
@@ -266,7 +266,7 @@
 |---|---|---|---|
 | **L1** | `ctx.systemPrompt.context().text`（`index.js`，order 130） | 每回合重渲染 | 协调者行为规则：硬规则段只保留**工具边界**与**派发/交付**；能力判级、提问与批准放交互三闸门/拍板流程，回报后的动作放推进循环。含 **能直接答就不委派**、工具可用/禁用（`read_workspace` 与 `skill`；读文件/检索派只读子任务；直连子代理只允许子会话用）、交付与确认口径（**不主动问「能否关闭」**；done 后可再派全新只读子任务独立复核、不复用原会话避免自证）、`present`/`read_workspace`、**`grill-me` 澄清**、任务链/并行/worktree/写域、**用户偏好**与能力诊断 |
 | **W1** | 同一个 `ctx.systemPrompt.context`（`index.js`，order 131，**只命中 `tasks.session_id` 属于任务的子会话**） | 每回合重渲染 | 任务子会话的回报与确认：开工先读 `task_detail`（`WORKER_DETAIL_HINT`）、执行中 `blocked` 上报（`BLOCKED_HINT`）、交付 `task_report` 四状态 + summary + 两段式终态（`CONFIRM_HINT`）、隔离任务装依赖授权（`WORKTREE_INSTALL_HINT`，条件渲染）、主动调 `context`（`WORKER_CONTEXT_HINT`）；句子真源 `src/copy.js` 的 `WORKER_POLICY_LINES`，渲染入口 `renderWorkerPolicy` |
-| **L2** | 派发消息（`src/brief.js`）＋ worker 预设 persona（`cordis.patch.yml`） | 每次派发/续派；persona 出生即带 | 只留**一次性参数**：任务编号、访问级别（`access:'full'`）、一行 `task_detail` 指针；persona 只说身份 |
+| **L2** | 派发消息（`src/brief.js`）＋ worker 预设 persona（`cordis.patch.yml`） | 每次派发/续派；persona 出生即带 | 只留**一次性参数**：任务编号、访问级别（`sandbox:'full'`）、一行 `task_detail` 指针；persona 只说身份 |
 | **L3** | 子会话按需调用（`src/task/detail.js`） | 按需 | 任务创建详情（目标/验收/约束/背景/原话/目录与权限/前置/经验/产物/计划/隔离说明） |
 | **L4** | 一次性 `agent.steer`（`src/onboarding.js`） | 仅新主会话首次 | 只开场：一句话自我介绍 + 派索引任务（能力边界一条都不重复） |
 | 旁路 | 通知（`src/notify.js`） | 每次通知 | 只讲「现在要你做什么」的动作指令 |
@@ -285,10 +285,10 @@
 | B 执行 | 计划确认后少打扰（B1–B4） | 开工后到交付前 | 只有四类堵塞项 |
 | C 变更 | 追加调整先评估（R0–R2） | 用户改方向时 | 先评估再问，确认后才通知子任务 |
 
-- **判级（T0–T3）**：T0 不动文件不跑命令 → 直接答；T1 单点、可回退、不动用户数据、不碰远端 → 直接做（回复里先写「我的理解：…」）；T2 给的是现象/方案代价不同/改可见默认行为/目标或验收有歧义 → 只读调研 + `ask_user_question` 问一次；T3 跨仓库或跨工作区、动 5 个以上文件、重构·迁移、不可逆、要推远端或发布、要写仓库外、范围不确定 → `task_create({ planFirst: true })` → `plan_save` → 用户拍板 → 才实现。**判级只做一次**；不可逆永远最低 T2；用户说「你看着办」至多降一档。
+- **判级（T0–T3）**：T0 不动文件不跑命令 → 直接答；T1 单点、可回退、不动用户数据、不碰远端 → 直接做（回复里先写「我的理解：…」）；T2 给的是现象/方案代价不同/改可见默认行为/目标或验收有歧义 → 只读调研 + `ask_user_question` 问一次；T3 跨仓库或跨工作区、动 5 个以上文件、重构·迁移、不可逆、要推远端或发布、要写仓库外、范围不确定 → `task_create({ gate: 'plan' })` → `plan_save` → 用户拍板 → 才实现。**判级只做一次**；不可逆永远最低 T2；用户说「你看着办」至多降一档。
 - **堵塞项四类**（措辞真源 `src/copy.js` 的 `BLOCKER_RULE`，brief 的 `BLOCKED_HINT` 共用同一句）：B1 已确认的验收/范围/方案不可达；B2 要新授权（权限/远端写/发布/删数据/不可逆）；B3 子会话报 `blocked` 且选项要用户定；B4 事实在协调者工具面外查不到。其余（进度、能否关闭、可给默认值的细节、自己查得清的事实、能回退的取舍）**不算堵塞项**；一个堵塞项只问一次，多个合成一条清单，用户不答按建议继续——B2 与计划批准除外（必须等明确答复、不代批）。
 - **追加调整（R0–R2）**：先给评估三行（`CHANGE_REVIEW_FIELDS`：影响面 / 风险 / 建议），再分档——R0 只补细节、不动验收与已交付结论 → 直接 `task_message` 转原会话；R1 动验收/范围/方案 → 评估 + 确认；R2 不可逆/权限/推翻已交付结论/换 target 或仓库 → 必须拍板。**顺序闸门**：评估与确认必须早于 `task_message`；计划任务上的普通 message 只记讨论/修订、**不会批准计划**（批准必须显式 `approve`，见「计划阶段（P8）」）。
-- 与既有机制衔接：T3 的唯一闸门就是 `planFirst`（审批四步不变）；T2/R1/R2 的确认只用宿主 `ask_user_question`（由协调者发起，子会话调用会被平台拒）；「少打扰」限定在执行期，与硬规则里「不催关闭」「能直接回答就不派任务」同向，不推翻任何既有口径。
+- 与既有机制衔接：T3 的唯一闸门就是 `gate:'plan'`（审批四步不变）；T2/R1/R2 的确认只用宿主 `ask_user_question`（由协调者发起，子会话调用会被平台拒）；「少打扰」限定在执行期，与硬规则里「不催关闭」「能直接回答就不派任务」同向，不推翻任何既有口径。
 - **grill-me 技能是 T2/T3 的澄清动作**（0.26.0）：协调者判为 T2/T3 后先 `skill({ name: 'grill-me' })` 加载技能，按它一次只问一个决定性问题（每问带推荐）、事实自己查、决策归用户、最多 2 轮 8 问、给三栏决策记录。它只负责**澄清需求**，不替代 T2 的 `ask_user_question` 确认，也不替代 T3 的计划批准（grill ≠ 批准）。技能只挂在协调者预设作用域，子会话看不到。
 - **回报之后必须推进（推进循环，独立一段）**：`renderCoordinatorPolicy()` 在三闸门之后、worktree/写域之前拼 `src/prompt-layers.js` 的 `renderAdvanceLoopPolicy()`（句子全部来自 `src/copy.js` 的 `ADVANCE_LOOP_LINES`）。三闸门回答「**什么时候可以打断用户**」，这一段回答「**回报之后必须做什么**」——分开成段是因为混在一起时模型容易只记住「少打扰」，把「不推进」当成合规：收到任何回报（progress / done / delivered / blocked / needs_auth）或用户消息后必须落到三类动作之一（推进 = 按已批准计划 `task_message` 续派/追问；提问 = `ask_user_question`；问新任务 = 仅无活跃且无待确认时问「还有新任务吗」），**禁止只输出汇报文字**；已批准计划立即续派实现；卡点必须提问、不自批；全部完成先问新任务、同一事件只问一次、不许宣称「已全部完成」后静默。边界：与「不催关闭」明确区分（问新任务 ≠ 问能否关闭，交付仍默认待确认）、与 T0 直答不冲突（直接回答就是本轮动作）、与「少打扰」同向（不新增打断点）。通知侧用同一份文案（`ADVANCE_NOTICE_HINT`）贴在 done / delivered / blocked / needs_auth 通知末尾；progress 已有追问指令、不重复贴，结算异常（failed/cancelled/orphaned）只报事实。**这是提示词约束（软门禁），没有执行层拦截**。
 
@@ -473,14 +473,14 @@
 
 ## 只读子任务
 
-`readOnly:true`（只认显式 true）在 `agent/created` 一到就给子会话 append `sandbox/mode {mode:'read-only'}`，激活后再幂等补一次，续派/重启会再补；只读任务不注册 target 可写根。
+`sandbox:'readonly'` 在 `agent/created` 一到就给子会话 append `sandbox/mode {mode:'read-only'}`，激活后再幂等补一次，续派/重启会再补；只读任务不注册 target 可写根。
 
-## per-task 完整访问（`access:'full'`）
+## per-task 完整访问（`sandbox:'full'`）
 
-`access:'full'`（只认显式 `'full'`）**复用只读的整条注入路径**，只是模式换成 `danger-full-access`：`ensureSandboxMode(childId, mode)` 在 `agent/created` 一到就 append（`source:'delegation'`），激活返回后再幂等补一次，续派/冷恢复再补；`taskOf` 只把 `tasks.access='full'` 当真。普通任务（不传 `readOnly`/`planFirst`/`access`）同样走这条入口，显式钉 `workspace-write`：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进每个子会话（`@deepseek-ai/dsh-subagent` 的 `appendDelegatedPolicyOverrides`），主会话钉成只读后不写回来，子任务就会跟着只读、写不了文件。都不碰默认配置、不碰父会话。视图：brief `【访问级别】完整`、`task_detail`「访问级别：完整」、`task_list`「·完整访问」、`task_status`「访问级别：完整」、通知标题「（完整访问）」、日志 `subagent.full-access` / `subagent.read-only` / `subagent.workspace-write`。
+`sandbox:'full'` **复用只读的整条注入路径**，只是模式换成 `danger-full-access`：`ensureSandboxMode(childId, mode)` 在 `agent/created` 一到就 append（`source:'delegation'`），激活返回后再幂等补一次，续派/冷恢复再补；`taskOf` 只把 `tasks.access='full'` 当真。普通任务（`sandbox:'write'` + `gate:'none'`）同样走这条入口，显式钉 `workspace-write`：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进每个子会话（`@deepseek-ai/dsh-subagent` 的 `appendDelegatedPolicyOverrides`），主会话钉成只读后不写回来，子任务就会跟着只读、写不了文件。都不碰默认配置、不碰父会话。视图：brief `【访问级别】完整`、`task_detail`「访问级别：完整」、`task_list`「·完整访问」、`task_status`「访问级别：完整」、通知标题「（完整访问）」、日志 `subagent.full-access` / `subagent.read-only` / `subagent.workspace-write`。
 
 ## 计划阶段（P8）
-`planFirst:true` 的任务 = **仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ 平台 plan-mode 提示（软引导）**；不开 `planFirst` 的任务行为一字不改。
+`gate:'plan'` 的任务 = **仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ 平台 plan-mode 提示（软引导）**；不开 `gate:'plan'` 的任务行为一字不改。
 
 - **进入**：`queue.pump` 从台账透传 `plan_first` 给 `dispatcher.spawn`；派发时复用 `ensurePlanReady`（`workspace-write`，压首回合窗口），再用**子 agent 作用域**的 `agent.ctx.get('planMode')?.set(agent, true)` 置 plan mode；`planMode` 缺失只 warn（降级为只有只读沙箱）。批准前**不注册** target 可写根。
 - **计划落盘（`plan_save`）**：复用 `artifact_save` 的 `artifact-store` 宿主受限保存实现，写入 `artifact_store_dir/docs/<安全任务名>-<版本>.md`；`artifact_dir` 仅暂存/引用，不是真源。调用重放幂等、旧版本不覆盖，保存后更新 `plan_path`，批准使用最新计划。参数仍只有 `task_id`/`content`，正文原样落盘，不解析待拍板元数据。子会话只回报 **3–8 行摘要 + 文档绝对路径 + 待拍板清单**，待拍板问题由模型生成并经 `ask_user_question` 逐项提问。
@@ -497,7 +497,7 @@
 | `revising` | 用户在 `waiting_user` 上要求调整（收到 `message`） | `message`（继续修订）/ 再 `blocked` 回 `waiting_user` |
 | `approved` | 显式 `approve` 成功 | `message` 续派实现 / `stop` / `close` |
 
-- **停止/终态与视图**：释放 guard；`planning`/`waiting_user`/`revising` 进 `planSettled` 状态（含 `delivered`）收口成 `rejected`，`approved` 保留；台账 `plan_first` + `plan_state`（六值：`none`/`planning`/`waiting_user`/`revising`/`approved`/`rejected`）+ `plan_path`，审批审计复用 `accepted_by`/`accepted_at` + `accepted_kind`（`plan` vs 交付确认的 `delivery`；历史以 `task.plan.approved` 日志为准）；面板「计划」小标覆盖批准前三态，**面板没有批准入口**（`plan-approve` 仍是反例清单，计划批准只走协调者），非计划任务不下发任何计划字样；`planFirst` 与 `readOnly` 互斥。
+- **停止/终态与视图**：释放 guard；`planning`/`waiting_user`/`revising` 进 `planSettled` 状态（含 `delivered`）收口成 `rejected`，`approved` 保留；台账 `plan_first` + `plan_state`（六值：`none`/`planning`/`waiting_user`/`revising`/`approved`/`rejected`）+ `plan_path`，审批审计复用 `accepted_by`/`accepted_at` + `accepted_kind`（`plan` vs 交付确认的 `delivery`；历史以 `task.plan.approved` 日志为准）；面板「计划」小标覆盖批准前三态，**面板没有批准入口**（`plan-approve` 仍是反例清单，计划批准只走协调者），非计划任务不下发任何计划字样；`gate:'plan'` 与 `sandbox:'readonly'` 互斥。
 
 ## 任务引用（tk-）：ID 出口网关（版本 B）
 
@@ -517,7 +517,7 @@
 
 - **声明只有结构化两处**：profile 配置 `worktreePolicy` / `worktreeRecentDays`，以及 `task_create.worktree*` 字段；分支名不在配置面，由 `task_create.worktreeBranch` 按 `<type>/<slug>` 传入（**必填**，type 11 类白名单 + kebab slug，漏传/不合规创建期就拒）。插件**不读** `AGENTS.md`、**不解析**自然语言：「要不要隔离」与「叫什么名字」都由协调者判断。
 - **模块**：`src/worktree.js` 门面（只再导出）；`src/worktree/service.js` = 宿主侧 git 能力（`probeRepo` / `create` / `remove` / `ensureExcluded` / 分支名词法校验 / `prepareTaskWorktree` / `cleanupTaskWorktree` / `retryWorktreeOf`）；`src/worktree/request.js` = 结构化请求校验 + 约定式命名（`BRANCH_TYPES` / `branchNameProblem`）+ 机械映射 + 展示文案（纯函数）。
-- **创建期**：先互斥校验（`readOnly`/`planFirst`）与复用查找（`worktreeMode:'continue'`，按 `worktree_path` 判活跃占用——被占用就拒绝并给「dependsOn 串行 / `worktreeMode:'new'` 新建」两条路，`task.create.rejected` 记 `reason: checkout-busy`）；真要建时才 `probeRepo`（普通任务零 git 调用）→ 非仓库 `degrade`；分支名漏传 → `BRANCH_REQUIRED`、格式错 → 词法拒绝，均不落库；基线：显式 `worktreeBase` 要 `rev-parse --verify` 通过、缺省时 n=0 用默认分支 / n=1 用那条 / **n≥2 返回 `needsBranchChoice` 且不落库**。落库七列（`worktree_path` / `_branch` / `repo_root` / `_base` / `_mode` / `_source` / `_state`），`state='requested'`。
+- **创建期**：先互斥校验（`sandbox:'readonly'`/`gate:'plan'`）与复用查找（`worktreeMode:'continue'`，按 `worktree_path` 判活跃占用——被占用就拒绝并给「dependsOn 串行 / `worktreeMode:'new'` 新建」两条路，`task.create.rejected` 记 `reason: checkout-busy`）；真要建时才 `probeRepo`（普通任务零 git 调用）→ 非仓库 `degrade`；分支名漏传 → `BRANCH_REQUIRED`、格式错 → 词法拒绝，均不落库；基线：显式 `worktreeBase` 要 `rev-parse --verify` 通过、缺省时 n=0 用默认分支 / n=1 用那条 / **n≥2 返回 `needsBranchChoice` 且不落库**。落库七列（`worktree_path` / `_branch` / `repo_root` / `_base` / `_mode` / `_source` / `_state`），`state='requested'`。
 - **派发期**：`git worktree add -b <branch> <repo>/.agents/worktrees/<taskId> <base>`——`<branch>` 是协调者传的约定式名（`<type>/<slug>`），**永远 -b 新分支**（直接检出已在主工作树检出的基线会被 git 拒绝）；`reused` 不调 git，只换算路径；重派被清理过的任务用**台账原分支名**重建；`target_dir` 换成「检出目录 + 原 target 相对 repoRoot 的偏移」。建树失败标 `failed` 并写原因（不静默降级）。
 - **`.git/info/exclude`**：**建树前**幂等确保 `.agents/` 那一行（只追加缺的行，原有条目与 CRLF/LF 行尾保持、不动 `.gitignore`；精确整行匹配不误伤 `.agents-xxx`；不可写只 warn，绝不阻断建树——建树失败时父目录也已忽略）。
 - **清理三档**：`off`（默认，全留）/ `checkout-only`（只 `worktree remove`）/ `full`（连分支一起删，有未合并提交会提示）；在终态异步跑，失败只记日志。

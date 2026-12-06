@@ -10,7 +10,7 @@
 
 | 工具 | 作用 |
 |---|---|
-| `task_create` | 建任务并派发。`group`（**必填**，1–80 字）/ `dependsOn` / `chain`（兼容保留：只接受 `'auto'`，传与不传行为完全一样——交付时还有下游在等就自动确认完成，没有下游仍返回「已交付待确认」）/ `writeScopes` / `priority` / `readOnly` / `planFirst` / `access`（`'full'`）/ `worktree*` / `allowConcurrent` / `checks`（交付前机器验收）/ `goalRounds`（续跑预算，默认 0 不续跑）/ `worker`（钉原生 worker：`provider`+`model` 必填、`reasoningEffort` 可选；须在宿主「允许 Agent 为子智能体选择模型」白名单内（关闭时只能等于父模型），越界报 `WORKER_NOT_AUTHORIZED`，不退化默认 worker）/ `role`（专家角色 id，见配置 `roles`；只给职责与默认路由，显式 `worker` 覆盖；没钉路由的内置角色在创建期继承协调者当前路由，本会话不可派则**早拒不建任务**）/ `teamTaskId`（关联官方 Team 板，确认时按 CAS 反写 `complete`） |
+| `task_create` | 建任务并派发。`group`（**必填**，1–80 字）/ `dependsOn` / `chain`（兼容保留：只接受 `'auto'`，传与不传行为完全一样——交付时还有下游在等就自动确认完成，没有下游仍返回「已交付待确认」）/ `writeScopes` / `priority` / `sandbox`（`'write'`/`'readonly'`/`'full'`）/ `gate`（`'none'`/`'plan'`）/ `worktree*` / `allowConcurrent` / `checks`（交付前机器验收）/ `goalRounds`（续跑预算，默认 0 不续跑）/ `worker`（钉原生 worker：`provider`+`model` 必填、`reasoningEffort` 可选；须在宿主「允许 Agent 为子智能体选择模型」白名单内（关闭时只能等于父模型），越界报 `WORKER_NOT_AUTHORIZED`，不退化默认 worker）/ `role`（专家角色 id，见配置 `roles`；只给职责与默认路由，显式 `worker` 覆盖；没钉路由的内置角色在创建期继承协调者当前路由，本会话不可派则**早拒不建任务**）/ `teamTaskId`（关联官方 Team 板，确认时按 CAS 反写 `complete`） |
 | `task_list` | 活跃/历史任务（`active` / `group` 过滤）；`view:'inbox'` 是收件箱：待决、待确认、失败/丢失、长时间没动静 |
 | `task_status` | 单任务详情：依赖、写域、分组、优先级、问题、交付/关闭时间、验收（每条检查的退出码/耗时）、交接、目标状态与轮次（`x/y`）、官方 Team 关联、最近消息、最近一次结构化工具失败（工具/category/可重试性/证据首行）；`include:'full'` 从宿主会话日志冷读最新回复全文（读不到给摘要 + 原因） |
 | `task_message` | 子任务动作统一入口：`action:'message'`（默认，续派/追问，复用原会话；计划任务上只记讨论或转修订，**不批准**）/ `'approve'` 显式批准计划（前置：已交回 blocked 报告 + 计划文档已落盘 + 子会话停在等你确认；成功切回可写 + 落审批审计，之后再用 message 续派）/ `'resume'` 续跑失败·丢失（或超时完成）任务的原会话 / `'stop'` 停止 / `'retry'` 重派 failed·orphaned·等你决定（新任务新会话）/ `'close'` 把「已交付待确认」确认成 `done` |
@@ -39,11 +39,11 @@
 
 ### 派发时的 brief（只留一次性参数）
 
-派发给子会话的 **brief 只留一次性参数**（2–3 行，`access:'full'` 多一行）：任务引用（`tk-xxxxxx`）+ 一行「先调 `task_detail`」指针。目标、验收、经验、前置、产物都不内联进提示词，由子会话用 `task_detail` 现读。执行中怎么上报、交付怎么回报、隔离任务装依赖、主动读 `context` 这些静态提示由 **W1「任务执行者 policy」每回合注入**（分层见 [ARCHITECTURE](ARCHITECTURE.md) 的「提示词分层」一节）。
+派发给子会话的 **brief 只留一次性参数**（2–3 行，`sandbox:'full'` 多一行）：任务引用（`tk-xxxxxx`）+ 一行「先调 `task_detail`」指针。目标、验收、经验、前置、产物都不内联进提示词，由子会话用 `task_detail` 现读。执行中怎么上报、交付怎么回报、隔离任务装依赖、主动读 `context` 这些静态提示由 **W1「任务执行者 policy」每回合注入**（分层见 [ARCHITECTURE](ARCHITECTURE.md) 的「提示词分层」一节）。
 
 ### 只读工具与技能
 
-- **`read_workspace` + 只读子任务**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭），工具表里**没有 `read` / `glob` / `grep`**；文件读取的唯一入口是全局工具 `read_workspace`（工作区 ∪ 已登记产物）。核对子会话说的改动、看 target 里的某个文件、检索代码，都派一条 `readOnly:true` 子任务去取证，不必也不允许自己整机读。协调者工具表里**没有任何写或命令工具**；直连子代理工具（`subagent_codex` / `subagent_claude_code`）只允许子会话用，协调者不直调。风险与边界见 [LIMITATIONS](LIMITATIONS.md#协调者不读整机文件readglobgrep-已移除)。
+- **`read_workspace` + 只读子任务**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭），工具表里**没有 `read` / `glob` / `grep`**；文件读取的唯一入口是全局工具 `read_workspace`（工作区 ∪ 已登记产物）。核对子会话说的改动、看 target 里的某个文件、检索代码，都派一条 `sandbox:'readonly'` 子任务去取证，不必也不允许自己整机读。协调者工具表里**没有任何写或命令工具**；直连子代理工具（`subagent_codex` / `subagent_claude_code`）只允许子会话用，协调者不直调。风险与边界见 [LIMITATIONS](LIMITATIONS.md#协调者不读整机文件readglobgrep-已移除)。
 - **`skill` + 随包技能**：插件随包发 `skills/`（清单见 `src/skill-bundled.js`：grill-me、5 个编排指引、karpathy-guidelines、refactor），注册模块 `@wjj865-code/dsh-orchestrator/skill-bundled` 在**预设作用域**里调 `ctx.skills.register`——协调者预设挂清单全量，worker 预设只挂通用子集（`karpathy-guidelines` 写码行为准则 + `refactor` 重构，按任务类型路由），不在清单里的技能目录里看不到。grill-me 是多轮**前沿提问**的澄清协议：一次只问一个决定性问题、每问带推荐、事实自己查、决策归用户、最多 **2 轮 8 问**、最后给一张「决策点｜你定的｜影响」三栏决策记录。**grill ≠ 批准**：澄清完仍要按闸门确认，计划批准只能由用户拍板。目录里除了随包技能，还有**用户本地全局技能**与项目技能根——0.35.0 起协调者预设补挂 `skill-filesystem`（宿主把本地技能发现下放给预设），否则主会话只看得见宿主内置技能（详见 [ARCHITECTURE](ARCHITECTURE.md#协调者只读工具与-grill-me-技能0260t-48e8ce06)）。
 - **不挂 `working_directory`**：这个宿主全局工具会把**协调者会话的 cwd** 改掉，而 cwd 是指挥锚（`task_create` 不给 `target` 时子会话继承它、工作区/写域判定与项目记忆键推断都以它为准），会话内切目录会让锚点静默漂移。协调者读产物用 `read_workspace`，不需要切目录。
 - `present` 与 `schedule_*` 是协调者预设自带的宿主原生工具，不计入上面 14 个。
@@ -61,7 +61,7 @@
 
 - **Host-wide**：能看到并按 id 管理其他会话创建的任务；创建/修改/暂停/恢复/删除需用户**明确授权**，冲突 `schedule_conflict` 先重读、不强行覆盖。授权提示是模型行为约束，不是人工审批硬门禁。
 - **自动编排只支持 `target:'this_session'`**：到期唤醒**创建该自动化的协调者会话**（面板会带当前会话 id；未带时回落主协调者），按已授权 prompt 调 `task_list` 核对后再 `task_create`。`new` / `new_once` 仍是原生选项，但创建普通 root 会话、**不在协调者名单**的 id 无法直接 `task_create`；目标会话退出名单后该自动化到点没人处理（面板标「目标会话已不是协调者」），不转发、不自改名单。
-- **默认 worker 不新增**自动化包；自定义 worker 即使有 schema，宿主仍返回 `subagent_session`。`access:full` 只改沙箱，**不增加工具**、不绕过委派校验或审批。
+- **默认 worker 不新增**自动化包；自定义 worker 即使有 schema，宿主仍返回 `subagent_session`。`sandbox:'full'` 只改沙箱，**不增加工具**、不绕过委派校验或审批。
 - Host 必须运行；投递成功不等于子任务完成，崩溃可能重复投递，删除不撤回已排队消息，不承诺 exactly-once。
 
 ### 旧工具名迁移

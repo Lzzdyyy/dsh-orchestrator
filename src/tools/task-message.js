@@ -270,8 +270,8 @@ export function createTaskMessageTool(deps) {
       // 真机踩过：协调者拿不准这条，最后新开可写任务/新会话，原会话永远停在「等你确认」。
       // 这里如实说清代价并给出两条出口，别让「投递成功」被误解成「已切可写」。
       const readOnlyNote = (wasWaiting || wasDelivered) && task.read_only === true && isPlanTask(task) !== true
-        ? '\n注意：该任务是只读任务（readOnly），续派后子会话仍是 read-only 沙箱、写操作会被拒。'
-          + '要落地执行请二选一：①新派一个可写任务（不要依赖本任务续派）；②下次用 planFirst 计划任务，用 action:\'approve\' 批准后同一会话会切回可写。'
+        ? '\n注意：该任务是只读任务（sandbox:"readonly"），续派后子会话仍是 read-only 沙箱、写操作会被拒。'
+          + '要落地执行请二选一：①新派一个可写任务（不要依赖本任务续派）；②下次用 gate:"plan" 计划任务，用 action:\'approve\' 批准后同一会话会切回可写。'
         : ''
       const deliveredNote = wasDelivered
         ? `\n该任务此前是「${DELIVERY_LINES.state}」，已回到进行中并在同一子会话继续；`
@@ -549,7 +549,7 @@ export function createTaskMessageTool(deps) {
     log('task.resume', { taskId: task.id, sessionId: task.session_id, detail: { from, history, stopReason: task.last_stop_reason } })
     // 如实说清代价：只读任务续跑仍是 read-only（见 docs/LIMITATIONS.md）；历史过长建议 retry（软阈值不拦截）。
     const readOnlyNote = task.read_only === true && isPlanTask(task) !== true
-      ? '\n注意：该任务是只读任务（readOnly），续跑后子会话仍是 read-only 沙箱、写操作会被拒；要落地执行请重派可写任务。'
+      ? '\n注意：该任务是只读任务（sandbox:"readonly"），续跑后子会话仍是 read-only 沙箱、写操作会被拒；要落地执行请重派可写任务。'
       : ''
     const longNote = gate.warn === 'history_too_long'
       ? `\n注意：历史已有 ${history} 条消息（> ${RESUME_HISTORY_THRESHOLD}），冷恢复会重放整段历史，成本可能高于新派；`

@@ -592,11 +592,11 @@ test('计划任务照常参与：计划阶段只读，但批准后会转可写�
   const { db, call } = await setup()
   const target = tempDir()
   await call('task_create', { ...sampleBrief({ title: '在跑任务', goal: 'g1' }), target })
-  const planned = await call('task_create', { ...sampleBrief({ title: '计划任务', goal: 'g2' }), target, planFirst: true })
+  const planned = await call('task_create', { ...sampleBrief({ title: '计划任务', goal: 'g2' }), target, gate: 'plan' })
   assert.match(planned, /未创建任务/)
   // 显式放行仍可用（协调者按用户要求并发时）。
   const allowed = await call('task_create', {
-    ...sampleBrief({ title: '计划任务', goal: 'g3' }), target, planFirst: true, allowConcurrent: true,
+    ...sampleBrief({ title: '计划任务', goal: 'g3' }), target, gate: 'plan', allowConcurrent: true,
   })
   assert.match(allowed, /已派发|等待前置|排队|已创建/)
   assert.match(allowed, /并发风险/)
@@ -606,13 +606,13 @@ test('计划任务照常参与：计划阶段只读，但批准后会转可写�
 test('只读任务既不占目录也不被拦', async () => {
   const { db, call } = await setup()
   const target = tempDir()
-  await call('task_create', { ...sampleBrief({ title: '只读任务', goal: 'g1' }), target, readOnly: true })
+  await call('task_create', { ...sampleBrief({ title: '只读任务', goal: 'g1' }), target, sandbox: 'readonly' })
   assert.equal(getTask(db, listTasks(db, { active: true })[0].id).read_only, true)
   const writable = await call('task_create', { ...sampleBrief({ title: '可写任务', goal: 'g2' }), target })
   assert.match(writable, /已派发/)
 
   // 反过来：已有可写任务时，只读任务不被拦。
-  const readonly = await call('task_create', { ...sampleBrief({ title: '只读任务2', goal: 'g3' }), target, readOnly: true })
+  const readonly = await call('task_create', { ...sampleBrief({ title: '只读任务2', goal: 'g3' }), target, sandbox: 'readonly' })
   assert.match(readonly, /已派发/)
   db.close()
 })

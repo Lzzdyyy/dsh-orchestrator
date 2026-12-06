@@ -254,7 +254,7 @@ test('L4 onboarding 瘦身：不再复述 L1 的 6 条能力边界（审计 §2.
   assert.deepEqual(violations, [], `onboarding 仍在复述 L1 口径：\n${violations.join('\n')}`)
   // 它该保留的两件事：自我介绍 + 派索引任务。
   assert.match(ONBOARDING_PROMPT, /先向用户简短介绍/)
-  assert.match(ONBOARDING_PROMPT, /readOnly:true,worktree:false/)
+  assert.match(ONBOARDING_PROMPT, /sandbox:'readonly',worktree:false/)
   // 瘦身后长度明显下降（0.19.x 是 708 字；这里只断言「不再背整段能力边界」）。
   assert.ok(ONBOARDING_PROMPT.length < 620, `onboarding 应瘦身到 620 字以内，实际 ${ONBOARDING_PROMPT.length}`)
   // 它必须明确把规则指向 L1，而不是自己重写一遍。

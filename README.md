@@ -104,8 +104,8 @@ task_create({
 ### 隔离与验收
 
 - **worktree 隔离**（`worktree: true`）：在 `<repo>/.agents/worktrees/<taskId>` 的独立检出里干活，产物在分支上，**合并由你决定**。分支名由协调者按 `<type>/<slug>` 指定（**必填**，如 `fix/queue-stuck`，type 白名单 `feat|fix|docs|refactor|chore|test|perf|build|ci|style|revert`）；漏传或不规范当场报错，插件不猜、不改名。
-- **只读任务**（`readOnly: true`）/ **计划任务**（`planFirst: true`）：前者只读；后者先只读调研（仓库不可写，可写 `$TMPDIR` 临时文件）、用 `plan_save` 把计划存入任务产物目录 `docs/<任务名>-<版本>.md`（正文由子会话提供、原样落盘；待拍板问题也由它逐条列出），**计划批准必须由用户拍板，协调者不得自行批准**——它会用 `ask_user_question` 给你「逐项确认 / 均按推荐 / 先看计划文档 / 放弃」：选「逐项确认」就按待拍板清单一项一问、答完先给决策汇总再总批准核对；「均按推荐」必须你明确点选。你明确批准后，协调者用 `task_message({ action: 'approve' })` 切回可写（落审批审计），再 `task_message` 续派实现——**普通 message 不会批准计划**（只记讨论/修订）。
-- **完整访问**（`access: 'full'`）：只对这一条任务解除沙箱写与命令限制；不继承、不改部署默认。
+- **只读任务**（`sandbox: 'readonly'`）/ **计划任务**（`gate: 'plan'`）：前者只读；后者先只读调研（仓库不可写，可写 `$TMPDIR` 临时文件）、用 `plan_save` 把计划存入任务产物目录 `docs/<任务名>-<版本>.md`（正文由子会话提供、原样落盘；待拍板问题也由它逐条列出），**计划批准必须由用户拍板，协调者不得自行批准**——它会用 `ask_user_question` 给你「逐项确认 / 均按推荐 / 先看计划文档 / 放弃」：选「逐项确认」就按待拍板清单一项一问、答完先给决策汇总再总批准核对；「均按推荐」必须你明确点选。你明确批准后，协调者用 `task_message({ action: 'approve' })` 切回可写（落审批审计），再 `task_message` 续派实现——**普通 message 不会批准计划**（只记讨论/修订）。
+- **完整访问**（`sandbox: 'full'`）：只对这一条任务解除沙箱写与命令限制；不继承、不改部署默认。
 - **机器验收**（`checks`）：子会话报 `done` 时，插件先在任务目录按 argv 跑一遍检查，全过才落「待确认」，失败**拒绝交付**并回执失败项、退出码与输出尾部。
 
 ### 协作节奏：开工前确认、执行期少打扰、改动先评估
@@ -124,7 +124,7 @@ task_create({
 
 ### 计划文档：文件名 = 任务名
 
-每个新任务在主会话工作区 `artifacts/<taskId>/` 保留暂存与 `storage.json` 引用；稳定真源位于宿主 `$DSH_HOME/state/orchestrator/artifact-store/<taskId>/`，工作目录仍是 target/worktree。文档在真源 `docs/<名称>-<版本>.md` 保存，快照在真源 `snapshots/` 保存；登记及预览直接引用真源，不开放私有库写权限。派发/续派检查默认、额外、临时和目标写根，覆盖私有库则拒绝；`access:full` 明确不保证防覆盖。历史路径不搬移，删除任务不删产物文件。
+每个新任务在主会话工作区 `artifacts/<taskId>/` 保留暂存与 `storage.json` 引用；稳定真源位于宿主 `$DSH_HOME/state/orchestrator/artifact-store/<taskId>/`，工作目录仍是 target/worktree。文档在真源 `docs/<名称>-<版本>.md` 保存，快照在真源 `snapshots/` 保存；登记及预览直接引用真源，不开放私有库写权限。派发/续派检查默认、额外、临时和目标写根，覆盖私有库则拒绝；`sandbox:'full'` 明确不保证防覆盖。历史路径不搬移，删除任务不删产物文件。
 
 `task_report done` 先记录请求，回合结束保存最终阶段后才交付并放行下游。非 Git 工作文件在 `snapshots/` 保存已捕获副本，可用 `changedFiles` 补充文件、`checkpoint:true` 保存阶段；Git 工作代码不复制，只记录 Git 留存状态。失败、删除、摘要缺失和遗漏在阶段清单中可见，不承诺完整编辑历史。Git 未归档内容或未合并分支不会被自动清理。
 
@@ -172,7 +172,7 @@ task_create({
 
 ## 安全与边界（必读）
 
-- **协调者是只读的**：没有写工具、没有命令工具；钉 `read-only` 是「钉」不是「锁」，`/permission` 仍能切走，插件只在下次打开主会话时拉回。审批对子会话固定 `never`：写被拒不会弹窗，要越过边界只能给单条任务 `access: 'full'`。
+- **协调者是只读的**：没有写工具、没有命令工具；钉 `read-only` 是「钉」不是「锁」，`/permission` 仍能切走，插件只在下次打开主会话时拉回。审批对子会话固定 `never`：写被拒不会弹窗，要越过边界只能给单条任务 `sandbox: 'full'`。
 - **协调者没有整机读取/搜索工具**：唯一读取入口是 `read_workspace`（工作区 ∪ 已登记产物），要读整机文件或检索就派只读子任务；凭据类文件（`~/.dsh/.credentials.yaml`、`.env`、SSH key、token）任何情况下都不读、不转述——读取边界由插件判定，不是路径黑名单。
 - **IM 外发风险**：开了 IM 双向同步时，读进主会话的正文可能随回复同步到外部且不可撤回——涉密内容不要读进主会话。
 - **Desktop 为主**：主要在 DeepSeek Harness Desktop 上使用，Web 同构；能力包 Desktop-only。

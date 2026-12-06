@@ -133,6 +133,7 @@ export function buildRolePresetDefinition(role, { platform = process.platform } 
  */
 export function createRolePresetRegistry({ agentPresets = () => undefined, onWarn = () => {}, log = () => {} } = {}) {
   const disposers = new Map()
+  const signatures = new Map()
 
   const service = () => {
     try {
@@ -147,6 +148,7 @@ export function createRolePresetRegistry({ agentPresets = () => undefined, onWar
     const dispose = disposers.get(id)
     if (dispose === undefined) return false
     disposers.delete(id)
+    signatures.delete(id)
     try {
       await dispose()
       log('role.preset.unregister', { detail: { id } })
@@ -186,9 +188,46 @@ export function createRolePresetRegistry({ agentPresets = () => undefined, onWar
     }
   }
 
+  const signatureOf = role => `${role?.name ?? ''}\u0000${role?.responsibility ?? ''}`
+
+  /**
+   * 整表对齐：角色表变成 `roles` 后的目标态 —— 新增的注册、消失的撤回、名字/职责改过的重注册，
+   * 内容没变的行不动（不重复注册，避免派发期撞上撤回窗口）。
+   * 坏行（职责含 `{{` / `}}` 等）只 warn：其余角色照常对齐，已注册的那一行保留上一版。
+   */
+  const sync = async roles => {
+    const wanted = new Map()
+    for (const role of Array.isArray(roles) ? roles : []) {
+      const id = typeof role?.id === 'string' ? role.id.trim() : ''
+      if (id !== '') wanted.set(rolePresetId(id), role)
+    }
+    for (const id of [...disposers.keys()]) {
+      if (!wanted.has(id)) await unregister(id)
+    }
+    for (const [id, role] of wanted) {
+      const signature = signatureOf(role)
+      if (disposers.has(id) && signatures.get(id) === signature) continue
+      let outcome
+      try {
+        outcome = await register(role)
+      } catch (error) {
+        const reason = error?.message ?? String(error)
+        log('role.preset.sync-failed', { detail: { id, error: reason } })
+        onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${reason}`)
+        continue
+      }
+      if (outcome?.ok === true) signatures.set(id, signature)
+    }
+  }
+
   return {
     register,
     unregister,
+    sync,
+    /** 卸载期把本进程注册的行全部撤回。 */
+    unregisterAll: async () => {
+      for (const id of [...disposers.keys()]) await unregister(id)
+    },
     /** 本进程已注册的角色 → 预设 id；没注册返回 undefined（派发期回落 worker 预设）。 */
     presetIdOf: roleId => {
       if (typeof roleId !== 'string' || roleId === '') return undefined

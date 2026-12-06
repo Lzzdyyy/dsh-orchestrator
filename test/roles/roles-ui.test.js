@@ -92,25 +92,29 @@ const SEED = [
   { id: 'ops', name: '运维', responsibility: '排查告警', worker: { provider: ROUTE[0], model: ROUTE[1] } },
 ]
 
-test('UI 载荷：只保留 id/name/responsibility/worker 四键，视图投影字段不回传（B1 护栏）', () => {
+test('UI 载荷：只保留 id/name/responsibility/worker/sandbox/gate 六键，视图投影字段不回传（B1 护栏）', () => {
   const unpinned = { id: 'arch', name: '架构', responsibility: '定方案', worker: null, dispatchable: true, note: '没钉路由' }
   assert.deepEqual(editableRoleOf(unpinned), { id: 'arch', name: '架构', responsibility: '定方案' },
     'worker:null 与 dispatchable/note 都不该进载荷')
   const pinned = {
     id: 'review', name: '评审', responsibility: '复核', worker: { provider: ROUTE[0], model: ROUTE[1] },
+    sandbox: 'readonly', gate: 'none',
     dispatchable: false, reason: '不在本会话白名单',
   }
-  assert.deepEqual(Object.keys(editableRoleOf(pinned)).sort(), ['id', 'name', 'responsibility', 'worker'])
-  // 整表两条路径（新增/编辑、删除）同样只输出四键。
+  assert.deepEqual(Object.keys(editableRoleOf(pinned)).sort(), ['gate', 'id', 'name', 'responsibility', 'sandbox', 'worker'])
+  // 编辑只改名字时，原行的 sandbox / gate 不能被表单（还没有这两个下拉）静默丢掉。
+  assert.deepEqual(tableWithRole([pinned], 0, { id: 'review', name: '评审2', responsibility: '复核' })[0],
+    { id: 'review', name: '评审2', responsibility: '复核', sandbox: 'readonly', gate: 'none' })
+  // 整表两条路径（新增/编辑、删除）同样只输出六键。
   for (const rows of [
     tableWithRole([unpinned], -1, { id: 'ops', name: '运维', responsibility: '排查' }),
-    tableWithRole([pinned, unpinned], 0, { id: 'review', name: '评审', responsibility: '复核' }),
+    tableWithRole([pinned, unpinned], 0, { id: 'review', name: '评审', responsibility: '复核', sandbox: 'write', gate: 'none' }),
     tableWithoutRole([pinned, unpinned], 'arch'),
   ]) {
     for (const row of rows) {
-      assert.deepEqual(Object.keys(row).sort(), row.worker === undefined
-        ? ['id', 'name', 'responsibility']
-        : ['id', 'name', 'responsibility', 'worker'])
+      const keys = Object.keys(row).sort()
+      assert.ok(keys.every(key => ['id', 'name', 'responsibility', 'worker', 'sandbox', 'gate'].includes(key)),
+        `载荷出现六键之外的字段：${keys.join(',')}`)
     }
   }
 })

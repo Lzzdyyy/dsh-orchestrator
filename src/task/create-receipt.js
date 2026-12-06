@@ -25,7 +25,7 @@ import {
  * @param {object[]} [input.workspaceIndexEntries] 只读索引任务的工作区名单
  */
 export function briefOf({ args, draft, experience, workspaceIndexEntries }) {
-  // JSON.stringify 会丢掉 undefined，无 target 时 brief 与旧版一致；只读/计划/完整访问/经验/验收才写入标记。
+  // JSON.stringify 会丢掉 undefined，无 target 时 brief 与旧版一致；执行模式五项恒有值，经验/验收才写入标记。
   return {
     // worker 原样进快照：形状/授权/路由的唯一校验点是派发期（dispatch.validateWorker），
     // 创建期不再预校验一遍（同一份数据验两次只换来一个更早的错误提示）。
@@ -43,9 +43,12 @@ export function briefOf({ args, draft, experience, workspaceIndexEntries }) {
     ...(draft.effectiveTarget === undefined && typeof draft.guardTarget === 'string' && draft.guardTarget.trim() !== ''
       ? { inheritedTarget: draft.guardTarget }
       : {}),
-    ...(draft.readOnly ? { readOnly: true } : {}),
-    ...(draft.planFirst ? { planFirst: true } : {}),
-    ...(draft.fullAccess ? { access: 'full' } : {}),
+    // 阶段 2：权限参数面换成两个原子字段 + 两个推导事实 + 来源（子会话与判据都读这份快照）。
+    sandbox: draft.sandbox,
+    gate: draft.gate,
+    writableRoot: draft.writableRoot,
+    artifactDir: draft.artifactDir,
+    modeSource: draft.modeSource,
     ...(experience === undefined ? {} : { experience }),
     workspaceIndexEntries,
     workspaceIndexScript: workspaceIndexEntries === undefined ? undefined : fileURLToPath(new URL('../../scripts/workspace-index.mjs', import.meta.url)),

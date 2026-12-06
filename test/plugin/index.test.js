@@ -273,7 +273,7 @@ test('role_manage：volatile 引用 + .get() 让保存后的角色在同一进�
   const l1 = f.promptContexts.find(entry => entry.name === 'orchestrator:coordinator-policy')
   assert.match(l1.text({ agent: f.agent }), /ops/)
   const create = f.registered.find(tool => tool.name === 'task_create')
-  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', readOnly: true, group: '测试' }, { agent: f.agent })
+  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', sandbox: 'readonly', group: '测试' }, { agent: f.agent })
   assert.match(created, /已创建|任务/)
 }))
 
@@ -798,7 +798,7 @@ test('首次打开启动欢迎模型轮次，正常task_create只读索引回报
   assert.equal(main.injected.length, 1)
   assert.match(main.injected[0].content[0].text, /介绍后立即调用 task_create/)
   const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-  const created = await byName.task_create.execute({ title: '工作区与仓库索引', goal: '索引', readOnly: true, worktree: false, acceptance: ['完整JSON'], group: '测试' }, { agent: main })
+  const created = await byName.task_create.execute({ title: '工作区与仓库索引', goal: '索引', sandbox: 'readonly', worktree: false, acceptance: ['完整JSON'], group: '测试' }, { agent: main })
   const id = created.match(/（(tk-[0-9a-z]{6})）/)[1]
   const detail = await byName.task_detail.execute({ task_id: id }, { agent: { id: 'm-1' } })
   assert.match(detail, /项目别名/)
@@ -2370,4 +2370,21 @@ test('多协调者：创建者已不在名单 → 通知回落主协调者，并
     .flatMap(file => readFileSync(join(home, 'state', 'orchestrator', 'logs', file), 'utf8').split('\n'))
   assert.ok(logs.some(line => line.includes('notify.route.fallback') && line.includes('not-coordinator')), '回落要有审计')
   await f.disposers.at(-1)?.()
+}))
+
+test('角色预设通道：装配后把生效角色表整表注册成宿主 agent 预设（内置 + 配置角色）', withHome(async () => {
+  const registered = []
+  const f = fakeCtx({
+    withAgentTeams: false,
+    extraServices: {
+      agentPresets: {
+        async register(definition) { registered.push(definition); return async () => {} },
+      },
+    },
+  })
+  await apply(f.ctx, { roles: JSON.stringify([{ id: 'smoke', name: '冒烟', responsibility: '按指令做最小验证。' }]) })
+  const ids = registered.map(item => item.id)
+  assert.ok(ids.includes('dsh-orchestrator-role-smoke'), '配置角色注册成预设')
+  assert.ok(ids.includes('dsh-orchestrator-role-plan'), '内置角色也注册')
+  assert.equal(new Set(ids).size, 7, '六个内置 + 一个自定义，不重复')
 }))

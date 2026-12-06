@@ -7,7 +7,8 @@
 // 纪律（重构，行为保持）：
 //   - schema 与全部拒绝文案**逐字**搬自重构前的 tools.js，一个字都没改；
 //   - 拒绝的**短路顺序**与重构前逐条一致（plan/readOnly → access → goalRounds → chain → validateBrief →
-//     group → checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）：
+//     group → checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）；
+//     阶段 2 起前三步换成「旧字段拒 → 枚举校验 → sandbox/gate 互斥」，其余位置一字不动：
 //     顺序一变，用户看到的第一条错误就变了，而契约测试抓不到；
 //   - 只读、只记日志：不写台账、不 await（目录推断/依赖校验/Team 板只读校验由调用方注入）。
 import { normalizeChecks } from '../acceptance.js'
@@ -16,6 +17,7 @@ import { CHAIN_AUTO_TOOL_DESC, TASK_CHAIN_TOOL_DESC } from '../copy.js'
 import { CHAIN_AUTO } from '../delivered.js'
 import { normalizeGoalRounds } from '../goal.js'
 import { findRole, rolesOf } from '../roles.js'
+import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from '../role-service.js'
 import { INDEX_TITLE } from '../workspace/scan.js'
 import { objectSchema, str, strList } from '../tool-kit.js'
 
@@ -58,13 +60,17 @@ export const TASK_CREATE_SCHEMA = objectSchema({
   teamTaskId: str('可选：关联官方 Team 板任务 id（仅团队开启时）。只读校验并记下 revision；'
     + '确认交付时按 CAS 标 complete，冲突只提示'),
   target: str('目标目录：可空；给了必须是已存在的绝对路径，子会话在该目录运行'),
-  readOnly: { type: 'boolean', description: '只读任务：子会话沙箱 read-only（读正常，写文件/写 shell 被拒）；默认 false，只在明确需要时传 true' },
-  planFirst: { type: 'boolean', description: '计划模式：先只读探索并交回计划，用户批准后才执行；与 readOnly 互斥；默认 false' },
-  access: {
+  sandbox: {
     type: 'string',
-    enum: ['full'],
-    description: '只接受 "full"（danger-full-access）；只改沙箱，不增加工具、不绕审批；'
-      + '不传沿用会话策略；与 readOnly/planFirst 互斥',
+    enum: [...ROLE_SANDBOX_VALUES],
+    description: '沙箱档位：write（默认）｜readonly（只读：读正常，写文件/写 shell 被拒）｜'
+      + 'full（danger-full-access：只改沙箱，不增加工具、不绕审批）。与 gate:"plan" 互斥',
+  },
+  gate: {
+    type: 'string',
+    enum: [...ROLE_GATE_VALUES],
+    description: '执行闸门：none（默认）｜plan（计划模式：先探索并交回计划，用户批准后才执行；'
+      + '探索期沙箱 workspace-write、仓库不可写；只接受 sandbox:"write"）',
   },
   dependsOn: strList(TASK_CHAIN_TOOL_DESC),
   chain: {
@@ -77,12 +83,12 @@ export const TASK_CREATE_SCHEMA = objectSchema({
   goalRounds: {
     type: 'number',
     description: '续跑轮次预算 0–50（默认 0 = 不续跑）。>0 时平台 goal 以 maxGoalRounds=N 保持 armed，由宿主轮次驱动；'
-      + '与 planFirst 互斥。进度看 task_status 的「目标轮次」',
+      + '与 gate:"plan" 互斥。进度看 task_status 的「目标轮次」',
   },
   writeScopes: strList('可选写域（目录/文件路径）；与活跃未隔离任务重叠时按配置 sameDirGuard 拒绝或警告（不是文件锁）'),
   priority: { type: 'number', description: '优先级，-10..10，默认 0；高的先派发' },
   allowConcurrent: { type: 'boolean', description: '显式放行同写域并发；放行后返回会标注风险' },
-  worktree: { type: 'boolean', description: '在目标仓库新建 git worktree 隔离执行；不传按 worktreePolicy 兜底（required 自动建）；与 readOnly/planFirst 互斥' },
+  worktree: { type: 'boolean', description: '在目标仓库新建 git worktree 隔离执行；不传按 worktreePolicy 兜底（required 自动建）；与 sandbox:"readonly" / gate:"plan" 互斥' },
   worktreeBase: str('隔离基线：分支名或 commit-ish（缺省 "default"=默认分支）；近 N 天有 ≥2 个活跃分支时返回 needsBranchChoice，先问用户'),
   worktreeBranch: str('新建检出的分支名（必填）：`<type>/<slug>`，type 取 feat|fix|docs|refactor|chore|test|perf|build|ci|style|revert，'
     + 'slug 为小写 ASCII kebab（1–40 字符）。缺省/不规范/已存在都直接报错；`worktreeMode:"continue"` 复用不需要'),
@@ -119,7 +125,23 @@ const normalizePriority = value => {
 const reject = (reason, text, extra = {}) => ({ ok: false, reason, text, detail: { reason, ...extra } })
 
 /** 互斥类拒绝：handler 要把它抛成工具错误（`TaskCreatePermissionConflict`），不是成功文本。 */
-const conflict = (reason, text) => ({ ok: false, conflict: true, reason, text, detail: { reason } })
+const conflict = (reason, text, extra = {}) => ({ ok: false, conflict: true, reason, text, detail: { reason, ...extra } })
+
+/** 一次性切换：旧三字段出现即显式拒（宿主不保证按 schema 校验，静默忽略 = 用户以为只读其实可写）。 */
+const LEGACY_MODE_FIELDS = Object.freeze(['readOnly', 'planFirst', 'access'])
+const LEGACY_MODE_FIELDS_TEXT = 'task_create 的权限参数已改成两个原子字段 sandbox / gate，旧字段 readOnly / planFirst / access 全部停用：'
+  + "\n- readOnly: true → sandbox: 'readonly'"
+  + "\n- access: 'full' → sandbox: 'full'"
+  + "\n- planFirst: true → sandbox: 'write', gate: 'plan'"
+  + '\n去掉旧字段、按上面的映射改写后重试（都不传 = write + none）。'
+
+/** 枚举入参：没传/空串 = 没给（模型常用 "" 表示没有）；给了就必须命中枚举，不静默降级。 */
+const readEnum = (raw, values) => {
+  if (raw === undefined || raw === null) return { provided: false, text: '' }
+  const text = typeof raw === 'string' ? raw.trim() : String(raw).trim()
+  return text === '' ? { provided: false, text: '' } : { provided: true, text, ok: values.includes(text) }
+}
+const enumText = values => values.map(value => `"${value}"`).join(' / ')
 
 /**
  * 归一 `task_create` 入参。
@@ -139,30 +161,46 @@ const conflict = (reason, text) => ({ ok: false, conflict: true, reason, text, d
  */
 export function normalizeTaskCreate(args, ctx) {
   const { config, log, agentId, callId, sanitizeFacing, validateDepends, inferTarget, defaultDir, linkTeamTask } = ctx
-  // 只认显式 true：字符串/偏真值都不算，避免模型顺手传 'true' 把普通任务变只读。
-  const readOnly = args.readOnly === true
-  // P8：计划模式同样是显式 true；与只读互斥（只读任务永远不切回可写，计划批准后要执行）。
-  const planFirst = args.planFirst === true
+  // ① 旧三字段显式拒（新旧同传也是这个码：旧字段不合法，不能因为新字段合法就放行）。
+  const legacyFields = LEGACY_MODE_FIELDS.filter(key => args[key] !== undefined)
+  if (legacyFields.length > 0) {
+    return conflict('LEGACY_MODE_FIELDS', LEGACY_MODE_FIELDS_TEXT, { fields: legacyFields })
+  }
+  // ② 枚举校验：给了就必须命中，不静默降级成默认（用户以为只读/放开、实际不是，比报错危险）。
+  const rawSandbox = readEnum(args.sandbox, ROLE_SANDBOX_VALUES)
+  if (rawSandbox.provided && rawSandbox.ok !== true) {
+    return reject('sandbox-invalid', `sandbox 只接受 ${enumText(ROLE_SANDBOX_VALUES)}（write=默认可写、readonly=只读、full=完整访问）；`
+      + `收到的是 ${JSON.stringify(args.sandbox)}。`, { value: rawSandbox.text })
+  }
+  const rawGate = readEnum(args.gate, ROLE_GATE_VALUES)
+  if (rawGate.provided && rawGate.ok !== true) {
+    return reject('gate-invalid', `gate 只接受 ${enumText(ROLE_GATE_VALUES)}（none=默认、plan=计划模式）；`
+      + `收到的是 ${JSON.stringify(args.gate)}。`, { value: rawGate.text })
+  }
+  // ③ 角色默认：先查表拿两键默认（未知角色仍在原位置拒，短路顺序不变）。
+  const roleId = typeof args.role === 'string' ? args.role.trim() : ''
+  const roleEntry = roleId === '' ? undefined : findRole(config, roleId)
+  const sandbox = rawSandbox.provided ? rawSandbox.text : (roleEntry?.sandbox ?? 'write')
+  const gate = rawGate.provided ? rawGate.text : (roleEntry?.gate ?? 'none')
+  const modeSource = rawSandbox.provided || rawGate.provided
+    ? 'task'
+    : (roleEntry?.sandbox !== undefined || roleEntry?.gate !== undefined ? 'role' : 'default')
+  // 派生事实（不是入参）：只读 / 计划未批准都不注册 target 可写根、不授予产物目录。
+  const grantsRoots = sandbox !== 'readonly' && gate !== 'plan'
+  const writableRoot = grantsRoots ? 'target' : 'none'
+  const artifactDir = grantsRoots ? 'staging' : 'none'
+  // 台账三列与派发层参数仍按旧口径派生（执行层一字不改）。
+  const readOnly = sandbox === 'readonly'
+  const planFirst = gate === 'plan'
+  const fullAccess = sandbox === 'full'
+  // ④ 互斥：计划闸门只接受 sandbox:"write"（只读永远不切回可写；完整访问与计划阶段兜底相悖）。
   if (planFirst && readOnly) {
-    return conflict('plan-readonly-conflict', '计划模式（planFirst）与只读（readOnly）互斥。请按用户授权二选一，省略另一个字段。')
+    return conflict('SANDBOX_GATE_CONFLICT', '计划闸门（gate:"plan"）与只读沙箱（sandbox:"readonly"）互斥：'
+      + '只读任务永远不切回可写，计划任务批准后要执行。请按用户授权二选一，省略另一个字段。')
   }
-  // per-task 访问级别：只接受显式 'full'，空值等价于没传（沿用会话策略）。
-  // 其余值（'workspace-write' / 'read-only' / 'true' / 数字…）一律拒绝，不静默降级成默认——
-  // 用户以为放开了写权限、实际没放开，比报错危险得多。
-  const rawAccess = args.access
-  const accessText = typeof rawAccess === 'string' ? rawAccess.trim() : String(rawAccess ?? '').trim()
-  const accessProvided = rawAccess !== undefined && rawAccess !== null && accessText !== ''
-  if (accessProvided && accessText !== 'full') {
-    return reject('access-invalid', `access 只接受 "full"（完整访问：该子会话沙箱 danger-full-access，构建/发版类任务用）；`
-      + `不传就沿用当前会话策略、不动沙箱。收到的是 ${JSON.stringify(rawAccess)}。`, { access: accessText })
-  }
-  const fullAccess = accessText === 'full'
-  // 互斥：只读是硬拦写、计划阶段靠只读沙箱兜底，都不可能同时要完整访问。
-  if (fullAccess && readOnly) {
-    return conflict('access-readonly-conflict', '完整访问（access:"full"）与只读（readOnly）互斥。只读任务须保留 readOnly:true，省略 access。')
-  }
-  if (fullAccess && planFirst) {
-    return conflict('access-plan-conflict', '完整访问（access:"full"）与计划模式（planFirst）互斥。计划任务须保留 planFirst:true，省略 access。')
+  if (planFirst && fullAccess) {
+    return conflict('SANDBOX_GATE_CONFLICT', '计划闸门（gate:"plan"）与完整访问（sandbox:"full"）互斥：'
+      + '计划阶段靠「不注册可写根」兜底，不可能同时要完整访问。计划任务须保留 gate:"plan"，省略 sandbox。')
   }
   // P2-2：续跑轮次预算。只认 0–50 的整数；非法值明确拒绝，不静默降级成 0
   // （「我配了续跑但它没跑」是最难排的一类问题）。
@@ -173,8 +211,8 @@ export function normalizeTaskCreate(args, ctx) {
   }
   // 计划模式 + 自动续跑互斥：计划任务每轮都要停下来等批准，续轮会绕过「批准」这道闸门。
   if (goalRounds > 0 && planFirst) {
-    return reject('goal-rounds-plan-conflict', '计划模式（planFirst）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
-      + '先 planFirst 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。')
+    return reject('goal-rounds-plan-conflict', '计划闸门（gate:"plan"）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
+      + '先用 gate:"plan" 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。')
   }
   // 链式自动放行（用户 2026-11-23 拍板的名字 chain:'auto'）：2026-12-05 起是**默认行为**，
   // 参数只作兼容保留——传不传行为完全一样，所以只做形状校验（其余值明确拒绝），不进 draft/brief/日志/回执。
@@ -208,20 +246,15 @@ export function normalizeTaskCreate(args, ctx) {
   // 没法保证命令只读——两者放在一起等于给只读任务开一条写后门。要么别只读，要么别配检查。
   if (readOnly && checks.length > 0) {
     return reject('checks-readonly-conflict', '只读任务不接受 checks：验收命令在插件宿主进程里执行（不是子会话沙箱），无法保证「只读」。'
-      + '要跑测试/构建就别传 readOnly:true；真要只读核对，把结论写进 acceptance 由人看。')
+      + '要跑测试/构建就别传 sandbox:"readonly"；真要只读核对，把结论写进 acceptance 由人看。')
   }
   // 专家角色（R6）：只查表 + 快照，不做路由/授权校验——唯一校验点仍是派发期 dispatch.validateWorker。
   // 角色拼错（或被删）在创建期就拒建：建一条注定 failed 的任务只是把错误推给子会话。
-  const roleId = typeof args.role === 'string' ? args.role.trim() : ''
-  let roleEntry
-  if (roleId !== '') {
-    roleEntry = findRole(config, roleId)
-    if (roleEntry === undefined) {
-      const roles = rolesOf(config)
-      return reject('role-unknown', roles.length === 0
-        ? `未知专家角色 "${roleId}"：当前配置「roles」里还没有配置任何角色。`
-        : `未知专家角色 "${roleId}"：当前配置「roles」里没有它；可用：${roles.map(entry => entry.id).join('、')}。`, { role: roleId })
-    }
+  if (roleId !== '' && roleEntry === undefined) {
+    const roles = rolesOf(config)
+    return reject('role-unknown', roles.length === 0
+      ? `未知专家角色 "${roleId}"：当前配置「roles」里还没有配置任何角色。`
+      : `未知专家角色 "${roleId}"：当前配置「roles」里没有它；可用：${roles.map(entry => entry.id).join('、')}。`, { role: roleId })
   }
   // P2-4（D6）：可选关联官方 Team 板任务。**只读**校验（任务存在 + 当前 revision），不 claim、不改官方任务；
   // 关联只写进我们自己的台账（team_task_id / team_task_revision），确认交付时才按 CAS 反写 complete。
@@ -285,6 +318,7 @@ export function normalizeTaskCreate(args, ctx) {
   return {
     ok: true,
     draft: {
+      sandbox, gate, modeSource, writableRoot, artifactDir,
       readOnly, planFirst, fullAccess, goalRounds, checks, roleEntry,
       teamTask, teamTaskNote, effectiveTarget, guardTarget, inferred,
       title, goal, depends, groupId, writeScopes, priority,

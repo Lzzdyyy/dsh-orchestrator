@@ -173,11 +173,11 @@ test('P8 plan_save：无权限/不适用场景全部拒绝——别的子会话�
   assert.match(foreign, /计划被拒绝/)
   assert.match(foreign, /属于子会话/)
 
-  // 2) 普通任务（非 planFirst）：直接写自己目录，不走计划落盘。
+  // 2) 普通任务（非 gate:"plan"）：直接写自己目录，不走计划落盘。
   const plain = createTask(db, { brief: sampleBrief({ title: '普通' }), coordinatorSession: 's-1' })
   transition(db, plain.id, 'running', { sessionId: 'c-2', target: 'c-2' })
   const notPlan = await asSub(tools, 'plan_save', { task_id: plain.id, content: 'x' }, 'c-2')
-  assert.match(notPlan, /只有计划模式/)
+  assert.match(notPlan, /只有计划闸门/)
 
   // 3) 任务不存在 / 引用无效。
   const missing = await asSub(tools, 'plan_save', { task_id: 't-deadbeef', content: 'x' })
@@ -253,7 +253,7 @@ test('P8 计划交付链路：详情/创建提示/协调者 policy 都写明落�
 
   // task_create 返回给协调者的提示：写清落盘路径（任务名）+ 摘要上报。
   const created = await tools.task_create.execute(
-    sampleBrief({ title: '计划B', goal: '目标B', planFirst: true }),
+    sampleBrief({ title: '计划B', goal: '目标B', gate: 'plan' }),
     { agent: { id: 's-1' } },
   )
   assert.match(created, /plan_save/)
@@ -293,4 +293,3 @@ test('P8 计划文档渲染：头部 + 正文，空正文也有占位（纯函�
   assert.match(renderPlanDocument({ task: { id: 't-1', title: 'x' }, content: 'y' }), /- 任务引用：（未生成）/)
   assert.doesNotMatch(renderPlanDocument({ task: { id: 't-1', title: 'x' }, content: 'y' }), /t-1/)
 })
-

@@ -31,7 +31,7 @@ export function createPlanSaveTool(deps) {
     if (found.ok !== true) return `计划未落盘：${found.message}`
     const task = found.task
     if (!isPlanTask(task)) {
-      return `计划未落盘：只有计划模式（planFirst）的任务需要落盘计划；任务「${labelFor(task)}」是普通任务，直接写到自己的工作目录即可。`
+      return `计划未落盘：只有计划闸门（gate:"plan"）的任务需要落盘计划；任务「${labelFor(task)}」是普通任务，直接写到自己的工作目录即可。`
     }
     if (task.delivery_pending) return '交付收集中，暂不能保存新计划。'
     // 越权：只有任务自己的子会话能落盘（与 task_report 同口径）。

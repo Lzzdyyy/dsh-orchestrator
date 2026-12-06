@@ -103,13 +103,13 @@ test('回执全序：纯派发（没有任何 note 时不留尾巴）', async ()
   assert.equal(normalize(text), '任务「普通（tk-REF）」已派发，子会话 c-N。')
 })
 
-test('回执全序：readOnly 不追加 note', async () => {
-  const [text] = await receiptsOf([{ title: '只读', goal: 'g', readOnly: true }])
+test('回执全序：sandbox:"readonly" 不追加 note', async () => {
+  const [text] = await receiptsOf([{ title: '只读', goal: 'g', sandbox: 'readonly' }])
   assert.equal(normalize(text), '任务「只读（tk-REF）」已派发，子会话 c-N。')
 })
 
-test('回执全序：planFirst 追加计划模式说明', async () => {
-  const [text] = await receiptsOf([{ title: '计划', goal: 'g', planFirst: true }])
+test('回执全序：gate:"plan" 追加计划模式说明', async () => {
+  const [text] = await receiptsOf([{ title: '计划', goal: 'g', gate: 'plan' }])
   assert.equal(normalize(text), '任务「计划（tk-REF）」已派发，子会话 c-N。'
     + '\n计划模式：子会话只读探索（仓库不可写、临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）），'
     + '探索完先 plan_save 把计划写入任务产物目录的 docs/计划-<版本>.md（文件名=任务名加版本，自动登记为产物），'

@@ -55,7 +55,7 @@ whenToUse: 判为 T2（需求给的是现象、多方案代价不同、会改用
 
 - **T0 / T1 不 grill**：能直接答就答；单点可回退的改动直接做，只在回复里写一句「我的理解：…」。
 - **T2**：先 Grill（通常 1–2 问就够），再**一次**把「我的理解 + 决策记录」给用户，用 `ask_user_question` 确认；确认后才 `task_create`。
-- **T3**：Grill 的结论写进计划任务的 `goal` / `constraints` / `user_verbatim`，然后走 `task_create({ planFirst: true })` 的四步——计划批准仍然**必须用户拍板**，grill 不替代它。
+- **T3**：Grill 的结论写进计划任务的 `goal` / `constraints` / `user_verbatim`，然后走 `task_create({ gate: "plan" })` 的四步——计划批准仍然**必须用户拍板**，grill 不替代它。
 - **执行期不 grill**：开工后只处理四类堵塞项；需求追加按 R0–R2 先评估、再确认。
 
 ## grill ≠ 批准

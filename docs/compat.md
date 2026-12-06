@@ -68,8 +68,8 @@ grep host.capabilities "$DSH_HOME/state/orchestrator/logs/orchestrator-$(date +%
 失败判据：`task_create` 报「缺少 subagents 服务」= `team-api` 缺失（§4），不是任务本身的问题。
 
 **冒烟 2：只读任务写文件被拒**
-`task_create({ readOnly: true, target: <某目录> })`，让子会话 `write` 一个文件 → 期望被宿主沙箱拒绝（错误里带 sandbox/workspace 字样），任务照常回报。
-失败判据：**写得进去** = 只读档失效，立刻记 `session-create` / `team-api` 行的现状并停用 `readOnly`。
+`task_create({ sandbox: 'readonly', target: <某目录> })`，让子会话 `write` 一个文件 → 期望被宿主沙箱拒绝（错误里带 sandbox/workspace 字样），任务照常回报。
+失败判据：**写得进去** = 只读档失效，立刻记 `session-create` / `team-api` 行的现状并停用 `sandbox:'readonly'`。
 
 **冒烟 3：worktree 隔离建检出**
 `task_create({ worktree: true, worktreeBranch: 'feat/smoke', target: <git 仓库> })` → 期望返回 `worktree` 块（检出目录 + 分支名 `feat/smoke`），产物落在检出目录、不在用户工作树；漏传 `worktreeBranch` 直接报错（带 11 类 type 白名单 + 正例）。
