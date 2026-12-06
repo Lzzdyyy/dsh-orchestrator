@@ -123,6 +123,16 @@ export function hasCap(status, cap) {
 export const statusesWith = cap => STATUSES.filter(status => hasCap(status, cap))
 
 /**
+ * 按能力反查状态**集合**（Set 形态，供 `.has` 判定）。
+ *
+ * 与 `statusesWith` 同源同序，只是容器不同：需要 `.includes` 的调用点用数组版，需要 `.has` 的用这里，
+ * 别再各自 `new Set(statusesWith(...))`（容器各写一份就多一处漂移点）。
+ * 每次调用都返回**新的** Set：调用方拿到的实例彼此独立，谁 `add`/`delete` 都改不到能力表，
+ * 也不会连带改到别的模块手里的那份（要长期持有就在模块顶层取一次）。
+ */
+export const statusSet = cap => new Set(statusesWith(cap))
+
+/**
  * 唯一状态转移表。
  *
  * 与 0.19.x 的差异（审计 §2.3.3：删掉三条从未可达的边，别再让测试保护死代码）：

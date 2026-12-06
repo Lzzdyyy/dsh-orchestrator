@@ -5,11 +5,8 @@ import { saveArtifactDocument } from '../artifact/store.js'
 import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
 import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
 import { isPlanTask } from '../plan-mode.js'
-import { statusesWith } from '../status-facts.js'
 import { taskLabel } from '../task/label.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
-
-const WAITING_STATUS = new Set(statusesWith('waiting'))
 
 /**
  * @param {object} deps 统一工具上下文（见 src/tools/deps.js）

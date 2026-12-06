@@ -25,7 +25,7 @@
 // 才走 notifier（10 分钟 `(taskId, tool, category)` 去重，被压住的留 `suppressed` 审计行）；
 // ③ 台账只落「最近一次结构化快照」（denied/env 都写，不迁状态、不改活跃时间）。
 // 盲区：外部子会话（codex/claude code/ACP/DSH SDK）的工具事件不在本进程，见 docs/LIMITATIONS.md。
-import { statusesWith } from './status-facts.js'
+import { statusSet } from './status-facts.js'
 import { toolFailureNotice } from './copy.js'
 import { noticeIdentity } from './notify.js'
 
@@ -42,10 +42,10 @@ export function toolFailureDedupeMs(env = process.env) {
 export const TOOL_FAILURE_HEAD_MAX = 240
 
 /** 文本通道只扫前 2000 字：命令失败的 stderr 前缀足够定位，再往后是堆栈噪声。 */
-export const TOOL_FAILURE_TEXT_SCAN_MAX = 2000
+const TOOL_FAILURE_TEXT_SCAN_MAX = 2000
 
 /** 去重表的软上限：超过就顺手清过期项，避免长跑进程无界增长。 */
-export const TOOL_FAILURE_SEEN_MAX = 500
+const TOOL_FAILURE_SEEN_MAX = 500
 
 // 权限 / 审批被拒：结构化 code 命中即 denied（通知档）。
 export const DENIED_CODES = new Set([
@@ -69,7 +69,7 @@ export const ENV_CODES = new Set([
 export const INTERRUPT_CODES = new Set(['APPROVAL_CANCELLED', 'SANDBOX_ESCALATION_CANCELLED', 'ABORTED'])
 
 /** 只有命令行工具才有「渲染正文里的 stderr」；文本通道限定在它们上面，避免 read/grep 的正文误命中。 */
-export const SHELL_TOOLS = new Set(['pwsh', 'bash'])
+const SHELL_TOOLS = new Set(['pwsh', 'bash'])
 
 /** 权限词只收强特征；`index.lock` 由下面的专用分类先判，避免把 ACL 与并发锁混成一种。 */
 const PERMISSION_TEXT = /permission denied|access is denied|operation not permitted|\bEACCES\b|\bEPERM\b|拒绝访问|无权限|权限不足/i
@@ -294,7 +294,7 @@ export function classifyToolFailure(exec, result) {
 const isThenable = value => value !== null && typeof value?.then === 'function'
 
 /** 只有这些状态的任务才值得打断协调者（终态任务的迟到事件只写日志）。 */
-const FOLLOWUP_STATUSES = new Set(statusesWith('followup'))
+const FOLLOWUP_STATUSES = statusSet('followup')
 
 /**
  * @param {object} options

@@ -1,9 +1,7 @@
 // `artifact_save`：保存自己的阶段 Markdown 文档到任务产物目录（版本化，不开放工作区写权限）。
 import { saveArtifactDocument } from '../artifact/store.js'
-import { statusesWith } from '../status-facts.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
-
-const WAITING_STATUS = new Set(statusesWith('waiting'))
+import { WAITING_STATUS } from './shared.js'
 
 /**
  * @param {object} deps 统一工具上下文（见 src/tools/deps.js）
