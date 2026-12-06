@@ -80,9 +80,6 @@ export function createSettlementReporter({
   releaseSession = () => {},
   pump = () => {},
   onTerminal = () => {},
-  // D5：通知发出前的产物补齐钩子（index.js 注入）。返回补齐后的任务行，通知用它渲染产物区块；
-  // 返回 undefined/null 表示不改。钩子内部吞错，收集失败不能回滚已经落库的终态。
-  beforeNotify = () => undefined,
   senderOf = () => undefined,
   // 记忆生命周期：自动沉淀（done → lesson）也要用同一个状态事实 TTL 口径，
   // 否则 memoryStateTtlDays 只对 memory_note 生效、对自动经验不生效（两份口径）。
@@ -308,15 +305,9 @@ export function createSettlementReporter({
     } catch (failure) {
       log('task.settle.message-failed', { taskId: task.id, detail: { error: failure?.message ?? String(failure) } })
     }
-    // D5：先补齐产物、再发通知。之前这条顺序反了（先 notify 后 collect），
-    // 导致「结算自动 done」的通知里永远没有产物、也就没有 present 交付指令。
+    // 产物补齐发生在回合末（src/artifact/delivery.js，结算之前），结算器只看台账现值；
+    // 这里不再有「通知前补产物」的钩子（旧钩子生产未接线，已删除）。
     let final = next
-    try {
-      const refreshed = beforeNotify(next, settledMap.status)
-      if (refreshed !== null && typeof refreshed === 'object') final = refreshed
-    } catch (failure) {
-      log('task.settle.before-notify-failed', { taskId: task.id, detail: { error: failure?.message ?? String(failure) } })
-    }
     // 链式自动放行（默认行为：交付时仍有下游在等）：同一同步段里复用 closeDelivered 收成 done。
     // 放在通知之前：通知要是「已完成」口径，不能让协调者去 confirm 一个已经 done 的任务。
     // 下游晋升不在这里另调 promoteDependents——closeDelivered 的 pump 就是 queue.pump（开头就晋升）。

@@ -163,6 +163,20 @@ export function listTasks(db, { active = false } = {}) {
 }
 
 /**
+ * 重名判定用的「标题 → 条数」计数：labelFor 每次通知都要用，不能再为它解析全表任务行。
+ * 只读 title 列（不 JOIN、不解析 JSON）；空标题不参与判重（trim 口径与 task-label.titleOf 一致）。
+ */
+export function titleCountsOf(db) {
+  const counts = new Map()
+  for (const row of db.prepare('SELECT title FROM tasks').all()) {
+    const title = String(row?.title ?? '').trim()
+    if (title === '') continue
+    counts.set(title, (counts.get(title) ?? 0) + 1)
+  }
+  return counts
+}
+
+/**
  * `retry_of` 链上的全部任务 id（自己 + 祖先 + 子孙）。
  *
  * 重派的「重复活跃」判定要放行**同一条重派链**：`A waiting_user → 重派出 B → B 又失败 → 重派 B`
@@ -299,34 +313,41 @@ export function transition(db, id, to, patch = {}) {
  *  同一任务多次回报按 path 合并：不同路径保留，同路径后报覆盖；总数上限 50，避免无限增长。 */
 export const MAX_TASK_ARTIFACTS = 50
 
-export function mergeArtifacts(current, incoming, max = MAX_TASK_ARTIFACTS) {
+/**
+ * 按 path 合并 + 截断。`position:'back'`（默认）= 首次出现位置优先、同路径新值覆盖（显式回报）；
+ * `position:'front'` = 新条目排前（阶段快照），同路径仍取 current 的值——两者都必须逐字保持。
+ */
+export function mergeArtifacts(current, incoming, { max = MAX_TASK_ARTIFACTS, position = 'back' } = {}) {
   const order = []
   const byPath = new Map()
-  for (const item of Array.isArray(current) ? current : []) {
-    if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue
-    if (!byPath.has(item.path)) order.push(item.path)
-    byPath.set(item.path, item)
+  const feed = items => {
+    for (const item of Array.isArray(items) ? items : []) {
+      if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue
+      if (!byPath.has(item.path)) order.push(item.path)
+      byPath.set(item.path, item)
+    }
   }
-  for (const item of Array.isArray(incoming) ? incoming : []) {
-    if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue
-    if (!byPath.has(item.path)) order.push(item.path)
-    byPath.set(item.path, item)
-  }
+  if (position === 'front') { feed(incoming); feed(current) } else { feed(current); feed(incoming) }
   return order.slice(0, Math.max(0, Math.floor(max))).map(path => byPath.get(path))
 }
 
-export function setTaskArtifacts(db, id, artifacts) {
+export function setTaskArtifacts(db, id, artifacts, { position = 'back', touch = true, reread = true } = {}) {
   const now = Date.now()
   const current = getTask(db, id)?.artifacts ?? []
-  const merged = mergeArtifacts(current, artifacts)
-  db.prepare('UPDATE tasks SET artifacts_json = ?, updated_at = ?, last_event_at = ? WHERE id = ?')
-    .run(JSON.stringify(merged), now, now, id)
-  return getTask(db, id)
+  const merged = mergeArtifacts(current, artifacts, { position })
+  if (touch) {
+    db.prepare('UPDATE tasks SET artifacts_json = ?, updated_at = ?, last_event_at = ? WHERE id = ?')
+      .run(JSON.stringify(merged), now, now, id)
+  } else {
+    // 阶段快照沿用原语义：只改清单，不动 updated_at/last_event_at（队列/看门狗不被收集动作扰动）。
+    db.prepare('UPDATE tasks SET artifacts_json = ? WHERE id = ?').run(JSON.stringify(merged), id)
+  }
+  return reread ? getTask(db, id) : undefined
 }
 
-export function setTaskDeliveryPending(db, id, record) {
+export function setTaskDeliveryPending(db, id, record, { reread = true } = {}) {
   db.prepare('UPDATE tasks SET delivery_pending_json = ? WHERE id = ?').run(record ? JSON.stringify(record) : null, id)
-  return getTask(db, id)
+  return reread ? getTask(db, id) : undefined
 }
 
 export function setTaskArtifactStage(db, id, record) {
@@ -483,11 +504,11 @@ export function setTaskQuestion(db, id, { question = null, options = [] } = {}) 
   return getTask(db, id)
 }
 
-export function clearTaskQuestion(db, id) {
+export function clearTaskQuestion(db, id, { reread = true } = {}) {
   const now = Date.now()
   db.prepare('UPDATE tasks SET question = NULL, question_options_json = NULL, updated_at = ?, last_event_at = ? WHERE id = ?')
     .run(now, now, id)
-  return getTask(db, id)
+  return reread ? getTask(db, id) : undefined
 }
 
 /** progress 回报计数；达到阈值且距上次提醒超过 staleMinutes 才返回 shouldNotify。 */
@@ -516,9 +537,9 @@ export function markReportExpected(db, id, now = Date.now()) {
 }
 
 /** 回报到达（progress / done / blocked / needs_auth）：清标记——追问已得到回答，下一条回归正常节奏。 */
-export function clearReportExpected(db, id) {
+export function clearReportExpected(db, id, { reread = true } = {}) {
   db.prepare('UPDATE tasks SET report_expected_at = NULL WHERE id = ?').run(id)
-  return getTask(db, id)
+  return reread ? getTask(db, id) : undefined
 }
 
 /** 启动清理：把超时仍未派发出子会话的 pending 标成 failed；排队中的（queued_at 非空）和 running 不动。 */

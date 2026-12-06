@@ -10,6 +10,22 @@ import { getTask, setTaskArtifacts } from '../ledger/tasks.js'
 import { isInside } from './location.js'
 import { sanitizePlanStem, MAX_PLAN_CHARS } from '../plan-doc.js'
 
+/** 单段安全判定：不是符号链接；（requireDirectory 时）还必须是普通目录。 */
+function assertSafeSegment(part, { requireDirectory = false, message = 'symlink' } = {}) {
+  const stat = lstatSync(part)
+  if (stat.isSymbolicLink() || (requireDirectory && !stat.isDirectory())) throw new Error(message)
+  return stat
+}
+
+/** 祖先链不许有符号链接：从 path 上溯到 root（不含 root），逐段判。写侧唯一判据。 */
+export function assertNoSymlinkChain(root, path) {
+  const base = resolve(root)
+  for (let cursor = resolve(path); cursor !== base; cursor = dirname(cursor)) {
+    if (cursor === dirname(cursor)) break // 防御：不变量被破坏时也别死循环
+    assertSafeSegment(cursor)
+  }
+}
+
 /** 不允许路径链上的软链接；系统级 /var → /private/var 在入口 realpath 后归一。 */
 export function secureDirectory(root, path) {
   const base = realpathSync(root)
@@ -19,8 +35,7 @@ export function secureDirectory(root, path) {
   for (let cursor = target; cursor !== base; cursor = dirname(cursor)) parts.unshift(cursor)
   for (const part of parts) {
     if (!existsSync(part)) mkdirSync(part)
-    const stat = lstatSync(part)
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('产物目录不是安全的普通目录')
+    assertSafeSegment(part, { requireDirectory: true, message: '产物目录不是安全的普通目录' })
   }
   return target
 }
@@ -50,7 +65,7 @@ export function ensureArtifactDirectory(db, task, mainDir) {
   return store
 }
 
-export function saveArtifactDocument({ db, task, mainDir, name, content, callId } = {}) {
+export function saveArtifactDocument({ db, task, mainDir, name, content, callId, label } = {}) {
   if (typeof name !== 'string' || !name.trim() || /[\\/\u0000-\u001f]/.test(name) || name === '.' || name === '..') throw new Error('文档名必须是文件名，不能包含路径')
   if (typeof content !== 'string' || !content.trim() || content.length > MAX_PLAN_CHARS) throw new Error(`文档正文不能为空，且不得超过 ${MAX_PLAN_CHARS} 字`)
   const root = ensureArtifactDirectory(db, task, mainDir)
@@ -82,6 +97,6 @@ export function saveArtifactDocument({ db, task, mainDir, name, content, callId 
     renameSync(pending, path)
   }
   if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isFile() || readFileSync(path, 'utf8') !== content) throw new Error('已保存文档缺失、内容改变或不安全')
-  setTaskArtifacts(db, task.id, [{ path, label: name, exists: true }])
+  setTaskArtifacts(db, task.id, [{ path, label: typeof label === 'string' && label.trim() !== '' ? label : name, exists: true }], { reread: false })
   return { ...record, chars: content.length, bytes: Buffer.byteLength(content) }
 }

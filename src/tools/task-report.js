@@ -226,15 +226,15 @@ export function createTaskReportTool(deps) {
           changedFiles: Array.isArray(args.changedFiles) ? args.changedFiles : [],
           eventSeq: Math.max(0, ...(reportSession(task, exec)?.events ?? []).map(e => Number.isFinite(e.seq) ? e.seq : 0)),
         }
-        setTaskDeliveryPending(db, task.id, request)
+        setTaskDeliveryPending(db, task.id, request, { reread: false })
         const frozen = dispatcher.freezeWork?.(task.session_id ?? task.target)
-        setTaskDeliveryPending(db, task.id, { ...request, frozen: frozen?.ok === true })
+        setTaskDeliveryPending(db, task.id, { ...request, frozen: frozen?.ok === true }, { reread: false })
         if (frozen?.ok === false) log('task.delivery.freeze-failed', { taskId: task.id })
         const reportBody = compactMessage('report', renderReportText('done', request.summary))
         addMessage(db, task.id, { kind: 'report', rendered: reportBody.rendered, meta: reportBody.meta })
         if (acceptanceNotice) addMessage(db, task.id, { kind: 'acceptance', rendered: acceptanceNotice })
-        clearTaskQuestion(db, task.id)
-        clearReportExpected(db, task.id)
+        clearTaskQuestion(db, task.id, { reread: false })
+        clearReportExpected(db, task.id, { reread: false })
         return `交付请求已记录，回合结束后完成收集；请勿继续修改工作文件。${acceptanceNotice ? `\n${acceptanceNotice}` : ''}`
       }
       let stage

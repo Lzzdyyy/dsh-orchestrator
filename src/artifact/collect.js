@@ -38,23 +38,31 @@ export function changedEventsOf(session) {
  * - `path` 用摘要里的 cwd 解析成绝对路径（摘要在 cwd 内给相对路径，cwd 外给绝对路径）；
  * - 同一文件在多个回合出现时按路径去重，保留最后一次的计数标签；
  * - 服务缺失、会话不存在、摘要已随会话释放都只返回空结果，不让回报失败。
+ * - `events` / `summaryFor` 可选：调用方已取好事件数组、且要复用同一份摘要取值时传入，
+ *   避免同一个会话被重复遍历、同一个 seq 被重复问一次（否则按原判据自行取）。
  *
  * @returns {{ artifacts: Array<{path: string, label: string, exists: boolean}>, turns: number, omitted: number }}
  */
-export function collectWorkspaceArtifacts({ session, workspaceChanges, fallbackCwd, max = MAX_AUTO_ARTIFACTS } = {}) {
+export function collectWorkspaceArtifacts({ session, workspaceChanges, fallbackCwd, max = MAX_AUTO_ARTIFACTS, events, summaryFor } = {}) {
   const empty = { artifacts: [], turns: 0, omitted: 0 }
-  if (workspaceChanges === null || workspaceChanges === undefined || typeof workspaceChanges.summary !== 'function') return empty
   const sessionId = session?.id
+  // 注入 `summaryFor` 时由调用方负责「可读性」判定；否则保持原判据（服务缺席/会话不存在都返回空）。
+  if (typeof summaryFor !== 'function' && (workspaceChanges === null || workspaceChanges === undefined || typeof workspaceChanges.summary !== 'function')) return empty
   if (sessionId === undefined || sessionId === null) return empty
+  const source = Array.isArray(events) ? events : changedEventsOf(session)
+  const readSummary = typeof summaryFor === 'function'
+    ? summaryFor
+    : seq => {
+        try {
+          return workspaceChanges.summary(sessionId, seq)
+        } catch {
+          return undefined
+        }
+      }
   const byPath = new Map()
   let turns = 0
-  for (const event of changedEventsOf(session)) {
-    let summary
-    try {
-      summary = workspaceChanges.summary(sessionId, event.seq)
-    } catch {
-      summary = undefined
-    }
+  for (const event of source) {
+    const summary = readSummary(event.seq)
     if (summary === null || summary === undefined) continue
     turns += 1
     const cwd = typeof summary.cwd === 'string' && summary.cwd !== '' ? summary.cwd : fallbackCwd

@@ -9,7 +9,7 @@ import { HOST_LOG_MISSING } from '../../src/session-body.js'
 import { saveWorkspaceIndex } from '../../src/workspace/scan.js'
 import { tempDir, sampleBrief, markDone } from '../helpers.js'
 
-const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, beforeNotify, terminal, autoResume } = {}) => {
+const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, terminal, autoResume } = {}) => {
   const dir = tempDir()
   const db = await openLedger(dir)
   const reportsDir = join(dir, 'reports')
@@ -37,7 +37,6 @@ const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, 
     releaseSession: target => released.push(target),
     onTerminal: (_task, status) => terminals.push(status),
     pump: () => { pumped += 1 },
-    ...(beforeNotify === undefined ? {} : { beforeNotify }),
     ...(autoResume === undefined ? {} : { autoResume }),
   })
   return {
@@ -285,56 +284,6 @@ test('D5：结算通知带台账里已有的产物（不用等收集）', async 
   assert.equal(f.pushed.length, 1)
   assert.deepEqual(f.pushed[0].artifacts.map(item => item.path), [report])
   assert.equal(f.pushed[0].artifacts[0].label, '报告')
-  f.db.close()
-})
-
-test('D5：beforeNotify 在发通知之前跑，通知用的是补齐后的产物；返回 undefined 表示不改', async () => {
-  const dir = tempDir()
-  const report = join(dir, 'late.md')
-  writeFileSync(report, '# ok', 'utf8')
-  // 钩子只能在 setup 之后拿到 db，所以先声明再赋值。
-  let f
-  let seen = null
-  f = await setup({
-    beforeNotify: (task, status) => {
-      seen = { status, sessionId: task.session_id, artifacts: task.artifacts.length }
-      if (status !== 'delivered') return undefined
-      setTaskArtifacts(f.db, task.id, [{ path: report, label: '补的', exists: true }])
-      return getTask(f.db, task.id)
-    },
-  })
-  const outcome = f.reporter.report({
-    taskId: f.task.id,
-    stopReason: 'completed',
-    output: [{ type: 'text', text: '改完了，测试全绿' }],
-  })
-  // 钩子收到的是「刚进交付态、还没产物」的那一行。
-  assert.deepEqual(seen, { status: 'delivered', sessionId: 'child-1', artifacts: 0 })
-  // 通知里看到的是钩子补齐后的产物（顺序反了就会是空数组——D5 原缺陷）。
-  assert.equal(f.pushed.length, 1)
-  assert.deepEqual(f.pushed[0].artifacts.map(item => item.path), [report])
-  // 返回值也带补齐后的台账行，调用方不必再查库。
-  assert.equal(outcome.task.artifacts.length, 1)
-  f.db.close()
-
-  // 非 done 终态不触发产物收集语义（钩子自己返回 undefined，通知字段仍存在）。
-  const cancelled = await setup({ beforeNotify: () => undefined })
-  cancelled.reporter.report({ taskId: cancelled.task.id, stopReason: 'aborted' })
-  assert.equal(cancelled.pushed[0].status, 'cancelled')
-  assert.deepEqual(cancelled.pushed[0].artifacts, [])
-  cancelled.db.close()
-})
-
-test('D5：beforeNotify 抛错不回滚终态，通知照发（产物退化为台账现值）', async () => {
-  const f = await setup({
-    beforeNotify: () => { throw new Error('收集炸了') },
-  })
-  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'completed', output: [{ type: 'text', text: '改完了' }] })
-  assert.equal(outcome.to, 'delivered')
-  assert.equal(getTask(f.db, f.task.id).status, 'delivered')
-  assert.equal(f.pushed.length, 1)
-  assert.deepEqual(f.pushed[0].artifacts, [])
-  assert.ok(f.logs.some(([event, fields]) => event === 'task.settle.before-notify-failed' && /收集炸了/.test(fields.detail.error)))
   f.db.close()
 })
 
