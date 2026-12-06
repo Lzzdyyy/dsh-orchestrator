@@ -1,6 +1,6 @@
 # Changelog
 
-## 未发布（链可靠推进：有下游即自动收 / 异常即续跑 / 写域占用转等待）
+## 0.52.0（2026-12-06）—— 链可靠推进 + 阶段 2 执行模式原子字段 + 角色预设通道接线 + 中断续派修复
 
 **行为变化**（逐条独立提交，每条都在 message 里写明）：
 - **A · 自动收成默认**：`chainAutoGate` 去掉 `brief.chain` 门控——交付（`delivered`）时只要台账里还有 `waiting_dep` 下游就自动收 `done`（`accepted_by=chain`、`close_reason=chain`）；没有下游仍停在「已交付待确认」。`task_create.chain:'auto'` 保留为兼容参数，传不传结果一样。
@@ -10,6 +10,13 @@
 
 - **worktree 能力表收敛**：`WORKTREE_STATE_CAPS` 删掉 `showsBadge` / `notifyIsolated`，新增 `liveCheckout`（检出目录真的还在：只有 `created` / `reused`）与 `isolationTracked`（这条任务走过隔离流程：`none` / `rejected` 不算）；7 份本地状态列表全部改成查这张表，`src/notify.js` 的 `worktreeBlock` 与 `src/worktree/request.js` 里重复的 `worktreeNotifyLine` 收成一份。**行为零变化。**
 - **面板状态收敛**：四个确认标志（`confirmStop` / `confirmClose` / `confirmDelete` / `confirmLeave`）收成一个 `confirm: { kind, taskId } | null`（同一时刻只有一个弹层）；`detailLoading` 不再落库，改由 `detail` + `detailError` + `detailTaskId` 派生；工作台五份 `{ data, error }` 收进 `resources` 一个 map + `setResource(key, value)`，五个 loader 收成一个 `load(key, run, signal)`。**行为零变化。**
+
+**本版新增**（两个提交：`a601149` / `d1e8bc9`）：
+- **阶段 2 · 执行模式原子字段**：角色表新增 `sandbox` / `gate` 两个默认键（枚举与 `task_create` 同源：`write|readonly|full`、`none|plan`；非法值丢键 + warn，角色保留）；`task_create` 收 `sandbox` / `gate` 原子字段并落 brief 六键（`sandbox` / `gate` / `writableRoot` / `artifactDir` / `modeSource`），日志 `task.create.mode` 记机器判据；`task_detail` 投影「执行模式」一行，存量任务（brief 无新键）按台账三列与计划状态现算。契约文案（`src/copy.js` / `src/onboarding.js` / `src/action-errors.js` / 工具描述）与面板载荷同步。
+- **角色预设通道接线**：加载期把生效角色表整表注册成宿主 agent 预设（新增即注册、消失即撤回、名字或职责改过的重注册，坏行只 warn 不连坐），角色保存后重对齐、卸载期撤回本进程注册的行。子会话 `agentPreset` 由 `dsh-orchestrator-worker` 变成 `dsh-orchestrator-role-<id>`，角色预设自带的 `plan:policy` 真的挂上（`subagent.plan-mode.entered` 由 `{planMode:null, reason:"service-missing"}` 变成 `{planMode:"committed"}`）。
+- **进程中断续派修复**：`sendReliable` 重试耗尽后的包装不再丢底层错误码（`panel-actions` / `task-message` 里按 `COORDINATOR_OFFLINE` 的判定此前是死代码）；自动续跑投递因 `COORDINATOR_OFFLINE`（进程重启后创建者协调者会话还没打开）失败时不落 `waiting_user`、把唯一一次 `resume_count` 预算还回去，任务留 `running` 等协调者加载后的下一次对账补派。
+
+**验证**：`pnpm test` 1769 tests / 1764 pass / 0 fail / 5 skipped（5 个 skip 是既有的「需要符号链接权限」环境跳过）；`check:client-size`、`check:docs` 通过。真机（隔离 `DSH_HOME` + `verify` profile + `link:` 工作树，magpie `minimax-cn/MiniMax-M4`）复核角色预设注册/挂载与杀进程重启后的续派。
 
 ## 0.51.0（2026-12-05）—— `task_create` 新增 `worker`：按任务钉住原生 worker 的 provider/model（fail closed）
 
