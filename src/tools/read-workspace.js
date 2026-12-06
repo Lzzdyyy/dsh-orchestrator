@@ -28,9 +28,10 @@ export function createReadWorkspaceTool(deps) {
       // 受控读根固定插件工作区（不跟协调者 cwd 漂移，见上面 workspaceRoot 的注释）。
       const root = workspaceRoot()
       if (root === undefined) return '读取失败：没有主会话工作区可用（主会话尚未打开），请先从面板「打开主会话」。'
-      // 已登记产物是第二个判据（与 present 同源）：一次性汇总台账里所有任务的 artifacts，
-      // 台账量级是几百行、产物上限 50/任务，开销可忽略（不做缓存，避免登记后读不到）。
-      const registered = registeredArtifacts(listTasks(db, { active: false }))
+      // 已登记产物是第二个判据（与 present 同源）。惰性求值：工作区内命中的读根本用不到它
+      // （审计实测 48%），没必要先付一次全表建表；`readWorkspaceFile` 单次调用里只求值一次，
+      // 也不做跨调用缓存（避免登记后读不到）。
+      const registered = () => registeredArtifacts(listTasks(db, { active: false }))
       const result = readWorkspaceFile({ root, path: args.path, offset: args.offset, limit: args.limit, registered })
       if (result.ok !== true) {
         // 越界/穿越/符号链接逃逸都要留痕：这是安全边界上的拒绝，出问题要能查。

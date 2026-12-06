@@ -324,9 +324,9 @@ export function setTaskArtifacts(db, id, artifacts) {
   return getTask(db, id)
 }
 
-export function setTaskDeliveryPending(db, id, record) {
+export function setTaskDeliveryPending(db, id, record, { reread = true } = {}) {
   db.prepare('UPDATE tasks SET delivery_pending_json = ? WHERE id = ?').run(record ? JSON.stringify(record) : null, id)
-  return getTask(db, id)
+  return reread ? getTask(db, id) : undefined
 }
 
 export function setTaskArtifactStage(db, id, record) {
@@ -483,11 +483,11 @@ export function setTaskQuestion(db, id, { question = null, options = [] } = {}) 
   return getTask(db, id)
 }
 
-export function clearTaskQuestion(db, id) {
+export function clearTaskQuestion(db, id, { reread = true } = {}) {
   const now = Date.now()
   db.prepare('UPDATE tasks SET question = NULL, question_options_json = NULL, updated_at = ?, last_event_at = ? WHERE id = ?')
     .run(now, now, id)
-  return getTask(db, id)
+  return reread ? getTask(db, id) : undefined
 }
 
 /** progress 回报计数；达到阈值且距上次提醒超过 staleMinutes 才返回 shouldNotify。 */
@@ -516,9 +516,9 @@ export function markReportExpected(db, id, now = Date.now()) {
 }
 
 /** 回报到达（progress / done / blocked / needs_auth）：清标记——追问已得到回答，下一条回归正常节奏。 */
-export function clearReportExpected(db, id) {
+export function clearReportExpected(db, id, { reread = true } = {}) {
   db.prepare('UPDATE tasks SET report_expected_at = NULL WHERE id = ?').run(id)
-  return getTask(db, id)
+  return reread ? getTask(db, id) : undefined
 }
 
 /** 启动清理：把超时仍未派发出子会话的 pending 标成 failed；排队中的（queued_at 非空）和 running 不动。 */
