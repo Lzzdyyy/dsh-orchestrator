@@ -1,6 +1,6 @@
 // `plan_save`：计划落盘（P8 计划交付）。计划阶段是只读沙箱，本工具是子会话**唯一**被允许的写入口；
 // 路径不开放参数（文件名=任务名，目录固定「主会话工作区/reports/plans/」，安全化见 src/plan-doc.js）。
-import { listTasks, setTaskArtifacts, setTaskPlanPath } from '../ledger.js'
+import { setTaskArtifacts, setTaskPlanPath, titleCountsOf } from '../ledger.js'
 import { saveArtifactDocument } from '../artifact/store.js'
 import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
 import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
@@ -21,7 +21,7 @@ const WAITING_STATUS = new Set(statusesWith('waiting'))
  */
 export function createPlanSaveTool(deps) {
   const { db, log, workspaceRoot, findTaskInput, sanitizeFacing } = deps
-  const labelFor = task => taskLabel(task, { all: listTasks(db) })
+  const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   return wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
     task_id: str('任务编号，创建时给过'),
     content: str('计划正文（Markdown）：目标、步骤、要改的文件、验证方式、风险与待拍板问题'),

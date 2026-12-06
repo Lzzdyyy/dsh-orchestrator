@@ -1,7 +1,7 @@
 // 派发队列：平台不排队（满了抛 ACTIVATION_LIMIT_REACHED），插件自己排。
 // 单锁串行：同一时刻只有一个 pump 在跑；spawn 成功 / 子会话结算 / 任务终态都会唤醒。
 import {
-  clearQueued, countPending, getTask, listPendingQueue, listTasks, markQueued, transition,
+  clearQueued, countPending, getTask, listPendingQueue, markQueued, titleCountsOf, transition,
 } from './ledger.js'
 import { promoteDependents } from './deps.js'
 import { renderBriefForTask } from './brief.js'
@@ -88,7 +88,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
 
   /** 写域类「卡住」通知（不判失败、不改状态）：spawn 推迟 / 晋升推迟 / 互推死锁共用一条形状。 */
   const pushStalled = (task, summary) => notifier?.push({
-    ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
+    ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
     status: 'stalled',
     summary,
     system: true,
@@ -235,7 +235,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
             dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
           } catch { /* 释放失败不影响失败通知 */ }
           notifier?.push({
-            ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
+            ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
             status: 'failed',
             summary: message,
             system: true,
@@ -260,7 +260,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
               dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
             } catch { /* 释放失败不影响失败通知 */ }
             notifier?.push({
-              ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
+              ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
               status: 'failed',
               summary: message,
               worktree: {
@@ -346,7 +346,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
           try { cleanupWorktree?.(getTask(db, id)) } catch { /* 清理失败只影响磁盘，不影响失败通知 */ }
           // 失败必须让主会话看见（不能静默 failed）；sender 缺失时由 index 用主会话自身投递。
           notifier?.push({
-            ...noticeIdentity(task, taskLabel(task, { all: listTasks(db) })),
+            ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
             status: 'failed',
             summary: message,
             system: true,

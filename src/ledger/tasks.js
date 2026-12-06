@@ -163,6 +163,20 @@ export function listTasks(db, { active = false } = {}) {
 }
 
 /**
+ * 重名判定用的「标题 → 条数」计数：labelFor 每次通知都要用，不能再为它解析全表任务行。
+ * 只读 title 列（不 JOIN、不解析 JSON）；空标题不参与判重（trim 口径与 task-label.titleOf 一致）。
+ */
+export function titleCountsOf(db) {
+  const counts = new Map()
+  for (const row of db.prepare('SELECT title FROM tasks').all()) {
+    const title = String(row?.title ?? '').trim()
+    if (title === '') continue
+    counts.set(title, (counts.get(title) ?? 0) + 1)
+  }
+  return counts
+}
+
+/**
  * `retry_of` 链上的全部任务 id（自己 + 祖先 + 子孙）。
  *
  * 重派的「重复活跃」判定要放行**同一条重派链**：`A waiting_user → 重派出 B → B 又失败 → 重派 B`

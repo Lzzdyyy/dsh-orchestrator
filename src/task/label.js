@@ -23,14 +23,16 @@ const suffixOf = task => {
 /**
  * 显示名：默认 title；同集合里还有同名任务（trim 后相同、id 不同）时附引用。
  * @param {object} task 台账任务行
- * @param {{all?: object[]}} options all = 用于判重的全量任务
+ * @param {{all?: object[], counts?: Map<string, number>}} options
+ *   all = 用于判重的全量任务（旧调用）；counts = 标题 → 条数（只读 title 列的计数，判重等价且不必解析全表）
  */
-export function taskLabel(task, { all = [] } = {}) {
+export function taskLabel(task, { all = [], counts } = {}) {
   const title = titleOf(task)
   const id = idOf(task)
   const name = title !== '' ? title : (id !== '' ? `任务 ${suffixOf(task)}` : '任务')
-  const duplicate = title !== '' && Array.isArray(all) && all.some(other =>
-    other !== task && idOf(other) !== id && titleOf(other) === title)
+  const duplicate = title !== '' && (counts instanceof Map
+    ? (counts.get(title) ?? 0) > 1
+    : Array.isArray(all) && all.some(other => other !== task && idOf(other) !== id && titleOf(other) === title))
   return duplicate ? `${name}（${suffixOf(task)}）` : name
 }
 
