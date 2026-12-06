@@ -12,11 +12,14 @@ export async function inspectGit(cwd, run = runGit) {
   const repo = await run(['rev-parse', '--show-toplevel'], { cwd })
   if (!repo.ok) return { mode: !repo.spawnError && /not a git repository/i.test(repo.stderr ?? '') ? 'non-git' : 'unknown', unarchived: true }
   const root = repo.stdout.trim()
-  const head = await run(['rev-parse', 'HEAD'], { cwd })
-  const branch = await run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd })
-  // 不要 `--ignored`：manifest 只记人写的代码，`node_modules/`、`.pnpm/`、`dist/` 这类被 ignore 的
-  // 路径既不该进 `changes`，也不该把「只有 ignore 文件在工作」的仓库标成未归档。
-  const status = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd })
+  // 三个探测互不依赖（都不读对方输出），并发不改变结果；`--show-toplevel` 仍是前置（决定 mode）。
+  const [head, branch, status] = await Promise.all([
+    run(['rev-parse', 'HEAD'], { cwd }),
+    run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd }),
+    // 不要 `--ignored`：manifest 只记人写的代码，`node_modules/`、`.pnpm/`、`dist/` 这类被 ignore 的
+    // 路径既不该进 `changes`，也不该把「只有 ignore 文件在工作」的仓库标成未归档。
+    run(['status', '--porcelain=v1', '-z', '--untracked-files=all'], { cwd }),
+  ])
   return {
     mode: 'git', root, head: head.ok ? head.stdout.trim() : null,
     branch: branch.ok ? branch.stdout.trim() : null,
@@ -145,27 +148,54 @@ export async function collectArtifactStage({
     return register(JSON.parse(readFileSync(manifestPath, 'utf8')))
   }
   const temp = secureDirectory(root, join(snapshots, `${id}.${Date.now()}.pending`))
-  const auto = collectWorkspaceArtifacts({ session, workspaceChanges, fallbackCwd: cwd })
-  const events = changedEventsOf(session)
-  const required = Number.isFinite(eventSeq) ? eventSeq : events.at(-1)?.seq
-  const missingSummarySeqs = []
-  for (const seq of new Set([...events.map(event => event.seq), ...(Number.isFinite(required) ? [required] : [])])) {
-    try {
-      if (!workspaceChanges?.summary?.(session?.id, seq)) missingSummarySeqs.push(seq)
-    } catch { missingSummarySeqs.push(seq) }
-  }
-  const available = Number.isFinite(required) && auto.turns > 0 && missingSummarySeqs.length === 0
+  const coverage = stageCoverage({ session, workspaceChanges, fallbackCwd: cwd, eventSeq })
   const git = await inspectGit(cwd, run)
   if (task.status === 'running' && getTask(db, task.id)?.status !== 'running') interrupted = true
   const stage = {
     taskId: task.id, title: task.title, attempt: task.attempts ?? 0, key, cwd,
     createdAt: Date.now(), mode: git.mode, git, interrupted,
     protection: task.access === 'full' ? 'unprotected-full-access' : 'private-store',
-    complete: !interrupted && git.mode !== 'unknown' && (git.mode !== 'git' || git.checked === true), coverage: available ? 'host-captured' : 'explicit-only',
-    omitted: auto.omitted, documentsOmitted: artifactsOmitted, eventSeq: required ?? null,
-    missingSummarySeqs, files: [], artifacts: [], path: manifestPath,
+    complete: !interrupted && git.mode !== 'unknown' && (git.mode !== 'git' || git.checked === true), coverage: coverage.available ? 'host-captured' : 'explicit-only',
+    omitted: coverage.auto.omitted, documentsOmitted: artifactsOmitted, eventSeq: coverage.required ?? null,
+    missingSummarySeqs: coverage.missingSummarySeqs, files: [], artifacts: [], path: manifestPath,
   }
-  if ((git.mode !== 'git' && !available) || auto.omitted > 0 || artifactsOmitted > 0) stage.complete = false
+  if ((git.mode !== 'git' && !coverage.available) || coverage.auto.omitted > 0 || artifactsOmitted > 0) stage.complete = false
+  await materializeFiles({ stage, auto: coverage.auto, changedFiles, git, cwd, root, task, temp, finalDir, run })
+  materializeDocuments({ stage, artifacts, cwd, root, task, id })
+  publishStage({ temp, finalDir, stage })
+  return register(stage)
+}
+
+/** 覆盖率与摘要：同一批事件只取一次；summary 按 seq 记忆化，自动收集与缺口判定共用。 */
+function stageCoverage({ session, workspaceChanges, fallbackCwd, eventSeq }) {
+  const events = changedEventsOf(session)
+  const summaries = new Map()
+  const summaryFor = seq => {
+    if (!summaries.has(seq)) {
+      let value
+      try {
+        value = workspaceChanges?.summary?.(session?.id, seq)
+      } catch {
+        value = undefined
+      }
+      summaries.set(seq, value)
+    }
+    return summaries.get(seq)
+  }
+  const auto = collectWorkspaceArtifacts({ session, workspaceChanges, fallbackCwd, events, summaryFor })
+  const required = Number.isFinite(eventSeq) ? eventSeq : events.at(-1)?.seq
+  const missingSummarySeqs = []
+  for (const seq of new Set([...events.map(event => event.seq), ...(Number.isFinite(required) ? [required] : [])])) {
+    if (!summaryFor(seq)) missingSummarySeqs.push(seq)
+  }
+  return {
+    auto, required, missingSummarySeqs,
+    available: Number.isFinite(required) && auto.turns > 0 && missingSummarySeqs.length === 0,
+  }
+}
+
+/** 工作文件候选 → 真实文件：files/excluded/artifacts 与 complete 置位逐字沿用原语义。 */
+async function materializeFiles({ stage, auto, changedFiles, git, cwd, root, task, temp, finalDir, run }) {
   const candidates = new Map()
   for (const a of auto.artifacts) candidates.set(resolve(a.path), 'host')
   for (const path of changedFiles) if (typeof path === 'string' && path.trim()) candidates.set(resolve(cwd, path), 'explicit')
@@ -200,6 +230,10 @@ export async function collectArtifactStage({
       stage.complete = false
     }
   }
+}
+
+/** 显式交付文档：产物库内的文档校验后登记，库外/任务产物库的复制进 docs/<id>。 */
+function materializeDocuments({ stage, artifacts, cwd, root, task, id }) {
   for (const artifact of artifacts) {
     const source = resolve(cwd, artifact.path)
     try {
@@ -227,9 +261,12 @@ export async function collectArtifactStage({
       stage.complete = false
     }
   }
+}
+
+/** 落盘：manifest 独占创建（wx/0o600）后原子改名；失败向上抛，由 artifact-delivery 降级。 */
+function publishStage({ temp, finalDir, stage }) {
   writeFileSync(join(temp, 'manifest.json'), JSON.stringify(stage, null, 2), { flag: 'wx', mode: 0o600 })
   renameSync(temp, finalDir)
-  return register(stage)
 }
 
 function copyValidation(root, path) {
