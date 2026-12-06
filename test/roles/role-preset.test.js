@@ -1,0 +1,151 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { ROLE_PRESET_ORDER, buildRolePresetDefinition, createRolePresetRegistry, rolePresetId } from '../../src/role-preset.js'
+
+const role = {
+  id: 'e2e-temp',
+  name: 'E2E 临时角色',
+  responsibility: '只做一件事：验证角色预设的三条通道。标记句 ROLE-PRESET-MARKER-7F3A。',
+  worker: { provider: 'magpie', model: 'minimax-cn/MiniMax-M4' },
+}
+
+const rowOf = (definition, id) => definition.plugins.find(row => row.id === id)
+
+test('角色预设定义：id 带前缀、name 是角色名、description 是职责、order 固定 82', () => {
+  const definition = buildRolePresetDefinition(role)
+  assert.equal(definition.id, 'dsh-orchestrator-role-e2e-temp')
+  assert.equal(definition.id, rolePresetId(role.id))
+  assert.equal(definition.name, role.name)
+  assert.equal(definition.description, role.responsibility)
+  assert.equal(definition.order, ROLE_PRESET_ORDER)
+  assert.equal(ROLE_PRESET_ORDER, 82)
+})
+
+test('职责写进 persona prefix（worker 身份句 + 角色段），不写 suffix', () => {
+  const persona = rowOf(buildRolePresetDefinition(role), 'persona')
+  assert.equal(persona.name, '@deepseek-ai/dsh-persona')
+  assert.match(persona.config.prefix, /你是 dsh-orchestrator 的任务执行者/)
+  assert.ok(persona.config.prefix.includes(`## 专家角色：${role.name}`))
+  assert.ok(persona.config.prefix.includes(role.responsibility))
+  // suffix 缺省会 shadow 掉部署 suffix：与 worker 预设一致，不写。
+  assert.equal('suffix' in persona.config, false)
+})
+
+test('模板带 planning 组：cordis:group + isolate.planMode + plan-mode 行 + 本插件自己的中文 policy 文本', () => {
+  const planning = rowOf(buildRolePresetDefinition(role), 'planning')
+  assert.equal(planning.name, 'cordis:group')
+  assert.equal(planning.group, true)
+  assert.equal(planning.isolate?.planMode, true)
+  const planMode = planning.config.find(row => row.id === 'plan-mode')
+  assert.equal(planMode.name, '@deepseek-ai/dsh-plan-mode')
+  assert.equal(typeof planMode.config.section, 'string')
+  assert.ok(planMode.config.section.length > 0)
+  // 本插件自己的口径：计划唯一写入口 plan_save、出口是 task_report blocked、exit_plan_mode 不可用。
+  assert.match(planMode.config.section, /plan_save/)
+  assert.match(planMode.config.section, /task_report/)
+  assert.match(planMode.config.section, /exit_plan_mode/)
+})
+
+test('工具面与技能子集按 worker 预设：preset-tools 遮挡式 deny/keep、skill-bundled 两个技能', () => {
+  const definition = buildRolePresetDefinition(role)
+  const presetTools = rowOf(definition, 'preset-tools')
+  assert.equal(presetTools.name, '@wjj865-code/dsh-orchestrator/preset-tools')
+  assert.deepEqual(presetTools.config.deny, ['capability_pack', 'model_routes', 'role_manage'])
+  assert.deepEqual(presetTools.config.keep, ['context', 'task_detail', 'task_report', 'memory_note'])
+  assert.deepEqual(rowOf(definition, 'skill-bundled').config.skills, ['karpathy-guidelines', 'refactor'])
+})
+
+test('平台条件行用 process.platform 算出的布尔（不用 JsExpr）', () => {
+  const windows = buildRolePresetDefinition(role, { platform: 'win32' })
+  assert.equal(rowOf(windows, 'tool-bash').disabled, true)
+  assert.equal(rowOf(windows, 'tool-pwsh').disabled, false)
+  const linux = buildRolePresetDefinition(role, { platform: 'linux' })
+  assert.equal(rowOf(linux, 'tool-bash').disabled, false)
+  assert.equal(rowOf(linux, 'tool-pwsh').disabled, true)
+  for (const row of windows.plugins) {
+    if ('disabled' in row) assert.equal(typeof row.disabled, 'boolean')
+  }
+})
+
+test('职责含 {{ 或 }} 直接拒（persona prefix 是严格插值模板）', () => {
+  for (const responsibility of ['含 {{model}} 插值', '含 }} 半个花括号']) {
+    assert.throws(
+      () => buildRolePresetDefinition({ ...role, responsibility }),
+      error => error?.code === 'ROLE_RESPONSIBILITY_TEMPLATE',
+    )
+  }
+})
+
+// ── 窄注册封装 ────────────────────────────────────────────────────────────────
+
+function fakeHost({ register } = {}) {
+  const calls = []
+  const disposals = []
+  return {
+    calls,
+    disposals,
+    service: {
+      async register(definition) {
+        calls.push(definition)
+        if (register !== undefined) return register(definition)
+        return async () => { disposals.push(definition.id) }
+      },
+      // apply 期绝不能调这两个（宿主 diagnostic 会 await owner.loader.await()）。
+      async list() { throw new Error('不许在注册期调 list()') },
+      async resolve() { throw new Error('不许在注册期调 resolve()') },
+    },
+  }
+}
+
+test('注册后 presetIdOf 才给 id；unregister 用自己的 disposer 撤回并幂等', async () => {
+  const host = fakeHost()
+  const registry = createRolePresetRegistry({ agentPresets: () => host.service, log: () => {} })
+  assert.equal(registry.presetIdOf(role.id), undefined, '没注册过不给 id（不静默指向不存在的预设）')
+
+  const registered = await registry.register(role)
+  assert.equal(registered.ok, true)
+  assert.equal(registered.id, 'dsh-orchestrator-role-e2e-temp')
+  assert.equal(host.calls.length, 1)
+  assert.equal(registry.presetIdOf(role.id), 'dsh-orchestrator-role-e2e-temp')
+  assert.equal(registry.presetIdOf('别的角色'), undefined)
+
+  assert.equal(await registry.unregister('dsh-orchestrator-role-e2e-temp'), true)
+  assert.deepEqual(host.disposals, ['dsh-orchestrator-role-e2e-temp'])
+  assert.equal(registry.presetIdOf(role.id), undefined)
+  assert.equal(await registry.unregister('dsh-orchestrator-role-e2e-temp'), false, '幂等')
+  // 不是本进程注册的 id：不调宿主（宿主没有 unregister 方法）。
+  assert.equal(await registry.unregister('dsh-orchestrator-role-别人'), false)
+})
+
+test('同一角色重复注册 = 替换（先撤旧行再注册，不留幽灵条目）', async () => {
+  const host = fakeHost()
+  const registry = createRolePresetRegistry({ agentPresets: () => host.service, log: () => {} })
+  await registry.register(role)
+  await registry.register({ ...role, responsibility: '改过的职责' })
+  assert.deepEqual(host.disposals, ['dsh-orchestrator-role-e2e-temp'])
+  assert.equal(host.calls.length, 2)
+  assert.equal(host.calls[1].description, '改过的职责')
+  assert.equal(registry.presetIdOf(role.id), 'dsh-orchestrator-role-e2e-temp')
+})
+
+test('宿主 register 抛错（如 Duplicate）→ 不算注册成功、不记进已注册表', async () => {
+  const host = fakeHost({ register: () => { throw new Error('Duplicate agent preset: x') } })
+  const warned = []
+  const registry = createRolePresetRegistry({
+    agentPresets: () => host.service,
+    onWarn: message => warned.push(message),
+    log: () => {},
+  })
+  const registered = await registry.register(role)
+  assert.equal(registered.ok, false)
+  assert.match(registered.error, /Duplicate agent preset/)
+  assert.equal(registry.presetIdOf(role.id), undefined)
+  assert.equal(warned.length, 1)
+})
+
+test('宿主没有 agentPresets 服务 → 注册失败但插件照常（不抛）', async () => {
+  const registry = createRolePresetRegistry({ agentPresets: () => undefined, log: () => {} })
+  const registered = await registry.register(role)
+  assert.equal(registered.ok, false)
+  assert.equal(registry.presetIdOf(role.id), undefined)
+})

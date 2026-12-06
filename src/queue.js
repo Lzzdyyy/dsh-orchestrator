@@ -280,6 +280,8 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
         // 显式 worker 永远优先；没给（undefined）就用专家角色的默认路由（R6，同一份形状校验与授权链）。
         // 读法收在 src/roles.js（角色库唯一入口）：`!== undefined` 的语义在那里逐字保留。
         const worker = resolveWorkerOf(task)
+        // 角色预设通道（阶段 1）：任务角色在本进程已注册成预设时，把预设 id 交给派发层；否则 undefined（worker 预设）。
+        const agentPreset = typeof dispatcher.rolePresetOf === 'function' ? dispatcher.rolePresetOf(task) : undefined
         const canStart = () => {
           const current = getTask(db, id)
           return !stopped && current?.status === 'pending' && current.session_id === null
@@ -300,6 +302,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
             goal: task.goal,
             // 0.36.0 多协调者：parent 必须是派这条任务的协调者；它没打开 → 可读失败（不回落主协调者）。
             coordinatorSession: task.coordinator_session,
+            agentPreset,
             ...(worker === undefined ? {} : { worker, canStart }),
           })
         } catch (error) {

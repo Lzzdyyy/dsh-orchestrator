@@ -1152,6 +1152,76 @@ test('多协调者：send 用任务协调者的 agent 发消息；创建者离�
   assert.equal(offline.calls.filter(call => call[0] === 'send').length, 0)
 })
 
+test('per-call agentPreset 覆盖 workerPreset（角色预设通道）；不给就仍是 worker 预设', async () => {
+  const calls = []
+  const subagents = {
+    startActivation: spec => {
+      calls.push(spec)
+      return Promise.resolve({ childId: spec.childId, result: Promise.resolve({}), dispose: async () => {} })
+    },
+    sendMessage: async () => {},
+    interruptByParent: async () => {},
+    listChildren: async () => [],
+  }
+  const dispatcher = createSubagentDispatcher({ subagents, agent, workerPreset: 'dsh-orchestrator-worker' })
+  await dispatcher.spawn({ prompt: 'p', agentPreset: 'dsh-orchestrator-role-e2e-temp' })
+  await dispatcher.spawn({ prompt: 'p' })
+  assert.equal(calls[0].agentPreset, 'dsh-orchestrator-role-e2e-temp')
+  assert.equal(calls[1].agentPreset, 'dsh-orchestrator-worker')
+})
+
+test('rolePresetOf 透出给队列：注入的解析器原样可用，没注入就是 undefined', () => {
+  const withResolver = createSubagentDispatcher({ subagents: fakeSubagents(), agent, rolePresetOf: task => `preset-${task.brief.role.id}` })
+  assert.equal(withResolver.rolePresetOf({ brief: { role: { id: 'e2e-temp' } } }), 'preset-e2e-temp')
+  const without = createSubagentDispatcher({ subagents: fakeSubagents(), agent })
+  assert.equal(without.rolePresetOf({ brief: { role: { id: 'e2e-temp' } } }), undefined)
+})
+
+test('agent-preset/* 派发错误原样上抛（不被包成 WORKER_START_FAILED）', async () => {
+  const backend = { capabilities: { agentOptions: true } }
+  const parent = {
+    id: 's-1',
+    options: { provider: 'fixture', model: 'a' },
+    session: {
+      id: 's-1',
+      header: {},
+      requestHeader: () => ({ config: { provider: 'fixture', model: 'a' } }),
+      ownEvents: () => [{
+        type: 'subagent/model-selection-policy',
+        data: { allowedModels: [{ provider: 'fixture', model: 'a' }] },
+      }],
+    },
+  }
+  const presetError = Object.assign(new Error('Unknown agent preset: dsh-orchestrator-role-x'), { code: 'agent-preset/not-found' })
+  const dispatcher = createSubagentDispatcher({
+    agent: parent,
+    agentById: () => parent,
+    llm: () => ({ async resolveCallConfig(pin) { return pin } }),
+    subagents: {
+      getProvider: () => backend,
+      async startActivation() { throw presetError },
+    },
+  })
+  await assert.rejects(
+    () => dispatcher.spawn({ prompt: 'p', taskId: 't-1', worker: { provider: 'fixture', model: 'a' }, agentPreset: 'dsh-orchestrator-role-x' }),
+    error => error.code === 'agent-preset/not-found' && error === presetError,
+  )
+  // 其它 worker 启动失败照旧包成 WORKER_START_FAILED（口径不变）。
+  const other = createSubagentDispatcher({
+    agent: parent,
+    agentById: () => parent,
+    llm: () => ({ async resolveCallConfig(pin) { return pin } }),
+    subagents: {
+      getProvider: () => backend,
+      async startActivation() { throw new Error('spawn boom') },
+    },
+  })
+  await assert.rejects(
+    () => other.spawn({ prompt: 'p', taskId: 't-2', worker: { provider: 'fixture', model: 'a' } }),
+    error => error.code === 'WORKER_START_FAILED',
+  )
+})
+
 test('多协调者：catalog 可按协调者取；stop 的创建者离线时退回主协调者做 interrupt parent（清理不失败）', async () => {
   const subagents = fakeSubagents()
   const dispatcher = createSubagentDispatcher({

@@ -36,6 +36,13 @@ function slugify(title) {
 const sleep = ms => ms <= 0 ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms))
 const noop = () => {}
 
+/** 宿主预设错误（`agent-preset/not-found` / `agent-preset/invalid` …）：派发层必须原样上抛，不包成 WORKER_START_FAILED。 */
+const isAgentPresetError = error => {
+  const code = error?.code
+  if (typeof code === 'string' && code.startsWith('agent-preset/')) return true
+  return typeof error?.message === 'string' && error.message.includes('agent-preset/')
+}
+
 /**
  * `sendMessage` 返回值归一（X4）：`{messageId}` / `{id}` / 裸字符串都收成 `string | undefined`。
  * 归一后的 string 才进计划写入意图的 `messageId` / `sentCache` / followup 行 `meta.messageId`（幂等链的同一口径）。
@@ -58,7 +65,7 @@ export function sameDirectory(left, right) {
   }
 }
 
-export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
+export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
   // 协调者解析（parent.js）与 worker 钉校验（worker.js）：判定都在子模块里，这里只装配。
   const { requireAgent, parentSessionId, listChildren } = createParentResolver({ agent, getAgent, agentById, agents, subagents })
   const { validateWorker } = createWorkerGuard({ subagents, provider, llm })
@@ -168,7 +175,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     slug(title) {
       return slugify(title)
     },
-    async spawn({ name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession, worker, canStart }) {
+    async spawn({ name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession, worker, canStart, agentPreset: presetOverride }) {
       // 0.36.0：parent = 派这条任务的协调者（创建者）；它没打开 → 直接可读失败（不回落主协调者）。
       const parent = requireAgent(coordinatorSession)
       // agent 已创建但 session 还没挂上时，平台 startActivation 会在 parent.session 上取 .id 抛 TypeError；
@@ -196,8 +203,9 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
       const baseCwd = cwd ?? parent.session?.header?.cwd
       const activationPrompt = [{ type: 'text', text: String(prompt ?? '') }]
       // 子会话显式用 worker 预设，绕开 composeFrom 继承协调者的 preset restrict（探针 §1）。
+      // 角色预设通道（阶段 1）：per-call `agentPreset` 优先（queue 按任务角色给），没给才用 worker 预设。
       // 只有 spawn provider 支持 agentPreset；fork 没有该能力，带上去会被平台拒绝（UNSUPPORTED_CAPABILITY）。
-      const agentPreset = provider === 'spawn' ? { agentPreset: workerPreset ?? 'dsh-orchestrator-worker' } : {}
+      const agentPreset = provider === 'spawn' ? { agentPreset: presetOverride ?? workerPreset ?? 'dsh-orchestrator-worker' } : {}
       const location = baseCwd === undefined ? {} : { cwd: baseCwd }
       const base = {
         provider,
@@ -228,6 +236,9 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         try {
           activation = await subagents.startActivation(spec)
         } catch (error) {
+          // agent-preset/*（角色预设没注册 / 预设 broken）必须原样上抛：包成 WORKER_START_FAILED 会吞掉真实原因，
+          // 队列只看到「启动失败」，排障时无从下手。
+          if (isAgentPresetError(error)) throw error
           if (worker !== undefined) {
             if (error?.code === 'ACTIVATION_LIMIT_REACHED') throw workerError('ACTIVATION_LIMIT_REACHED')
             throw workerError('WORKER_START_FAILED')
@@ -520,10 +531,14 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     has(target) {
       return live.has(target)
     },
+    /** 角色预设通道：把注入的解析器透给队列（没注入就是 undefined，队列不传 agentPreset）。 */
+    rolePresetOf(task) {
+      return typeof rolePresetOf === 'function' ? rolePresetOf(task) : undefined
+    },
   }
 }
 
 // 派发后端只剩 subagent：`backend` 键已随 P1-A 删除（P0-1 已删 team 实现），这里不再有分派。
-export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge }) {
-  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, llm, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge })
+export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
+  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, llm, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf })
 }

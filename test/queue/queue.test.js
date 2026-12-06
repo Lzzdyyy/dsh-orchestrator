@@ -84,6 +84,27 @@ test('容量满：任务留 pending + queued_at；释放后补位并清标记', 
   db.close()
 })
 
+test('角色预设通道：dispatcher.rolePresetOf 给出的 agentPreset 传给 spawn；没给就不带', async () => {
+  const db = await openLedger(tempDir())
+  const calls = []
+  const dispatcher = {
+    slug: title => `slug-${title}`,
+    rolePresetOf: task => (task?.brief?.role?.id === 'e2e-temp' ? 'dsh-orchestrator-role-e2e-temp' : undefined),
+    spawn(args) {
+      calls.push(args)
+      return { id: 'c1', sessionId: 'c1', target: 'c1', name: args.label }
+    },
+  }
+  const queue = createQueue({ db, dispatcher, retryDelaysMs: [0] })
+  createTask(db, { brief: sampleBrief({ title: '带角色', role: { id: 'e2e-temp', name: 'E2E 临时角色' } }), coordinatorSession: 's-1' })
+  createTask(db, { brief: sampleBrief({ title: '无角色' }), coordinatorSession: 's-1' })
+  queue.load()
+  await queue.pump()
+  assert.equal(calls[0].agentPreset, 'dsh-orchestrator-role-e2e-temp')
+  assert.equal(calls[1].agentPreset, undefined)
+  db.close()
+})
+
 test('readOnly：spawn 收到 readOnly；派发失败通知也带 readOnly', async () => {
   const db = await openLedger(tempDir())
   const dispatcher = fakeDispatcher()

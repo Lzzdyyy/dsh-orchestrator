@@ -1,0 +1,200 @@
+// 角色预设（阶段 1 最小切片）：把「角色」变成一条宿主 agent 预设。
+//
+// 宿主预设只有 `{id, name?, description?, order?, plugins[]}`，**没有** model / policy / 权限 / persona / tools
+// 一级字段，也**没有继承原语** —— 所以「继承 worker 预设」由这里的一份 worker `plugins` 模板 + 角色差异
+// （persona prefix 写职责）组合出来。模板行与 `cordis.patch.yml` 的 worker 预设逐行同源，只多一个 `planning` 组：
+// worker 预设没有 `plan-mode` 行，今天连显式 `planFirst:true` 的任务也拿不到 `plan:policy`（service-missing 降级）。
+//
+// 三条硬约束（宿主 `dsh-agent-preset-registry`）：
+//   1. `register()` **不抛**：预设挂载失败只在宿主侧标 broken + warn，所以这里的 `ok:true` **不代表预设可用**；
+//      坏预设在派发期 `mount` 抛 `agent-preset/invalid`（天然 fail-loud，不静默回落 worker 预设）。
+//   2. **不得在注册期调 `agentPresets.list()` / `resolve()`**：宿主 diagnostic 会 `await owner.loader.await()`，
+//      明写「调用方不得在 Host row 自己的激活里跑」。
+//   3. 撤回只能用 `register()` 返回的 disposer：宿主没有 `unregister(id)` 方法（`src/pack/preset-registry.js`
+//      的 `hostIds()` / `unregister(id)` 因此不能复用，这里是新的窄封装）。
+import { EXIT_PLAN_MODE_DENIAL, PLAN_PHASE_LINES } from './copy.js'
+
+/** 角色预设的排序：worker 81 之后、能力包 200 之前。 */
+export const ROLE_PRESET_ORDER = 82
+
+/** 角色预设 id = 固定前缀 + 角色 id（前缀避让静态预设与能力包预设，撞名会被宿主判 Duplicate）。 */
+export const rolePresetId = roleId => `dsh-orchestrator-role-${roleId}`
+
+/** worker 预设的 persona 身份句（`cordis.patch.yml` worker 预设逐字）。 */
+const WORKER_IDENTITY = '你是 dsh-orchestrator 的任务执行者，在目标目录里按目标与验收完成最小必要的改动，并用 task_report 回报。'
+
+/**
+ * 本插件自己的 `plan:policy` 文本（不复刻宿主英文段）：与 `src/dispatch/plan-mode.js` 的 exit_plan_mode guard、
+ * `src/tools/plan-save.js` 的唯一写入口、显式批准口径同源（原子句全部来自 `src/copy.js`，不另写一份）。
+ */
+const PLAN_POLICY_SECTION = [
+  '你现在处于计划模式：只做探索与计划，不执行实现。',
+  PLAN_PHASE_LINES.explore,
+  `- ${PLAN_PHASE_LINES.sandbox}`,
+  `- 计划用 ${PLAN_PHASE_LINES.saveCall} 落盘（${PLAN_PHASE_LINES.saveEntry}），再用 ${PLAN_PHASE_LINES.reportCall} 交回：${PLAN_PHASE_LINES.reportRule}`,
+  `- ${EXIT_PLAN_MODE_DENIAL}`,
+  `- ${PLAN_PHASE_LINES.resume}`,
+].join('\n')
+
+/** worker 预设的工具面（遮挡式）：与 `cordis.patch.yml` 的 worker 预设逐字。 */
+const WORKER_DENY_TOOLS = Object.freeze(['capability_pack', 'model_routes', 'role_manage'])
+const WORKER_KEEP_TOOLS = Object.freeze(['context', 'task_detail', 'task_report', 'memory_note'])
+/** worker 预设只挂「通用编码行为」这一组随包技能（编排指引是协调者专属）。 */
+const WORKER_SKILLS = Object.freeze(['karpathy-guidelines', 'refactor'])
+
+/**
+ * 生成角色预设定义（`agentPresets.register()` 的入参形状）。
+ *
+ * @param {{id: string, name: string, responsibility: string}} role 角色表里的一行（`worker` 不进预设：预设无 model 字段）
+ * @param {{platform?: string}} [options] `process.platform`（测试注入）
+ * @throws 职责含 `{{` / `}}` 时抛 `ROLE_RESPONSIBILITY_TEMPLATE`（persona prefix 是严格插值模板）
+ */
+export function buildRolePresetDefinition(role, { platform = process.platform } = {}) {
+  const id = typeof role?.id === 'string' ? role.id.trim() : ''
+  const name = typeof role?.name === 'string' ? role.name.trim() : ''
+  const responsibility = typeof role?.responsibility === 'string' ? role.responsibility.trim() : ''
+  if (id === '' || name === '' || responsibility === '') {
+    throw Object.assign(new Error('角色预设需要非空的 id / name / responsibility'), { code: 'ROLE_PRESET_INCOMPLETE' })
+  }
+  // persona prefix 是模板、`{{…}}` 严格插值：职责里带花括号会让渲染失败，保存/注册前就拒。
+  if (responsibility.includes('{{') || responsibility.includes('}}')) {
+    throw Object.assign(new Error(`角色「${id}」的职责含 {{ 或 }}：persona prefix 是严格插值模板，请去掉花括号`), { code: 'ROLE_RESPONSIBILITY_TEMPLATE' })
+  }
+  const windows = platform === 'win32'
+  return {
+    id: rolePresetId(id),
+    name,
+    description: responsibility,
+    order: ROLE_PRESET_ORDER,
+    plugins: [
+      // 职责写 persona（persona 唯一；不写 suffix —— 缺省会 shadow 掉部署 suffix，与 worker 预设一致）。
+      { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: `${WORKER_IDENTITY}\n\n## 专家角色：${name}\n${responsibility}` } },
+      { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
+      { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
+      // 平台条件行：运行时注册对 JsExpr 的求值未验证，直接用算出的布尔（与能力包预设模板同口径）。
+      { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: windows },
+      { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: !windows },
+      { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: true } },
+      { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
+      { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
+      { id: 'tool-goal', name: '@deepseek-ai/dsh-tool-goal' },
+      { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
+      { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
+      { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
+      // 计划闸门的载体：`plan-mode` 必须落在 `isolate: { planMode: true }` 的组里，插件才读得到
+      // （`agentPresets.serviceFor(agent, 'planMode')`）。所有角色预设都挂：`gate` 是任务级参数。
+      {
+        id: 'planning',
+        name: 'cordis:group',
+        group: true,
+        isolate: { planMode: true },
+        config: [
+          { id: 'plan-mode', name: '@deepseek-ai/dsh-plan-mode', config: { section: PLAN_POLICY_SECTION } },
+        ],
+      },
+      {
+        id: 'compaction',
+        name: 'cordis:group',
+        group: true,
+        isolate: { compaction: true, toolResultPruner: true },
+        config: [
+          { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+          { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+          {
+            id: 'tool-result-pruner',
+            name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
+            config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+          },
+        ],
+      },
+      {
+        id: 'preset-tools',
+        name: '@wjj865-code/dsh-orchestrator/preset-tools',
+        config: { deny: [...WORKER_DENY_TOOLS], keep: [...WORKER_KEEP_TOOLS] },
+      },
+      { id: 'skill-bundled', name: '@wjj865-code/dsh-orchestrator/skill-bundled', config: { skills: [...WORKER_SKILLS] } },
+      { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
+      { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
+      { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
+    ],
+  }
+}
+
+/**
+ * 角色预设的窄注册封装：注册（替换语义）/ 撤回（本进程自己的 disposer）/ 按角色 id 取预设 id。
+ *
+ * `presetIdOf` 只对**本进程已注册**的角色给 id：没注册就返回 undefined，派发期照旧用 worker 预设
+ * （绝不指向一个宿主不存在的预设）。
+ *
+ * @param {object} [options]
+ * @param {() => any} [options.agentPresets] 惰性取宿主服务（`ctx.get('agentPresets')` 口径）
+ * @param {(message: string) => void} [options.onWarn]
+ * @param {(event: string, fields?: object) => void} [options.log]
+ */
+export function createRolePresetRegistry({ agentPresets = () => undefined, onWarn = () => {}, log = () => {} } = {}) {
+  const disposers = new Map()
+
+  const service = () => {
+    try {
+      return agentPresets()
+    } catch {
+      return undefined
+    }
+  }
+
+  /** 撤回（幂等）：只撤本进程注册的行；不是本进程注册的 id 一律不碰（宿主没有 unregister 方法）。 */
+  const unregister = async id => {
+    const dispose = disposers.get(id)
+    if (dispose === undefined) return false
+    disposers.delete(id)
+    try {
+      await dispose()
+      log('role.preset.unregister', { detail: { id } })
+      return true
+    } catch (error) {
+      log('role.preset.unregister-failed', { detail: { id, error: error?.message ?? String(error) } })
+      return false
+    }
+  }
+
+  /**
+   * 注册一个角色预设（同一 id 再注册 = 替换）。
+   * 职责含 `{{` / `}}` 时 `buildRolePresetDefinition` 直接抛（配置错误，交给调用方）。
+   * 宿主 `register()` 抛错（如 Duplicate）→ `{ok:false}` + warn；挂载失败（broken）宿主**不抛**，
+   * 只能等派发期 `mount` 抛 `agent-preset/invalid` —— 这里不调 `list()`/`resolve()` 去判（见文件头第 2 条）。
+   */
+  const register = async role => {
+    const definition = buildRolePresetDefinition(role)
+    const id = definition.id
+    const host = service()
+    if (host === undefined || host === null || typeof host.register !== 'function') {
+      log('role.preset.unavailable', { detail: { id } })
+      return { ok: false, id, error: '宿主未提供 agentPresets 服务（运行时预设不可用）' }
+    }
+    if (disposers.has(id)) await unregister(id)
+    try {
+      const dispose = await host.register(definition)
+      if (typeof dispose !== 'function') throw new Error('agentPresets.register() 未返回 unregister 函数')
+      disposers.set(id, dispose)
+      log('role.preset.register', { detail: { id } })
+      return { ok: true, id }
+    } catch (error) {
+      const reason = error?.message ?? String(error)
+      log('role.preset.register-failed', { detail: { id, error: reason } })
+      onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${reason}`)
+      return { ok: false, id, error: reason }
+    }
+  }
+
+  return {
+    register,
+    unregister,
+    /** 本进程已注册的角色 → 预设 id；没注册返回 undefined（派发期回落 worker 预设）。 */
+    presetIdOf: roleId => {
+      if (typeof roleId !== 'string' || roleId === '') return undefined
+      const id = rolePresetId(roleId)
+      return disposers.has(id) ? id : undefined
+    },
+    isRegistered: id => disposers.has(id),
+  }
+}

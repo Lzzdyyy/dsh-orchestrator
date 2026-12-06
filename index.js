@@ -18,6 +18,8 @@ import { taskLabel } from './src/task/label.js'
 import { createMainSession } from './src/main-session.js'
 import { createOnboarding } from './src/onboarding.js'
 import { createDispatcher } from './src/dispatch.js'
+// 角色预设（阶段 1 最小切片）：worker 预设模板 + 角色差异（职责写 persona）+ 窄注册封装。
+import { createRolePresetRegistry } from './src/role-preset.js'
 // P0-2 写域 chokepoint：派发层（spawn/send/queue preflight）注入同一个判定闭包（唯一判定在 write/gate）。
 import { decideDispatchGrant } from './src/write/gate.js'
 // 写域瞬时占位：cleanup/终态要强清占位；合并/并列视图日志走同一个 logger。
@@ -623,6 +625,12 @@ export async function apply(ctx, rawConfig = {}) {
   const writableRootJudge = ({ taskId, directory } = {}) => decideDispatchGrant({ db, taskId, directory, mode: config.sameDirGuard })
   // 写域占位的合并/并列视图只留日志（判定本身不依赖日志；失败也不影响占位）。
   setWriteHoldLogger((event, fields) => logger.log(event, fields))
+  // 角色预设通道（阶段 1）：只有本进程**已注册**的角色才给预设 id；其余任务照旧用 worker 预设。
+  const rolePresets = createRolePresetRegistry({
+    agentPresets: () => host.service('agentPresets'),
+    onWarn: warnings,
+    log: (event, fields) => logger.log(event, fields),
+  })
   const dispatcher = createDispatcher({
     subagents: host.subagents(),
     getAgent: resolveCoordinator,
@@ -632,6 +640,8 @@ export async function apply(ctx, rawConfig = {}) {
     llm: () => ctx.get?.('llm'),
     // 子会话预设（dispatch 里落到启动 spec 的 agentPreset）：默认 worker，调试时可指 orch-debug。
     workerPreset: config.workerPreset,
+    // 角色预设（阶段 1）：任务 brief 里的角色在本进程注册过 → 用角色预设；否则 undefined（worker 预设）。
+    rolePresetOf: task => rolePresets.presetIdOf(task?.brief?.role?.id),
     onWarn: warnings,
     // rc.3 子会话沙箱根取父会话 header.cwd：派发后给子会话补注册 target 可写根。
     // 服务惰性取，加载顺序不保证；agents 在 inject 里，sessions/sandboxPolicy 用 ctx.get。
