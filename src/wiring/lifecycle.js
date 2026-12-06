@@ -7,7 +7,7 @@ import { createSettlementReporter } from '../settlement.js'
 import { createDeliveredSweeper } from '../delivered.js'
 import { createIdleWatchdog } from '../watchdog.js'
 import { createArtifactDelivery } from '../artifact/delivery.js'
-import { listTasks } from '../ledger.js'
+import { titleCountsOf } from '../ledger.js'
 import { taskLabel } from '../task/label.js'
 import { releaseWriteHold } from '../write/hold.js'
 
@@ -24,7 +24,7 @@ export function createLifecycle({
   worktreeService, cleanupWorktree, writableRootJudge, goalBridge,
   isChildLive, service, dir,
 }) {
-  const labelFor = task => taskLabel(task, { all: listTasks(db) })
+  const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   const queue = createQueue({ db, dispatcher, config, logger, notifier, worktree: worktreeService, cleanupWorktree, writableRootJudge })
 
   // 自动续跑（B）：结算器与重启对账共用同一个实例——判定/记账/投递只写一份（见 src/auto-resume.js）。

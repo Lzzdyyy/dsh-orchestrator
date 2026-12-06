@@ -42,7 +42,7 @@
 
 import { statSync } from 'node:fs'
 import { basename, isAbsolute, join, resolve } from 'node:path'
-import { getTask, listTasks } from '../ledger.js'
+import { getTask, titleCountsOf } from '../ledger.js'
 import { GLOBAL_PROJECT, projectKeyOf } from '../memory.js'
 import { taskLabel } from '../task/label.js'
 import { TASK_REF_UNKNOWN, resolveTaskInput, taskRefOf } from '../task/ref.js'
@@ -68,7 +68,7 @@ export function createToolDeps({
     try { logger?.log?.(event, fields) } catch { /* 日志绝不能打断主流程 */ }
   }
   // 对外显示名：重名短后缀要全量任务，统一用台账现查；通知的 displayName 也在这里算好。
-  const labelFor = task => taskLabel(task, { all: listTasks(db) })
+  const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   // 版本 B《ID 出口网关》：**五个 task_* 工具的唯一解析入口**（先 t-xxxx，未命中再 tk-xxxxxx）。
   // 空值/未知值/已失效都给可读文案（不含表名/SQL/内部列名/裸编号），不做 session id 别名、不做空参绑定。
   const findTaskInput = raw => {
