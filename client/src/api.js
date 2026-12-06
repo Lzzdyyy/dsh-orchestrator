@@ -50,54 +50,19 @@ export const newRequestId = () => {
 }
 
 // 面板动作：detail/artifacts 只读，stop/retry/message 是写动作。
-export const readDetail = async taskId => {
-  const response = await fetch(ROUTE, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'detail', taskId }),
-  })
-  const body = await response.json()
-  if (body && body.ok === true) return body
-  throw actionFailure(body, response.status)
-}
+export const readDetail = async taskId => postEndpoint({ endpoint: 'detail', taskId })
 
 // 产物库：一次取最多 200 条，前端按项目/日期分组；预览端点只读文件前 64 KiB。
-export const readArtifacts = async (limit = 200, signal) => {
-  const response = await fetch(ROUTE, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'artifacts', limit }),
-    signal,
-  })
-  const body = await response.json()
-  if (body && body.ok === true) return body
-  throw actionFailure(body, response.status)
-}
+export const readArtifacts = async (limit = 200, signal) => postEndpoint({ endpoint: 'artifacts', limit }, signal)
 
-export const readPreview = async (taskId, path) => {
-  const response = await fetch(ROUTE, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'preview', taskId, path }),
-  })
-  const body = await response.json()
-  if (body && body.ok === true) return body
-  throw actionFailure(body, response.status)
-}
+export const readPreview = async (taskId, path) => postEndpoint({ endpoint: 'preview', taskId, path })
 
 export const panelAction = async (endpoint, taskId, extra = {}) => {
   const payload = { endpoint, taskId, ...extra }
   if (endpoint === 'message' && (typeof payload.clientRequestId !== 'string' || payload.clientRequestId === '')) {
     payload.clientRequestId = newRequestId()
   }
-  const response = await fetch(ROUTE, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-  })
-  const body = await response.json()
-  if (body && body.ok === true) return body
-  throw actionFailure(body, response.status)
+  return postEndpoint(payload)
 }
 
 // 面板按钮和侧栏启动器共用同一条 open-main；并发点击合并成一次（平台侧创建没有互斥）。
@@ -113,29 +78,11 @@ export const openMainOnce = () => {
 
 // 0.25.0 / 0.36.0：把指定会话设为协调者（会话头「设为协调者」= 加入协调者名单，不改主协调者）。
 // 服务端不改名、不归档、不退役旧会话；失败返回稳定 code（宿主渲染中文文案）。
-export const adoptCoordinator = async sessionId => {
-  const response = await fetch(ROUTE, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'adopt-session', sessionId }),
-  })
-  const body = await response.json()
-  if (body && body.ok === true) return body
-  throw actionFailure(body, response.status)
-}
+export const adoptCoordinator = async sessionId => postEndpoint({ endpoint: 'adopt-session', sessionId })
 
 // 0.36.0：让指定会话退出协调者名单（面板「主会话」行的「本会话退出」，仍需两步确认）。
 // 服务端只改名单：删首位则下一位升主；删光等价「尚未打开主会话」。
-export const dropCoordinator = async sessionId => {
-  const response = await fetch(ROUTE, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'drop-coordinator', sessionId }),
-  })
-  const body = await response.json()
-  if (body && body.ok === true) return body
-  throw actionFailure(body, response.status)
-}
+export const dropCoordinator = async sessionId => postEndpoint({ endpoint: 'drop-coordinator', sessionId })
 
 // ---------------------------------------------------------------------------
 // 工作台 v1（P11）：组 / 排期（L1）/ 自动化（L2）

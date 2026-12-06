@@ -2,8 +2,9 @@
  * 工作台共用的小工具：拖拽载荷类型、看板空列文案、本地时间输入互转、完成率、状态 tone / 状态徽标。
  */
 import { pad } from '../../../src/util.js'
-import { STATUS_LABEL } from '../constants.js'
+import { STATUS_LABEL, STATUS_TONE } from '../constants.js'
 import { Badge } from '../ui.js'
+import { labelOf, toneOf } from '../views/labels.js'
 
 /** 拖拽载荷类型（只在本页/本面板内流转，不写剪贴板；不含 orch- 前缀，免得被样式自检当成 class）。 */
 export const DND_TYPE = 'application/x-dsh-task'
@@ -35,15 +36,22 @@ export function fromLocalInput(value) {
 
 export const percent = (done, total) => (total > 0 ? Math.round((done / total) * 100) : 0)
 
-/** 状态 → 语义 tone（工作台各页共用一处口径）。 */
-export const statusTone = status => (status === 'done' ? 'good'
-  : status === 'failed' || status === 'orphaned' ? 'bad'
-    : status === 'running' ? 'info'
-      : status === 'delivered' || status === 'waiting_user' || status === 'waiting_auth' ? 'warn' : 'muted')
+/**
+ * 状态 → 语义 tone（工作台各页共用一处口径）。
+ *
+ * 口径与面板徽标统一：直接查 `STATUS_TONE` 这张表（表里没有的走 muted），不再各写一条三元链——
+ * 旧的私有链把 `waiting_dep` 判成 muted、`missing` 判成 muted，与 `constants.js` 的表不一致。
+ */
+export const statusTone = status => toneOf(STATUS_TONE, status)
 
-/** 状态徽标：文案走 STATUS_LABEL，tone 走 statusTone。 */
+/**
+ * 状态徽标：文案走 `labelOf(STATUS_LABEL, …)`、tone 走 `statusTone`，并补上 `title` 提示
+ * （与 `views/primitives.js` 的 statusBadge 逐项同款：文案、tone、tooltip 三者都同源）。
+ */
 export const statusBadge = status => (
-  <Badge tone={statusTone(status)}>{STATUS_LABEL[status] || status || '未知'}</Badge>
+  <Badge tone={statusTone(status)} title={labelOf(STATUS_LABEL, status)}>
+    {labelOf(STATUS_LABEL, status)}
+  </Badge>
 )
 
 /** 复盘页的耗时口径：分钟 / 小时 / 天，非法或非正数给「—」。 */

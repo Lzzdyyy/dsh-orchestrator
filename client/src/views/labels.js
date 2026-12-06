@@ -1,9 +1,19 @@
 // 面板标签/语义色单源（从 client/src/views.js 拆出）：表里没有就退化原始值，空值兜底成 fallback。
 
-/** 标签兜底：替掉各处 `X_LABEL[v] || v || '未知'`。 */
-export const labelOf = (table, value, fallback = '未知') => (
-  value === null || value === undefined || value === '' ? fallback : (table[value] ?? value)
-)
+/**
+ * 标签兜底：替掉各处 `X_LABEL[v] || v || '未知'`（面板徽标 / 抽屉键值 / 工作台徽标共用这一处口径）。
+ *
+ * 两个坑都堵在这里（改一处即全量生效，别处不再各写一遍）：
+ *   - 裸下标 `table[value]` 会命中原型链：`'constructor'` / `'toString'` 取回一个**函数**，
+ *     当 React 子节点渲染直接抛错。改用 `Object.hasOwn` 判定（与 toneOf / chipTooltipOf 同款）。
+ *   - 假值（`null` / `undefined` / `''` / `0` / `-0` / `NaN` / `false`）一律走 fallback：标签既当子节点
+ *     又当 `title`，原样返回 `false` 会渲染成**空徽标且没有提示**，返回 `0` / `NaN` 则是一个没人看得懂的
+ *     假状态——都比「未知」更糟。未知的真值（`'weird-status'`）仍原样返回：比「未知」有信息量。
+ */
+export const labelOf = (table, value, fallback = '未知') => {
+  if (!value) return fallback
+  return Object.hasOwn(table, value) ? (table[value] ?? value) : value
+}
 
 /** 语义色单源：契约/口径表里没有的 tone 一律走 muted，不猜。 */
 export const toneOf = (table, value, fallback = 'muted') => (

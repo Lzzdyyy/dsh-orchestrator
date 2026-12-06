@@ -2771,3 +2771,65 @@ test('面板跳转：来源 → 运行中最多（并列按最近活动）→ �
   assert.match(views, /readSnapshot/)
 })
 
+// ---------------------------------------------------------------------------
+// 结构收敛重构：三处「最近事件↓」比较器收成一处（顺带修掉 NaN 排序不确定）、
+// 数组兜底收成 asArray、状态标签/语义色收成 labelOf / toneOf 单源。
+// 这几条断言直接 import **源码**里的纯模块（logic.js / views/labels.js / src/util.js 都没有 JSX，
+// 与 client-workbench.test.js 同款口径），不依赖 dist 产物是否重建。
+// ---------------------------------------------------------------------------
+
+test('最近事件排序：NaN / 非数字 lastEventAt 一律按 0 排，排序结果确定（chip / 看板 / 排期三处同口径）', async () => {
+  const { selectTaskChips, groupBoard, scheduleGroups } = await import('../../client/src/logic.js')
+  const { BOARD_COLUMNS } = await import('../../client/src/constants.js')
+  const now = 1_000_000_000
+  // 活跃任务不过 lastEventAt 的数字校验（只有终态才校验），所以脏值会直接进比较器。
+  const dirty = [
+    { id: 't-1', status: 'running', coordinatorSession: 's-main', lastEventAt: Number.NaN, updatedAt: now },
+    { id: 't-2', status: 'running', coordinatorSession: 's-main', lastEventAt: 'oops', updatedAt: now },
+    { id: 't-3', status: 'running', coordinatorSession: 's-main', lastEventAt: now - 5000, updatedAt: now },
+  ]
+  const chips = () => selectTaskChips(dirty, { sessionId: 's-main', now, max: 3 }).chips
+  assert.deepEqual(chipIds(chips()), ['t-3', 't-1', 't-2'], '脏值按 0 排到末尾，其余仍按最近事件↓')
+  // 比较器一旦返回 NaN，sort 的结果就不确定 —— 多跑几轮必须每轮一致。
+  for (let round = 0; round < 20; round += 1) {
+    assert.deepEqual(chipIds(chips()), ['t-3', 't-1', 't-2'], '排序结果必须稳定')
+  }
+
+  const rows = groupBoard(dirty, BOARD_COLUMNS).find(column => column.key === 'running').tasks
+  assert.deepEqual(Array.from(rows, task => task.id), ['t-3', 't-1', 't-2'])
+  const tray = scheduleGroups(dirty.map(task => ({ ...task, status: 'pending', plannedAt: null })))[0]
+  assert.deepEqual(Array.from(tray.tasks, task => task.id), ['t-3', 't-1', 't-2'])
+})
+
+test('asArray：非数组一律空数组（面板 11 处数组兜底的唯一实现）', async () => {
+  const { asArray } = await import('../../src/util.js')
+  assert.deepEqual(asArray(['a']), ['a'])
+  for (const notArray of [null, undefined, 'x', 0, {}, Number.NaN, false]) {
+    assert.deepEqual(asArray(notArray), [], `${String(notArray)} 不是数组`)
+  }
+})
+
+test('labelOf / toneOf 单源：原型链键不取回函数、假值走 fallback、工作台与面板同一张语义色表', async () => {
+  const { labelOf, toneOf } = await import('../../client/src/views/labels.js')
+  const { STATUS_LABEL, STATUS_TONE } = await import('../../client/src/constants.js')
+  // 裸下标会命中原型链：`'constructor'` 取回一个函数，当 React 子节点渲染直接抛错。
+  for (const key of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+    assert.equal(typeof labelOf(STATUS_LABEL, key), 'string', `${key} 不该取回原型链上的东西`)
+    assert.equal(labelOf(STATUS_LABEL, key), key)
+    assert.equal(toneOf(STATUS_TONE, key), 'muted')
+  }
+  assert.equal(labelOf(STATUS_LABEL, 'running'), '进行中')
+  assert.equal(labelOf(STATUS_LABEL, 'weird-status'), 'weird-status', '未知但为真的状态原样返回（比「未知」有信息量）')
+  // 假值一律 fallback：原样返回 `false` 会渲染成空徽标且没有提示。
+  for (const falsy of [null, undefined, '', 0, -0, Number.NaN, false]) {
+    assert.equal(labelOf(STATUS_LABEL, falsy), '未知')
+    assert.equal(toneOf(STATUS_TONE, falsy), 'muted')
+  }
+  assert.equal(labelOf(STATUS_LABEL, 0, '处理中'), '处理中', '自定义 fallback 照旧生效')
+  // 工作台不再各写一套三元链：waiting_dep / missing 的 tone 与面板同一张表。
+  assert.equal(toneOf(STATUS_TONE, 'waiting_dep'), 'warn')
+  assert.equal(toneOf(STATUS_TONE, 'missing'), 'bad')
+  // 工作台徽标与面板徽标同款：文案 / tone / title 三者都走同一对纯函数（带 tooltip）。
+  assert.match(clientSource(), /<Badge tone=\{statusTone\(status\)\} title=\{labelOf\(STATUS_LABEL, status\)\}>/)
+})
+

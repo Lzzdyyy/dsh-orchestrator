@@ -7,16 +7,22 @@ import {
   CHIP_ACTIVE_STATUSES, CHIP_MAX, CHIP_RECENT_MS, CHIP_STATE_OF, CHIP_STATE_VIEW, STATUS_LABEL,
 } from './constants.js'
 import { dayKeyOf as dateKeyOf } from '../../src/workbench/date.js'
-import { pad, text as textOf } from '../../src/util.js'
+import { asArray, pad, text as textOf } from '../../src/util.js'
 
 // 日期口径与服务端同源（src/workbench/date.js）：`dateKeyOf` 就是那边的 `dayKeyOf`。
 export { dateKeyOf, textOf }
 
+// 「最近事件」降序的唯一比较器（chip / 看板列 / 排期右栏三处共用一处口径）：
+// `Number(x) || 0` 把 undefined / null / NaN / 非数字字符串一律压成 0，所以比较结果恒是数字。
+// 旧写法 `(right.lastEventAt ?? 0) - (left.lastEventAt ?? 0)` 在 lastEventAt 是 NaN 或非数字串时
+// 返回 NaN —— sort 拿到 NaN 比较结果时顺序由引擎决定（V8 下退化成入参顺序，不再是「最近事件↓」）。
+const byLastEventAtDesc = (left, right) => (Number(right.lastEventAt) || 0) - (Number(left.lastEventAt) || 0)
+
 // 面板对外只用显示名：重名才附**任务引用**后缀（tk-xxxxxx，与工具层同口径）。
 // 版本 B《ID 出口网关》：界面上不出现 t-xxxx 这类内部编号；拿不到引用时退回 4 位短后缀
 // （不构成 t-xxxx 形态），仍能区分同名任务。
-export const shortId = id => String(id || '').replace(/^t-/, '').slice(0, 4)
-export const refSuffixOf = task => {
+const shortId = id => String(id || '').replace(/^t-/, '').slice(0, 4)
+const refSuffixOf = task => {
   const ref = String((task && task.ref) || '').trim()
   return ref !== '' ? ref : shortId(task && task.id)
 }
@@ -27,7 +33,7 @@ export const displayNameOf = (task, all) => {
     && String((other && other.title) || '').trim() === title)
   return duplicate ? `${title}（${refSuffixOf(task)}）` : title
 }
-export const listOf = value => (Array.isArray(value) ? value.map(item => textOf(item)).filter(Boolean) : [])
+export const listOf = value => asArray(value).map(item => textOf(item)).filter(Boolean)
 
 /**
  * 0.36.0 多协调者：快照 → 面板「主会话」行要用的只读摘要。
@@ -59,7 +65,7 @@ export const mostActiveCoordinatorOf = (tasks, coordinatorIds) => {
   const ids = listOf(coordinatorIds)
   if (ids.length === 0) return null
   const stats = new Map(ids.map(id => [id, { count: 0, latest: -Infinity }]))
-  for (const task of Array.isArray(tasks) ? tasks : []) {
+  for (const task of asArray(tasks)) {
     if (task === null || typeof task !== 'object' || task.status !== 'running') continue
     const row = stats.get(textOf(task.coordinatorSession))
     if (row === undefined) continue
@@ -100,7 +106,7 @@ export const panelJumpTargetOf = ({ source, current, coordinatorIds, tasks } = {
 // 三段式里的纯逻辑：计数 / 筛选 / 搜索 / 产物分组都提到组件外，便于单测直接断言。
 export const countTasks = tasks => {
   const counts = { all: 0, active: 0, waiting: 0, done: 0, failed: 0, closed: 0, artifacts: 0 }
-  for (const task of Array.isArray(tasks) ? tasks : []) {
+  for (const task of asArray(tasks)) {
     if (task === null || typeof task !== 'object') continue
     counts.all += 1
     for (const filter of ['active', 'waiting', 'done', 'failed', 'closed']) {
@@ -112,15 +118,14 @@ export const countTasks = tasks => {
 }
 
 export const matchesFilter = (task, filter) => {
-  const status = task === null || task === undefined ? undefined : task.status
+  const status = task?.status
   if (filter === 'active') return status === 'waiting_dep' || status === 'pending' || status === 'running'
   // 「待你决定」含已交付待确认（delivered）：两者都需要人（或协调者）拍板，UI 不再多一个筛选项。
   if (filter === 'waiting') return status === 'waiting_user' || status === 'waiting_auth' || status === 'delivered'
   if (filter === 'done') return status === 'done'
   if (filter === 'failed') return status === 'failed'
   if (filter === 'closed') return status === 'cancelled' || status === 'orphaned'
-  if (filter === 'artifacts') return Array.isArray(task === null || task === undefined ? undefined : task.artifacts)
-    && task.artifacts.length > 0
+  if (filter === 'artifacts') return Array.isArray(task?.artifacts) && task.artifacts.length > 0
   return true
 }
 
@@ -134,7 +139,7 @@ export const matchesQuery = (task, query) => {
 export const artifactDate = at => {
   if (typeof at !== 'number' || !Number.isFinite(at)) return '日期未知'
   const date = new Date(at)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 export const artifactProject = item => {
   const project = typeof item?.project === 'string' ? item.project : ''
@@ -145,7 +150,7 @@ export const artifactProject = item => {
 }
 export const groupArtifacts = (items, mode) => {
   const groups = new Map()
-  for (const item of Array.isArray(items) ? items : []) {
+  for (const item of asArray(items)) {
     if (item === null || typeof item !== 'object') continue
     if (typeof item.path !== 'string' || item.path === '') continue
     const key = mode === 'date' ? artifactDate(item.at) : artifactProject(item)
@@ -270,8 +275,8 @@ export const splitTaskRefs = value => {
 export const refDisplayOf = (ref, { tasks = [], refs = [] } = {}) => {
   const value = textOf(ref)
   if (value === '' || !/^tk-[0-9a-z]{6}$/.test(value)) return null
-  const live = (Array.isArray(tasks) ? tasks : []).find(task => textOf(task?.ref) === value)
-  const index = (Array.isArray(refs) ? refs : []).find(row => textOf(row?.ref) === value) ?? null
+  const live = asArray(tasks).find(task => textOf(task?.ref) === value)
+  const index = asArray(refs).find(row => textOf(row?.ref) === value) ?? null
   const deleted = live === undefined && index?.deleted === true
   // F2：名字一律取台账现名（快照优先，详情索引兜底），正文里写的时间点不影响显示名。
   const title = textOf(live?.title) || (deleted ? '' : textOf(index?.title))
@@ -292,7 +297,7 @@ export const refDisplayOf = (ref, { tasks = [], refs = [] } = {}) => {
     }
   }
   // F1：同名任务用引用后缀区分（与 displayNameOf / taskLabel 同口径）。
-  const duplicate = (Array.isArray(tasks) ? tasks : [])
+  const duplicate = asArray(tasks)
     .some(other => textOf(other?.title) === title && textOf(other?.ref) !== value)
   const full = duplicate ? `${title}（${value}）` : title
   // F3：chip 上截断，tooltip 里给全名。
@@ -348,11 +353,11 @@ export const chipViewOf = status => {
   return { state, ...CHIP_STATE_VIEW[state] }
 }
 
-export const chipNameOf = task => {
-  const title = textOf(task === null || task === undefined ? undefined : task.title)
+const chipNameOf = task => {
+  const title = textOf(task?.title)
   if (title !== '') return title
   // R1：没有标题时用**引用**兜底（`任务 tk-xxxxxx`），不回落台账内部编号。
-  const ref = textOf(task === null || task === undefined ? undefined : task.ref)
+  const ref = textOf(task?.ref)
   return ref === '' ? '任务' : `任务 ${ref}`
 }
 
@@ -367,25 +372,25 @@ export const chipNameOf = task => {
  * 宿主 openSession 抛错（`sessions.retain: unknown session <id>`）时同样走降级分支。
  */
 export const chipOpenTargetOf = task => {
-  const value = task === null || task === undefined ? undefined : task.childSessionId
+  const value = task?.childSessionId
   const sessionId = textOf(value)
   return sessionId === '' ? { kind: 'detail', sessionId: null } : { kind: 'session', sessionId }
 }
 
 /** 悬浮提示：任务名（+ 引用）+ 状态 + 点下去会发生什么（标题截断后仍能看到全名与状态）。 */
 export const chipTooltipOf = task => {
-  const status = task === null || task === undefined ? undefined : task.status
+  const status = task?.status
   const label = Object.hasOwn(STATUS_LABEL, status) ? STATUS_LABEL[status] : '状态未知'
   const hint = chipOpenTargetOf(task).kind === 'session'
     ? '点击打开子会话'
     : '无子会话，点击打开任务详情'
   // R3：tooltip 补引用（tk-xxxxxx）——chip 上只有名字，引用放在 tooltip 里对账 task_list。
   const name = chipNameOf(task)
-  const ref = textOf(task === null || task === undefined ? undefined : task.ref)
+  const ref = textOf(task?.ref)
   return `${name}${ref === '' || name.includes(ref) ? '' : `（${ref}）`}｜${label}｜${hint}`
 }
 
-export const CHIP_TITLE_MAX = 24
+const CHIP_TITLE_MAX = 24
 
 /** 视觉标题按码点截断（emoji 不被切成半个），像素级省略由 CSS ellipsis 兜住。 */
 export const chipVisibleTitle = (title, max = CHIP_TITLE_MAX) => {
@@ -405,7 +410,7 @@ export const chipVisibleTitle = (title, max = CHIP_TITLE_MAX) => {
  */
 export const selectTaskChips = (tasks, { sessionId, now = Date.now(), max = CHIP_MAX, recentMs = CHIP_RECENT_MS } = {}) => {
   if (typeof sessionId !== 'string' || sessionId === '') return null
-  const list = (Array.isArray(tasks) ? tasks : [])
+  const list = asArray(tasks)
     .filter(task => task !== null && typeof task === 'object')
     .filter(task => task.coordinatorSession === sessionId)
     .filter(task => {
@@ -413,8 +418,8 @@ export const selectTaskChips = (tasks, { sessionId, now = Date.now(), max = CHIP
       const at = task.lastEventAt
       return typeof at === 'number' && Number.isFinite(at) && now - at <= recentMs
     })
-    .sort((left, right) => (right.lastEventAt ?? 0) - (left.lastEventAt ?? 0)
-      || (right.updatedAt ?? 0) - (left.updatedAt ?? 0)
+    .sort((left, right) => byLastEventAtDesc(left, right)
+      || (Number(right.updatedAt) || 0) - (Number(left.updatedAt) || 0)
       || String(left.id ?? '').localeCompare(String(right.id ?? '')))
   if (list.length === 0) return null
   const limit = Number.isFinite(max) && max > 0 ? Math.floor(max) : 0
@@ -443,7 +448,7 @@ const turnNumberOf = turn => {
  * 对象，恒为 false，于是 chip 在真实宿主里永远不渲染（单测传裸数字才「绿」）。现在取字段比较。
  */
 export const isLatestTurn = (snapshot, turn) => {
-  const order = snapshot === null || snapshot === undefined ? undefined : snapshot.timeline?.turnOrder
+  const order = snapshot?.timeline?.turnOrder
   const current = turnNumberOf(turn)
   return Array.isArray(order) && order.length > 0 && current !== null && order[order.length - 1] === current
 }
@@ -464,7 +469,7 @@ export const createFocusRequest = () => {
       const value = textOf(id)
       if (value === '') return false
       pending = value
-      pendingNotice = textOf(options === null || options === undefined ? undefined : options.notice) || null
+      pendingNotice = textOf(options?.notice) || null
       // 工作台 v1：chip 只知道任务 id，工作台要据此直接进「组工作台」并开抽屉。
       // 上下文与 id 分开取，保持 take() 的旧契约（只返回任务 id 字符串）。
       pendingContext = {
@@ -500,7 +505,7 @@ export const createFocusRequest = () => {
 // ---------------------------------------------------------------------------
 
 /** 本地零点（日历格里「拖到某天」的基准）。 */
-export const startOfDay = ms => {
+const startOfDay = ms => {
   const date = new Date(Number.isFinite(ms) ? ms : Date.now())
   date.setHours(0, 0, 0, 0)
   return date.getTime()
@@ -556,12 +561,12 @@ export const monthGrid = (anchorMs, todayMs = Date.now()) => {
 
 /** 看板列：按 BOARD_COLUMNS 压列，列内按 优先级↓ → 最近事件↓ 排序。 */
 export const groupBoard = (tasks, columns) => {
-  const list = Array.isArray(tasks) ? tasks : []
-  return (Array.isArray(columns) ? columns : []).map(column => {
+  const list = asArray(tasks)
+  return asArray(columns).map(column => {
     const rows = list
       .filter(task => column.statuses.includes(task.status))
       .sort((left, right) => (Number(right.priority) || 0) - (Number(left.priority) || 0)
-        || (Number(right.lastEventAt) || 0) - (Number(left.lastEventAt) || 0))
+        || byLastEventAtDesc(left, right))
     return { ...column, tasks: rows, count: rows.length }
   })
 }
@@ -614,7 +619,7 @@ export const BRANCH_COLORS = Object.freeze([
  */
 export const dependencyGraph = (nodes, options) => {
   const metrics = { ...GRAPH_METRICS, ...(options ?? {}) }
-  const list = (Array.isArray(nodes) ? nodes : [])
+  const list = asArray(nodes)
     .filter(node => node !== null && typeof node === 'object' && typeof node.id === 'string' && node.id !== '')
   const byId = new Map(list.map(node => [node.id, node]))
   // 依赖归整：去空/去重；自环与缺失单独记账（都不进 edges）。
@@ -623,7 +628,7 @@ export const dependencyGraph = (nodes, options) => {
   const missingIds = new Set()
   for (const node of list) {
     const kept = []
-    for (const raw of (Array.isArray(node.dependsOn) ? node.dependsOn : [])) {
+    for (const raw of asArray(node.dependsOn)) {
       if (typeof raw !== 'string' || raw === '') continue
       if (raw === node.id) { cycleIds.add(node.id); continue }
       if (!byId.has(raw)) { missingIds.add(raw); continue }
@@ -816,7 +821,7 @@ export const dependencyGraph = (nodes, options) => {
 export const impactOf = (layout, id) => {
   const parents = new Map()
   const children = new Map()
-  for (const edge of Array.isArray(layout?.edges) ? layout.edges : []) {
+  for (const edge of asArray(layout?.edges)) {
     const parent = parents.get(edge.from)
     if (parent === undefined) parents.set(edge.from, [edge.to])
     else parent.push(edge.to)
@@ -860,7 +865,7 @@ export const elapsedTextOf = (task, now = Date.now()) => {
 }
 
 /** 某个组的任务（`groupId` 为空/undefined 视为未分组）。 */
-export const groupTasksOf = (tasks, groupId) => (Array.isArray(tasks) ? tasks : [])
+export const groupTasksOf = (tasks, groupId) => asArray(tasks)
   .filter(task => (task.groupId ?? null) === (groupId ?? null))
 
 /**
@@ -873,7 +878,7 @@ export const groupTasksOf = (tasks, groupId) => (Array.isArray(tasks) ? tasks : 
  * - 已排期（有 `plannedAt`）只出现在月历与「下一条」，不落上面三组；
  * - 终态（done/failed/cancelled/orphaned/missing）哪组都不进（排了也永远不会跑）。
  */
-export const SCHEDULE_GROUPS = Object.freeze([
+const SCHEDULE_GROUPS = Object.freeze([
   { key: 'tray', label: '待排期', empty: '没有待排期的任务。', hint: '把卡片拖到日历某天即排期；拖回这里或点「清除」取消。' },
   { key: 'active', label: '进行中', empty: '没有进行中的任务。', hint: null },
   { key: 'confirm', label: '待确认', empty: '没有待确认的任务。', hint: null },
@@ -901,24 +906,24 @@ export const scheduleBucketOf = task => {
 
 /** 右栏三组（待排期 / 进行中 / 待确认）的分组结果：组内最近事件↓，`count` 是命中总数。 */
 export const scheduleGroups = tasks => {
-  const rows = Array.isArray(tasks) ? tasks : []
+  const rows = asArray(tasks)
   return SCHEDULE_GROUPS.map(group => {
     const matched = rows
       .filter(task => scheduleBucketOf(task) === group.key)
-      .sort((left, right) => (Number(right.lastEventAt) || 0) - (Number(left.lastEventAt) || 0))
+      .sort(byLastEventAtDesc)
     return { ...group, tasks: matched.slice(0, SCHEDULE_GROUP_LIMIT), count: matched.length }
   })
 }
 
 /** 今日排期（总览的「今天」列与日历今天高亮共用）。 */
-export const plannedOnDay = (tasks, dateKey) => (Array.isArray(tasks) ? tasks : [])
+export const plannedOnDay = (tasks, dateKey) => asArray(tasks)
   .filter(task => Number.isFinite(task.plannedAt) && dateKeyOf(task.plannedAt) === dateKey)
   .sort((left, right) => left.plannedAt - right.plannedAt)
 
 /** 下一条要做的（未来最近的排期）。 */
 export const nextPlannedTask = (tasks, now = Date.now()) => {
   let best = null
-  for (const task of Array.isArray(tasks) ? tasks : []) {
+  for (const task of asArray(tasks)) {
     if (!Number.isFinite(task.plannedAt) || task.plannedAt < now) continue
     if (best === null || task.plannedAt < best.plannedAt) best = task
   }
