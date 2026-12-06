@@ -32,7 +32,6 @@ const PLAN_POLICY_SECTION = [
   PLAN_PHASE_LINES.explore,
   `- ${PLAN_PHASE_LINES.sandbox}`,
   `- 计划用 ${PLAN_PHASE_LINES.saveCall} 落盘（${PLAN_PHASE_LINES.saveEntry}），再用 ${PLAN_PHASE_LINES.reportCall} 交回：${PLAN_PHASE_LINES.reportRule}`,
-  `- ${PLAN_PHASE_LINES.concise}`,
   `- ${EXIT_PLAN_MODE_DENIAL}`,
   `- ${PLAN_PHASE_LINES.resume}`,
 ].join('\n')

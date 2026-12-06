@@ -102,9 +102,8 @@ const NO_DIRECT_HUMAN = '子会话没有直接人类，批准会悬空'
 const SCRATCH_TEXT = '临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）'
 
 /**
- * 计划正文的简洁口径（Codex 式可自检锚点，**不设字数上限**）：只在这里定义一次，
- * `PLAN_SAVE_TOOL_DESC`（工具描述）、`PLAN_FIRST_DETAIL`（L3）、`src/role-preset.js` 的
- * plan-mode 段、`src/tools/plan-save.js` 的 `content` 描述都引用它，不各写一份。
+ * 计划正文的简洁口径（Codex 式可自检锚点，**不设字数上限**）：只在这里定义一次，只由
+ * `PLAN_FIRST_DETAIL`（L3 计划阶段说明）引用——工具描述与 schema 只留参数语义，不带文风。
  */
 export const PLAN_CONCISE_RULE = '正文求简洁（可自检锚点，不设字数上限）：3–5 个短小节（现状 / 关键改动 / 验证 / 假设，范围边界不必要时不单列）；'
   + '步骤一句一事、每句不超过 5–7 个词；路径最多 3 个，除非多写才能避免误改；'
@@ -132,7 +131,7 @@ export const PLAN_PHASE_LINES = Object.freeze({
   saveEntry: '计划用 plan_save、阶段报告用 artifact_save：路径固定、不接受自定义路径、禁止逃逸，也不要用 write/edit/pwsh 硬写。',
   reportCall: 'task_report 报 blocked',
   reportSummaryShort: REPORT_SUMMARY_SHORT,
-  // 计划正文的简洁口径：工具描述 / L3 / plan-mode 段共用同一句（见 PLAN_CONCISE_RULE）。
+  // 计划正文的简洁口径：只给 L3 计划阶段说明用（见 PLAN_CONCISE_RULE）。
   concise: PLAN_CONCISE_RULE,
   reportSummary: REPORT_SUMMARY,
   reportQuestion: REPORT_QUESTION,
@@ -197,7 +196,7 @@ export const PLAN_MESSAGE_NOTES = Object.freeze({
 })
 
 /** `plan_save` 工具描述（模型侧唯一的入口说明；只有 content，不加参数、不做格式校验）。 */
-export const PLAN_SAVE_TOOL_DESC = `计划模式专用：把计划正文写入${planDocPathText()}并登记为任务产物。${PLAN_PHASE_LINES.saveEntry}${PLAN_CONCISE_RULE}`
+export const PLAN_SAVE_TOOL_DESC = `计划模式专用：把计划正文写入${planDocPathText()}并登记为任务产物。${PLAN_PHASE_LINES.saveEntry}`
 
 /** 计划落盘成功后的下一步（`plan_saved_note`：只报摘要，不搬正文）。 */
 export const planSavedNextStep = `下一步用 ${PLAN_PHASE_LINES.reportCall}：${PLAN_PHASE_LINES.reportRule}`
