@@ -37,6 +37,26 @@ export const MAX_LINES = 2000
 /** 目录列表最多列多少条。 */
 export const MAX_ENTRIES = 200
 
+/**
+ * 登记表取值器：对象入参照旧（测试与其它模块直接给表），函数入参（thunk）才构建。
+ *
+ * 惰性且单次调用只构建一次：本函数**不**调用 thunk，只有真正用到登记表的分支调 `registry()`
+ * 时才构建——工作区内命中的读（审计实测 48%）因此一次表都不建。同一份 registry 在
+ * `readWorkspaceFile` 内共享，保持「一次调用里登记表不变」的既有语义。
+ */
+const registryOf = registered => {
+  if (typeof registered !== 'function') return () => registered
+  let built
+  let builtOnce = false
+  return () => {
+    if (!builtOnce) {
+      built = registered()
+      builtOnce = true
+    }
+    return built
+  }
+}
+
 
 /**
  * 把调用方给的路径解析成可读的**真实路径**。
@@ -53,11 +73,13 @@ export const MAX_ENTRIES = 200
  *
  * @param {string} root 主会话工作区
  * @param {string} input 调用方给的路径（相对工作区或绝对）
- * @param {{registered?: object}} [options] `registered` 是 `artifact/location.registeredArtifacts()` 的结果
+ * @param {{registered?: object|Function}} [options] `registered` 是 `artifact/location.registeredArtifacts()`
+ *   的结果或返回它的 thunk（用到才求值）
  * @returns {{ok: true, root: string, path: string, via?: 'workspace'|'registered', artifact?: object}
  *   | {ok: false, error: string}}
  */
 export function resolveWorkspaceTarget(root, input, { registered } = {}) {
+  const registry = registryOf(registered)
   const raw = text(input)
   if (raw === '') return { ok: false, error: '缺少 path：给主会话工作区内的相对路径（如 reports/xxx.md）或已登记产物的绝对路径。' }
   if (raw.includes('\0')) return { ok: false, error: '路径含 NUL 字节，拒绝。' }
@@ -77,7 +99,7 @@ export function resolveWorkspaceTarget(root, input, { registered } = {}) {
   } catch (error) {
     // 真实路径解析失败：先看它是不是**登记过**（登记产物被删/断链 → 「不存在」，别报成越界），
     // 再判是不是越界（词法），最后才落到普通读取错误。
-    if (isRegisteredPath(target, registered)) {
+    if (isRegisteredPath(target, registry())) {
       return { ok: false, error: `读不到：${target}（${error?.code === 'ENOENT' ? '不存在（该产物已登记，但文件已被删除或移动）' : (error?.message ?? error)}）` }
     }
     if (!isInside(base, target)) return { ok: false, error: outOfScope(target, base) }
@@ -85,7 +107,7 @@ export function resolveWorkspaceTarget(root, input, { registered } = {}) {
   }
   if (isInside(base, real)) return { ok: true, root: base, path: real, via: 'workspace' }
   // 第二个判据：已登记产物（文件本身或已登记目录的子树）。命中时读取面 = 登记表，不扩到 target。
-  const hit = registeredMatch(real, registered)
+  const hit = registeredMatch(real, registry(), { alreadyReal: true })
   if (hit !== undefined) return { ok: true, root: base, path: real, via: 'registered', artifact: hit }
   // 词法在内、真实路径在外 = 符号链接逃逸；两者都在外 = 普通越界。分开说，方便排障。
   return isInside(base, target)
@@ -153,8 +175,8 @@ function sliceLines(lines, start, count) {
   return { lines: kept, nextOffset: from + kept.length + 1, more, byteCapped: false, truncatedLine: false }
 }
 
-/** 目录条目：只列名字/类型/体积，不递归（递归枚举留给子任务）。 */
-function listDirectory(entry, registered) {
+/** 目录条目：只列名字/类型/体积，不递归（递归枚举留给子任务）。`registry` 是登记表取值器。 */
+function listDirectory(entry, registry) {
   let dirents
   try {
     dirents = readdirSync(entry.path, { withFileTypes: true })
@@ -176,7 +198,7 @@ function listDirectory(entry, registered) {
       size = stats.isFile() ? stats.size : null
       if (dirent.isSymbolicLink()) {
         const real = realpathSync(full)
-        readable = isInside(entry.root, real) || registeredMatch(real, registered) !== undefined
+        readable = isInside(entry.root, real) || registeredMatch(real, registry(), { alreadyReal: true }) !== undefined
       }
       // 不可读就不报体积：标了「读不到」还给出工作区外文件的字节数，是自相矛盾的信息泄漏。
       if (!readable) size = null
@@ -196,12 +218,14 @@ function listDirectory(entry, registered) {
 /**
  * 读一个路径：文件按行窗口返回正文，目录返回条目清单，二进制只报类型。
  *
- * @param {{root?: string, path?: string, offset?: number, limit?: number, registered?: object}} [options]
+ * @param {{root?: string, path?: string, offset?: number, limit?: number, registered?: object|Function}} [options]
  *   `registered` 是已登记产物索引（`artifact/location.registeredArtifacts`）：工作区外的产物靠它放行。
+ *   也接受返回该索引的 thunk：同一次调用里只求值一次，且只在真正用到登记表的分支求值。
  * @returns {{ok: true, kind: 'text'|'binary'|'directory', ...} | {ok: false, error: string}}
  */
 export function readWorkspaceFile({ root, path, offset, limit, registered } = {}) {
-  const target = resolveWorkspaceTarget(root, path, { registered })
+  const registry = registryOf(registered)          // 一次调用共享一份，且此处不触发构建
+  const target = resolveWorkspaceTarget(root, path, { registered: registry })
   if (target.ok !== true) return target
   let stats
   try {
@@ -209,7 +233,7 @@ export function readWorkspaceFile({ root, path, offset, limit, registered } = {}
   } catch (error) {
     return { ok: false, error: `读不到：${target.path}（${error?.message ?? error}）` }
   }
-  if (stats.isDirectory()) return { ...listDirectory(target, registered), via: target.via, artifact: target.artifact }
+  if (stats.isDirectory()) return { ...listDirectory(target, registry), via: target.via, artifact: target.artifact }
   if (!stats.isFile()) return { ok: false, error: `不是普通文件：${target.path}（只支持文件与目录）` }
   if (stats.size > MAX_FILE_BYTES) {
     return {

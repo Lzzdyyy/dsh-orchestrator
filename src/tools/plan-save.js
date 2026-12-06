@@ -1,6 +1,6 @@
 // `plan_save`：计划落盘（P8 计划交付）。计划阶段是只读沙箱，本工具是子会话**唯一**被允许的写入口；
 // 路径不开放参数（文件名=任务名，目录固定「主会话工作区/reports/plans/」，安全化见 src/plan-doc.js）。
-import { listTasks, setTaskArtifacts, setTaskPlanPath } from '../ledger.js'
+import { setTaskPlanPath, titleCountsOf } from '../ledger.js'
 import { saveArtifactDocument } from '../artifact/store.js'
 import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
 import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
@@ -21,7 +21,7 @@ const WAITING_STATUS = new Set(statusesWith('waiting'))
  */
 export function createPlanSaveTool(deps) {
   const { db, log, workspaceRoot, findTaskInput, sanitizeFacing } = deps
-  const labelFor = task => taskLabel(task, { all: listTasks(db) })
+  const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   return wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
     task_id: str('任务编号，创建时给过'),
     content: str('计划正文（Markdown）：目标、步骤、要改的文件、验证方式、风险与待拍板问题'),
@@ -50,9 +50,11 @@ export function createPlanSaveTool(deps) {
     }
     const mainDir = workspaceRoot()
     if (mainDir === undefined) return '计划未落盘：找不到主会话工作区（主会话尚未打开），请让协调者先从面板「打开主会话」。'
-    const written = saveArtifactDocument({ db, mainDir, task, name: task.title.replace(/[\\/]/g, '-'), content, callId: exec?.callId })
-    // 登记产物：通知、task_status、面板抽屉都从台账产物里读，不需要另开一套视图。
-    setTaskArtifacts(db, task.id, [{ path: written.path, label: `计划文档（${written.chars} 字）`, exists: true }])
+    // 登记产物一次写完：通知、task_status、面板抽屉都从台账产物里读，不需要另开一套视图。
+    const written = saveArtifactDocument({
+      db, mainDir, task, name: task.title.replace(/[\\/]/g, '-'), content, callId: exec?.callId,
+      label: `计划文档（${content.length} 字）`,
+    })
     // 批准始终引用最新版本；旧文档不覆盖。
     setTaskPlanPath(db, task.id, written.path)
     log('task.plan.saved', {
