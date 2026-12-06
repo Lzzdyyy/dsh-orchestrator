@@ -46,16 +46,19 @@ export const PRESET_ID = 'dsh-orchestrator-coordinator'
 // workspace-write（`src/dispatch.js` 显式钉，父会话覆盖会被宿主种进子会话）。
 export const MAIN_PERMISSION_PRESET = 'read-only'
 
-/** 路径等价判断：同一目录（Windows 大小写不敏感）。 */
+/**
+ * 路径等价判断：同一目录。口径与 `src/dispatch.js` 的 `sameDirectory` 一致——
+ * 只有 Windows 才大小写不敏感（POSIX 上 `Foo` 与 `foo` 是两个目录），解析失败按原串比较。
+ */
 const sameDir = (left, right) => {
   if (typeof left !== 'string' || typeof right !== 'string') return false
   if (left.trim() === '' || right.trim() === '') return false
   try {
-    const a = resolvePath(left).replace(/[\\/]+$/, '').toLowerCase()
-    const b = resolvePath(right).replace(/[\\/]+$/, '').toLowerCase()
-    return a === b
+    const a = resolvePath(left).replace(/[\\/]+$/, '')
+    const b = resolvePath(right).replace(/[\\/]+$/, '')
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
   } catch {
-    return false
+    return left === right
   }
 }
 

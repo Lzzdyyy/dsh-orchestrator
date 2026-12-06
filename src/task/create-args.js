@@ -109,9 +109,10 @@ const normalizeScopes = value => {
   const out = []
   for (const item of value) {
     if (typeof item !== 'string') continue
-    const text = item.trim().replace(/\\/g, '/').replace(/\/+$/, '')
+    // 先截断再去重：截断后相等的两条写域是同一个字符串，台账 write_scopes 不能留两条。
+    const text = item.trim().replace(/\\/g, '/').replace(/\/+$/, '').slice(0, 200)
     if (text === '' || out.includes(text)) continue
-    out.push(text.slice(0, 200))
+    out.push(text)
     if (out.length >= 20) break
   }
   return out

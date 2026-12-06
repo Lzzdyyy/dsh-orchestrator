@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { toolFailure, WRITE_DOMAIN_DENIED } from '../action-errors.js'
 import { ensureArtifactDirectory } from '../artifact/store.js'
 import { CHANGE_REVIEW_FIELDS, DELIVERY_LINES, PLAN_MESSAGE_NOTES } from '../copy.js'
-import { CLOSE_REASONS, closeDelivered, closeReasonLabel } from '../delivered.js'
+import { CLOSE_REASONS, closeDelivered, closeReasonLabel, releaseTaskSession as releaseSessionOf } from '../delivered.js'
 import { normalizeMessageId } from '../dispatch.js'
 import { objectiveForMessage } from '../goal.js'
 import { addMessage, createTask, getTask, lastSentMessageId, setMessageDelivery, setTaskError, touchTask, transition, incrementAttempts, clearTaskQuestion, countTaskMessages, markReportExpected, setPlanState } from '../ledger.js'
@@ -22,7 +22,8 @@ import { objectSchema, str, wrap } from '../tool-kit.js'
 import { decideFollowup, decideRegrant } from '../write/gate.js'
 import { planRetry, retryTaskPayload, writeRetryBrief } from '../task/actions.js'
 import { taskTargetDir } from '../write/guard.js'
-import { acquireWriteHold, releaseWriteHold, touchWriteHold } from '../write/hold.js'
+import { releaseWriteHold, withWriteHold } from '../write/hold.js'
+import { isUnreachable } from '../unreachable.js'
 import { RESUME_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
 
 const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
@@ -44,50 +45,17 @@ export function createTaskMessageTool(deps) {
   // acquire 与**所有** release（成功/失败/planSandbox 提前/finally）共用同一个 token——否则 finally 一次就误放别人的占位。
   const toolHoldToken = exec => `tool:${typeof exec?.callId === 'string' && exec.callId !== '' ? exec.callId : randomUUID()}`
   // 占住写域 + 30s 心跳（`await send` 可能跨多秒）；返回幂等的释放函数（带自己的 token，绝不抛）。
-  const holdWriteDomain = (task, ownerToken, { signalLog } = {}) => {
-    acquireWriteHold({
-      taskId: task.id,
-      ownerToken,
-      targetDir: taskTargetDir(task),
-      writeScopes: task.write_scopes,
-      checkoutPath: task.worktree_path,
-    })
-    const heartbeat = setInterval(() => {
-      try { touchWriteHold(task.id, ownerToken) } catch { /* 续期失败只影响 TTL */ }
-    }, 30_000)
-    heartbeat.unref?.()
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      clearInterval(heartbeat)
-      try {
-        releaseWriteHold(task.id, ownerToken)
-      } catch (error) {
-        signalLog?.(error)
-      }
-    }
-  }
+  const holdWriteDomain = (task, ownerToken, { signalLog } = {}) => withWriteHold({
+    taskId: task.id,
+    ownerToken,
+    targetDir: taskTargetDir(task),
+    writeScopes: task.write_scopes,
+    checkoutPath: task.worktree_path,
+    onReleaseError: signalLog,
+  }, () => releaseWriteHold(task.id, ownerToken))
   // 「已交付待确认」交付那一刻就释放可写根（同目录才能新建任务）；追问/续派投递成功后由
   // dispatch.send 幂等重建，真终态再兜一次释放。参数可以是任务行，也可以直接是子会话 id。
-  const releaseTaskSession = task => {
-    const id = typeof task === 'string' ? task : (task?.session_id ?? task?.target)
-    if (id === null || id === undefined || id === '') return
-    try {
-      dispatcher.releaseWritableRoots?.(id)
-    } catch { /* 释放失败不影响任务状态 */ }
-  }
-
-  // 子会话彻底不可达（被删/不是直接子级）才标 orphaned；协调者未加载不是孤儿。
-  const UNREACHABLE_CODES = new Set([
-    'NOT_FOUND', 'SUBAGENT_NOT_FOUND', 'UNAUTHORIZED', 'CONTINUATION_UNAVAILABLE', 'UNSUPPORTED_CAPABILITY',
-  ])
-  const isUnreachable = error => {
-    if (UNREACHABLE_CODES.has(error?.code)) return true
-    const message = error?.message ?? ''
-    if (/未找到协调者会话/.test(message)) return false
-    return /not a direct child|does not exist|doesn't exist|not found|会话不存在|子会话不可达/i.test(message)
-  }
+  const releaseTaskSession = task => releaseSessionOf(task, id => dispatcher.releaseWritableRoots?.(id))
 
   // —— P1-B：合并工具的内部实现（工具面 15 → 10）——
   //
@@ -105,58 +73,64 @@ export function createTaskMessageTool(deps) {
     return findTaskInput(rawTaskId)
   }
 
+  // 追问与续跑共用的前置链（**唯一顺序**：落产物目录 → 门控 → 写域判定 → 拒绝回执 / 并发审计）。
+  // 两条路的判据与文案本就不同（followupGate+decideFollowup / resumeGate+decideRegrant，错误码与事件名也不同），
+  // 所以判据与「门控为什么不通过」的映射由调用方注入；这里只收口**顺序**与回执/审计的形状。
+  // 门控是纯读，调用方早算晚算同一个结果；判定结果原样回传（续跑后面还要用 gate.warn、追问要用 note）。
+  const deliveryPrologue = ({ task, exec, gate, gateFailure, guard, rejectedEvent, concurrentEvent, code }) => {
+    ensureArtifactDirectory(db, task, workspaceRoot())
+    const gateResult = gate()
+    if (gateResult.ok !== true) return { ok: false, message: gateFailure(gateResult) }
+    const verdict = guard()
+    const detail = {
+      mode: verdict.mode,
+      targetDir: task.target_dir ?? null,
+      conflicts: [...verdict.targetConflicts, ...verdict.scopeConflicts, ...verdict.checkoutConflicts].map(({ task: item }) => item.id),
+      callId: exec?.callId,
+    }
+    if (verdict.action === 'reject') {
+      log(rejectedEvent, { taskId: task.id, sessionId: task.session_id, detail })
+      return { ok: false, message: toolFailure(code, { label: labelFor(task), reason: verdict.text }) }
+    }
+    if (verdict.note !== '') log(concurrentEvent, { taskId: task.id, sessionId: task.session_id, detail })
+    return { ok: true, gate: gateResult, verdict }
+  }
+
   // 追加消息（原 task_message 的实现，行为不变）。
   const messageTask = async (args, exec) => {
     const found = mainTask(exec, args.task_id)
     if (found.ok !== true) return found.message
     const task = found.task
-    // 与面板「追加」按钮同源（src/panel-gates.js）：终态/等前置/待派发/失败/无会话各自给可执行提示。
     if (task.delivery_pending) return '交付收集中，暂不能追加；请等回合结束。'
-    ensureArtifactDirectory(db, task, workspaceRoot())
-    const gate = followupGate(task)
-    if (gate.ok !== true) {
-      if (gate.reason === 'waiting_dep') {
-        return toolFailure('MESSAGE_WAITING_DEP', { label: labelFor(task), depends: task.depends_on.join('、') })
-      }
-      if (gate.reason === 'queued') {
-        return toolFailure('MESSAGE_QUEUED', { label: labelFor(task), ahead: Math.max(queue.position(task.id) - 1, 0) })
-      }
-      if (gate.reason === 'failed' || gate.reason === 'not_followable') {
-        return toolFailure('MESSAGE_NOT_FOLLOWABLE', { label: labelFor(task), statusLabel: labelOf(task.status) })
-      }
-      if (gate.reason === 'ended') {
-        return toolFailure('MESSAGE_TASK_ENDED', { label: labelFor(task), statusLabel: labelOf(task.status) })
-      }
-      return toolFailure('MESSAGE_NO_SESSION', { label: labelFor(task) })
-    }
     // P0-3：交付时已释放写根，追问会让原会话重新开工——投递前按 target / 写域复判（与面板「追加」同源）。
     // 被占用就不投递、不改状态、不写 followup 行：否则等于静默放行两个子会话写同一份工作树。
-    const followupGuard = decideFollowup({ db, task, mode: config?.sameDirGuard, fallbackTarget: defaultDir() })
-    if (followupGuard.action === 'reject') {
-      log('task.followup.rejected', {
-        taskId: task.id,
-        sessionId: task.session_id,
-        detail: {
-          mode: followupGuard.mode,
-          targetDir: task.target_dir ?? null,
-          conflicts: [...followupGuard.targetConflicts, ...followupGuard.scopeConflicts, ...followupGuard.checkoutConflicts].map(({ task: item }) => item.id),
-          callId: exec?.callId,
-        },
-      })
-      return toolFailure('MESSAGE_WRITE_CONFLICT', { label: labelFor(task), reason: followupGuard.text })
-    }
-    if (followupGuard.note !== '') {
-      log('task.followup.concurrent-write', {
-        taskId: task.id,
-        sessionId: task.session_id,
-        detail: {
-          mode: followupGuard.mode,
-          targetDir: task.target_dir ?? null,
-          conflicts: [...followupGuard.targetConflicts, ...followupGuard.scopeConflicts, ...followupGuard.checkoutConflicts].map(({ task: item }) => item.id),
-          callId: exec?.callId,
-        },
-      })
-    }
+    const pre = deliveryPrologue({
+      task,
+      exec,
+      // 与面板「追加」按钮同源（src/panel-gates.js）：终态/等前置/待派发/失败/无会话各自给可执行提示。
+      gate: () => followupGate(task),
+      gateFailure: gate => {
+        if (gate.reason === 'waiting_dep') {
+          return toolFailure('MESSAGE_WAITING_DEP', { label: labelFor(task), depends: task.depends_on.join('、') })
+        }
+        if (gate.reason === 'queued') {
+          return toolFailure('MESSAGE_QUEUED', { label: labelFor(task), ahead: Math.max(queue.position(task.id) - 1, 0) })
+        }
+        if (gate.reason === 'failed' || gate.reason === 'not_followable') {
+          return toolFailure('MESSAGE_NOT_FOLLOWABLE', { label: labelFor(task), statusLabel: labelOf(task.status) })
+        }
+        if (gate.reason === 'ended') {
+          return toolFailure('MESSAGE_TASK_ENDED', { label: labelFor(task), statusLabel: labelOf(task.status) })
+        }
+        return toolFailure('MESSAGE_NO_SESSION', { label: labelFor(task) })
+      },
+      guard: () => decideFollowup({ db, task, mode: config?.sameDirGuard, fallbackTarget: defaultDir() }),
+      rejectedEvent: 'task.followup.rejected',
+      concurrentEvent: 'task.followup.concurrent-write',
+      code: 'MESSAGE_WRITE_CONFLICT',
+    })
+    if (pre.ok !== true) return pre.message
+    const followupGuard = pre.verdict
     // 已批准计划任务：投递即记账（B 语义）——写权限在 dispatch.send 的 post-send 授予，投递前不再切沙箱。
     const planApproved = needsPlanWriteSwitch(task)
     const message = args.message ?? ''
@@ -219,6 +193,8 @@ export function createTaskMessageTool(deps) {
         releaseTaskSession(task)
         return toolFailure('MESSAGE_UNREACHABLE', { label: labelFor(task), reason })
       }
+      // 两个分支体相同，但状态字面量必须分行列出：test/state/status-facts.test.js 的静态断言
+      // 禁止一行出现两个状态字面量（防止状态名在事实表之外扩散）。
       if (current.status === 'waiting_user') {
         setTaskError(db, task.id, reason)
       } else if (current.status === 'delivered') {
@@ -455,40 +431,28 @@ export function createTaskMessageTool(deps) {
     const task = found.task
     const history = countTaskMessages(db, task.id)
     if (task.delivery_pending) return '交付收集中，暂不能续跑。'
-    ensureArtifactDirectory(db, task, workspaceRoot())
-    const gate = resumeGate(task, { history })
-    if (gate.ok !== true) {
-      if (gate.reason === 'closed') return toolFailure('RESUME_CLOSED', { label: labelFor(task), closeReason: closeReasonLabel(task.close_reason) ?? '已确认' })
-      if (gate.reason === 'no_session') return toolFailure('RESUME_NO_SESSION', { label: labelFor(task) })
-      if (gate.reason === 'checkout_cleaned') return toolFailure('RESUME_CHECKOUT_CLEANED', { label: labelFor(task) })
-      return toolFailure('RESUME_NOT_ALLOWED', { label: labelFor(task), statusLabel: labelOf(task.status) })
-    }
+    // P0-2：续跑也会重新拿写根（原会话冷恢复后就能写 target），必须与追问/建任务走**同一次判定**。
+    // 以前这里完全绕过判定：同一目录上一条活跃任务在写，resume 照样投进去，两个子会话互相覆盖。
+    const pre = deliveryPrologue({
+      task,
+      exec,
+      gate: () => resumeGate(task, { history }),
+      gateFailure: gate => {
+        if (gate.reason === 'closed') return toolFailure('RESUME_CLOSED', { label: labelFor(task), closeReason: closeReasonLabel(task.close_reason) ?? '已确认' })
+        if (gate.reason === 'no_session') return toolFailure('RESUME_NO_SESSION', { label: labelFor(task) })
+        if (gate.reason === 'checkout_cleaned') return toolFailure('RESUME_CHECKOUT_CLEANED', { label: labelFor(task) })
+        return toolFailure('RESUME_NOT_ALLOWED', { label: labelFor(task), statusLabel: labelOf(task.status) })
+      },
+      guard: () => decideRegrant({ db, task, kind: 'resume', mode: config?.sameDirGuard, fallbackTarget: defaultDir() }),
+      rejectedEvent: 'task.resume.rejected',
+      concurrentEvent: 'task.resume.concurrent-write',
+      code: 'RESUME_WRITE_CONFLICT',
+    })
+    if (pre.ok !== true) return pre.message
+    const gate = pre.gate
     const text = typeof args.message === 'string' ? args.message.trim() : ''
     const body = resumePrompt(task, { history, message: text })
     const from = task.status
-    // P0-2：续跑也会重新拿写根（原会话冷恢复后就能写 target），必须与追问/建任务走**同一次判定**。
-    // 以前这里完全绕过判定：同一目录上一条活跃任务在写，resume 照样投进去，两个子会话互相覆盖。
-    const regrant = decideRegrant({ db, task, kind: 'resume', mode: config?.sameDirGuard, fallbackTarget: defaultDir() })
-    if (regrant.action === 'reject') {
-      log('task.resume.rejected', {
-        taskId: task.id,
-        sessionId: task.session_id,
-        detail: {
-          mode: regrant.mode,
-          targetDir: task.target_dir ?? null,
-          conflicts: [...regrant.targetConflicts, ...regrant.scopeConflicts, ...regrant.checkoutConflicts].map(({ task: item }) => item.id),
-          callId: exec?.callId,
-        },
-      })
-      return toolFailure('RESUME_WRITE_CONFLICT', { label: labelFor(task), reason: regrant.text })
-    }
-    if (regrant.note !== '') {
-      log('task.resume.concurrent-write', {
-        taskId: task.id,
-        sessionId: task.session_id,
-        detail: { mode: regrant.mode, targetDir: task.target_dir ?? null, callId: exec?.callId },
-      })
-    }
     // P1：续跑指令正文同样只留借条（宿主 user/message 是真源）。
     // P1-4（审计 2026-11-23）：借条行先落、hold 后占（addMessage 抛错不留泄漏的 hold）。
     const resumeBody = compactMessage('resume', body)
@@ -521,9 +485,12 @@ export function createTaskMessageTool(deps) {
     } catch (error) {
       if (error?.code === WRITE_DOMAIN_DENIED) {
         // chokepoint 竞态：消息没发出去。状态、死因、resume_count 全不变（与投递失败同一纪律）。
-        setMessageDelivery(db, task.id, seq, 'failed', { error: error?.message ?? String(error) })
+        const denied = error?.message ?? String(error)
+        setMessageDelivery(db, task.id, seq, 'failed', { error: denied })
+        // 与追问路径同口径：借条标 failed 之外还要留一条 delivery_failed（否则详情抽屉只看到一条没标记的借条）。
+        addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[续跑投递失败] ${denied}` })
         log('task.resume.rejected', { taskId: task.id, sessionId: task.session_id, detail: { reason: 'write-domain-denied' } })
-        return toolFailure('RESUME_WRITE_CONFLICT', { label: labelFor(task), reason: error?.message ?? String(error) })
+        return toolFailure('RESUME_WRITE_CONFLICT', { label: labelFor(task), reason: denied })
       }
       const reason = error?.message ?? String(error)
       setMessageDelivery(db, task.id, seq, 'failed', { error: reason })
@@ -537,28 +504,36 @@ export function createTaskMessageTool(deps) {
     } finally {
       releaseHold()
     }
-    setMessageDelivery(db, task.id, seq, 'delivered', { messageId: messageId ?? null })
-    // 投递成功才迁状态（gate 已保证这条边存在）。清死因/关闭原因（done(timeout) 续跑后不再是「已关闭」、
-    // 旧问题也不再有效）——都跟下一次结算重新写。
-    transition(db, task.id, 'running', { error: null, lastStopReason: null, closeReason: null })
-    clearTaskQuestion(db, task.id)
-    // 续跑也是「协调者在等回报」：冷恢复后子会话的第一份 progress 同样必达（不然续跑完还是看不见）。
-    markReportExpected(db, task.id)
-    incrementAttempts(db, task.id)
-    touchTask(db, task.id)
-    log('task.resume', { taskId: task.id, sessionId: task.session_id, detail: { from, history, stopReason: task.last_stop_reason } })
-    // 如实说清代价：只读任务续跑仍是 read-only（见 docs/LIMITATIONS.md）；历史过长建议 retry（软阈值不拦截）。
-    const readOnlyNote = task.read_only === true && isPlanTask(task) !== true
-      ? '\n注意：该任务是只读任务（sandbox:"readonly"），续跑后子会话仍是 read-only 沙箱、写操作会被拒；要落地执行请重派可写任务。'
-      : ''
-    const longNote = gate.warn === 'history_too_long'
-      ? `\n注意：历史已有 ${history} 条消息（> ${RESUME_HISTORY_THRESHOLD}），冷恢复会重放整段历史，成本可能高于新派；`
-        + '建议改用 task_message({ action: \'retry\' }) 新开一条（resume 仍可显式调用）。'
-      : ''
-    // 不写 resume_count：那一列是**自动续跑**的预算（`src/auto-resume.js`），手动 resume 不该吃掉它。
-    return `已续跑任务「${labelFor(task)}」：在原会话 ${task.target} 上冷恢复继续（「${labelOf(from)}」→「进行中」）。`
-      + (task.last_stop_reason === null ? '' : `\n上次结束原因：${task.last_stop_reason}`)
-      + readOnlyNote + longNote
+    // —— post-send：续跑投递已是事实。这里整段只记账，任何异常只 log，绝不把「已投递」变成「投递失败」 ——
+    // （与 messageTask 的 post-send 同一纪律：记账失败只是台账少一笔，不能让上层以为要重发。）
+    try {
+      setMessageDelivery(db, task.id, seq, 'delivered', { messageId: messageId ?? null })
+      // 投递成功才迁状态（gate 已保证这条边存在）。清死因/关闭原因（done(timeout) 续跑后不再是「已关闭」、
+      // 旧问题也不再有效）——都跟下一次结算重新写。
+      transition(db, task.id, 'running', { error: null, lastStopReason: null, closeReason: null })
+      clearTaskQuestion(db, task.id)
+      // 续跑也是「协调者在等回报」：冷恢复后子会话的第一份 progress 同样必达（不然续跑完还是看不见）。
+      markReportExpected(db, task.id)
+      incrementAttempts(db, task.id)
+      touchTask(db, task.id)
+      log('task.resume', { taskId: task.id, sessionId: task.session_id, detail: { from, history, stopReason: task.last_stop_reason } })
+      // 如实说清代价：只读任务续跑仍是 read-only（见 docs/LIMITATIONS.md）；历史过长建议 retry（软阈值不拦截）。
+      const readOnlyNote = task.read_only === true && isPlanTask(task) !== true
+        ? '\n注意：该任务是只读任务（sandbox:"readonly"），续跑后子会话仍是 read-only 沙箱、写操作会被拒；要落地执行请重派可写任务。'
+        : ''
+      const longNote = gate.warn === 'history_too_long'
+        ? `\n注意：历史已有 ${history} 条消息（> ${RESUME_HISTORY_THRESHOLD}），冷恢复会重放整段历史，成本可能高于新派；`
+          + '建议改用 task_message({ action: \'retry\' }) 新开一条（resume 仍可显式调用）。'
+        : ''
+      // 不写 resume_count：那一列是**自动续跑**的预算（`src/auto-resume.js`），手动 resume 不该吃掉它。
+      return `已续跑任务「${labelFor(task)}」：在原会话 ${task.target} 上冷恢复继续（「${labelOf(from)}」→「进行中」）。`
+        + (task.last_stop_reason === null ? '' : `\n上次结束原因：${task.last_stop_reason}`)
+        + readOnlyNote + longNote
+    } catch (error) {
+      // 投递已成功：记账失败只是台账少一笔，绝不能让它变成「投递失败」触发上层重发。
+      log('task.resume.post-send-failed', { taskId: task.id, detail: { error: error?.message ?? String(error), callId: exec?.callId } })
+      return `已续跑任务「${labelFor(task)}」：在原会话 ${task.target} 上冷恢复继续；投递已成功，但投递后的台账记账失败（不影响已投递）：${error?.message ?? error}`
+    }
   }
 
   // 确认交付（原 task_close 的实现，行为不变）。

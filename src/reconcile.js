@@ -16,6 +16,8 @@
 import { getTask, listTasks, transition } from './ledger.js'
 import { statusesWith } from './status-facts.js'
 import { noticeIdentity } from './notify.js'
+// A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
+import { releaseTaskSession } from './delivered.js'
 
 // 活跃性对账只认 running：其余状态不是「正在跑却没人」。
 // delivered（已交付待确认）刻意不在扫描范围：它的成果已经落库，只等确认/超时，
@@ -106,9 +108,7 @@ export async function reconcileOrphans({
       const next = transition(db, task.id, 'orphaned', { error: reason, lastStopReason: reason })
       marked.push(next)
       // orphaned 是终态：释放该会话的 target 可写根。
-      try {
-        dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
-      } catch { /* 释放失败不影响对账 */ }
+      releaseTaskSession(task, id => dispatcher.releaseWritableRoots?.(id))
     } catch (error) {
       onWarn(`dsh-orchestrator: 任务 ${task.id} 标 orphaned 失败：${error?.message ?? error}`)
     }
@@ -133,7 +133,7 @@ export async function reconcileOrphans({
   }
 }
 
-export const RECONCILE_SUMMARY_MAX = 10
+const RECONCILE_SUMMARY_MAX = 10
 
 /** 汇总文案：一次把本轮所有孤儿列清楚，避免每个任务一条通知刷屏。 */
 export function reconcileSummary(tasks, { max = RECONCILE_SUMMARY_MAX, labelFor } = {}) {

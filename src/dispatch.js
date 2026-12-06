@@ -22,15 +22,20 @@ import { createWriteGrant } from './dispatch/write-grant.js'
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
 import { errorText } from './util.js'
 
-let counter = 0
-
-function slugify(title) {
-  const ascii = String(title ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-  counter += 1
-  return ascii === '' ? `task-${Date.now()}-${counter}` : `${ascii.slice(0, 32)}-${counter}`
+/**
+ * slug 工厂：序号**按派发器实例**计数（不再进程级共享）——两个实例互不影响，
+ * 各自第一次调用都从 1 开始；同一实例内连续调用照旧递增不重名。
+ */
+const createSlugify = () => {
+  let counter = 0
+  return title => {
+    const ascii = String(title ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+    counter += 1
+    return ascii === '' ? `task-${Date.now()}-${counter}` : `${ascii.slice(0, 32)}-${counter}`
+  }
 }
 
 const sleep = ms => ms <= 0 ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms))
@@ -66,6 +71,8 @@ export function sameDirectory(left, right) {
 }
 
 export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
+  // slug 序号本实例私有（spawn 的默认 label 与对外 slug() 共用同一份计数）。
+  const slugify = createSlugify()
   // 协调者解析（parent.js）与 worker 钉校验（worker.js）：判定都在子模块里，这里只装配。
   const { requireAgent, parentSessionId, listChildren } = createParentResolver({ agent, getAgent, agentById, agents, subagents })
   const { validateWorker } = createWorkerGuard({ subagents, provider, llm })

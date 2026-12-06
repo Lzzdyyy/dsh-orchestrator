@@ -534,6 +534,15 @@ test('slug 化：中文、空格、标点、emoji 只留 kebab；连续调用不
   assert.ok(c.length <= 32 + 1 + String(Number.MAX_SAFE_INTEGER).length)
 })
 
+test('slug 计数器按派发器实例隔离：两个实例不共用同一个计数（同标题各自从同一序号开始）', () => {
+  const first = createSubagentDispatcher({ subagents: fakeSubagents(), agent })
+  const second = createSubagentDispatcher({ subagents: fakeSubagents(), agent })
+  // 两个实例各起各的计数：进程级共享计数会让第二个实例的序号接着第一个往上走。
+  assert.equal(first.slug('Fix the empty data message'), second.slug('Fix the empty data message'))
+  // 同一实例内连续调用仍然不重名（序号照旧递增）。
+  assert.notEqual(first.slug('Fix the empty data message'), first.slug('Fix the empty data message'))
+})
+
 test('subagent：spawn 用自有 childId、caller delivery、cwd，返回 childId 作 target', async () => {
   const service = fakeSubagents()
   const dispatcher = sub({ subagents: service, agent })

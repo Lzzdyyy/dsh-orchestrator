@@ -41,6 +41,18 @@ test('工具层文案复用同一张表，保持字符串契约', () => {
   assert.equal(toolFailure('RETRY_FAILED', { reason: 'spawn boom' }), 'spawn boom')
 })
 
+test('MESSAGE_UNREACHABLE：面板与工具同码同义（子会话不可达，已标会话丢失）', () => {
+  const panel = panelFailure('MESSAGE_UNREACHABLE', { label: '甲', reason: 'not a direct child' })
+  assert.equal(panel.code, 'MESSAGE_UNREACHABLE')
+  assert.match(panel.error, /任务「甲」/)
+  assert.match(panel.error, /会话丢失/)
+  assert.match(panel.error, /not a direct child/)
+  assert.equal(panelHttpStatus(panel), 502)
+  const tool = toolFailure('MESSAGE_UNREACHABLE', { label: '甲', reason: 'not a direct child' })
+  assert.match(tool, /任务「甲」/)
+  assert.match(tool, /会话丢失/)
+})
+
 test('未定义 code / 通道缺失直接抛，不静默成 400', () => {
   assert.throws(() => panelFailure('NOT_A_CODE'), /未定义的动作错误码/)
   assert.throws(() => actionErrorText('tool', 'MESSAGE_EMPTY'), /没有 tool 文案/)

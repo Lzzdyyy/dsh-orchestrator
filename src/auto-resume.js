@@ -24,7 +24,7 @@ import { dispatchReadOnly, needsPlanWriteSwitch, planPhaseMode } from './plan-mo
 import { resumePrompt } from './resume.js'
 import { taskTargetDir } from './write/guard.js'
 import { decideRegrant } from './write/gate.js'
-import { acquireWriteHold, releaseWriteHold, touchWriteHold } from './write/hold.js'
+import { releaseWriteHold, withWriteHold } from './write/hold.js'
 import { notifyWorktreeOf } from './worktree/request.js'
 import { noticeIdentity } from './notify.js'
 
@@ -33,13 +33,11 @@ export const AUTO_RESUME_LIMIT = 1
 
 /** 续跑投递期间占写域的 owner token（预算只有 1 次，token 固定即可）。 */
 const holdTokenOf = taskId => `auto-resume:${taskId}`
-/** 与追问/续跑同口径的心跳（`await send` 可能跨多秒）。 */
-const HOLD_HEARTBEAT_MS = 30_000
 /**
  * 投递最长等待：投递挂死时写域 hold 会被心跳一直续期（目标目录长期被占），所以给自动续跑的投递设上限。
  * 超时按「投递失败」落 `waiting_user` 并释放 hold（与 `sendReliable` 自己的重试档位互补，不替代它）。
  */
-export const AUTO_RESUME_DELIVERY_TIMEOUT_MS = 120_000
+const AUTO_RESUME_DELIVERY_TIMEOUT_MS = 120_000
 
 /** 触发来源的中文标签（审计与通知都要能看出「谁触发的」）。 */
 const TRIGGER_LABELS = Object.freeze({
@@ -279,13 +277,13 @@ export function createAutoResumer({
       return { handled: false, reason: 'bookkeeping-failed' }
     }
     const ownerToken = holdTokenOf(task.id)
-    acquireWriteHold({
+    const releaseHold = withWriteHold({
       taskId: task.id,
       ownerToken,
       targetDir: taskTargetDir(task),
       writeScopes: task.write_scopes,
       checkoutPath: task.worktree_path,
-    })
+    }, () => releaseWriteHold(task.id, ownerToken))
     // 预算在这里用掉（发起即计数，不等投递结果）：第二次 stopReason=error 因此一定落 waiting_user。
     let booked = task
     try {
@@ -294,17 +292,6 @@ export function createAutoResumer({
       log('task.auto-resume.budget-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
     }
     inFlight.add(task.id)
-    const heartbeat = setInterval(() => {
-      try { touchWriteHold(task.id, ownerToken) } catch { /* 续期失败只影响 TTL */ }
-    }, HOLD_HEARTBEAT_MS)
-    heartbeat.unref?.()
-    let released = false
-    const releaseHold = () => {
-      if (released) return
-      released = true
-      clearInterval(heartbeat)
-      try { releaseWriteHold(task.id, ownerToken) } catch { /* 释放失败只影响 TTL */ }
-    }
     void deliver({ task, seq, body, trigger, situation, attempt: booked.resume_count ?? AUTO_RESUME_LIMIT, releaseHold })
     log('task.auto-resume.requested', { taskId: task.id, sessionId: task.session_id, detail: { trigger, seq } })
     return { handled: true, action: 'auto-resumed', task }

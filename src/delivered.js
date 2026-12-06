@@ -20,10 +20,35 @@ import { acceptedByOf, emitHandoffConfirmed } from './handoff.js'
 // 上报器是进程级 sink（index.js 接一次），没接 / 没关联 / 官方不可用时都是静默 no-op。
 import { emitTeamBoardConfirm } from './team-board.js'
 
+/**
+ * A8b：唯一的「释放哪个子会话」推导。字符串原样；任务行取 `session_id ?? target`。
+ * `?? target` 在新任务上通常是死分支（`createTask` 不写 `target`），保留只为兼容旧行/调用方。
+ */
+export const sessionIdOf = target =>
+  (typeof target === 'string' ? target : (target?.session_id ?? target?.target))
+
+/**
+ * A8a/A8b：唯一的子会话释放口径。
+ * - 空 id（null/undefined/''）提前返回，**不调用** release（更严：真 dispatcher 上是 no-op，但 spy 可观测）；
+ * - 释放异常一律吞掉；需要记 warning 的调用点传 `onError`。
+ * @returns {boolean} 是否真的发起了释放
+ */
+export function releaseTaskSession(target, release = () => {}, { onError } = {}) {
+  const id = sessionIdOf(target)
+  if (id === null || id === undefined || id === '') return false
+  try {
+    release(id)
+    return true
+  } catch (error) {
+    onError?.(error)
+    return false
+  }
+}
+
 /** 交付后等确认的默认超时（分钟）；`config.deliveredTimeoutMinutes` 可覆盖（1–1440）。 */
 export const DELIVERED_TIMEOUT_MINUTES = 60
 /** 超时巡检间隔：一分钟一次足够（判据是分钟级），timer 不阻止进程退出。 */
-export const DELIVERED_SWEEP_INTERVAL_MS = 60_000
+const DELIVERED_SWEEP_INTERVAL_MS = 60_000
 /** 关闭原因取值：协调者确认 / 超时自动完成 / 链式自动放行（写 tasks.close_reason，供审计与面板展示）。 */
 export const CLOSE_REASONS = Object.freeze({
   coordinator: 'coordinator',
@@ -105,8 +130,8 @@ export function closeDelivered({
   } catch (error) {
     log('task.delivered.message-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
   }
-  const sessionId = next.session_id ?? next.target
-  try { releaseSession(sessionId) } catch { /* 释放失败不影响已落库的 done */ }
+  const sessionId = sessionIdOf(next)
+  releaseTaskSession(next, releaseSession)
   try { completeGoal(next) } catch { /* goal 收口失败不影响关闭 */ }
   // S10'：close（确认交付）= 终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
   try { releaseWriteHold(next.id) } catch { /* 占位释放失败只影响 TTL */ }

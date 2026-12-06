@@ -11,6 +11,8 @@ import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree } from './worktree.js'
 import { resolveWorkerOf } from './roles.js'
 // 派发层拒绝码：写域被占 = 可重试冲突（占用方释放后就能派），与「内容/权限类」拒绝分开处理。
 import { WRITE_DOMAIN_DENIED } from './action-errors.js'
+// A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
+import { releaseTaskSession } from './delivered.js'
 
 /**
  * 写域被占的延迟重试（C 链可靠推进）：12 次 × 30 秒 ≈ 12 分钟。
@@ -231,9 +233,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
           } catch (error) {
             log('task.spawn.transition-failed', { taskId: id, detail: { error: error?.message ?? String(error) } })
           }
-          try {
-            dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
-          } catch { /* 释放失败不影响失败通知 */ }
+          releaseTaskSession(task, id => dispatcher.releaseWritableRoots?.(id))
           notifier?.push({
             ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
             status: 'failed',
@@ -256,9 +256,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
             } catch (error) {
               log('task.spawn.transition-failed', { taskId: id, detail: { error: error?.message ?? String(error) } })
             }
-            try {
-              dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
-            } catch { /* 释放失败不影响失败通知 */ }
+            releaseTaskSession(task, id => dispatcher.releaseWritableRoots?.(id))
             notifier?.push({
               ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
               status: 'failed',
@@ -339,9 +337,7 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
             })
           }
           // 终态释放 target 可写根（异常路径也不能留授权）。
-          try {
-            dispatcher.releaseWritableRoots?.(task.session_id ?? task.target)
-          } catch { /* 释放失败不影响失败通知 */ }
+          releaseTaskSession(task, id => dispatcher.releaseWritableRoots?.(id))
           // P9：派发失败也可能已经建了检出 → 按 worktreeCleanup 档位清理（默认 off = 保留）。
           try { cleanupWorktree?.(getTask(db, id)) } catch { /* 清理失败只影响磁盘，不影响失败通知 */ }
           // 失败必须让主会话看见（不能静默 failed）；sender 缺失时由 index 用主会话自身投递。

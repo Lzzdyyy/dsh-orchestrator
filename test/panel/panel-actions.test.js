@@ -620,6 +620,18 @@ test('stop 队列/写权限释放失败作为 warning 返回，不阻断取消',
   db.close()
 })
 
+test('stop 未派发任务（无子会话）：不以 null 调用释放可写根', async () => {
+  const env = setup()
+  const { db, actions, calls } = await env.init()
+  // createTask 从不写 target；pending 任务也没有 session_id —— 旧实现会带着 null 调下去。
+  const task = createTask(db, { brief: sampleBrief({ title: '还没派发' }), coordinatorSession: 's-1' })
+  const result = await actions.stop(task.id)
+  assert.equal(result.ok, true)
+  assert.equal(getTask(db, task.id).status, 'cancelled')
+  assert.deepEqual(calls.release, [], '空会话 id 提前返回，不产生一次 null 释放')
+  db.close()
+})
+
 
 test('detail 四区块：brief 原样返回，依赖带上下游与空态', async () => {
   const env = setup()
@@ -1094,6 +1106,33 @@ test('delivered 追问失败：保持 delivered 只记原因，不降级', async
   const after = getTask(db, task.id)
   assert.equal(after.status, 'delivered')
   assert.match(after.error, /投递超时/)
+  db.close()
+})
+
+// B1：面板「追加」投递失败要与工具层 task_message 同口径——子会话彻底不可达（被删/不是直接子级）时
+// 标 orphaned（releases:true）并释放会话，而不是停在 waiting_user（releases:false → 可写根与平台 goal
+// 都不释放，用户看到的还是「等你确认」而不是「会话丢失」）。
+test('message 投递失败且子会话不可达：任务标 orphaned 并释放会话（与工具层同口径）', async () => {
+  const released = []
+  const env = setup({
+    makeDispatcher: () => ({
+      async stop() {},
+      releaseWritableRoots(target) { released.push(target) },
+      async sendReliable() {
+        throw Object.assign(new Error('子会话不存在：not a direct child'), { code: 'SUBAGENT_NOT_FOUND' })
+      },
+    }),
+  })
+  const { db, actions } = await env.init()
+  const task = runningTask(db, '子会话已消失')
+  const result = await actions.message(task.id, '还在吗')
+  assert.equal(result.ok, false)
+  // 面板与工具层（src/tools/task-message.js）对同一种不可达必须报同一个错误码。
+  assert.equal(result.code, 'MESSAGE_UNREACHABLE')
+  const after = getTask(db, task.id)
+  assert.equal(after.status, 'orphaned')
+  assert.match(after.error, /子会话不可达/)
+  assert.deepEqual(released, [`c-${task.id}`], '会话丢失要释放可写根（orphaned 是 releases:true）')
   db.close()
 })
 

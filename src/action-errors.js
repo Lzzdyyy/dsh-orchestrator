@@ -118,6 +118,7 @@ export const ACTION_ERRORS = Object.freeze({
   }),
   MESSAGE_UNREACHABLE: define({
     http: 502,
+    panel: ({ label, reason }) => `续派失败：任务「${label}」的子会话已不可达，已标「会话丢失」，可重建。原因：${reason}`,
     tool: ({ label, reason }) => `续派失败：任务「${label}」的子会话已不可达，已标「会话丢失」，可重建。原因：${reason}`,
   }),
   // resume（v0.24：续跑原会话 —— 同一 task_id、同一子会话冷恢复，不是新任务）

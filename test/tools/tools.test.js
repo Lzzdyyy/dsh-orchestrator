@@ -11,6 +11,7 @@ import { createNotifier } from '../../src/notify.js'
 import { DELIVERED_HINT } from '../../src/copy.js'
 import { createQueue } from '../../src/queue.js'
 import { createSubagentDispatcher } from '../../src/dispatch.js'
+import { WRITE_DOMAIN_DENIED } from '../../src/action-errors.js'
 import { readAllowedRoutes, workerRouteAllowed } from '../../src/worker-authorizer.js'
 import { completeRoleTable } from '../../src/builtin-roles.js'
 import { captureLastMessage } from '../../src/last-message.js'
@@ -2992,5 +2993,54 @@ test('context history 审计视图：limit=5 也能看到失效块（独立窗�
   const plain = await call(tools, 'context', { mode: 'history', query: '发布', project, limit: 5 })
   assert.equal(plain.includes('0.35.1'), false)
   assert.match(plain, /【隐藏】另有 9 条失效\/过期记忆未显示（8 条已被取代、1 条已归档\/遗忘）/)
+  db.close()
+})
+
+// —— 续跑（action:'resume'）投递前后的两条台账纪律 ——
+
+/** 一条「失败 + 有原会话」的可续跑任务（resume 门控要求 failed/orphaned/done(timeout) 且 target 在）。 */
+const resumableTask = db => {
+  const task = createTask(db, { brief: sampleBrief({ title: '续跑纪律' }), coordinatorSession: 's-1' })
+  transition(db, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+  transition(db, task.id, 'failed', { error: '子会话异常结束', lastStopReason: 'error' })
+  return getTask(db, task.id)
+}
+
+test('task_message resume：写域被拒（投递期竞态）也要留一条 delivery_failed 行，与追问路径同口径', async () => {
+  const denied = Object.assign(new Error('目标目录正被另一条任务写入'), { code: WRITE_DOMAIN_DENIED })
+  const sent = []
+  const dispatcher = {
+    releaseWritableRoots() {},
+    async sendReliable(target, message) { sent.push({ target, message }); throw denied },
+  }
+  const { db, tools } = await setup({ dispatcher })
+  const task = resumableTask(db)
+  const text = await call(tools, 'task_message', { action: 'resume', task_id: task.id })
+  assert.match(text, /未续跑/)
+  const rows = db.prepare('SELECT kind, rendered, meta_json FROM messages WHERE task_id = ? ORDER BY seq').all(task.id)
+  const resumeRow = rows.find(row => row.kind === 'resume')
+  assert.equal(JSON.parse(resumeRow.meta_json).delivery, 'failed', 'resume 借条标 failed（详情抽屉显示投递失败）')
+  const failed = rows.filter(row => row.kind === 'delivery_failed')
+  assert.equal(failed.length, 1, '写域被拒同样要留一条 delivery_failed（否则详情抽屉只看到一条没标记的借条）')
+  assert.match(failed[0].rendered, /投递失败/)
+  assert.deepEqual([getTask(db, task.id).status, sent.length, sent[0].target], ['failed', 1, 'c-1'])
+  db.close()
+})
+
+test('task_message resume：投递成功后的台账记账抛错不回执成投递失败（不 rethrow、不写失败行）', async () => {
+  const { db, dispatcher, tools } = await setup()
+  const task = resumableTask(db)
+  // 注入：投递已经成功，但把 resume 借条标 delivered 的那条 UPDATE 写不进去（模拟台账记账失败）。
+  db.exec(`CREATE TRIGGER inject_delivery_bookkeeping_failure BEFORE UPDATE ON messages
+    WHEN NEW.meta_json LIKE '%"delivery":"delivered"%'
+    BEGIN SELECT RAISE(ABORT, '注入：台账写入失败'); END`)
+  const text = await call(tools, 'task_message', { action: 'resume', task_id: task.id })
+  assert.match(text, /投递已成功/)
+  assert.match(text, /台账记账失败/)
+  assert.doesNotMatch(text, /续跑投递失败/)
+  assert.deepEqual(dispatcher.calls.filter(item => item[0] === 'sendReliable').map(item => item[1]), ['c-1'],
+    '投递只发生一次，且投给原会话')
+  assert.equal(db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'delivery_failed'").get(task.id).n, 0,
+    '已投递的消息不许被写成投递失败')
   db.close()
 })

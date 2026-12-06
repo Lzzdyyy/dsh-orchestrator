@@ -668,6 +668,39 @@ test('adopt：未登记工作区的会话拒绝（ADOPT_NOT_COCKPIT，文案不�
   db.close()
 })
 
+test('adopt：POSIX 上大小写不同的目录不是同一个目录（不能把别的目录里的会话当指挥舱收进来）', async t => {
+  if (process.platform === 'win32') {
+    t.skip('Windows 路径大小写不敏感：大小写不同仍是同一目录')
+    return
+  }
+  const db = await ledger()
+  const cockpit = '/tmp/orch-case-check/Cockpit'
+  const other = '/tmp/orch-case-check/cockpit'
+  const sessionOf = id => ({ id, header: { id, cwd: id === 'session-posix' ? other : cockpit, agentPreset: PRESET_ID } })
+  const main = createMainSession({
+    db,
+    config: {},
+    agents: { get: id => ({ id, session: sessionOf(id) }) },
+    sessionController: { create: async () => ({ sessionId: 'session-new' }), rename: async () => {} },
+    // 登记表既不精确命中也不包含命中：这条只考「与指挥舱是不是同一目录」。
+    workspaces: { resolveByPath: async () => undefined, list: () => [] },
+    sessions: { get: id => sessionOf(id) },
+    presetFor: () => PRESET_ID,
+    selectPreset: async () => PRESET_ID,
+    workspacePath: cockpit,
+  })
+  const rejected = await main.adoptSession({ sessionId: 'session-posix' })
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.code, 'ADOPT_NOT_COCKPIT')
+  assert.equal(rejected.params.cwd, other)
+  assert.deepEqual(getCoordinatorIds(db), [], '大小写不同的 POSIX 目录不算指挥舱，不能进名单')
+  // 对照：完全相同的目录照常接受（证明上面的拒绝只来自大小写差异）。
+  const accepted = await main.adoptSession({ sessionId: 'session-same' })
+  assert.equal(accepted.ok, true)
+  assert.deepEqual(getCoordinatorIds(db), ['session-same'])
+  db.close()
+})
+
 test('adopt：其他已登记工作区（用户仓库）里的会话接受：追加名单 + 钉只读 + 主协调者不动', async () => {
   const db = await ledger()
   const f = adoptFake({ live: ['session-old', 'session-repo'], cwd: REPO, workspaces: repoWorkspaces() })

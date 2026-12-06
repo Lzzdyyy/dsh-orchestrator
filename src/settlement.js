@@ -13,7 +13,7 @@ import {
   DEFAULT_STATE_TTL_DAYS, addMemory, projectKeyOf, taskLogText, TASK_LOG_KIND, LESSON_KIND, distillLessons,
 } from './memory.js'
 // 链式自动放行（chain:'auto'）：交付时仍有 waiting_dep 下游 → 复用确认入口收成 done（见 src/delivered.js）。
-import { autoCloseChainDelivered } from './delivered.js'
+import { autoCloseChainDelivered, releaseTaskSession } from './delivered.js'
 // 自动放行的通知追加句（与 task_report 那条交付路径共用同一句）。
 import { CHAIN_AUTO_NOTICE } from './copy.js'
 // P0-1：配了可执行验收的任务，自然结束也要有「本轮通过」的证据才能落 delivered（见 acceptanceGapOf）。
@@ -37,7 +37,7 @@ export const SETTLE_MAP = {
 
 /** 回合结束但只上报过 progress：算「没人接着干」，落 orphaned（可续派/重派），不假报完成。 */
 export const PAUSED_REASON = '子会话回合已结束，但只上报过 progress 没报终态（可重派）'
-export const unknownReason = stopReason => `结算原因未知（stopReason=${stopReason ?? 'null'}），按会话丢失处理`
+const unknownReason = stopReason => `结算原因未知（stopReason=${stopReason ?? 'null'}），按会话丢失处理`
 
 /** 纯映射：给定 stopReason 与任务已累计的 progress 轮数，返回目标状态与死因。 */
 export function mapSettle(stopReason, { progressCount = 0 } = {}) {
@@ -340,7 +340,7 @@ export function createSettlementReporter({
     // 交付（delivered）也要释放可写根：交付即放手，同目录才能新建任务；追问投递成功时由
     // dispatch.send 幂等重建。goal 仍只留到真终态再收口（见 docs/ARCHITECTURE.md「两段式终态」）。
     if (RELEASING_STATUSES.has(settledMap.status) || settledMap.status === 'delivered') {
-      try { releaseSession(task.session_id ?? task.target) } catch { /* 释放失败不影响已落库的终态 */ }
+      releaseTaskSession(task, releaseSession)
       if (RELEASING_STATUSES.has(settledMap.status)) {
         // G1：终态收敛平台 goal（done → complete；cancelled/failed/orphaned → clear）。
         // 回调内部吞错，不能因为 goal 服务缺席/失败回滚已完成的状态迁移。

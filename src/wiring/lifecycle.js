@@ -4,7 +4,7 @@ import { createQueue } from '../queue.js'
 import { createAutoResumer } from '../auto-resume.js'
 import { createStartupReconciler } from '../reconcile.js'
 import { createSettlementReporter } from '../settlement.js'
-import { createDeliveredSweeper } from '../delivered.js'
+import { createDeliveredSweeper, releaseTaskSession } from '../delivered.js'
 import { createIdleWatchdog } from '../watchdog.js'
 import { createArtifactDelivery } from '../artifact/delivery.js'
 import { titleCountsOf } from '../ledger.js'
@@ -59,7 +59,7 @@ export function createLifecycle({
     labelFor,
     // B1：超 64KB 的返回消息写这里（按需创建，启动时不建目录）。
     reportsDir: join(dir, 'reports'),
-    releaseSession: target => dispatcher.releaseWritableRoots?.(target),
+    releaseSession: target => releaseTaskSession(target, id => dispatcher.releaseWritableRoots?.(id)),
     pump: () => queue?.pump(),
     // 记忆生命周期：自动沉淀（done → lesson）与 memory_note 共用同一个状态事实 TTL 口径。
     stateTtlDays: config.memoryStateTtlDays,
@@ -84,7 +84,7 @@ export function createLifecycle({
     db,
     config,
     logger,
-    releaseSession: target => dispatcher.releaseWritableRoots?.(target),
+    releaseSession: target => releaseTaskSession(target, id => dispatcher.releaseWritableRoots?.(id)),
     completeGoal: task => { void goalBridge.complete(task.id, task.session_id) },
     cleanupWorktree,
     pump: () => queue?.pump(),
