@@ -2383,8 +2383,34 @@ test('角色预设通道：装配后把生效角色表整表注册成宿主 agen
     },
   })
   await apply(f.ctx, { roles: JSON.stringify([{ id: 'smoke', name: '冒烟', responsibility: '按指令做最小验证。' }]) })
-  const ids = registered.map(item => item.id)
+  // 只数角色预设：能力包预设（dsh-orchestrator-pack-*）是否注册取决于宿主 Desktop 判定，见下一条用例。
+  const ids = registered.map(item => item.id).filter(id => id.startsWith('dsh-orchestrator-role-'))
   assert.ok(ids.includes('dsh-orchestrator-role-smoke'), '配置角色注册成预设')
   assert.ok(ids.includes('dsh-orchestrator-role-plan'), '内置角色也注册')
   assert.equal(new Set(ids).size, 7, '六个内置 + 一个自定义，不重复')
+}))
+
+test('能力包预设通道：Desktop 宿主下把内置能力包注册成宿主 agent 预设', withHome(async () => {
+  const registered = []
+  const f = fakeCtx({
+    withAgentTeams: false,
+    extraServices: {
+      agentPresets: {
+        async register(definition) { registered.push(definition); return async () => {} },
+      },
+    },
+  })
+  // 能力包只在 Desktop 宿主下注册（src/pack/platform.js 认 ELECTRON_RUN_AS_NODE / electron 版本 /
+  // .asar argv / desktop profile）：用例自设信号、用完还原，不依赖跑测机器的环境。
+  const previous = process.env.ELECTRON_RUN_AS_NODE
+  process.env.ELECTRON_RUN_AS_NODE = '1'
+  try {
+    await apply(f.ctx, {})
+  } finally {
+    if (previous === undefined) delete process.env.ELECTRON_RUN_AS_NODE
+    else process.env.ELECTRON_RUN_AS_NODE = previous
+  }
+  const ids = registered.map(item => item.id)
+  assert.ok(ids.includes('dsh-orchestrator-pack-style-film-forge'), '内置能力包 style-film-forge 注册成预设')
+  assert.ok(ids.includes('dsh-orchestrator-pack-wechat-mp-article'), '内置能力包 wechat-mp-article 注册成预设')
 }))
