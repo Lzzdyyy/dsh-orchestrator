@@ -17,7 +17,7 @@ import { AUTO_RESUME_LIMIT, autoResumeGate, createAutoResumer } from '../../src/
 import { isWriteHeld } from '../../src/write/hold.js'
 import { sampleBrief, tempDir, waitUntil } from '../helpers.js'
 
-function fakeDispatcher({ fail = false, delayMs = 0, hang = false } = {}) {
+function fakeDispatcher({ fail = false, failCode, delayMs = 0, hang = false } = {}) {
   const calls = []
   return {
     calls,
@@ -25,7 +25,7 @@ function fakeDispatcher({ fail = false, delayMs = 0, hang = false } = {}) {
       calls.push(args)
       if (hang) return new Promise(() => {})
       if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs))
-      if (fail) throw new Error('冷恢复失败：会话不可达')
+      if (fail) throw Object.assign(new Error('冷恢复失败：会话不可达'), failCode === undefined ? {} : { code: failCode })
       return { messageId: 'm-auto-1' }
     },
   }
@@ -218,5 +218,25 @@ test('写域被占：不投递、落 waiting_user 等释放（不判 failed、�
   assert.equal(f.dispatcher.calls.length, 0, '写域被占就不投递')
   assert.match(getTask(f.db, f.task.id).question, /写域判定拦下/)
   assert.equal(getTask(f.db, f.waiter.id).status, 'waiting_dep')
+  f.db.close()
+})
+
+test('协调者还没打开（COORDINATOR_OFFLINE）：不落 waiting_user、不吃预算，任务留 running 等下一次对账', async () => {
+  const f = await setup({ dispatcher: fakeDispatcher({ fail: true, failCode: 'COORDINATOR_OFFLINE' }) })
+  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'error', source: 'startup-recovery' })
+  assert.equal(outcome.action, 'auto-resumed')
+
+  await waitUntil(() => getTask(f.db, f.task.id).resume_count === 0, { label: '注定送不出去的投递把预算还回去' })
+  const after = getTask(f.db, f.task.id)
+  assert.equal(after.status, 'running', '任务留在 running，等协调者加载后的下一次对账再投')
+  assert.equal(after.resume_count, 0)
+  assert.equal(after.question, null)
+  assert.deepEqual(f.pushed, [], '不推 blocked 通知')
+  assert.equal(getTask(f.db, f.waiter.id).status, 'waiting_dep')
+  assert.ok(f.logs.some(([event]) => event === 'task.auto-resume.deferred'))
+
+  await new Promise(resolve => setTimeout(resolve, 30))
+  const retry = f.autoResumer.autoResume({ task: getTask(f.db, f.task.id), stopReason: 'error', trigger: 'reconcile' })
+  assert.equal(retry.action, 'auto-resumed', '预算还在：协调者打开后的对账能再投一次')
   f.db.close()
 })

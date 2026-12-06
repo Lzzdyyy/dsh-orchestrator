@@ -456,7 +456,9 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
           }
         }
       }
-      throw new Error(`投递失败：${lastError?.message ?? lastError}`)
+      const failure = new Error(`投递失败：${lastError?.message ?? lastError}`)
+      if (typeof lastError?.code === 'string') failure.code = lastError.code
+      throw failure
     },
     /**
      * 已批准计划任务的「重试授予」入口（`task_message({action:'approve'})` 在已 approved 时走这里）。

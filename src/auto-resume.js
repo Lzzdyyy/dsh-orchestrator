@@ -9,12 +9,14 @@
 // 预算只有 1 次（`AUTO_RESUME_LIMIT` 常量，**不加配置键**，与「stall 固定 3 次」同口径）：
 // - 计数在**发起续跑**的同一同步段里 +1（不是投递成功后）：`resume_count` 只记自动续跑，手动 resume 不占预算，
 //   所以第二次 `stopReason=error` 一定落 `waiting_user`，不会趁投递还在飞的时候再投一遍；
+//   唯一例外是投递因 `COORDINATOR_OFFLINE` 失败（协调者还没打开，进程重启后的启动对账必然如此）：
+//   这次预算还回去、任务留 `running`，等协调者加载后的下一次对账再投；
 // - 投递在途（同实例内存 `Set`，结算器与重启对账共用同一个实例）时再来的事件按「已发起」返回：
 //   不重投、不迁移状态（任务仍 `running`，子会话还活着）；
 // - 成功：任务留在 `running`（不迁移、不释放写根、不判失败），通知走 `progress` 档；
 // - 用尽 / 投递失败 / 投递超时 / 写域被占：落既有的 `waiting_user`（不新增状态、不改台账列），带 question+options，
 //   后续任一次 pump 都能补派。
-import { addMessage, countTaskMessages, getTask, incrementAttempts, incrementResumeCount, markReportExpected, setMessageDelivery, setTaskQuestion, touchTask, transition } from './ledger.js'
+import { addMessage, countTaskMessages, decrementResumeCount, getTask, incrementAttempts, incrementResumeCount, markReportExpected, setMessageDelivery, setTaskQuestion, touchTask, transition } from './ledger.js'
 import { normalizeMessageId } from './dispatch.js'
 import { objectiveForMessage } from './goal.js'
 import { compactMessage } from './message-body.js'
@@ -196,6 +198,17 @@ export function createAutoResumer({
         sessionId: task.session_id,
         detail: { trigger, reason, code: error?.code ?? null },
       })
+      // 协调者会话还没打开（进程重启后的启动对账必然如此）：这条投递注定送不出去，
+      // 不能因此吃掉唯一一次预算、也不能把任务落成 waiting_user —— 留 running，等协调者加载后的下一次对账再投。
+      if (error?.code === 'COORDINATOR_OFFLINE') {
+        try { decrementResumeCount(db, task.id) } catch { /* 预算回退失败只影响下一次对账能否再投 */ }
+        log('task.auto-resume.deferred', {
+          taskId: task.id,
+          sessionId: task.session_id,
+          detail: { trigger, reason },
+        })
+        return
+      }
       landWaitingUser({ task: getTask(db, task.id) ?? task, reason, trigger, situation, from: task.status })
     } finally {
       clearTimeout(timer)

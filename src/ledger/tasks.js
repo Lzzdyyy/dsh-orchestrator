@@ -546,6 +546,12 @@ export function incrementResumeCount(db, id) {
   return getTask(db, id)
 }
 
+/** 自动续跑预算回退：发起时记的那一次在「注定送不出去」时还回去（只 `src/auto-resume.js` 调）。 */
+export function decrementResumeCount(db, id) {
+  db.prepare('UPDATE tasks SET resume_count = MAX(resume_count - 1, 0) WHERE id = ?').run(id)
+  return getTask(db, id)
+}
+
 /**
  * 删除一条任务（面板「删除」/终态收尾）：任务行 + 它的 messages / notifications 一起清掉。
  * 只做台账级联：产物文件、reports 正文文件、记忆（memories）不动——把它们当用户数据/知识，

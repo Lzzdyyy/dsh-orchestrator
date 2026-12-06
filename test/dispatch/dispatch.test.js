@@ -654,6 +654,19 @@ test('subagent：sendReliable 重试后成功 / 全失败抛可读错误', async
   await assert.rejects(() => failing.sendReliable('c', 'x'), /网络抖动/)
 })
 
+test('sendReliable：创建者协调者没打开时抛出的错误仍带 COORDINATOR_OFFLINE（重试包装不丢错误码）', async () => {
+  const service = fakeSubagents()
+  const dispatcher = sub({ subagents: service, agent, agentById: () => undefined, retryDelaysMs: [0, 0, 0], onWarn: () => {} })
+  await assert.rejects(
+    () => dispatcher.sendReliable('c-1', 'x', undefined, 'C:/target', 't-1', false, undefined, undefined, { coordinatorSession: 'session-offline' }),
+    error => {
+      assert.equal(error.code, 'COORDINATOR_OFFLINE')
+      return true
+    },
+  )
+  assert.equal(service.calls.filter(call => call[0] === 'send').length, 0, '协调者离线时消息不外发')
+})
+
 test('subagent：catalog/members 用 listChildren，失败时 members 降级为空', async () => {
   const service = fakeSubagents()
   const dispatcher = sub({ subagents: service, agent })
