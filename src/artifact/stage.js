@@ -4,9 +4,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { runGit } from '../worktree.js'
 import { collectWorkspaceArtifacts, changedEventsOf } from './collect.js'
-import { ensureArtifactDirectory, secureDirectory } from './store.js'
+import { assertNoSymlinkChain, ensureArtifactDirectory, secureDirectory } from './store.js'
 import { isInside } from './location.js'
-import { getTask, MAX_TASK_ARTIFACTS, setTaskArtifactStage } from '../ledger.js'
+import { getTask, setTaskArtifactStage, setTaskArtifacts } from '../ledger.js'
 
 export async function inspectGit(cwd, run = runGit) {
   const repo = await run(['rev-parse', '--show-toplevel'], { cwd })
@@ -98,9 +98,7 @@ function copyOrdinaryFile(cwd, source, destination, storeRoot) {
   const rawRoot = resolve(cwd)
   if (!isInside(rawRoot, source)) throw new Error('outside-workspace')
   // 检查父路径及文件本身，不借软链接扩大宿主读取面。
-  for (let cursor = source; cursor !== rawRoot; cursor = dirname(cursor)) {
-    if (lstatSync(cursor).isSymbolicLink()) throw new Error('symlink')
-  }
+  assertNoSymlinkChain(rawRoot, source)
   if (!isInside(realpathSync(rawRoot), realpathSync(source))) throw new Error('outside-workspace')
   const fd = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
@@ -134,11 +132,10 @@ export async function collectArtifactStage({
   const finalDir = join(snapshots, id)
   const manifestPath = join(finalDir, 'manifest.json')
   const register = stage => {
-    const current = getTask(db, task.id).artifacts
     // 始终保留本阶段清单，超过面板容量的文件仍在清单里完整可追溯。
     const incoming = [{ path: stage.path, label: stage.complete ? '阶段快照' : '阶段快照（不完整）', exists: true }, ...stage.artifacts]
-    const byPath = new Map([...incoming, ...current].map(a => [a.path, a]))
-    db.prepare('UPDATE tasks SET artifacts_json = ? WHERE id = ?').run(JSON.stringify([...byPath.values()].slice(0, MAX_TASK_ARTIFACTS)), task.id)
+    // 本阶段清单排在最前；收集动作不刷 updated_at/last_event_at，也不回读台账。
+    setTaskArtifacts(db, task.id, incoming, { position: 'front', touch: false, reread: false })
     setTaskArtifactStage(db, task.id, stage)
     return stage
   }
@@ -270,8 +267,6 @@ function publishStage({ temp, finalDir, stage }) {
 }
 
 function copyValidation(root, path) {
-  for (let cursor = path; cursor !== root; cursor = dirname(cursor)) {
-    if (lstatSync(cursor).isSymbolicLink()) throw new Error('symlink')
-  }
+  assertNoSymlinkChain(root, path)
   if (!lstatSync(path).isFile()) throw new Error('not-file')
 }

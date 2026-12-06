@@ -313,29 +313,36 @@ export function transition(db, id, to, patch = {}) {
  *  同一任务多次回报按 path 合并：不同路径保留，同路径后报覆盖；总数上限 50，避免无限增长。 */
 export const MAX_TASK_ARTIFACTS = 50
 
-export function mergeArtifacts(current, incoming, max = MAX_TASK_ARTIFACTS) {
+/**
+ * 按 path 合并 + 截断。`position:'back'`（默认）= 首次出现位置优先、同路径新值覆盖（显式回报）；
+ * `position:'front'` = 新条目排前（阶段快照），同路径仍取 current 的值——两者都必须逐字保持。
+ */
+export function mergeArtifacts(current, incoming, { max = MAX_TASK_ARTIFACTS, position = 'back' } = {}) {
   const order = []
   const byPath = new Map()
-  for (const item of Array.isArray(current) ? current : []) {
-    if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue
-    if (!byPath.has(item.path)) order.push(item.path)
-    byPath.set(item.path, item)
+  const feed = items => {
+    for (const item of Array.isArray(items) ? items : []) {
+      if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue
+      if (!byPath.has(item.path)) order.push(item.path)
+      byPath.set(item.path, item)
+    }
   }
-  for (const item of Array.isArray(incoming) ? incoming : []) {
-    if (item === null || typeof item !== 'object' || typeof item.path !== 'string' || item.path === '') continue
-    if (!byPath.has(item.path)) order.push(item.path)
-    byPath.set(item.path, item)
-  }
+  if (position === 'front') { feed(incoming); feed(current) } else { feed(current); feed(incoming) }
   return order.slice(0, Math.max(0, Math.floor(max))).map(path => byPath.get(path))
 }
 
-export function setTaskArtifacts(db, id, artifacts) {
+export function setTaskArtifacts(db, id, artifacts, { position = 'back', touch = true, reread = true } = {}) {
   const now = Date.now()
   const current = getTask(db, id)?.artifacts ?? []
-  const merged = mergeArtifacts(current, artifacts)
-  db.prepare('UPDATE tasks SET artifacts_json = ?, updated_at = ?, last_event_at = ? WHERE id = ?')
-    .run(JSON.stringify(merged), now, now, id)
-  return getTask(db, id)
+  const merged = mergeArtifacts(current, artifacts, { position })
+  if (touch) {
+    db.prepare('UPDATE tasks SET artifacts_json = ?, updated_at = ?, last_event_at = ? WHERE id = ?')
+      .run(JSON.stringify(merged), now, now, id)
+  } else {
+    // 阶段快照沿用原语义：只改清单，不动 updated_at/last_event_at（队列/看门狗不被收集动作扰动）。
+    db.prepare('UPDATE tasks SET artifacts_json = ? WHERE id = ?').run(JSON.stringify(merged), id)
+  }
+  return reread ? getTask(db, id) : undefined
 }
 
 export function setTaskDeliveryPending(db, id, record, { reread = true } = {}) {
