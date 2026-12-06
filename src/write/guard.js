@@ -28,58 +28,23 @@
 // - 只对活跃任务判定：done/cancelled/failed/orphaned 都已释放目录。
 //
 // 本模块只做纯计算与文案，不读库、不跑 git，便于单测（台账遍历在 tools.js）。
-import { resolve, sep } from 'node:path'
 import { taskLabelWithRef } from '../task/label.js'
 import { worktreeStatesWithout } from '../worktree/facts.js'
 import { statusLabel } from '../state.js'
 import { hasCap } from '../status-facts.js'
 // 写域瞬时占位：追问/续跑/批准在「guard 通过 → 真正投递」之间先占住目标（内存 hold，不动状态机）。
 import { heldTaskView } from './hold.js'
+import { normalizePath, normalizeScope, pathWithin, pathsOverlap } from './paths.js'
 import { text as trim } from '../util.js'
+
+// 路径 / 写域归一的口径在叶子模块 `./paths.js`（guard 与 hold 共用同一份，避免两处漂移）；
+// 这里原样再导出，调用点（wiring/worktree、测试）不必改。
+export { normalizePath, pathWithin, pathsOverlap }
 
 /** 防护档位：require（默认，拒绝）/ warn（只警告）/ off（关闭）。 */
 export const SAME_DIR_GUARD_MODES = Object.freeze(['require', 'warn', 'off'])
 export const DEFAULT_SAME_DIR_GUARD = 'require'
 
-
-/** 路径归一：解析成绝对路径、去尾部分隔符；Windows 大小写不敏感。空值返回 ''。 */
-export function normalizePath(value) {
-  const text = trim(value)
-  if (text === '') return ''
-  let path
-  try {
-    path = resolve(text)
-  } catch {
-    return text
-  }
-  const stripped = path.length > 1 ? path.replace(/[\\/]+$/, '') : path
-  return process.platform === 'win32' ? stripped.toLowerCase() : stripped
-}
-
-/**
- * 单向包含：`child` 与 `parent` 是同一目录，或 `child` 落在 `parent` 目录里。
- *
- * 和 `pathsOverlap` 的区别是**方向**：隔离任务判写域时要问「别人有没有写进我的检出」，
- * 不能问「我是不是在别人目录里」——检出天生在仓库根内，后者会把仓库根任务当成占用方。
- */
-export function pathWithin(child, parent) {
-  const a = normalizePath(child)
-  const b = normalizePath(parent)
-  if (a === '' || b === '') return false
-  return a === b || a.startsWith(`${b}${sep}`)
-}
-
-/** 两个路径是否同一目录或互相包含（一方是另一方的祖先）。 */
-export function pathsOverlap(left, right) {
-  const a = normalizePath(left)
-  const b = normalizePath(right)
-  if (a === '' || b === '') return false
-  if (a === b) return true
-  return a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`)
-}
-
-/** 写域归一：与 tools.normalizeScopes 同口径（斜杠统一、去尾斜杠、截断 200 字）。 */
-export const normalizeScope = value => trim(value).replace(/\\/g, '/').replace(/\/+$/, '').slice(0, 200)
 
 /** 两个写域是否重叠（相等或一方是另一方的父目录）。 */
 export function scopesOverlap(left, right) {
@@ -360,7 +325,7 @@ export function scopeRejection({ scopes = [], conflicts = [] } = {}) {
 }
 
 /** 放行 / 降级时写进返回文本的风险标注（require 档被 allowConcurrent 放行、warn 档照常创建）。 */
-export function concurrentRiskNote({ target, targetConflicts: same = [], scopeConflicts: scopes = [], checkoutConflicts: checkouts = [], mode = DEFAULT_SAME_DIR_GUARD, allowed = false } = {}) {
+function concurrentRiskNote({ target, targetConflicts: same = [], scopeConflicts: scopes = [], checkoutConflicts: checkouts = [], mode = DEFAULT_SAME_DIR_GUARD, allowed = false } = {}) {
   const lines = []
   const head = allowed
     ? '并发风险（allowConcurrent:true 已放行）'
@@ -462,7 +427,7 @@ export function downstreamSerializedIds(tasks, taskId) {
  * 重新拿写根的拒绝文案：说清「谁占着 + 两条出路」，开头按动作区分（追问 / 续跑 / 重派 / 批准）。
  * 追问只能投回原会话（无法中途加隔离），所以这里没有 allowConcurrent 那条路。
  */
-export const REGRANT_KIND_LABELS = Object.freeze({
+const REGRANT_KIND_LABELS = Object.freeze({
   followup: '追问',
   resume: '续跑',
   retry: '重派',
@@ -470,7 +435,7 @@ export const REGRANT_KIND_LABELS = Object.freeze({
   dispatch: '派发',
 })
 
-export function regrantConflictText({ target, conflicts = [], scopes = [], checkouts = [], kind = 'followup' } = {}) {
+function regrantConflictText({ target, conflicts = [], scopes = [], checkouts = [], kind = 'followup' } = {}) {
   const label = REGRANT_KIND_LABELS[kind] ?? REGRANT_KIND_LABELS.followup
   return [
     `不能${label}：目标目录 ${trim(target) || '(未指定)'}${checkouts.length > 0 ? '（或它所在的检出）' : ''} 正被下面这些任务占着——现在${label}会让两个子会话同时写同一份工作树/检出：`,

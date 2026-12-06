@@ -16,138 +16,27 @@
 //
 // 展开成「虚拟任务」后交给 write/guard 的既有谓词（`occupiesTarget` / `occupiesCheckout` 等），
 // 所以判定函数一行都不用改：hold 的 status 固定 `running`（活跃且未交付），read_only=false。
-import { resolve, sep } from 'node:path'
+//
+// 状态归属：hold 表与日志出口是**实例状态**，不再是裸的模块级变量。模块级 `defaultWriteHolds` 是
+// 默认实例，面向生产的导出（`acquireWriteHold` / `activeWriteHolds` / `setWriteHoldLogger` …）全部
+// 转调它，现有调用方无需改动；需要互不可见的 hold 表（测试、多装配）用 `createWriteHolds()` 各建一个实例。
+import { sep } from 'node:path'
+import { normalizePath as normalizedPath, normalizeScope, pathsOverlap } from './paths.js'
 import { text } from '../util.js'
 
-export const DEFAULT_WRITE_HOLD_TTL_MS = 120_000
-
-// taskId → { taskId, owners: Map<ownerToken, {token,targetDir,writeScopes,checkoutPath,acquiredAt,expiresAt}> }
-const holds = new Map()
-// 诊断日志出口（index.js 注入 logger；未注入时静默）。合并/并列视图只在这里留痕，不影响判定。
-let logSink = () => {}
-export function setWriteHoldLogger(sink) {
-  logSink = typeof sink === 'function' ? sink : () => {}
-}
-const log = (event, fields) => {
-  try { logSink(event, fields) } catch { /* 日志失败不影响占位 */ }
-}
+const DEFAULT_WRITE_HOLD_TTL_MS = 120_000
+/** 投递期间续期 hold 的心跳间隔（`await send` 可能跨多秒，TTL 靠心跳续上）。 */
+export const HOLD_HEARTBEAT_MS = 30_000
 
 
-// 与 write/guard 的 `normalizePath` / `pathsOverlap` 同口径（write/guard 依赖本模块的 heldTaskView，
-// 反向 import 会成环，所以这里保留一份最小实现；口径变化时两处一起改）。
-const normalizedPath = value => {
-  const raw = text(value)
-  if (raw === '') return ''
-  let path
-  try {
-    path = resolve(raw)
-  } catch {
-    return raw
-  }
-  const stripped = path.length > 1 ? path.replace(/[\\/]+$/, '') : path
-  return process.platform === 'win32' ? stripped.toLowerCase() : stripped
-}
-const pathsOverlap = (left, right) => {
-  const a = normalizedPath(left)
-  const b = normalizedPath(right)
-  if (a === '' || b === '') return false
-  if (a === b) return true
-  return a.startsWith(`${b}${sep}`) || b.startsWith(`${a}${sep}`)
-}
+// 路径 / 写域归一口径与 write/guard 共用同一份叶子模块 `./paths.js`（`normalizePath` / `pathsOverlap` /
+// `normalizeScope`）：guard 依赖本模块的 `heldTaskView`，反向 import 会成环，所以口径放在既不依赖
+// guard 也不依赖 hold 的 `paths.js` 里，两边都从那里取。
 const normalizeScopes = scopes => {
   const list = (Array.isArray(scopes) ? scopes : [])
-    .map(scope => text(scope).replace(/\\/g, '/').replace(/\/+$/, '').slice(0, 200))
+    .map(normalizeScope)
     .filter(scope => scope !== '')
   return [...new Set(list)]
-}
-
-/**
- * 占住一个任务的写域（目标目录 / 写域 / 检出）。
- *
- * `ownerToken` 必填语义（缺省时生成一次性 token，调用方仍应在 acquire 与所有 release 之间共用同一个）：
- * 同一 token 重复 acquire 只更新字段并刷新 `expiresAt = max(now+ttl, 现有)`；不同 token 增加 owner。
- *
- * @returns {object|undefined} 归一后的 owner 视图；taskId 非法时返回 undefined（不占位）。
- */
-export function acquireWriteHold({
-  taskId,
-  ownerToken,
-  targetDir,
-  writeScopes = [],
-  checkoutPath = '',
-  ttlMs = DEFAULT_WRITE_HOLD_TTL_MS,
-  now = Date.now(),
-} = {}) {
-  const id = text(taskId)
-  if (id === '') return undefined
-  const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_WRITE_HOLD_TTL_MS
-  const token = text(ownerToken) === '' ? `anon:${id}:${now}:${Math.random().toString(36).slice(2, 8)}` : text(ownerToken)
-  let hold = holds.get(id)
-  if (hold === undefined) {
-    hold = { taskId: id, owners: new Map() }
-    holds.set(id, hold)
-  }
-  const existing = hold.owners.get(token)
-  const expiresAt = Math.max(now + ttl, existing?.expiresAt ?? 0)
-  const owner = {
-    token,
-    targetDir: text(targetDir),
-    writeScopes: normalizeScopes(writeScopes),
-    checkoutPath: text(checkoutPath),
-    acquiredAt: existing?.acquiredAt ?? now,
-    expiresAt,
-  }
-  hold.owners.set(token, owner)
-  return { ...owner, taskId: id }
-}
-
-/**
- * 释放占位（幂等：没有也当成功）。
- *
- * - 带 `ownerToken`：只释放自己的 owner；owner 清空才删 hold（工具/面板各自的 finally 走这条）；
- * - 不带 `ownerToken`：强制清空整个任务（**只允许** stop/close/终态，见 S10' 静态断言）。
- */
-export function releaseWriteHold(taskId, ownerToken) {
-  const id = text(taskId)
-  if (id === '') return false
-  const hold = holds.get(id)
-  if (hold === undefined) return false
-  if (ownerToken === undefined) return holds.delete(id)
-  const token = text(ownerToken)
-  if (token === '') return false
-  const removed = hold.owners.delete(token)
-  if (hold.owners.size === 0) holds.delete(id)
-  return removed
-}
-
-/** 续期：只更新自己 token 的 `expiresAt`（心跳用；别的 owner 的到期时间不受影响）。 */
-export function touchWriteHold(taskId, ownerToken, ttlMs = DEFAULT_WRITE_HOLD_TTL_MS, now = Date.now()) {
-  const id = text(taskId)
-  const token = text(ownerToken)
-  if (id === '' || token === '') return false
-  const hold = holds.get(id)
-  if (hold === undefined) return false
-  const owner = hold.owners.get(token)
-  if (owner === undefined) return false
-  const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_WRITE_HOLD_TTL_MS
-  owner.expiresAt = Math.max(now + ttl, owner.expiresAt)
-  return true
-}
-
-/** 剔除过期 owner（只剩过期 owner 的 hold 直接删除）；返回仍存活的 hold 列表。 */
-const liveHolds = now => {
-  const live = []
-  for (const [id, hold] of holds) {
-    for (const [token, owner] of hold.owners) {
-      if (owner.expiresAt <= now) hold.owners.delete(token)
-    }
-    if (hold.owners.size === 0) {
-      holds.delete(id)
-      continue
-    }
-    live.push(hold)
-  }
-  return live
 }
 
 /**
@@ -220,83 +109,293 @@ const componentsOf = owners => {
   return [...groups.values()]
 }
 
+// 盘符：`C:\ws` 与盘根 `C:\` 都算（后者被 normalizePath 去掉尾部分隔符后就是裸 `c:`），
+// 否则盘根视图会被误判成「没有盘符」，把跨盘符并列误报成 no-overlap。
 const driveOf = path => {
-  const match = /^([a-z]:)[\\/]/i.exec(path)
+  const match = /^([a-z]:)(?:[\\/]|$)/i.exec(path)
   return match === null ? '' : match[1].toLowerCase()
-}
-
-/**
- * 当前有效的 hold 视图（顺手剔除过期 owner）：调用方只拿「此刻还算占着」的那批。
- *
- * @returns {Array<{taskId:string,targetDir:string,writeScopes:string[],checkoutPath:string,expiresAt:number,ownerCount:number,ownerTokens:string[]}>}
- *   同一 taskId 可能有多条视图（互不重叠的并发投递 / 跨盘符）：调用方按视图逐条合并台账行，**不要**假设一 task 一视图。
- */
-export function activeWriteHolds(now = Date.now()) {
-  const views = []
-  for (const hold of liveHolds(now)) {
-    const components = componentsOf([...hold.owners.values()])
-    const taskViews = []
-    for (const component of components) {
-      const view = viewOf(hold.taskId, component)
-      if (component.length > 1 && (view._targetAncestor !== true || view._checkoutAncestor !== true)) {
-        // 组件内有路径但没有唯一祖先（异常形状）：拆成每条 owner 一个子视图，宁可少并一条，不多拦一片。
-        log('write-hold.split', {
-          taskId: hold.taskId,
-          detail: { tokens: component.map(owner => owner.token), values: component.map(owner => owner.targetDir), chosen: null, reason: 'split-no-common-ancestor' },
-        })
-        for (const owner of component) taskViews.push(viewOf(hold.taskId, [owner]))
-        continue
-      }
-      if (component.length > 1) {
-        log('write-hold.merge', {
-          taskId: hold.taskId,
-          detail: {
-            tokens: component.map(owner => owner.token),
-            values: component.map(owner => ({ targetDir: owner.targetDir, checkoutPath: owner.checkoutPath })),
-            chosen: { targetDir: view.targetDir, checkoutPath: view.checkoutPath },
-            reason: 'overlap-merged',
-          },
-        })
-      }
-      taskViews.push(view)
-    }
-    if (taskViews.length > 1) {
-      const drives = new Set(taskViews.flatMap(view => [driveOf(normalizedPath(view.targetDir)), driveOf(normalizedPath(view.checkoutPath))]).filter(drive => drive !== ''))
-      log('write-hold.parallel-views', {
-        taskId: hold.taskId,
-        detail: { views: taskViews.length, drives: [...drives], reason: drives.size > 1 ? 'cross-drive' : 'no-overlap' },
-      })
-    }
-    views.push(...taskViews.map(publicView))
-  }
-  return views
 }
 
 // 去掉内部标记后的对外视图（`_` 前缀字段不对外承诺）。
 const publicView = ({ _targetAncestor, _checkoutAncestor, ...view }) => view
 
-/** hold 的每条 owner 明细（诊断/测试用；不含过期项）。 */
-export function writeHoldOwners(taskId, now = Date.now()) {
-  const hold = holds.get(text(taskId))
-  if (hold === undefined) return []
-  return [...hold.owners.values()]
-    .filter(owner => owner.expiresAt > now)
-    .map(owner => ({ ...owner, writeScopes: [...owner.writeScopes] }))
+/**
+ * 新建一个独立的 write-hold 上下文：自带的 `holds` Map 与日志出口，与其它实例互不可见。
+ *
+ * 生产装配走模块级默认实例（下面的导出全部转调它）；测试 / 多装配需要隔离时各建一个。
+ *
+ * @returns {{acquire: Function, release: Function, touch: Function, withHold: Function,
+ *   activeHolds: Function, owners: Function, isHeld: Function, count: Function,
+ *   reset: Function, setLogger: Function}}
+ */
+export function createWriteHolds() {
+  // taskId → { taskId, owners: Map<ownerToken, {token,targetDir,writeScopes,checkoutPath,acquiredAt,expiresAt}> }
+  const holds = new Map()
+  // 诊断日志出口（index.js 注入 logger；未注入时静默）。合并/并列视图只在这里留痕，不影响判定。
+  let logSink = () => {}
+  const log = (event, fields) => {
+    try { logSink(event, fields) } catch { /* 日志失败不影响占位 */ }
+  }
+
+  /** 剔除过期 owner（只剩过期 owner 的 hold 直接删除）；返回仍存活的 hold 列表。 */
+  const liveHolds = now => {
+    const live = []
+    for (const [id, hold] of holds) {
+      for (const [token, owner] of hold.owners) {
+        if (owner.expiresAt <= now) hold.owners.delete(token)
+      }
+      if (hold.owners.size === 0) {
+        holds.delete(id)
+        continue
+      }
+      live.push(hold)
+    }
+    return live
+  }
+
+  /**
+   * 占住一个任务的写域（语义同 `acquireWriteHold`：`ownerToken` 缺省时生成一次性 token）。
+   * @returns {object|undefined} 归一后的 owner 视图；taskId 非法时返回 undefined（不占位）。
+   */
+  const acquire = ({
+    taskId,
+    ownerToken,
+    targetDir,
+    writeScopes = [],
+    checkoutPath = '',
+    ttlMs = DEFAULT_WRITE_HOLD_TTL_MS,
+    now = Date.now(),
+  } = {}) => {
+    const id = text(taskId)
+    if (id === '') return undefined
+    const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_WRITE_HOLD_TTL_MS
+    const token = text(ownerToken) === '' ? `anon:${id}:${now}:${Math.random().toString(36).slice(2, 8)}` : text(ownerToken)
+    let hold = holds.get(id)
+    if (hold === undefined) {
+      hold = { taskId: id, owners: new Map() }
+      holds.set(id, hold)
+    }
+    const existing = hold.owners.get(token)
+    const expiresAt = Math.max(now + ttl, existing?.expiresAt ?? 0)
+    const owner = {
+      token,
+      targetDir: text(targetDir),
+      writeScopes: normalizeScopes(writeScopes),
+      checkoutPath: text(checkoutPath),
+      acquiredAt: existing?.acquiredAt ?? now,
+      expiresAt,
+    }
+    hold.owners.set(token, owner)
+    return { ...owner, taskId: id }
+  }
+
+  /**
+   * 释放占位（幂等：没有也当成功）。
+   * - 带 `ownerToken`：只释放自己的 owner；owner 清空才删 hold；
+   * - 不带 `ownerToken`：强制清空整个任务（**只允许** stop/close/终态）。
+   */
+  const release = (taskId, ownerToken) => {
+    const id = text(taskId)
+    if (id === '') return false
+    const hold = holds.get(id)
+    if (hold === undefined) return false
+    if (ownerToken === undefined) return holds.delete(id)
+    const token = text(ownerToken)
+    if (token === '') return false
+    const removed = hold.owners.delete(token)
+    if (hold.owners.size === 0) holds.delete(id)
+    return removed
+  }
+
+  /** 续期：只更新自己 token 的 `expiresAt`（心跳用；别的 owner 的到期时间不受影响）。 */
+  const touch = (taskId, ownerToken, ttlMs = DEFAULT_WRITE_HOLD_TTL_MS, now = Date.now()) => {
+    const id = text(taskId)
+    const token = text(ownerToken)
+    if (id === '' || token === '') return false
+    const hold = holds.get(id)
+    if (hold === undefined) return false
+    const owner = hold.owners.get(token)
+    if (owner === undefined) return false
+    const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : DEFAULT_WRITE_HOLD_TTL_MS
+    owner.expiresAt = Math.max(now + ttl, owner.expiresAt)
+    return true
+  }
+
+  /**
+   * `acquire` + 定时心跳 + **幂等释放**的组合子（语义同 `withWriteHold`）。
+   * @param {object} options acquire 的参数外加 `heartbeatMs` / `onReleaseError`
+   * @param {Function} releaseFn 实际释放动作（通常绑定本实例自己的 release）
+   * @returns {Function} 幂等释放：重复调用只释放一次。
+   */
+  const withHold = ({
+    taskId,
+    ownerToken,
+    targetDir,
+    writeScopes,
+    checkoutPath,
+    ttlMs,
+    now,
+    heartbeatMs = HOLD_HEARTBEAT_MS,
+    onReleaseError,
+  } = {}, releaseFn = () => {}) => {
+    // 必须用 acquire **实际生成**的 token 续期：不传 ownerToken 时 acquire 会造一个匿名 token，
+    // 若心跳仍拿原始的 undefined 去 touch，这条 hold 到 TTL 就失效（先前就是这么漏的）。
+    const held = acquire({ taskId, ownerToken, targetDir, writeScopes, checkoutPath, ttlMs, now })
+    const token = held?.token ?? ownerToken
+    const interval = Number.isFinite(heartbeatMs) && heartbeatMs > 0 ? heartbeatMs : HOLD_HEARTBEAT_MS
+    const heartbeat = setInterval(() => {
+      try { touch(taskId, token) } catch { /* 续期失败只影响 TTL */ }
+    }, interval)
+    heartbeat.unref?.()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      clearInterval(heartbeat)
+      try {
+        releaseFn()
+      } catch (error) {
+        onReleaseError?.(error)
+      }
+    }
+  }
+
+  /**
+   * 当前有效的 hold 视图（顺手剔除过期 owner）；同一 taskId 可能有多条视图。
+   * @returns {Array<{taskId:string,targetDir:string,writeScopes:string[],checkoutPath:string,expiresAt:number,ownerCount:number,ownerTokens:string[]}>}
+   */
+  const activeHolds = (now = Date.now()) => {
+    const views = []
+    for (const hold of liveHolds(now)) {
+      const components = componentsOf([...hold.owners.values()])
+      const taskViews = []
+      for (const component of components) {
+        const view = viewOf(hold.taskId, component)
+        if (component.length > 1 && (view._targetAncestor !== true || view._checkoutAncestor !== true)) {
+          // 组件内有路径但没有唯一祖先（异常形状）：拆成每条 owner 一个子视图，宁可少并一条，不多拦一片。
+          log('write-hold.split', {
+            taskId: hold.taskId,
+            detail: { tokens: component.map(owner => owner.token), values: component.map(owner => owner.targetDir), chosen: null, reason: 'split-no-common-ancestor' },
+          })
+          for (const owner of component) taskViews.push(viewOf(hold.taskId, [owner]))
+          continue
+        }
+        if (component.length > 1) {
+          log('write-hold.merge', {
+            taskId: hold.taskId,
+            detail: {
+              tokens: component.map(owner => owner.token),
+              values: component.map(owner => ({ targetDir: owner.targetDir, checkoutPath: owner.checkoutPath })),
+              chosen: { targetDir: view.targetDir, checkoutPath: view.checkoutPath },
+              reason: 'overlap-merged',
+            },
+          })
+        }
+        taskViews.push(view)
+      }
+      if (taskViews.length > 1) {
+        const drives = new Set(taskViews.flatMap(view => [driveOf(normalizedPath(view.targetDir)), driveOf(normalizedPath(view.checkoutPath))]).filter(drive => drive !== ''))
+        log('write-hold.parallel-views', {
+          taskId: hold.taskId,
+          detail: { views: taskViews.length, drives: [...drives], reason: drives.size > 1 ? 'cross-drive' : 'no-overlap' },
+        })
+      }
+      views.push(...taskViews.map(publicView))
+    }
+    return views
+  }
+
+  /** hold 的每条 owner 明细（诊断/测试用；不含过期项）。 */
+  const owners = (taskId, now = Date.now()) => {
+    const hold = holds.get(text(taskId))
+    if (hold === undefined) return []
+    return [...hold.owners.values()]
+      .filter(owner => owner.expiresAt > now)
+      .map(owner => ({ ...owner, writeScopes: [...owner.writeScopes] }))
+  }
+
+  /** 任务此刻是否仍被 hold（动作层只问这个，不直接碰 `activeHolds`）。 */
+  const isHeld = (taskId, now = Date.now()) => {
+    const hold = holds.get(text(taskId))
+    if (hold === undefined) return false
+    for (const [token, owner] of hold.owners) {
+      if (owner.expiresAt <= now) hold.owners.delete(token)
+    }
+    if (hold.owners.size === 0) {
+      holds.delete(text(taskId))
+      // 全部 owner 都过期 = 已经不被占：旧实现删空后仍 return true，会让「过期剔除」多误判一次。
+      return false
+    }
+    return true
+  }
+
+  /** 当前 hold 数量（按任务，不按 owner）。 */
+  const count = () => holds.size
+
+  /** 测试用：清空本实例的全部 hold。 */
+  const reset = () => {
+    holds.clear()
+  }
+
+  /** 接上诊断日志出口；非函数视为「静默」。 */
+  const setLogger = sink => {
+    logSink = typeof sink === 'function' ? sink : () => {}
+  }
+
+  return { acquire, release, touch, withHold, activeHolds, owners, isHeld, count, reset, setLogger }
 }
 
-/** 任务此刻是否仍被 hold（动作层只问这个，不直接碰 `activeWriteHolds`）。 */
+// 默认实例：生产路径（guard / 工具 / 面板 / 自动续跑 / 结算）共用这一份，下面的导出都转调它。
+const defaultWriteHolds = createWriteHolds()
+
+/** 接上诊断日志出口（index.js 启动时调一次）；作用在默认实例上。 */
+export function setWriteHoldLogger(sink) {
+  defaultWriteHolds.setLogger(sink)
+}
+
+// —— 兼容导出：保持既有名字与行为，全部委托给默认实例 ——
+
+/** 占住一个任务的写域（默认实例）。 */
+export function acquireWriteHold(options) {
+  return defaultWriteHolds.acquire(options)
+}
+
+/** 释放占位（默认实例；`ownerToken` 缺省 = 强制清空整条任务）。 */
+export function releaseWriteHold(taskId, ownerToken) {
+  return defaultWriteHolds.release(taskId, ownerToken)
+}
+
+/** 续期（默认实例）。 */
+export function touchWriteHold(taskId, ownerToken, ttlMs, now) {
+  return defaultWriteHolds.touch(taskId, ownerToken, ttlMs, now)
+}
+
+/** acquire + 心跳 + 幂等释放的组合子（默认实例）。 */
+export function withWriteHold(options, release) {
+  return defaultWriteHolds.withHold(options, release)
+}
+
+/** 当前有效的 hold 视图（默认实例）。 */
+export function activeWriteHolds(now = Date.now()) {
+  return defaultWriteHolds.activeHolds(now)
+}
+
+/** hold 的每条 owner 明细（默认实例；不含过期项）。 */
+export function writeHoldOwners(taskId, now = Date.now()) {
+  return defaultWriteHolds.owners(taskId, now)
+}
+
+/** 任务此刻是否仍被 hold（默认实例）。 */
 export function isWriteHeld(taskId, now = Date.now()) {
-  const hold = holds.get(text(taskId))
-  if (hold === undefined) return false
-  for (const [token, owner] of hold.owners) {
-    if (owner.expiresAt <= now) hold.owners.delete(token)
-  }
-  if (hold.owners.size === 0) {
-    holds.delete(text(taskId))
-    // 全部 owner 都过期 = 已经不被占：旧实现删空后仍 return true，会让「过期剔除」多误判一次。
-    return false
-  }
-  return true
+  return defaultWriteHolds.isHeld(taskId, now)
+}
+
+/** 测试 / 诊断用：默认实例当前 hold 数量（按任务，不按 owner）。 */
+export const writeHoldCount = () => defaultWriteHolds.count()
+
+/** 测试用：清空默认实例的全部 hold（避免用例之间互相污染）。 */
+export function __resetHolds() {
+  defaultWriteHolds.reset()
 }
 
 /** hold → 虚拟任务行（只实现判定用到的字段，别假装是台账行）。 */
@@ -310,11 +409,3 @@ export function heldTaskView(hold) {
     read_only: false,
   }
 }
-
-/** 测试用：清空全部 hold（避免用例之间互相污染）。 */
-export function __resetHolds() {
-  holds.clear()
-}
-
-/** 测试 / 诊断用：当前 hold 数量（按任务，不按 owner）。 */
-export const writeHoldCount = () => holds.size

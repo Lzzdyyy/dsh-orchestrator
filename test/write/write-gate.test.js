@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { openLedger, createTask, setTaskWorktree, transition } from '../../src/ledger.js'
 import { decideCreate, decideDispatchGrant } from '../../src/write/gate.js'
-import { acquireWriteHold, __resetHolds } from '../../src/write/hold.js'
+import { acquireWriteHold, __resetHolds, createWriteHolds } from '../../src/write/hold.js'
 import { tempDir, sampleBrief } from '../helpers.js'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -209,6 +209,19 @@ test('decideCreate：hold 并列视图不误拦（C:\\a\\b + C:\\a\\c 并行时 
   assert.equal(decideCreate({ db, target: 'C:/a/d' }).action, 'pass')
   assert.equal(decideCreate({ db, target: 'C:/a/b' }).action, 'reject')
   assert.equal(decideCreate({ db, target: 'C:/a/c' }).action, 'reject')
+  __resetHolds()
+  db.close()
+})
+
+test('decideCreate：判定只认默认 hold 实例，隔离实例不参与（生产路径不变）', async () => {
+  __resetHolds()
+  const db = await openLedger(tempDir())
+  const isolated = createWriteHolds()
+  isolated.acquire({ taskId: 't-iso', ownerToken: 'tool:a', targetDir: 'C:/iso' })
+  assert.equal(decideCreate({ db, target: 'C:/iso' }).action, 'pass', '隔离实例的 hold 不拦真实派发')
+  acquireWriteHold({ taskId: 't-default', ownerToken: 'tool:b', targetDir: 'C:/default' })
+  assert.equal(decideCreate({ db, target: 'C:/default' }).action, 'reject', '默认实例的 hold 照旧拦')
+  isolated.reset()
   __resetHolds()
   db.close()
 })

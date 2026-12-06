@@ -6,10 +6,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  __resetHolds, acquireWriteHold, activeWriteHolds, heldTaskView, isWriteHeld, releaseWriteHold,
-  touchWriteHold, writeHoldCount, writeHoldOwners,
+  __resetHolds, acquireWriteHold, activeWriteHolds, createWriteHolds, heldTaskView, isWriteHeld, releaseWriteHold,
+  setWriteHoldLogger, touchWriteHold, withWriteHold, writeHoldCount, writeHoldOwners,
 } from '../../src/write/hold.js'
 import { tasksWithHolds } from '../../src/write/guard.js'
+import { normalizeTaskCreate } from '../../src/task/create-args.js'
 
 const reset = () => __resetHolds()
 
@@ -136,6 +137,26 @@ test('write-hold：跨盘符天然并列视图（不使用共同祖先）', t =>
   assert.deepEqual(views.map(view => view.targetDir).sort(), ['C:/a/b', 'D:/a/b'])
 })
 
+test('write-hold：盘根视图的并列诊断报 cross-drive（盘根归一后是裸 c:，不算「没有盘符」）', t => {
+  if (process.platform !== 'win32') {
+    t.skip('盘符只有 Windows 有意义（其它平台 normalizePath 产不出 c: 形式的盘根）')
+    return
+  }
+  reset()
+  const logs = []
+  setWriteHoldLogger((event, fields) => logs.push([event, fields]))
+  try {
+    acquireWriteHold({ taskId: 't-1', ownerToken: 'tool:a', targetDir: 'C:/', now: 1000 })
+    acquireWriteHold({ taskId: 't-1', ownerToken: 'panel:b', targetDir: 'D:/', now: 1000 })
+    assert.equal(activeWriteHolds(1000).length, 2)
+    const parallel = logs.find(([event]) => event === 'write-hold.parallel-views')
+    assert.equal(parallel?.[1]?.detail?.reason, 'cross-drive')
+    assert.deepEqual([...parallel[1].detail.drives].sort(), ['c:', 'd:'])
+  } finally {
+    setWriteHoldLogger(undefined)
+  }
+})
+
 test('write-hold：writeScopes 并集去重；空路径不参与合并', () => {
   reset()
   acquireWriteHold({ taskId: 't-1', ownerToken: 'tool:a', targetDir: 'C:/a', writeScopes: ['src', 'docs/'], now: 1000 })
@@ -179,6 +200,39 @@ test('write-hold：heldTaskView 是判定用的虚拟任务行（running/可写/
   })
 })
 
+test('写域归一：只在第 200 字之后不同的两条写域必须合成一条（截断先于去重，台账里不留重复）', () => {
+  // 两条写域前 200 字完全相同、只在尾部不同：归一后是同一个字符串，台账 write_scopes 只能有一条。
+  const prefix = `src/${'a'.repeat(196)}`
+  const result = normalizeTaskCreate(
+    { title: '写域去重', goal: 'g', acceptance: ['可运行'], group: 'G', writeScopes: [`${prefix}/one`, `${prefix}/two`] },
+    {
+      config: {},
+      log: () => {},
+      sanitizeFacing: text => text,
+      validateDepends: () => ({ ok: true, ids: [] }),
+      inferTarget: () => ({ ok: true }),
+      defaultDir: () => '/repo',
+      linkTeamTask: () => ({ ok: true, task: { id: 'team-1', revision: 1 } }),
+    },
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.draft.writeScopes, [prefix])
+  // 对照：前 200 字就不同的两条照常各留一条（去重只在截断后真的相等时发生）。
+  const distinct = normalizeTaskCreate(
+    { title: '写域不误并', goal: 'g', acceptance: ['可运行'], group: 'G', writeScopes: ['src/a', 'src/b'] },
+    {
+      config: {},
+      log: () => {},
+      sanitizeFacing: text => text,
+      validateDepends: () => ({ ok: true, ids: [] }),
+      inferTarget: () => ({ ok: true }),
+      defaultDir: () => '/repo',
+      linkTeamTask: () => ({ ok: true, task: { id: 'team-1', revision: 1 } }),
+    },
+  )
+  assert.deepEqual(distinct.draft.writeScopes, ['src/a', 'src/b'])
+})
+
 test('write-hold：taskId 非法/空目标仍可占位（不抛），重复 acquire 刷新同 token', () => {
   reset()
   assert.equal(acquireWriteHold({ taskId: '', ownerToken: 'tool:a' }), undefined)
@@ -189,4 +243,105 @@ test('write-hold：taskId 非法/空目标仍可占位（不抛），重复 acqu
   const owners = writeHoldOwners('t-1', 1050)
   assert.equal(owners.length, 1, '同 token 不产生第二条 owner')
   assert.equal(owners[0].targetDir, 'C:/b', '字段更新到最新')
+})
+
+test('withWriteHold：占位 + 幂等释放（重复调用只放自己那条，不误放别的 owner）', () => {
+  reset()
+  acquireWriteHold({ taskId: 't-1', ownerToken: 'panel:other', targetDir: 'C:/ws' })
+  const release = withWriteHold(
+    { taskId: 't-1', ownerToken: 'tool:c1', targetDir: 'C:/ws' },
+    () => releaseWriteHold('t-1', 'tool:c1'),
+  )
+  assert.equal(isWriteHeld('t-1'), true)
+  release()
+  release()
+  assert.equal(isWriteHeld('t-1'), true, '主动释放一次不能把别的 owner 一起放掉')
+  assert.deepEqual(writeHoldOwners('t-1').map(owner => owner.token), ['panel:other'])
+})
+
+test('withWriteHold：释放抛错被吞掉并交给 onReleaseError，默认静默', () => {
+  reset()
+  const errors = []
+  const release = withWriteHold(
+    { taskId: 't-2', ownerToken: 'tool:c2', onReleaseError: error => errors.push(error) },
+    () => { throw new Error('释放炸了') },
+  )
+  assert.doesNotThrow(release)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0].message, /释放炸了/)
+  // 不传 onReleaseError 时同样只吞不抛（面板/自动续跑口径）。
+  const silent = withWriteHold({ taskId: 't-3', ownerToken: 'tool:c3' }, () => { throw new Error('静默') })
+  assert.doesNotThrow(silent)
+})
+
+test('write-hold：createWriteHolds 实例互相隔离，且不影响模块级默认实例', () => {
+  reset()
+  const first = createWriteHolds()
+  const second = createWriteHolds()
+
+  first.acquire({ taskId: 't-iso', ownerToken: 'tool:a', targetDir: 'C:/ws', now: 1000 })
+  assert.equal(first.isHeld('t-iso', 1000), true)
+  assert.equal(first.count(), 1)
+  assert.equal(first.activeHolds(1000).length, 1)
+  assert.equal(first.owners('t-iso', 1000).length, 1)
+
+  // 另一个实例看不到第一条 hold。
+  assert.equal(second.isHeld('t-iso', 1000), false)
+  assert.deepEqual(second.activeHolds(1000), [])
+  assert.deepEqual(second.owners('t-iso', 1000), [])
+  assert.equal(second.count(), 0)
+
+  // 模块级默认实例同样不受隔离实例影响，仍按原有语义工作。
+  assert.equal(isWriteHeld('t-iso', 1000), false)
+  assert.deepEqual(activeWriteHolds(1000), [])
+  assert.equal(writeHoldCount(), 0)
+  acquireWriteHold({ taskId: 't-default', ownerToken: 'tool:d', targetDir: 'C:/ws', now: 1000 })
+  assert.equal(isWriteHeld('t-default', 1000), true)
+  assert.equal(writeHoldCount(), 1)
+  assert.equal(first.isHeld('t-default', 1000), false, '隔离实例也看不到默认实例的 hold')
+
+  // 释放 / 重置也各管各的。
+  assert.equal(first.release('t-iso', 'tool:a'), true)
+  assert.equal(first.count(), 0)
+  assert.equal(isWriteHeld('t-default', 1000), true)
+  reset()
+  assert.equal(writeHoldCount(), 0)
+})
+
+test('withWriteHold：不传 ownerToken 时心跳也要续上（用 acquire 实际生成的匿名 token）', async () => {
+  reset()
+  // TTL 40ms、心跳 10ms：若心跳拿 undefined 去 touch，这条 hold 会在 40ms 后过期。
+  const release = withWriteHold({ taskId: 't-anon', targetDir: 'C:/ws', ttlMs: 40, heartbeatMs: 10 })
+  try {
+    await new Promise(resolve => setTimeout(resolve, 90))
+    assert.equal(isWriteHeld('t-anon'), true, '匿名 token 的 hold 必须被心跳续住，不能到 TTL 就失效')
+  } finally {
+    release()
+    // 组合子本身不带释放动作（由调用方传入 releaseFn），匿名 token 在这里强制清整条任务。
+    releaseWriteHold('t-anon')
+  }
+  assert.equal(isWriteHeld('t-anon'), false, '释放后不再占位')
+})
+
+test('write-hold：setLogger 只作用于本实例，不串到别的实例', () => {
+  const first = createWriteHolds()
+  const second = createWriteHolds()
+  const firstLogs = []
+  const secondLogs = []
+  first.setLogger(event => firstLogs.push(event))
+
+  // first 上发生「重叠合并」→ 只记到 first。
+  first.acquire({ taskId: 't-a', ownerToken: 'tool:a', targetDir: 'C:/x', now: 1000 })
+  first.acquire({ taskId: 't-a', ownerToken: 'panel:b', targetDir: 'C:/x/y', now: 1000 })
+  assert.equal(first.activeHolds(1000).length, 1)
+  assert.deepEqual(firstLogs, ['write-hold.merge'])
+  assert.deepEqual(secondLogs, [])
+
+  // second 发生同类事件时只记到 second，first 不追加。
+  second.setLogger(event => secondLogs.push(event))
+  second.acquire({ taskId: 't-b', ownerToken: 'tool:a', targetDir: 'C:/x', now: 1000 })
+  second.acquire({ taskId: 't-b', ownerToken: 'panel:b', targetDir: 'C:/x/y', now: 1000 })
+  assert.equal(second.activeHolds(1000).length, 1)
+  assert.deepEqual(secondLogs, ['write-hold.merge'])
+  assert.deepEqual(firstLogs, ['write-hold.merge'])
 })
