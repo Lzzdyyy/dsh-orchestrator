@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.53.2（2026-12-07）—— 写入路径 / 状态集合 / 配置钳制各归一处，附面板与工具缺陷修复
+
+**一句话**：本版主线是内部口径单源化——写域路径判定、状态集合包装、配置钳制、脚本公共层各自收敛到唯一定义，几个模块级可变态改为实例态；对外行为基本不变，另修了一批面板 / 工具层与写域 hold 的实际缺陷（每条都先补红用例再改实现）。
+
+**改了什么**（八个提交：`2ee3a11` / `336162e` / `94a30d9` / `9ca3015` / `e09b996` / `425b73c` / `cba77dd` / `fd21a91`）：
+- **写域口径单源 + 匿名 hold 续期修复**（`2ee3a11`）：新增叶子模块 `src/write/paths.js`，`normalizePath` / `pathsOverlap` / `pathWithin` / `normalizeScope` 只此一份，guard 与 hold 都从它取，顺带解掉 guard→hold→guard 的隐式循环；`write/hold.js` 的 holds Map 与 logSink 改为 `createWriteHolds()` 实例态（保留默认实例，12 个既有导出名委托，消费方零改动）；修 `withHold` 的匿名 token 心跳——此前用调用方传入的 ownerToken（未传时是 `undefined`）去 touch，匿名 hold 到 TTL 静默失效，改用 acquire 实际生成的 token。
+- **状态集合包装单源**（`336162e`）：`status-facts` 早就是状态能力的唯一事实源，但 16 处包装各写各的（容器类型 / 名字 / 默认值都不统一）；新增 `statusSet(cap)` 把 Set 形态也收成一处，`tools/shared`、`artifact-save`、`plan-save`、`child-tool-failure` 全部改用它，顺带删掉 `plan-save` 里从未使用的 `WAITING_STATUS` 死 import。
+- **纯核抽取 + 配置钳制统一 + 模块级状态改实例态**（`94a30d9`）：`notify` 抽出 `renderBatchText` / `routeProgress`（渲染 / 路由判定与「水位 + 定时器 + 投递」分开）；`acceptance` 抽出 `shapeCheckResult`，`MAX_OUTPUT_BYTES` 改按 UTF-8 字节计算（原先作用在字符串长度上，中文被少算到三分之一），回退截断按码点、不切代理对；`deps` 抽出 `promoteDecision`（第二参惰性 thunk，`canPromote` 的调用次数与顺序不变）；`clampNumber` 扩 floor 并统一到 9 个调用点（`maxQueue` 补上界，`memoryLimit` / `snapshotRetentionDays` 补下界 1）；`warnedDeprecated` / `sink` / `transitionObserver` 三个模块级可变态改为实例态（`createConfigState()` / `createHandoffContext()` / `WeakMap<db, observer>`）；修 `ledger.transition` 的 observer 载荷取 UPDATE 前一行的问题（patch 写入的 `session_id` 会对外报 null），改为 UPDATE 后重读并返回该行。
+- **客户端去重与状态徽章统一**（`9ca3015`）：6 个 API 函数改走既有的 `postEndpoint`（三处保留自写 fetch：错误文案不同，或失败时要拿 body 挂 `problems` / `efforts`）；9 处长手写 null 守卫改可选链，三处 `lastEventAt` 排序统一到 `byLastEventAtDesc`（顺带修掉比较器返回 NaN 导致的排序不稳定），17 处 `Array.isArray(x)?x:[]` 收成 `asArray`；`labelOf` / `toneOf` 统一走 `STATUS_LABEL` / `STATUS_TONE` 单表，徽章改 `Object.hasOwn` 查表（原先裸方括号在 status 为 `constructor` / `toString` 时会取到函数），并补上缺失的 title。
+- **面板与工具层缺陷修复**（`425b73c`，共九处，每条先补红用例）：面板 followup 投递失败时对齐工具层（补 `isUnreachable` → orphaned + 释放会话，以及不可转 `waiting_user` 时的 failed + 释放兜底——原先子会话已消失的任务停在 `waiting_user`，可写根与平台 goal 永不释放）；resume 写域被拒补写 `delivery_failed` 行；resume 投递成功后的记账包进 try/catch（不再把已投递回执成投递失败）；`sameDir` 改为仅 win32 小写（POSIX 上大小写不同的目录不得判等）；写域归一先截断再去重（原先只在第 200 字之后不同的两条会同时存活）；slugify 计数器按 dispatcher 实例隔离；会话释放收成单一推导；`isUnreachable` / `UNREACHABLE_CODES` 提到零依赖叶子 `src/unreachable.js`；`MESSAGE_UNREACHABLE` 补面板渲染器，两端同码。
+- **脚本公共层与文档订正**（`e09b996`）：新增 `scripts/lib.mjs`（ROOT / readPackageJson(Sync) / isMainScript / isMainModule / parseFlags），6 个脚本改用它；四个承重脚本（check-docs / check-version / check-client-size / mirror-sync）的导出名与行为不变。文档订正：ci.yml 的文档预算 2250 → 1830（真实值）、`check-client-size` 的 JSDoc 214 → 228 KiB、工具数统一 14、配置键数统一 28、testing.md 的 G10 补齐 212→214→228；`.gitignore` 加 `.pnpm-store/`。
+- **死导出清理**（`cba77dd`，行为不变）：扫了 218 个文件的 1,533 个导出绑定——删掉 3 个零引用导出（`planInPhase`、`LAYER_L2_HINTS` / `LAYER_W1_HINTS`），153 个内部专用导出去掉 `export` 关键字但保留函数体；被 `test/` 或 `docs/` 引用的 215 个与 68 个门面再导出保留。
+- **重构记录**（`fd21a91`，纯文档）：切分方案、合并 / 保留判定、行为变更清单、各项现状总表与逐波验证结果。
+- 版本：root 0.53.1 → 0.53.2（`README.md` 四处版本点位同步）；`engines.dsh` 基线未动。
+
+**验证**：`CI=1 pnpm test` 全绿（含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`pnpm run check:version` 核对 0.53.2 的 package.json / CHANGELOG 首条 / README 四处点位一致（`engines.dsh` 基线未动）；`node scripts/check-docs.mjs` 在文档预算内。`npm publish` 交给 release workflow（推 `v0.53.2` tag 触发），本地不发布。
+
 ## 0.53.1（2026-12-06）—— 测试临时目录不再泄漏（曾把系统临时目录堆到 106 万个目录 / 约 66 GB）
 
 **一句话**：本版没有对外行为变化（`test/` 不进 npm 包），只修一件事——测试建的临时目录以前从不删，反复跑测试会把 `%TEMP%` 堆满；现在统一登记、进程退出后清干净。
