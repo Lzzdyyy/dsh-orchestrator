@@ -1,4 +1,7 @@
 node_modules/
+# pnpm 的本地 store（v11 布局）。不是本项目的配置（没有 .npmrc 指定），只是可能被某次
+# 本地 `pnpm install` 落在仓库根，不该进版本库。
+.pnpm-store/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

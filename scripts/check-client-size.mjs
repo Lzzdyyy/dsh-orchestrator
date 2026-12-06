@@ -73,11 +73,10 @@
 // 用法：`node scripts/check-client-size.mjs`（超预算退出码 1；产物缺失也退出 1，先 `pnpm run build`）。
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
+import { ROOT, isMainScript } from './lib.mjs'
 
-/** 预算（字节）：214 KiB。0.37.0 界面系统重做 176 → 200 KiB；0.52.0 角色编辑器 200 → 212 KiB；结构收敛重构 212 → 214 KiB。 */
+/** 预算（字节）：228 KiB。0.37.0 界面系统重做 176 → 200 KiB；0.52.0 角色编辑器 200 → 212 KiB；结构收敛重构 212 → 214 KiB；结构收敛重构·第二轮（react 走宿主 external + zustand + 拆 8 个视图模块）214 → 228 KiB。 */
 export const CLIENT_SIZE_LIMIT = 228 * 1024
 
 /** 人类可读：`75.5 KB (77315 B)`。 */
@@ -112,4 +111,4 @@ async function main() {
   console.log(`客户端体积在预算内：${formatSize(bytes)} / 预算 ${formatSize(CLIENT_SIZE_LIMIT)}（余 ${formatSize(CLIENT_SIZE_LIMIT - bytes)}）`)
 }
 
-if (typeof process.argv[1] === 'string' && process.argv[1].endsWith('check-client-size.mjs')) await main()
+if (isMainScript('check-client-size.mjs')) await main()

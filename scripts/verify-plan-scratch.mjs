@@ -14,13 +14,14 @@ import { existsSync, realpathSync, unlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 
+import { ROOT as REPO_ROOT, parseFlags } from './lib.mjs'
 import { createSubagentDispatcher } from '../src/dispatch.js'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '')
-const argRepo = process.argv.indexOf('--repo')
-const REPO = (argRepo > 0 && process.argv[argRepo + 1] !== undefined ? process.argv[argRepo + 1] : ROOT).replace(/\/$/, '')
+const ROOT = REPO_ROOT.replace(/[\\/]$/, '')
+// 只认 `--repo <path>`；其它参数一律忽略（脚本没有别的开关）。
+const { repo } = parseFlags(process.argv.slice(2), { '--repo': { key: 'repo' } }, { repo: undefined }, () => {})
+const REPO = (repo ?? ROOT).replace(/[\\/]$/, '')
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const TOUCH = '/usr/bin/touch'
 

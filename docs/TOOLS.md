@@ -21,7 +21,7 @@
 | `model_routes` | **只读**：列本会话可派发的 provider/model + effort 档位（`task_create.worker` 能填什么）。数据源只有会话冻结策略 `subagent/model-selection-policy` 与宿主 llm 注册表，不读配置文件、不写任何东西、不加常驻提示词。不传参数列全部路由（每条带 `inPolicy`、`efforts`、默认档 `defaultEffort`）；可选 `provider` 过滤。无策略的老会话只返回父路由并注明「未授权其它模型」；注册表不可用给 `registry.available:false` + 原因；策略事件损坏给错误码 `MODEL_SELECTION_POLICY_INVALID` / `MODEL_SELECTION_POLICY_UNREADABLE` |
 | `role_manage` | 管理专家角色库（配置键 `roles`；**只协调者**）：`list` / `save` / `delete`。角色表 = 六个内置角色（`plan` / `research` / `implement` / `fix` / `refactor` / `review`）+ 自定义角色：内置永远存在，同 id 的 `save` 是覆盖、`delete` 是恢复默认（未改动的内置删了不写配置）。`list` 列全部角色（`id`/`name`/`responsibility`/`worker` + 是否内置 `builtin` / 已覆盖 `overridden` + 本会话是否可派 `dispatchable`）；`save` 按 id 新增或更新（未给的字段沿用原值），校验 `id`（`^[a-z0-9][a-z0-9-]*$`）/`responsibility` 非空/`worker` 形状，以及 `provider`/`model`/`reasoningEffort` 在**宿主模型目录**里存在（不看本会话白名单；目录读不到回 `ROLES_CATALOG_UNAVAILABLE`）；`save`/`delete` 必须带 `list` 下发的 `revision`（整表乐观并发，不一致回 `ROLES_CONFLICT`）。写入统一走 `src/roles.js#saveRoles` → 宿主 `configEditor.edit`（与侧栏「专家角色」面板同一入口、同一份校验）：回读一致回 `applied:'immediate'`（不重启、不重载插件即生效），读回旧值则 `reload-required` 并挡住后续写入直到重载插件 |
 
-子任务（3 个，外加与协调者共用的只读 `context`）：
+子任务（4 个，外加与协调者共用的只读 `context`）：
 
 | 工具 | 作用 |
 |---|---|

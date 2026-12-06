@@ -7,9 +7,9 @@
 // 用法：`node scripts/check-version.mjs`（有问题退出码 1）；纯函数 `collectVersionProblems` 供单测用。
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
+import { ROOT, isMainScript, readPackageJson } from './lib.mjs'
+
 const SEMVER = '\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?'
 
 /**
@@ -64,10 +64,9 @@ export function collectVersionProblems({ pkg, readme, changelog } = {}) {
 
 async function main() {
   const read = name => readFile(join(ROOT, name), 'utf8')
-  const [pkgRaw, readme, changelog] = await Promise.all([
-    read('package.json'), read('README.md'), read('CHANGELOG.md'),
+  const [pkg, readme, changelog] = await Promise.all([
+    readPackageJson(), read('README.md'), read('CHANGELOG.md'),
   ])
-  const pkg = JSON.parse(pkgRaw)
   const problems = collectVersionProblems({ pkg, readme, changelog })
   if (problems.length > 0) {
     console.error(`版本口径不一致（${problems.length} 处）：`)
@@ -78,4 +77,4 @@ async function main() {
   console.log(`版本口径一致：${pkg.version}（README 全部点位 / CHANGELOG 首条 / package.json.files 已核对）`)
 }
 
-if (typeof process.argv[1] === 'string' && process.argv[1].endsWith('check-version.mjs')) await main()
+if (isMainScript('check-version.mjs')) await main()

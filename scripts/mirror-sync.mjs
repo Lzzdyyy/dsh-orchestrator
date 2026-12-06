@@ -19,9 +19,7 @@
 // 退出码：0 = 镜像已有该版本（或 --no-wait 触发成功）；1 = 上游没有该版本 /
 // 触发失败 / 上游或镜像等到超时仍未出现 / --check 时状态未知（5xx、429、网络异常）。
 // 所有失败都打印可读原因，不抛栈。
-import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isMainModule, parseFlags, readPackageJson } from './lib.mjs'
 
 export const ENDPOINT = 'https://registry.npmmirror.com'
 export const UPSTREAM = 'https://registry.npmjs.org'
@@ -114,19 +112,18 @@ async function triggerSync(name, endpoint = ENDPOINT, { fetchImpl = fetch } = {}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export function parseArgs(argv) {
-  const args = { check: false, wait: true, timeout: 180, interval: 10, retrigger: 60, version: undefined, packageName: undefined, help: false }
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]
-    if (arg === '--check') args.check = true
-    else if (arg === '--no-wait') args.wait = false
-    else if (arg === '--help' || arg === '-h') args.help = true
-    else if (arg === '--timeout') args.timeout = Number(argv[++index])
-    else if (arg === '--interval') args.interval = Number(argv[++index])
-    else if (arg === '--retrigger') args.retrigger = Number(argv[++index])
-    else if (arg === '--version') args.version = argv[++index]
-    else if (arg === '--package') args.packageName = argv[++index]
-    else throw new Error(`未知参数：${arg}\n${USAGE}`)
-  }
+  const args = parseFlags(argv, {
+    '--check': { key: 'check', value: true },
+    '--no-wait': { key: 'wait', value: false },
+    '--help': { key: 'help', value: true },
+    '-h': { key: 'help', value: true },
+    '--timeout': { key: 'timeout', value: Number },
+    '--interval': { key: 'interval', value: Number },
+    '--retrigger': { key: 'retrigger', value: Number },
+    '--version': { key: 'version' },
+    '--package': { key: 'packageName' },
+  }, { check: false, wait: true, timeout: 180, interval: 10, retrigger: 60, version: undefined, packageName: undefined, help: false },
+  arg => { throw new Error(`未知参数：${arg}\n${USAGE}`) })
   if (!Number.isFinite(args.timeout) || args.timeout <= 0) throw new Error(`--timeout 要是正数秒\n${USAGE}`)
   if (!Number.isFinite(args.interval) || args.interval <= 0) throw new Error(`--interval 要是正数秒\n${USAGE}`)
   if (!Number.isFinite(args.retrigger) || args.retrigger <= 0) throw new Error(`--retrigger 要是正数秒\n${USAGE}`)
@@ -134,9 +131,7 @@ export function parseArgs(argv) {
 }
 
 async function readPackageManifest() {
-  const here = dirname(fileURLToPath(import.meta.url))
-  const text = await readFile(join(here, '..', 'package.json'), 'utf8')
-  const manifest = JSON.parse(text)
+  const manifest = await readPackageJson()
   return { name: manifest.name, version: manifest.version }
 }
 
@@ -262,5 +257,4 @@ export async function main(argv, { fetchImpl = fetch, sleepImpl = sleep, now = D
   return 1
 }
 
-const invokedDirectly = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href
-if (invokedDirectly) process.exitCode = await main(process.argv.slice(2))
+if (isMainModule(import.meta.url)) process.exitCode = await main(process.argv.slice(2))

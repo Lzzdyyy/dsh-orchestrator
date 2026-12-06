@@ -24,11 +24,12 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join, resolve } from 'node:path'
 
-export const REGISTRY = 'https://registry.npmjs.org'
-export const MIRROR = 'https://registry.npmmirror.com'
+import { ROOT, parseFlags, readPackageJsonSync } from './lib.mjs'
+
+const REGISTRY = 'https://registry.npmjs.org'
+const MIRROR = 'https://registry.npmmirror.com'
 const USAGE =
   '用法：node scripts/release-assets.mjs [--dist <目录>] [--version <x.y.z>] [--package <name>] [--verify]'
 
@@ -36,7 +37,7 @@ const USAGE =
 // 否则刚同步好的版本可能读到旧内容（同 scripts/mirror-sync.mjs 的理由）。
 const NO_CACHE_HEADERS = { 'cache-control': 'no-cache', pragma: 'no-cache' }
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const root = ROOT
 
 function fail(message) {
   console.error(`release-assets：${message}`)
@@ -44,25 +45,26 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-  const options = { dist: 'release-dist', verify: false, version: undefined, name: undefined }
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]
-    if (arg === '--verify') options.verify = true
-    else if (arg === '--dist') options.dist = argv[(i += 1)]
-    else if (arg === '--version') options.version = argv[(i += 1)]
-    else if (arg === '--package') options.name = argv[(i += 1)]
-    else if (arg === '--help' || arg === '-h') {
-      console.log(USAGE)
-      process.exit(0)
-    } else fail(`未知参数 ${arg}\n${USAGE}`)
+  const showUsage = () => {
+    console.log(USAGE)
+    process.exit(0)
   }
+  const options = parseFlags(argv, {
+    '--verify': { key: 'verify', value: true },
+    '--dist': { key: 'dist' },
+    '--version': { key: 'version' },
+    '--package': { key: 'name' },
+    '--help': { key: 'help', value: true, then: showUsage },
+    '-h': { key: 'help', value: true, then: showUsage },
+  }, { dist: 'release-dist', verify: false, version: undefined, name: undefined, help: false },
+  arg => fail(`未知参数 ${arg}\n${USAGE}`))
   if (!options.dist) fail(`--dist 需要一个目录\n${USAGE}`)
   return options
 }
 
 // npm pack 的产物命名：去掉作用域开头的 @，斜杠换成短横线（@a/b → a-b-<ver>.tgz）。
 // Release 资产沿用这个文件名（v0.38.0 起的手工口径），这里只做校验，不改名。
-export function packFileName(name, version) {
+function packFileName(name, version) {
   return `${name.replace(/^@/, '').replace(/\//g, '-')}-${version}.tgz`
 }
 
@@ -85,7 +87,7 @@ function repoSlug(pkg) {
 
 // CHANGELOG 里该版本的段：首行 `## 0.43.0（2026-11-29）—— …` 到下一个 `## ` 之前。
 // 标题取段首句（版本号与（日期）之后的部分），notes 原样搬整段——手工版就是这么拼的。
-export function changelogSection(text, version) {
+function changelogSection(text, version) {
   const lines = text.split('\n')
   const start = lines.findIndex(line => new RegExp(`^## ${version.replace(/\./g, '\\.')}(?:[（(\\s]|$)`).test(line))
   if (start < 0) return undefined
@@ -118,7 +120,7 @@ async function fetchVersionDoc(name, version, endpoint) {
 }
 
 function loadPackage(options) {
-  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+  const pkg = readPackageJsonSync(root)
   const name = options.name ?? pkg.name
   const version = options.version ?? pkg.version
   return { pkg, name, version, tag: `v${version}` }

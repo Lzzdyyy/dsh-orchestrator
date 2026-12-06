@@ -15,14 +15,12 @@
 // 用法：`node scripts/check-docs.mjs`（有问题退出码 1）；`pnpm run check:docs`（pretest 会跑）。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
+import { ROOT, isMainScript, readPackageJsonSync } from './lib.mjs'
 import { loadConfig } from '../src/config.js'
 import { createTools } from '../src/tools.js'
 // P2-3 交接契约 v1：文档里的字段表 / 事件名必须与代码同源（防止「发布即契约」的字段漂移）。
 import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../src/handoff.js'
-
-const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 /**
  * 文档总行数预算（P2-6 从 2,250 收到 1,800）。
@@ -32,13 +30,13 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
  *
  * 2026-12-05：1800 → 1830（R6 配置键 roles 让 CONFIG 表 +1 行 → 基线 1801；余量 29 行给后续小改，不再靠擦边删空行）。
  */
-export const DOC_LINE_BUDGET = 1830
+const DOC_LINE_BUDGET = 1830
 
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
-export const README_FIRST_SCREEN_LINES = 60
+const README_FIRST_SCREEN_LINES = 60
 
 /** 参与预算的文件：README.md + docs 顶层 *.md（按文件名排序，输出稳定）。 */
-export function budgetFiles(root = ROOT) {
+function budgetFiles(root = ROOT) {
   const docs = readdirSync(join(root, 'docs'))
     .filter(name => name.endsWith('.md'))
     .sort()
@@ -47,13 +45,13 @@ export function budgetFiles(root = ROOT) {
 }
 
 /** 行数口径与 `wc -l` 对齐：末尾无换行也算最后一行。 */
-export function lineCount(text) {
+function lineCount(text) {
   if (text === '') return 0
   return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
 }
 
 /** 取某个 `## 标题` 小节正文（到下一个同级或更高级标题为止）。 */
-export function sectionOf(markdown, title) {
+function sectionOf(markdown, title) {
   const lines = markdown.split('\n')
   const start = lines.findIndex(line => new RegExp(`^##\\s+${title}\\s*$`).test(line))
   if (start === -1) return ''
@@ -65,7 +63,7 @@ export function sectionOf(markdown, title) {
 }
 
 /** 取某个 `### 标题` 小节正文（到下一个同级或更高级标题为止）。 */
-export function subsectionOf(markdown, title) {
+function subsectionOf(markdown, title) {
   const lines = markdown.split('\n')
   const start = lines.findIndex(line => new RegExp(`^###\\s+${title}\\s*$`).test(line))
   if (start === -1) return ''
@@ -77,7 +75,7 @@ export function subsectionOf(markdown, title) {
 }
 
 /** 配置表里的键（表格第一列的反引号标识符）：配置参考文档与 README 的「常用项」都按这条解析。 */
-export function configKeysOf(markdown) {
+function configKeysOf(markdown) {
   const section = sectionOf(markdown, '配置')
   return [...section.matchAll(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|/gm)].map(match => match[1])
 }
@@ -88,17 +86,17 @@ export function toolNamesOf(markdown) {
   return [...section.matchAll(/^\|\s*`([a-z][a-z0-9_]*)`\s*\|/gm)].map(match => match[1])
 }
 
-export function codeConfigKeys() {
+function codeConfigKeys() {
   return Object.keys(loadConfig({}))
 }
 
-export function codeToolNames() {
+function codeToolNames() {
   // 与生产同源：createTools 只需要 config 就能列出 schema（工具执行才用 db/dispatcher）。
   return createTools({ db: {}, config: loadConfig({}) }).map(tool => tool.name)
 }
 
 /** GitHub 风格锚点：小写、去标点、空格转连字符（CJK 保留）。 */
-export function slugOf(heading) {
+function slugOf(heading) {
   return heading
     .replace(/^#+\s*/, '')
     .trim()
@@ -109,12 +107,12 @@ export function slugOf(heading) {
 }
 
 /** 文件里所有可用锚点（`## 标题` 的 slug）。 */
-export function anchorsOf(markdown) {
+function anchorsOf(markdown) {
   return new Set(markdown.split('\n').filter(line => /^#{1,6}\s+/.test(line)).map(slugOf))
 }
 
 /** 收集相对链接（跳过 http(s)/mailto/协议链接与纯代码块外的东西——这里只做粗粒度扫描）。 */
-export function relativeLinks(markdown) {
+function relativeLinks(markdown) {
   const links = []
   markdown.split('\n').forEach((line, index) => {
     for (const match of line.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
@@ -131,7 +129,7 @@ export function relativeLinks(markdown) {
 }
 
 /** 主流程：返回问题清单（空数组 = 通过）。 */
-export function collectProblems(root = ROOT) {
+function collectProblems(root = ROOT) {
   const problems = []
   const read = file => readFileSync(join(root, file), 'utf8')
 
@@ -205,7 +203,7 @@ export function collectProblems(root = ROOT) {
   }
 
   // —— 3. package.json.files 里的 docs 都在 ——
-  const pkg = JSON.parse(read('package.json'))
+  const pkg = readPackageJsonSync(root)
   for (const file of Array.isArray(pkg.files) ? pkg.files : []) {
     if (!file.startsWith('docs/')) continue
     if (file.includes('*')) continue
@@ -267,4 +265,4 @@ function main() {
   console.log(`文档检查通过：总行数 ${total} / 预算 ${DOC_LINE_BUDGET}；配置参考 ${codeConfigKeys().length} 键、工具参考 ${codeToolNames().length} 个、README 常用项与入口齐全、包内文档与内链均可达。`)
 }
 
-if (typeof process.argv[1] === 'string' && process.argv[1].endsWith('check-docs.mjs')) main()
+if (isMainScript('check-docs.mjs')) main()
