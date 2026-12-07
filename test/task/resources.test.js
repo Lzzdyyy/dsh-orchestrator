@@ -41,19 +41,20 @@ test('释放策略：交付只放写根；真终态按 done/其它收口 goal �
   }
 })
 
-test('heldResources：没有子会话的任务只可能占着队列与写占位', () => {
+test('heldResources：没有子会话的任务只可能占着写占位', () => {
   assert.deepEqual(heldResources(task({ status: 'pending', session_id: null, target: null, goal_state: null, worktree_state: null })), {
-    queue: true, writeHold: true, writeRoots: false, goal: false, checkout: false,
+    writeHold: true, writeRoots: false, goal: false, checkout: false,
   })
-  // 有会话：队列不占，写根 / goal 可能在；检出只在 liveCheckout 状态算占着。
+  // 有会话：写根 / goal 可能在；检出只在 liveCheckout 状态算占着。
   assert.deepEqual(heldResources(task()), {
-    queue: false, writeHold: true, writeRoots: true, goal: true, checkout: true,
+    writeHold: true, writeRoots: true, goal: true, checkout: true,
   })
   assert.equal(heldResources(task({ worktree_state: 'cleaned' })).checkout, false, '已清理的检出不算还占着')
   assert.equal(heldResources(task({ status: 'waiting_dep', session_id: null, target: undefined, goal_state: null })).goal, false)
-  // 队列里的任务停止：队列必须一起释放，否则内存队列会一直握着已取消的任务。
+  // 队列位不算释放计划的一部分：内存队列由 queue.js 自己在派发/停止时 remove（重启即空），
+  // 计划只放跨进程仍可能占着的资源。
   assert.deepEqual(kindsOf(planRelease(task({ status: 'pending', session_id: null, target: null, goal_state: null }), 'cancelled')), [
-    'queue:release', 'writeHold:release', 'checkout:cleanup',
+    'writeHold:release', 'checkout:cleanup',
   ])
 })
 

@@ -63,7 +63,8 @@ export function createTaskMessageTool(deps) {
   const releaseResources = (task, to) => applyReleasePlan(planRelease(task, to), {
     // S10'：追问失败 / 会话不可达 = 终态，允许无 token 强清该任务的写域占位。
     writeHold: op => releaseWriteHold(op.taskId),
-    writeRoots: op => dispatcher.releaseWritableRoots?.(op.sessionId),
+    // 写根释放统一走 releaseTaskSession（空 id 提前返回、异常吞掉），不在这里另开一条口径。
+    writeRoots: op => releaseTaskSession(op.sessionId),
     goal: op => { if (op.action === 'clear') void goalBridge?.clear?.(op.task.id, op.task.session_id) },
     checkout: op => cleanupWorktree?.(op.task),
   }, {

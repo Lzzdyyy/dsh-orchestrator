@@ -104,8 +104,16 @@
 - 归属：`delivered` 是活跃状态（`listTasks(active)`、面板门控、`inboxCount` 都算），但不是终态；状态集合与转移表只有一份（`src/status-facts.js`，见下「状态事实源」）。
 - 依赖就绪仍只认 `done`；goal 不收口（`delivered` 期间保持 active + disarmed，只有 `done` 才 `complete`）；对账不查 `delivered` 的 liveness（成果已落库，超时 sweeper 兜底）。
 - 审计：`tasks.delivered_at` 记录本次交付时间（追问后再交付会重写），`close_reason` 记关闭原因，`messages` 里 `kind='close'` 写「协调者确认 / 超时自动完成 / 链式自动放行」。
-- 四条关闭路径（工具 / 面板 / 超时 / 链式自动放行）共用 `src/delivered.js` 的 `closeDelivered`，副作用顺序固定：迁移 + 审计消息 → 释放可写根 → goal 收口 → 按档位清检出 → 唤醒队列。
+- 四条关闭路径（工具 / 面板 / 超时 / 链式自动放行）共用 `src/delivered.js` 的 `closeDelivered`，副作用顺序固定：迁移 + 审计消息 → 释放写占位 → 释放可写根 → goal 收口 → 按档位清检出 → 唤醒队列。
 - 通知去重：进入 `delivered` 发一条（带 `close`/追问指令），确认/超时**不再发**通知，只写审计消息；**链式自动放行**例外——交付那一刻就收成 `done`，发的是 `done` 通知（不再渲染「已交付待确认」、不给 close 指引），正文追加「链式自动放行」一句。
+
+## 任务资源释放（策略表 + 端口）
+
+状态机之外，任务还占着写占位 / 可写根 / 平台 goal / 检出。释放不再散在各条收尾路径里，而是拆成策略与端口两层（`src/task/resources.js` + `src/task/commit.js`）：
+
+- **策略（纯函数）**：`heldResources(task)` 只读台账字段回答「此刻可能占着什么」（没有子会话就没有可写根；goal 镜像已 `complete`/`cleared` 不算占着；只有 `liveCheckout` 算检出）；`resourceAction(kind, status)` / `planRelease(task, to)` 只读 `status-facts` 能力位——`releases`（done/failed/cancelled/orphaned）释放写占位与可写根、收口 goal（`done` → complete，其余 → clear）、清检出；`delivered` 是唯一的半收尾（只放写根）；其余状态 keep。内存**队列位不在表里**：它由 `queue.js` 在派发/停止时自己 remove、重启即空；策略表也不并回 `STATUS_CAPS.releases`（后者只回答「要不要释放」，这里回答「放哪几样、goal 怎么收」）。
+- **端口**：`applyReleasePlan(plan, ports)` 按种类调端口，顺序固定**写占位 → 可写根 → goal → 检出**（先松内存占位，再收外部资源）；没注入的端口显式跳过，单个端口抛错只记在该项结果里、不阻断其余（状态已落库，能放多少放多少）。结算 / 确认交付（含超时与链式）/ 工具与面板的终态路径 / 孤儿收口 / 启动收敛都走这份计划，只各自注入端口。
+- **启动收敛**：`convergeReleaseResources` 只补放**持久**资源（goal 镜像、磁盘检出），只处理 `releases` 状态且台账仍显示占着的任务，正常收尾过的不会被重复打扰；它排在 S2 启动对账**之前**——对账新标出的 orphaned 由对账自己收口一次，同一任务不会被清两遍。
 
 ## 交接契约 v1（D2：`acceptedBy` / `acceptedAt` + JSONL）
 

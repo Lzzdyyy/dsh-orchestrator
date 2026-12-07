@@ -82,7 +82,6 @@ export function createLifecycle({
     clearGoal,
     releaseWriteHold: releaseHold,
     cleanupWorktree,
-    removeFromQueue: taskId => { try { queue.remove(taskId) } catch { /* 队列状态不一致不影响结算 */ } },
   })
 
   // 续跑（P2-2）：不再有自建 keep-alive 注入器——goalRounds > 0 的任务由 goalBridge 在 create 时

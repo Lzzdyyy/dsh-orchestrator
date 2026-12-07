@@ -7,6 +7,7 @@ import { createSettlementReporter, mapSettle, outputSummary, PAUSED_REASON } fro
 import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../../src/last-message.js'
 import { HOST_LOG_MISSING } from '../../src/session-body.js'
 import { saveWorkspaceIndex } from '../../src/workspace/scan.js'
+import { acquireWriteHold, isWriteHeld } from '../../src/write/hold.js'
 import { tempDir, sampleBrief, markDone } from '../helpers.js'
 
 const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, terminal, autoResume } = {}) => {
@@ -193,6 +194,18 @@ test('真终态（cancelled/failed/orphaned）才释放可写根、清检出、�
     assert.deepEqual(f.held, [f.task.id], `${expected} 应强清写占位`)
     f.db.close()
   }
+})
+
+test('结算默认清写占位：没注入 releaseWriteHold 时也强清该任务的占位（与 closeDelivered 同口径）', async () => {
+  const f = await setup({ terminal: [] })
+  // 不注入 releaseWriteHold：走 write/hold.js 的默认实例（与 closeDelivered 的默认同源）。
+  const reporter = createSettlementReporter({ db: f.db })
+  acquireWriteHold({ taskId: f.task.id, ownerToken: 'tool:c1', targetDir: '/work/repo' })
+  assert.equal(isWriteHeld(f.task.id), true, '前置：投递期间占着写域')
+  const outcome = reporter.report({ taskId: f.task.id, stopReason: 'aborted' })
+  assert.equal(outcome.to, 'cancelled')
+  assert.equal(isWriteHeld(f.task.id), false, '终态结算必须释放写占位，否则同目录新任务会被误拦')
+  f.db.close()
 })
 
 // —— P0-1：配了 checks 的任务，自然结束不得绕过验收 ——

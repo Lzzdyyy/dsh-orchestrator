@@ -21,6 +21,8 @@ import { applyReleasePlan } from './task/commit.js'
 import { CHAIN_AUTO_NOTICE } from './copy.js'
 // P0-1：配了可执行验收的任务，自然结束也要有「本轮通过」的证据才能落 delivered（见 acceptanceGapOf）。
 import { acceptanceGapOf } from './acceptance.js'
+// 写占位默认走真实现（与 closeDelivered 同源）：没注入端口时也要真的强清，而不是静默不生效。
+import { releaseWriteHold as defaultReleaseWriteHold } from './write/hold.js'
 import { workspaceIndexSavedKey } from './workspace/scan.js'
 import { captureLastMessage, messageText, summarizeText } from './last-message.js'
 import { statusLabel } from './state.js'
@@ -82,9 +84,8 @@ export function createSettlementReporter({
   onTerminal = () => {},
   completeGoal,
   clearGoal,
-  releaseWriteHold = () => {},
+  releaseWriteHold = defaultReleaseWriteHold,
   cleanupWorktree = () => {},
-  removeFromQueue = () => {},
   senderOf = () => undefined,
   // 记忆生命周期：自动沉淀（done → lesson）也要用同一个状态事实 TTL 口径，
   // 否则 memoryStateTtlDays 只对 memory_note 生效、对自动经验不生效（两份口径）。
@@ -135,7 +136,6 @@ export function createSettlementReporter({
     } catch { /* goal 收口失败不影响已落库的结算 */ }
   }
   const releasePorts = {
-    queue: op => removeFromQueue(op.taskId),
     writeHold: op => releaseWriteHold(op.taskId),
     writeRoots: op => releaseSession(op.sessionId),
     goal: goalPort,

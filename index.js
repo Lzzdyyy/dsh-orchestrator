@@ -743,6 +743,10 @@ export async function apply(ctx, rawConfig = {}) {
     })
     : undefined
 
+  // 崩溃窗口收敛：状态已落库、但进程在释放持久资源（goal / 检出）之前退出 → 启动时补齐。
+  // 放在启动对账之前：对账把 running 标成 orphaned 时自己会收口一次，收敛若排在后面就会把
+  // 同一任务的 goal / 检出重复清一遍（探活窗口里两边都会看到「台账仍显示占着」）。
+  lifecycle.convergeResources()
   // 启动对账（S2）：running 无活跃子会话 / catalog 查不到 → orphaned，并汇总上报一次；
   // 此时协调者可能还没加载，汇总会保留到 agent/created 再补发。
   await reconciler.reconcile({ coordinatorIds: resolvedCoordinatorIds() })
@@ -751,8 +755,6 @@ export async function apply(ctx, rawConfig = {}) {
       await reportSettle({ taskId: task.id, sessionId: task.session_id, stopReason: 'error', source: 'startup-recovery' })
     }
   }
-  // 崩溃窗口收敛：状态已落库、但进程在释放持久资源（goal / 检出）之前退出 → 启动时补齐。
-  lifecycle.convergeResources()
 
   // 看门狗放在启动对账之后：先让 S2 把「进程重启后没人在跑」的 running 标 orphaned，
   // 剩下的 running 才交给看门狗判断是否空闲（避免同一任务既报丢失又报卡住）。

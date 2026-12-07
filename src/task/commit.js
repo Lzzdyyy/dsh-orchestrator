@@ -42,6 +42,9 @@ export function applyReleasePlan(plan, ports = {}, { onError } = {}) {
  * 状态，重启即空，不需要也无法收敛。只处理 `releases` 状态，且只对台账仍显示「占着」的任务生成计划，
  * 正常收尾过的任务（goal phase=cleared/complete、worktree cleaned）不会被重复打扰。
  *
+ * 装配上要排在启动对账（`src/reconcile.js`）**之前**：对账新标出的 orphaned 会自己收口一次，
+ * 收敛若跑在后面必然看到的还是同一批「台账仍显示占着」，同一任务就被清两遍。
+ *
  * @param {object} options
  * @param {Array} [options.tasks] 台账任务行（调用方用 listTasks 取全量）
  * @param {Record<string, Function>} [options.ports] 同 applyReleasePlan（通常只有 goal / checkout）
