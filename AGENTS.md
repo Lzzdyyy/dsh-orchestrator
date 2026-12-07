@@ -32,6 +32,10 @@
 - **属于契约的结构断言保留**：对外字段名、错误码、事件名、配置键集合、文档与代码同源
   （`test/prompt/copy-consistency.test.js`、`test/tools/tool-migrations.test.js`、`scripts/check-docs.mjs`）——
   它们锁的是接口，不是实现。
+- **不要给技能/提示词正文新增内容断言**：SKILL.md、系统提示词、角色职责都是可读文本，用
+  `readBundledSkill(...).content.includes(...)` 或正则锁某句话，改一个词就红，价值低且增加维护成本。
+  它们的用途与分工写在 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（计划协议见「计划阶段（P8）」），
+  口径冲突靠文档对照与评审发现。注册是否生效由 `BUNDLED_SKILL_NAMES`、预设清单等结构断言覆盖即可。
 
 ## 仍然必须守住的硬约束
 

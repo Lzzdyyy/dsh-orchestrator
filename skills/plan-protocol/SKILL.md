@@ -72,7 +72,8 @@ license: MIT
 - `ruled out`：排除的候选 + 理由。
 
 复现脚本写在临时目录（计划阶段仓库只读），用绝对路径 import 仓库文件；计划阶段允许写 scratch。
-完整发现表、复现脚本、入口矩阵用 `artifact_save` 存成证据产物（如 `plan-evidence`）；
+完整发现表、复现脚本、入口矩阵用 `artifact_save` 存成证据产物，固定名 `plan-evidence`——**先存产物，再 plan_save**。
+计划里出现 `[verified]` 时，没有可用的 `plan-evidence` 产物会被 `plan_save` 拒绝；批准前还会再查一次。
 final-plan 的“验证”小节只写：发现了什么、哪条 `verified`、用什么命令/测试验证。
 
 ## 第 6 步：把分析压进 3–5 个短小节
@@ -93,6 +94,8 @@ final-plan 的“验证”小节只写：发现了什么、哪条 `verified`、�
 - 纯重构：测试零改动；门禁 = 全量测试 + `git diff --exit-code -- test/`（如果仓库有测试目录）+ 构建/体积/文档门禁。
 - 修 bug：先让复现失败，再修，补一条回归用例；门禁 = 新用例 + 全量测试。
 - `task_create.checks` 最多 5 条、默认 120s、上限 600s；全量测试要显式给 `timeoutMs`。
+- `checks` 模板（纯重构）：`[{ "name": "full-test", "command": ["pnpm", "test"], "timeoutMs": 600000 }, { "name": "test-diff", "command": ["git", "diff", "--exit-code", "--", "test/"], "timeoutMs": 120000 }]`；有体积/文档门禁再加 1–2 条。
+- `checks` 模板（修 bug）：`[{ "name": "repro", "command": ["node", "repro.mjs"], "timeoutMs": 120000 }, { "name": "full-test", "command": ["pnpm", "test"], "timeoutMs": 600000 }]`；新增回归用例单独跑。
 - 每阶段可独立回滚；阶段之间不共享未提交的中间状态。
 
 ## 协调者/复核者的五问
@@ -104,6 +107,11 @@ final-plan 的“验证”小节只写：发现了什么、哪条 `verified`、�
 5. 纯重构阶段测试是否零改动？阶段能否独立回滚？
 
 缺任何一项：先 `task_message` 打回补全，不要交给用户拍板。
+
+## 独立复核（阶段 2）
+
+- 计划含 `[verified]` 缺陷、或要改测试：批准前派一条全新只读 `review` 任务，复核计划与实测/实现是否一致（不复用计划或实现会话，避免自证）；复核通过才批。
+- 复核只回答三件事：不变量/接缝是否真的落到唯一写者、测试有没有被削弱或偷改、有没有只加 guard 没消除第二份判据。
 
 ## 反例（不要写）
 

@@ -1,6 +1,6 @@
 // 随包技能统一注册器（0.44.0）：原 grill-me 单技能模块与 orch-guides 批量模块合并后的唯一入口。
-// 两层断言：
-//   1. `skills/grill-me/SKILL.md` 本身格式合规、协议要点齐全（拷问式澄清的九条硬口径）；
+// 锁的是注册行为与格式校验，不锁技能正文措辞（正文可以直接读）。
+//   1. `skills/grill-me/SKILL.md` 的 frontmatter 与文件路径可定位；
 //   2. `src/skill-bundled.js` 把正文注册成**预设作用域**的运行时技能，失败只 warn、不让预设挂载崩。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -38,59 +38,11 @@ test('SKILL.md 格式合规：frontmatter name=kebab / description 必填 / 含 
   assert.ok(skill.path.endsWith('skills/grill-me/SKILL.md') || skill.path.endsWith('skills\\grill-me\\SKILL.md'), skill.path)
 })
 
-test('SKILL.md 协议要点齐全：前沿提问 / 每问带推荐 / 事实自己查 / 决策归用户 / 2 轮 8 问 / 三栏 / T2-T3 / grill≠批准', () => {
-  const { content } = readBundledSkill('grill-me')
-  const required = [
-    ['一次只问一个决定性问题', /一次只问一个决定性问题/],
-    ['每问带我的推荐', /每问必须带我的推荐/],
-    ['事实我自己查', /事实我自己查/],
-    ['决策归用户', /决策归用户/],
-    ['前沿提问', /前沿提问/],
-    ['2 轮 / 8 问上限', /2 轮 \/ 8 问/],
-    ['决策记录三栏', /决策点\s*\|\s*你定的\s*\|\s*影响/],
-    ['与先确认衔接', /先确认/],
-    ['与先计划衔接', /先计划/],
-    ['grill ≠ 批准', /grill ≠ 批准/],
-    ['不替代计划批准', /不替代计划批准|计划批准仍然/],
-    ['停止条件', /停止条件/],
-  ]
-  for (const [label, pattern] of required) assert.match(content, pattern, `技能正文缺「${label}」`)
-  // 归属：灵感来自 Matt Pocock 的 grilling（MIT），措辞重写；不能把 GPL 版本抄进来。
-  assert.match(content, /Matt Pocock/)
-  assert.match(content, /MIT/)
-})
-
-test('karpathy-guidelines 随包：四条准则要点齐全（先想后写 / 最小方案 / 外科手术式改动 / 目标可验证）', () => {
-  const skill = readBundledSkill('karpathy-guidelines')
-  assert.equal(skill.name, 'karpathy-guidelines')
-  assert.ok(skill.description.length > 20, 'description 要能当路由摘要')
-  assert.ok(typeof skill.whenToUse === 'string' && skill.whenToUse.length > 20, 'whenToUse 必填（写码/评审/重构前触发）')
-  for (const pattern of [
-    /## 1\. Think Before Coding/,
-    /## 2\. Simplicity First/,
-    /## 3\. Surgical Changes/,
-    /## 4\. Goal-Driven Execution/,
-    /Karpathy/,
-  ]) {
-    assert.match(skill.content, pattern)
-  }
-})
-
-test('refactor 随包：正文要点齐全（行为不变 / 小步 / 代码坏味道 / 常用操作），两份预设各自可见', () => {
+test('refactor 随包：两份预设各自可见', () => {
   const skill = readBundledSkill('refactor')
   assert.equal(skill.name, 'refactor')
   assert.ok(skill.description.length > 20, 'description 要能当路由摘要')
   assert.ok(typeof skill.whenToUse === 'string' && skill.whenToUse.length > 20, 'whenToUse 必填（重构类任务开工前触发）')
-  for (const pattern of [
-    /## Overview/,
-    /## Refactoring Principles/,
-    /Behavior is preserved/,
-    /## Common Code Smells & Fixes/,
-    /## Common Refactoring Operations/,
-    /Extract Method/,
-  ]) {
-    assert.match(skill.content, pattern)
-  }
   // 协调者预设（不带 config = 全量）与 worker 预设子集都要能注册到 refactor。
   const coordinator = fakeSkillCtx()
   apply(coordinator.ctx)

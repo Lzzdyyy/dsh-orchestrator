@@ -27,7 +27,7 @@
 |---|---|
 | `task_report` | `progress` / `done` / `blocked` / `needs_auth`，可带 `question` / `options` / `artifacts`；失败时用可选 `failure`（tool/code/category/message/exit_code/retryable/action）结构化上报，summary 留一句后果；`done` 落「已交付待确认」，配了 `checks` 的先跑验收、失败拒绝交付；`progress` 会作为进度信号送达（合并 + 同任务水位，追问后的第一条必达） |
 | `task_detail` | 读自己任务的创建详情（只读）：目标全文、验收标准、可执行检查、约束、背景、用户原话、工作目录与权限、前置任务、经验文件、已有产物、最近一次工具失败 |
-| `plan_save` | 计划模式专用：计划正文写入任务产物目录 `docs/<任务名>-<版本>.md`，保留旧版本并更新最新计划路径 |
+| `plan_save` | 计划模式专用：计划正文写入任务产物目录 `docs/<任务名>-<版本>.md`，保留旧版本并更新最新计划路径；计划角色任务校验 3–5 小节结构，含 `[verified]` 时要求先有 `plan-evidence` 证据产物 |
 | `artifact_save` | 执行者专用：`task_id/name/content` 保存自己的 Markdown 阶段文档；固定目录、版本化、调用重放幂等；只读任务也可保存文档但不能修改工作区 |
 
 ### 角色差异（预设层遮挡）
@@ -44,7 +44,7 @@
 ### 只读工具与技能
 
 - **`read_workspace` + 只读子任务**：协调者预设不挂 `tool-fs` / `tool-fs-search`（0.39.x 用户拍板直接关闭），工具表里**没有 `read` / `glob` / `grep`**；文件读取的唯一入口是全局工具 `read_workspace`（工作区 ∪ 已登记产物）。核对子会话说的改动、看 target 里的某个文件、检索代码，都派一条 `sandbox:'readonly'` 子任务去取证，不必也不允许自己整机读。协调者工具表里**没有任何写或命令工具**；直连子代理工具（`subagent_codex` / `subagent_claude_code`）只允许子会话用，协调者不直调。风险与边界见 [LIMITATIONS](LIMITATIONS.md#协调者不读整机文件readglobgrep-已移除)。
-- **`skill` + 随包技能**：插件随包发 `skills/`（清单见 `src/skill-bundled.js`：grill-me、5 个编排指引、karpathy-guidelines、refactor），注册模块 `@wjj865-code/dsh-orchestrator/skill-bundled` 在**预设作用域**里调 `ctx.skills.register`——协调者预设挂清单全量，worker 预设只挂通用子集（`karpathy-guidelines` 写码行为准则 + `refactor` 重构，按任务类型路由），不在清单里的技能目录里看不到。grill-me 是多轮**前沿提问**的澄清协议：一次只问一个决定性问题、每问带推荐、事实自己查、决策归用户、最多 **2 轮 8 问**、最后给一张「决策点｜你定的｜影响」三栏决策记录。**grill ≠ 批准**：澄清完仍要按闸门确认，计划批准只能由用户拍板。目录里除了随包技能，还有**用户本地全局技能**与项目技能根——0.35.0 起协调者预设补挂 `skill-filesystem`（宿主把本地技能发现下放给预设），否则主会话只看得见宿主内置技能（详见 [ARCHITECTURE](ARCHITECTURE.md#协调者只读工具与-grill-me-技能0260t-48e8ce06)）。
+- **`skill` + 随包技能**：插件随包发 `skills/`（清单见 `src/skill-bundled.js`：grill-me、5 个编排指引、plan-protocol、karpathy-guidelines、refactor），注册模块 `@wjj865-code/dsh-orchestrator/skill-bundled` 在**预设作用域**里调 `ctx.skills.register`——协调者预设挂清单全量，worker 预设只挂通用子集（`karpathy-guidelines` 写码行为准则 + `plan-protocol` 计划/找 bug 的机制分析与证据分级 + `refactor` 重构，按任务类型路由），不在清单里的技能目录里看不到。grill-me 是多轮**前沿提问**的澄清协议：一次只问一个决定性问题、每问带推荐、事实自己查、决策归用户、最多 **2 轮 8 问**、最后给一张「决策点｜你定的｜影响」三栏决策记录。**grill ≠ 批准**：澄清完仍要按闸门确认，计划批准只能由用户拍板。目录里除了随包技能，还有**用户本地全局技能**与项目技能根——0.35.0 起协调者预设补挂 `skill-filesystem`（宿主把本地技能发现下放给预设），否则主会话只看得见宿主内置技能（详见 [ARCHITECTURE](ARCHITECTURE.md#协调者只读工具与-grill-me-技能0260t-48e8ce06)）。
 - **不挂 `working_directory`**：这个宿主全局工具会把**协调者会话的 cwd** 改掉，而 cwd 是指挥锚（`task_create` 不给 `target` 时子会话继承它、工作区/写域判定与项目记忆键推断都以它为准），会话内切目录会让锚点静默漂移。协调者读产物用 `read_workspace`，不需要切目录。
 - `present` 与 `schedule_*` 是协调者预设自带的宿主原生工具，不计入上面 14 个。
 

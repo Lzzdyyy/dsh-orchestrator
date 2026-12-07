@@ -18,8 +18,7 @@ const BUILTIN_ROLES = Object.freeze([
     id: 'plan',
     name: '计划',
     responsibility: '只读探索后交一份可执行计划：先做不变量/入口/接缝分析与证据分级，'
-      + '再写现状、步骤、风险、验收标准、待拍板项；'
-      + '用 plan_save 落计划，遇到堵塞项如实报 blocked。不实现、不自批。',
+      + '再按计划模式提示的正文口径写计划；用 plan_save 落计划，遇到堵塞项如实报 blocked。不实现、不自批。',
     effortPreference: EFFORT_DELIBERATE,
     sandbox: 'write',
     gate: 'plan',
@@ -62,7 +61,8 @@ const BUILTIN_ROLES = Object.freeze([
   Object.freeze({
     id: 'review',
     name: '复核',
-    responsibility: '独立只读复核：不改代码、不给自己签发通过；逐条区分阻断项、建议项与误报，并给出依据。',
+    responsibility: '独立只读复核：按计划与实测/实现对照，不改代码、不给自己签发通过；'
+      + '逐条区分阻断项、建议项与误报，并给出依据。',
     effortPreference: EFFORT_DELIBERATE,
     sandbox: 'readonly',
     gate: 'none',
