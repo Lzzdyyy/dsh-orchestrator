@@ -7,6 +7,7 @@ import {
   CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered, closeReasonLabel, createDeliveredSweeper,
   findExpiredDelivered,
 } from '../../src/delivered.js'
+import { __resetHolds, acquireWriteHold, releaseWriteHold } from '../../src/write/hold.js'
 import { tempDir, sampleBrief } from '../helpers.js'
 
 const MINUTE = 60_000
@@ -168,6 +169,27 @@ test('createDeliveredSweeper：timeoutMinutes 跟随 config，巡检异常只告
   assert.deepEqual(broken.sweep(), { checked: 0, closed: [], skipped: 'error' })
   assert.equal(warnings.length, 1)
   broken.stop()
+})
+
+test('createDeliveredSweeper：投递在途（写域占位）时不收终态，占位释放后下一轮再收', async () => {
+  const db = await openLedger(tempDir())
+  __resetHolds()
+  const task = await deliveredTask(db, { at: Date.now() - 61 * MINUTE, title: '追问在途' })
+  const sweeper = createDeliveredSweeper({ db, config: { deliveredTimeoutMinutes: 60 }, intervalMs: 5 })
+  // 追问/续跑投递期间 hold 是「投递在途」的唯一表达（closeDelivered 会无 token 强清占位）。
+  acquireWriteHold({ taskId: task.id, ownerToken: 'tool:in-flight' })
+  try {
+    const during = sweeper.sweep()
+    assert.deepEqual(during.closed, [], '在途投递期间不把任务收成 done')
+    assert.equal(getTask(db, task.id).status, 'delivered')
+  } finally {
+    releaseWriteHold(task.id, 'tool:in-flight')
+  }
+  const after = sweeper.sweep()
+  assert.deepEqual(after.closed, [task.id], '占位释放后下一轮巡检照常收')
+  assert.equal(getTask(db, task.id).status, 'done')
+  sweeper.stop()
+  db.close()
 })
 
 test('默认超时是 60 分钟（配置缺省时按它判过期）', async () => {

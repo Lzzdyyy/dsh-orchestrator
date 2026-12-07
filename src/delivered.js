@@ -12,7 +12,7 @@ import { statusLabel } from './state.js'
 // 链式自动放行（默认行为）：交付钩子要知道「有没有 waiting_dep 下游在等」——判据只读台账。
 import { listWaitingDependents } from './deps.js'
 // S10'：close（确认交付）是终态动作，允许强清该任务的写域占位（owner token 只用于在途投递的 finally）。
-import { releaseWriteHold as defaultReleaseWriteHold } from './write/hold.js'
+import { isWriteHeld as defaultIsWriteHeld, releaseWriteHold as defaultReleaseWriteHold } from './write/hold.js'
 // 统一资源释放：确认交付是「delivered → done」，释放计划由 task/resources 的纯策略生成。
 import { planRelease, sessionIdOf } from './task/resources.js'
 import { applyReleasePlan } from './task/commit.js'
@@ -252,6 +252,8 @@ export function createDeliveredSweeper({
   releaseWriteHold,
   cleanupWorktree,
   pump,
+  // 投递在途的唯一判据就是写域占位（追问/续跑/批准在 guard 与真正投递之间占住目标）。
+  isWriteHeld = defaultIsWriteHeld,
   now = () => Date.now(),
   intervalMs = DELIVERED_SWEEP_INTERVAL_MS,
   onWarn = () => {},
@@ -268,6 +270,10 @@ export function createDeliveredSweeper({
     }
     const closed = []
     for (const task of expired) {
+      // 投递在途（追问 / 续跑正 await send）时不收终态：closeDelivered 会无 token 强清占位，
+      // 于是台账 done 而子会话还在写、同目录还能再建任务。等这一轮投递落地，下一轮巡检再收
+      // （hold TTL 120s + 30s 心跳，最多延后两分钟左右）。
+      if (isWriteHeld(task.id)) continue
       const result = closeDelivered({
         db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout',
         releaseSession, completeGoal, releaseWriteHold, cleanupWorktree, pump, logger,

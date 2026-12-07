@@ -238,6 +238,15 @@ export function createTaskMessageTool(deps) {
       // 通知水位、立刻送达（判据在 task_report → notify.push 的 answeredFollowup）。
       markReportExpected(db, task.id)
       const current = getTask(db, task.id)
+      // 投递在途时交付确认超时巡检可能已经把任务收成 done（sweep 已跳过在途投递，这里是兜底）：
+      // done 不在 RESUME_STATUS 里，状态不会被改回 running——如实留一条审计，别让回执假装一切正常。
+      if (current.status === 'done') {
+        log('task.followup.closed-before-send', {
+          taskId: task.id,
+          sessionId: task.session_id,
+          detail: { closeReason: current.close_reason, callId: exec?.callId },
+        })
+      }
       // 「等你确认」状态收到续派：计划任务上只是「讨论/修订」，**不是批准**（P0-4）。
       const wasWaiting = WAITING_STATUS.has(current.status)
       // 「已交付待确认」上的追问：投递成功即回到 running，复用同一个子会话（可写根没释放，仍能写）。

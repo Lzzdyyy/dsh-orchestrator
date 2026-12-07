@@ -9,6 +9,7 @@ import { createTools } from '../../src/tools.js'
 import { createSettlementReporter } from '../../src/settlement.js'
 import { createNotifier } from '../../src/notify.js'
 import { DELIVERED_HINT } from '../../src/copy.js'
+import { CLOSE_REASONS, closeDelivered } from '../../src/delivered.js'
 import { createQueue } from '../../src/queue.js'
 import { createSubagentDispatcher } from '../../src/dispatch.js'
 import { WRITE_DOMAIN_DENIED } from '../../src/action-errors.js'
@@ -834,6 +835,29 @@ test('task_message：正常写 followup 并投递，attempts +1', async () => {
   assert.deepEqual(kinds, ['brief', 'followup'])
   const meta = JSON.parse(db.prepare("SELECT meta_json FROM messages WHERE task_id = ? AND kind = 'followup'").get(task.id).meta_json)
   assert.equal(meta.delivery, 'delivered', '投递成功后 followup 标 delivered（详情抽屉显示已投递）')
+  db.close()
+})
+
+test('task_message：投递在途时任务被超时巡检收成 done → 记审计事件，不把终态改回 running', async () => {
+  const events = []
+  const { db, dispatcher, tools } = await setup({ logger: { log: (event, fields) => events.push([event, fields]) } })
+  await call(tools, 'task_create', sampleBrief({ title: '竞态', target: tempDir() }))
+  const task = listTasks(db)[0]
+  // 追问「已交付待确认」的任务：投递在途时超时巡检把它收成 done（hold 之外的那条竞态）。
+  transition(db, task.id, 'delivered')
+  const deliver = dispatcher.sendReliable.bind(dispatcher)
+  // 模拟追问 await 投递的窗口里，交付确认超时巡检把这条任务收成 done。
+  dispatcher.sendReliable = async (...args) => {
+    closeDelivered({ db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout' })
+    return deliver(...args)
+  }
+  const receipt = await call(tools, 'task_message', { task_id: task.id, message: '继续' })
+  assert.match(receipt, /已把消息追加/, '投递已是事实，回执照旧')
+  assert.equal(getTask(db, task.id).status, 'done', '已关闭的任务不被改回进行中')
+  const hits = events.filter(([event]) => event === 'task.followup.closed-before-send')
+  assert.equal(hits.length, 1, '台账已 done 时留一条审计事件')
+  assert.equal(hits[0][1].taskId, task.id)
+  assert.equal(hits[0][1].detail.closeReason, 'timeout')
   db.close()
 })
 
