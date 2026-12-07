@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.55.0（2026-12-08）—— plan-protocol 机制分析技能 + 执行回流
+
+**一句话**：把计划前的机制分析做成随包技能——先列不变量、入口矩阵与接缝，再把分析压成 3–5 小节计划；完整证据放 `plan-evidence`，执行后用 `plan-corrections` 回流偏差。工具层不新增硬门禁，结构与证据靠技能提示与复核。
+
+**改了什么**（三个提交：`2f17029` / `80622f4` / `540f445`）：
+- **plan-protocol 技能**（`2f17029`）：新增 `skills/plan-protocol`，覆盖不变量表、入口矩阵、接缝 → 统一方案、证据分级（`verified` / `mechanism` / `static` / `ruled out`）、分阶段 `checks` 与纯重构/修 bug 模板；worker 技能子集加入 `plan-protocol`，W1 提示计划/重构/找 bug 任务先加载。
+- **结构与证据门禁试做后回退**（`80622f4` → `540f445`）：曾对计划角色校验 3–5 小节、对 `[verified]` 强制 `plan-evidence`，并在批准前重读复核；按「少门禁、提示词优先」回退——删除 `src/plan-format.js`、`PLAN_APPROVE_PLAN_INVALID` 与相关测试，`plan_save` 只做长度/清洗，批准不解析正文。
+- **执行回流**（`540f445`）：`plan-protocol` / `approval-flow` 约定执行后把偏差写进固定名 `plan-corrections`（原前提 / 实测 / 判定 / 回滚），收尾用 `memory_note` 沉淀、下一轮计划先 `context` 召回；协调者交付时软核对，不拦交付。
+- 版本：root 0.54.0 → 0.55.0（`README.md` 四处版本点位同步）；`engines.dsh` 基线未动。
+
+**验证**：`pnpm test` 全绿（1790 tests / 1784 pass / 0 fail / 6 skipped，含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`pnpm run check:version` 核对 0.55.0 的 package.json / CHANGELOG 首条 / README 四处点位一致。`npm publish` 交给 release workflow（推 `v0.55.0` tag 触发），本地不发布。
+
 ## 0.54.0（2026-12-07）—— task_create.role 改为必填 + 统一资源释放模型 + 计划正文口径
 
 **一句话**：本版有两处对外口径变化——`task_create.role` 从可选改为必填（继承协调者需显式传 `"inherit"`），以及计划角色按 Codex final-plan 模式写计划；内部主线是把任务占用资源的释放统一成一张纯函数策略表，所有终态出口走同一个释放计划。
