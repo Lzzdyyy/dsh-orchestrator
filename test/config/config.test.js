@@ -426,8 +426,8 @@ test('协调者挂随包技能全量 + 本地技能发现：skill-filesystem / s
   assert.equal(workerRegister.length, 1, 'worker 预设应恰好一行 skill-bundled（只注册子集）')
   const workerRegisterText = workerRegister[0].lines.join('\n')
   assert.match(workerRegisterText, /name:\s*'@wjj865-code\/dsh-orchestrator\/skill-bundled'/)
-  // 路由口径：重构类任务走 refactor，其余走 karpathy-guidelines；两者都必须下放给子会话。
-  assert.match(workerRegisterText, /skills:\s*\n\s+- karpathy-guidelines\n\s+- refactor/, 'worker 注册 karpathy-guidelines + refactor')
+  // 路由口径：计划/重构/找 bug 先走 plan-protocol，重构实现阶段走 refactor，其余走 karpathy-guidelines；都必须下放给子会话。
+  assert.match(workerRegisterText, /skills:\s*\n\s+- karpathy-guidelines\n\s+- plan-protocol\n\s+- refactor/, 'worker 注册 karpathy-guidelines + plan-protocol + refactor')
   assert.doesNotMatch(workerRegisterText, /grill-me|orch-|dispatch-gates|approval-flow/, '编排指引不得下放给子会话')
   // 两份预设都可见：协调者不带 config = BUNDLED_SKILL_NAMES 全量，清单里必须有 refactor 且 karpathy 未移除。
   assert.ok(BUNDLED_SKILL_NAMES.includes('refactor'), '协调者全量清单缺 refactor：只 warn 跳过 = 协调者看不到该技能')

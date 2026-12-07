@@ -51,13 +51,13 @@ test('模板带 planning 组：cordis:group + isolate.planMode + plan-mode 行 +
   assert.match(planMode.config.section, /假设与默认值/)
 })
 
-test('工具面与技能子集按 worker 预设：preset-tools 遮挡式 deny/keep、skill-bundled 两个技能', () => {
+test('工具面与技能子集按 worker 预设：preset-tools 遮挡式 deny/keep、skill-bundled 三个技能', () => {
   const definition = buildRolePresetDefinition(role)
   const presetTools = rowOf(definition, 'preset-tools')
   assert.equal(presetTools.name, '@wjj865-code/dsh-orchestrator/preset-tools')
   assert.deepEqual(presetTools.config.deny, ['capability_pack', 'model_routes', 'role_manage'])
   assert.deepEqual(presetTools.config.keep, ['context', 'task_detail', 'task_report', 'memory_note'])
-  assert.deepEqual(rowOf(definition, 'skill-bundled').config.skills, ['karpathy-guidelines', 'refactor'])
+  assert.deepEqual(rowOf(definition, 'skill-bundled').config.skills, ['karpathy-guidelines', 'plan-protocol', 'refactor'])
 })
 
 test('平台条件行用 process.platform 算出的布尔（不用 JsExpr）', () => {

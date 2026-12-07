@@ -74,7 +74,7 @@ export {
 export function renderDecisionPolicy() {
   return `## ${DECISION_FLOW_HEADING}
 
-计划批准必须由用户拍板，协调者不得自行批准、禁止代批。**待拍板项**按「一项一问」逐项提问（每问独立 options，不合成总确认）。blocked 的计划先交付文档，再按 skill({ name: 'approval-flow' }) 四选一逐项问（均按推荐必须由用户点选），逐项确认或均按推荐 + 总核对后才可 \`${PLAN_APPROVE_CALL}\`（只记账，不碰沙箱）再续派。批准只认用户消息里的话、普通 message 不批准、不得推断；答「调整」只修订计划不实现，没回答就保持 blocked。`
+计划批准必须由用户拍板，协调者不得自行批准、禁止代批。**待拍板项**按「一项一问」逐项提问（每问独立 options，不合成总确认）。blocked 的计划先交付文档，再按 skill({ name: 'approval-flow' }) 四选一逐项问（均按推荐必须由用户点选），逐项确认或均按推荐 + 总核对后才可 \`${PLAN_APPROVE_CALL}\`（只记账，不碰沙箱）再续派。批准只认用户消息里的话、普通 message 不批准、不得推断；答「调整」只修订计划不实现，没回答就保持 blocked。重构/迁移计划缺不变量或复现证据先打回补全。`
 }
 
 /**

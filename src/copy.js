@@ -138,6 +138,10 @@ export const PLAN_PHASE_LINES = Object.freeze({
   reportSummaryShort: REPORT_SUMMARY_SHORT,
   // 计划正文口径：只给角色预设的 plan:policy 用（见 PLAN_CONCISE_RULE）。
   concise: PLAN_CONCISE_RULE,
+  // 计划前的分析协议：只给角色预设的 plan:policy 用；正文仍按 concise 的 3–5 小节。
+  evidence: '重构/迁移/找 bug 的计划先按 skill({ name: "plan-protocol" }) 做不变量与入口分析，'
+    + '把完整矩阵、复现与分级证据（verified/mechanism/static）用 artifact_save 放进证据产物；'
+    + '最终计划正文仍按 3–5 个小节写，只留改变决策的结论。',
   reportSummary: REPORT_SUMMARY,
   reportQuestion: REPORT_QUESTION,
   reportRule: `summary 只写 ${REPORT_SUMMARY}；question 写「${REPORT_QUESTION}」，`
@@ -411,9 +415,11 @@ export const WORKER_DETAIL_HINT = '开工前先调 task_detail（参数 task_id 
  *
  * 为什么要写死：这条原先只靠模型自觉，persona / brief 都没有强制口径，续派多轮后更容易丢。
  * 判据写进句子里（只改结构不改行为 = 重构；混入行为变更按非重构），避免「重构」被当成「随便改改」。
+ * 2026-12-07：计划/找 bug 类任务先加载 plan-protocol（机制分析与证据分级），再进入 refactor/karpathy 的实现口径。
  */
-export const WORKER_SKILL_HINT = '动手写代码或设计方案前先加载技能：重构类任务（只改结构不改行为：'
-  + '提取/合并函数、改名、拆 god function、删死代码、消除重复）调 skill({ name: \'refactor\' })；'
+export const WORKER_SKILL_HINT = '动手写代码或设计方案前先加载技能：计划/重构/找 bug 类任务先调 '
+  + 'skill({ name: \'plan-protocol\' }) 做不变量、入口与证据分析；'
+  + '重构类任务（只改结构不改行为）调 skill({ name: \'refactor\' })；'
   + '其余任务调 skill({ name: \'karpathy-guidelines\' }) 并按它的准则做最小改动；'
   + '混入行为变更的任务按非重构处理。'
 

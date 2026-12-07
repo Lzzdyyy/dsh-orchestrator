@@ -17,7 +17,8 @@ const BUILTIN_ROLES = Object.freeze([
   Object.freeze({
     id: 'plan',
     name: '计划',
-    responsibility: '只读探索后交一份可执行计划：现状、步骤、风险、验收标准、待拍板项；'
+    responsibility: '只读探索后交一份可执行计划：先做不变量/入口/接缝分析与证据分级，'
+      + '再写现状、步骤、风险、验收标准、待拍板项；'
       + '用 plan_save 落计划，遇到堵塞项如实报 blocked。不实现、不自批。',
     effortPreference: EFFORT_DELIBERATE,
     sandbox: 'write',
@@ -52,8 +53,8 @@ const BUILTIN_ROLES = Object.freeze([
   Object.freeze({
     id: 'refactor',
     name: '重构',
-    responsibility: '只改结构不改行为：先记基线（测试/可观察行为），小步推进、每步可回滚；'
-      + '不顺手加功能、不改公开契约。',
+    responsibility: '只改结构不改行为：先证明结构问题（同一判据有几份来源/写者）、记基线（测试/可观察行为），'
+      + '再按机制统一、小步推进、每步可回滚；不顺手加功能、不改公开契约。',
     effortPreference: EFFORT_EXECUTE,
     sandbox: 'write',
     gate: 'none',

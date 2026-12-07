@@ -38,6 +38,9 @@ const PLAN_POLICY_SECTION = [
   '## 计划正文写法（Codex 计划模式）',
   PLAN_PHASE_LINES.concise,
   '',
+  '## 计划前的机制分析',
+  PLAN_PHASE_LINES.evidence,
+  '',
   `- 计划用 ${PLAN_PHASE_LINES.saveCall} 落盘（${PLAN_PHASE_LINES.saveEntry}），再用 ${PLAN_PHASE_LINES.reportCall} 交回：${PLAN_PHASE_LINES.reportRule}`,
   `- ${EXIT_PLAN_MODE_DENIAL}`,
   `- ${PLAN_PHASE_LINES.resume}`,
@@ -47,7 +50,7 @@ const PLAN_POLICY_SECTION = [
 const WORKER_DENY_TOOLS = Object.freeze(['capability_pack', 'model_routes', 'role_manage'])
 const WORKER_KEEP_TOOLS = Object.freeze(['context', 'task_detail', 'task_report', 'memory_note'])
 /** worker 预设只挂「通用编码行为」这一组随包技能（编排指引是协调者专属）。 */
-const WORKER_SKILLS = Object.freeze(['karpathy-guidelines', 'refactor'])
+const WORKER_SKILLS = Object.freeze(['karpathy-guidelines', 'plan-protocol', 'refactor'])
 
 /**
  * 生成角色预设定义（`agentPresets.register()` 的入参形状）。

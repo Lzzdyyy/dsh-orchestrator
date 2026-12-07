@@ -237,6 +237,7 @@
             config:
               skills:
                 - karpathy-guidelines
+                - plan-protocol
                 - refactor
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
