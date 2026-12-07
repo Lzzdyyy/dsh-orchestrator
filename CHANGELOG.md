@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.54.0（2026-12-07）—— task_create.role 改为必填 + 统一资源释放模型 + 计划正文口径
+
+**一句话**：本版有两处对外口径变化——`task_create.role` 从可选改为必填（继承协调者需显式传 `"inherit"`），以及计划角色按 Codex final-plan 模式写计划；内部主线是把任务占用资源的释放统一成一张纯函数策略表，所有终态出口走同一个释放计划。
+
+**改了什么**（四个提交：`c104687` / `d2b8ecc` / `ee4a714` / `be01adf`）：
+- **统一资源模型与释放计划**（`c104687`）：新增 `src/task/resources.js`（`heldResources` / `resourceAction` / `planRelease` 纯策略）与 `src/task/commit.js`（`applyReleasePlan` / 启动收敛 `convergeReleaseResources`）；写占位、可写根、goal、检出等资源由同一张表决定 `done/failed/cancelled/orphaned/delivered` 时怎么放，`delivered` 只做半收尾（只放写根）。结算、交付、对账、生命周期、面板与工具出口全部改为消费释放计划。
+- **释放口径对齐**（`d2b8ecc`）：内存队列位不纳入持久资源表（由 queue 自己在派发/停止时移除）；写根释放走既有 `releaseSession` / `releaseTaskSession` 包装；`releaseWriteHold` 默认实现改成真实释放；启动收敛排在对账之前，避免同一任务被清两遍。
+- **`task_create.role` 改为必填**（`ee4a714`）：省略或空串直接拒建（错误码 `role-required`，审计事件 `task.create.rejected`），不再默认继承协调者；要继承必须显式传 `role: "inherit"`，行为与旧默认一致（worker 预设、可写、无门禁）。内置角色与配置角色仍按原规则解析。
+- **计划正文口径**（`be01adf`）：`PLAN_CONCISE_RULE` 按 Codex final-plan 规则重写（决策完备、形式紧凑，固定 3–5 个短小节，决策点与假设/默认值单列），只放在角色预设的 `plan:policy`，计划角色进入计划模式即可见；`task_detail` 不再重复格式说明。
+- 版本：root 0.53.2 → 0.54.0（`README.md` 四处版本点位同步）；`engines.dsh` 基线未动。
+
+**验证**：`pnpm test` 全绿（1802 tests / 1796 pass / 0 fail / 6 skipped，含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`pnpm run check:version` 核对 0.54.0 的 package.json / CHANGELOG 首条 / README 四处点位一致。`npm publish` 交给 release workflow（推 `v0.54.0` tag 触发），本地不发布。
+
 ## 0.53.2（2026-12-07）—— 写入路径 / 状态集合 / 配置钳制各归一处，附面板与工具缺陷修复
 
 **一句话**：本版主线是内部口径单源化——写域路径判定、状态集合包装、配置钳制、脚本公共层各自收敛到唯一定义，几个模块级可变态改为实例态；对外行为基本不变，另修了一批面板 / 工具层与写域 hold 的实际缺陷（每条都先补红用例再改实现）。
