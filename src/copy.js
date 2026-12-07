@@ -102,15 +102,20 @@ const NO_DIRECT_HUMAN = '子会话没有直接人类，批准会悬空'
 const SCRATCH_TEXT = '临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）'
 
 /**
- * 计划正文的简洁口径（Codex 式可自检锚点，**不设字数上限**）：只在这里定义一次，只由
- * `PLAN_FIRST_DETAIL`（L3 计划阶段说明）引用——工具描述与 schema 只留参数语义，不带文风。
+ * 计划正文口径（对齐 Codex 计划模式的 final-plan 规则）：目标不是「写短」，而是
+ * **决策完备、形式紧凑**——实现者拿到不用再做决定，审阅者只读高信号信息。
+ * 只在这里定义一次；只由角色预设的 plan:policy（计划阶段系统提示）引用——
+ * 那才是计划角色实际看到的口径，不依赖它主动调用 task_detail。
  */
-export const PLAN_CONCISE_RULE = '正文求简洁（可自检锚点，不设字数上限）：3–5 个短小节（现状 / 关键改动 / 验证 / 假设，范围边界不必要时不单列）；'
-  + '步骤一句一事、每句不超过 5–7 个词；路径最多 3 个，除非多写才能避免误改；'
-  + 'bullet 写短句、不加解释性子 bullet；按子系统或行为归并，不逐文件罗列；'
-  + '不写分支逐条逻辑、重复的不变量与「不受影响」的清单，不为简单任务凑步骤；'
-  + '计划必须决策完备、不留待定给实现者，假设与默认值单列；用户要求更细再展开。'
-  + '不逐字贴代码、不留 TBD 占位（步骤级即可）；本插件的计划以本句为准，通用「写计划」技能要求「每步贴完整代码」时不适用。'
+export const PLAN_CONCISE_RULE = [
+  '**决策完备、形式紧凑**（不设字数上限，按下面的锚点控详略）：实现者拿到不用再做决定，审阅只读高信号信息。',
+  '- 结构：一句话标题 + 3–5 个短小节（概要 / 关键改动 / 验证 / 假设与默认值）；范围边界确实重要才单列，简单任务不凑小节。',
+  '- 关键改动按子系统或行为归并成几条 bullet，写清接口 / 数据 / 默认值等决策点，对外 API / 类型变更必须写；路径最多点 3 个且只在能避免误改时点，不逐文件、不逐符号罗列。',
+  '- 不写逐分支逻辑、重复的不变量、不受影响的清单、无关边界与发布细节；不贴代码、不留 TBD。',
+  '- 假设与默认值单列：没被问到的取舍直接给默认值并写明，不留待定给实现者。',
+  '- 验证写场景级用例（行为 / 场景），不写「跑测试」这类空话。',
+  '本口径优先于通用「写计划」技能的粒度要求（如要求每步贴完整代码）；用户明确要求更细时再展开。',
+].join('\n')
 
 /**
  * 计划阶段（planFirst）的原子句：下面所有对外文案都从这里拼，别再各写一份。
@@ -131,7 +136,7 @@ export const PLAN_PHASE_LINES = Object.freeze({
   saveEntry: '计划用 plan_save、阶段报告用 artifact_save：路径固定、不接受自定义路径、禁止逃逸，也不要用 write/edit/pwsh 硬写。',
   reportCall: 'task_report 报 blocked',
   reportSummaryShort: REPORT_SUMMARY_SHORT,
-  // 计划正文的简洁口径：只给 L3 计划阶段说明用（见 PLAN_CONCISE_RULE）。
+  // 计划正文口径：只给角色预设的 plan:policy 用（见 PLAN_CONCISE_RULE）。
   concise: PLAN_CONCISE_RULE,
   reportSummary: REPORT_SUMMARY,
   reportQuestion: REPORT_QUESTION,
@@ -149,7 +154,6 @@ export const PLAN_FIRST_DETAIL = [
   PLAN_PHASE_LINES.explore,
   `- 探索完先落盘计划：调 ${PLAN_PHASE_LINES.saveCall} 把计划正文（Markdown）写入${planDocPathText()}，插件自动登记为任务产物。`
     + PLAN_PHASE_LINES.saveEntry,
-  `- 计划正文口径：${PLAN_PHASE_LINES.concise}`,
   `- 再用 ${PLAN_PHASE_LINES.reportCall} 上报：${PLAN_PHASE_LINES.reportRule}`,
   PLAN_PHASE_LINES.options,
   `- ${PLAN_PHASE_LINES.noExitPlanMode}`,

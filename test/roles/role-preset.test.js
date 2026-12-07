@@ -44,6 +44,11 @@ test('模板带 planning 组：cordis:group + isolate.planMode + plan-mode 行 +
   assert.match(planMode.config.section, /plan_save/)
   assert.match(planMode.config.section, /task_report/)
   assert.match(planMode.config.section, /exit_plan_mode/)
+  // 计划正文写法必须在计划模式的系统提示里，不能只放在需要主动调用的 task_detail。
+  assert.match(planMode.config.section, /计划正文写法/)
+  assert.match(planMode.config.section, /决策完备、形式紧凑/)
+  assert.match(planMode.config.section, /3–5 个短小节/)
+  assert.match(planMode.config.section, /假设与默认值/)
 })
 
 test('工具面与技能子集按 worker 预设：preset-tools 遮挡式 deny/keep、skill-bundled 两个技能', () => {

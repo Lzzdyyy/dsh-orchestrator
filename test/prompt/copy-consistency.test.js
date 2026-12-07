@@ -405,6 +405,7 @@ test('文案单源：计划/交付/完整访问的原子句只在 src/copy.js �
     '计划文档绝对路径 + 待拍板问题清单',
     '不要自行宣告任务结束',
     'danger-full-access：文件沙箱不限制写入',
+    '决策完备、形式紧凑',
   ]
   for (const marker of markers) {
     assert.deepEqual(filesWith(marker), ['copy.js'], `「${marker}」在其它模块又写了一份（应引用 src/copy.js）`)

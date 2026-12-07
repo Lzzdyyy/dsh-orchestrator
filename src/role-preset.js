@@ -26,11 +26,18 @@ const WORKER_IDENTITY = '你是 dsh-orchestrator 的任务执行者，在目标�
 /**
  * 本插件自己的 `plan:policy` 文本（不复刻宿主英文段）：与 `src/dispatch/plan-mode.js` 的 exit_plan_mode guard、
  * `src/tools/plan-save.js` 的唯一写入口、显式批准口径同源（原子句全部来自 `src/copy.js`，不另写一份）。
+ *
+ * 计划正文写法只放在这里：本段是计划模式激活时的系统提示，计划角色一定看得到，
+ * 不依赖它主动调用 task_detail。
  */
 const PLAN_POLICY_SECTION = [
   '你现在处于计划模式：只做探索与计划，不执行实现。',
   PLAN_PHASE_LINES.explore,
   `- ${PLAN_PHASE_LINES.sandbox}`,
+  '',
+  '## 计划正文写法（Codex 计划模式）',
+  PLAN_PHASE_LINES.concise,
+  '',
   `- 计划用 ${PLAN_PHASE_LINES.saveCall} 落盘（${PLAN_PHASE_LINES.saveEntry}），再用 ${PLAN_PHASE_LINES.reportCall} 交回：${PLAN_PHASE_LINES.reportRule}`,
   `- ${EXIT_PLAN_MODE_DENIAL}`,
   `- ${PLAN_PHASE_LINES.resume}`,
