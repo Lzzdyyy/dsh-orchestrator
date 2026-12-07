@@ -21,6 +21,13 @@ import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from '../role-service.js'
 import { INDEX_TITLE } from '../workspace/scan.js'
 import { objectSchema, str, strList } from '../tool-kit.js'
 
+/**
+ * `task_create.role` 的保留值：显式表示「继承协调者当前 worker / 预设」，不是角色 id。
+ * 现在只有这一处定义（参数面）。等 zod / TS 落地后作为 role 参数联合类型的成员，
+ * 由类型层承担「角色表不能占用该 id」的约束，不再在各调用点手写校验。
+ */
+export const ROLE_INHERIT = 'inherit'
+
 /** `task_create` 的 schema 真源（工具描述在 tools.js，因为那不是「参数面」）。 */
 export const TASK_CREATE_SCHEMA = objectSchema({
   title: str('一句话任务名，卡片上显示'),
@@ -33,7 +40,8 @@ export const TASK_CREATE_SCHEMA = objectSchema({
     }),
     required: ['provider', 'model'],
   },
-  role: str('可选：专家角色 id（配置键 roles 定义；只给职责与默认路由，不是会话角色）'),
+  role: str('必填：专家角色 id（配置键 roles 定义；只给职责与默认路由，不是会话角色）。'
+    + `要沿用协调者当前 worker / 预设时显式传 "${ROLE_INHERIT}"——省略或空串一律拒绝`),
   constraints: strList('约束，可空'),
   acceptance: strList('验收标准，至少一条'),
   checks: {
@@ -95,8 +103,8 @@ export const TASK_CREATE_SCHEMA = objectSchema({
   worktreeMode: str('"new"（默认，新建检出）或 "continue"（复用同 group/dependsOn 的已有检出）'),
   worktreeCleanup: str('终态后清理："off"（默认，检出+分支都保留）｜"checkout-only"（只删检出）｜"full"（连分支一起删）'),
 })
-// 顶层唯一必填：group（模型侧契约；宿主不保证按 required 校验，唯一硬闸是 normalizeTaskCreate 的检查）。
-TASK_CREATE_SCHEMA.required = ['group']
+// 顶层必填：group 与 role（模型侧契约；宿主不保证按 required 校验，唯一硬闸是 normalizeTaskCreate 的检查）。
+TASK_CREATE_SCHEMA.required = ['group', 'role']
 
 // 分组 / 写域 / 优先级：都只做轻量归一，非法值忽略（逐字搬自 tools.js）。
 const normalizeGroup = value => {
@@ -178,9 +186,18 @@ export function normalizeTaskCreate(args, ctx) {
     return reject('gate-invalid', `gate 只接受 ${enumText(ROLE_GATE_VALUES)}（none=默认、plan=计划模式）；`
       + `收到的是 ${JSON.stringify(args.gate)}。`, { value: rawGate.text })
   }
-  // ③ 角色默认：先查表拿两键默认（未知角色仍在原位置拒，短路顺序不变）。
-  const roleId = typeof args.role === 'string' ? args.role.trim() : ''
-  const roleEntry = roleId === '' ? undefined : findRole(config, roleId)
+  // ③ 角色必填：省略 / 空串直接拒——继承协调者也要显式写 "inherit"，不再有隐式默认。
+  const roleText = typeof args.role === 'string' ? args.role.trim() : ''
+  if (roleText === '') {
+    return reject('role-required', '缺少 role：task_create 必须显式传专家角色 id（配置 roles 定义的专家角色；内置角色同样可用）。'
+      + '要沿用协调者当前的 worker / 预设，'
+      + `请显式传 role:"${ROLE_INHERIT}"。这个参数不可省略、没有默认值。收到的是 ${JSON.stringify(args.role ?? null)}。`,
+      { value: args.role ?? null })
+  }
+  // 先查表拿两键默认（未知角色仍在原位置拒，短路顺序不变）；继承哨兵不查表。
+  const inheritRole = roleText === ROLE_INHERIT
+  const roleId = inheritRole ? '' : roleText
+  const roleEntry = inheritRole ? undefined : findRole(config, roleId)
   const sandbox = rawSandbox.provided ? rawSandbox.text : (roleEntry?.sandbox ?? 'write')
   const gate = rawGate.provided ? rawGate.text : (roleEntry?.gate ?? 'none')
   const modeSource = rawSandbox.provided || rawGate.provided

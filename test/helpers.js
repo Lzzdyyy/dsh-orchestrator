@@ -251,7 +251,7 @@ export function canSpawnWithPipes() {
 
 export function sampleBrief(overrides = {}) {
   return {
-    title: 't', goal: 'g', group: '测试', constraints: [], acceptance: ['a'], refs: [], ...overrides,
+    title: 't', goal: 'g', role: 'inherit', group: '测试', constraints: [], acceptance: ['a'], refs: [], ...overrides,
   }
 }
 

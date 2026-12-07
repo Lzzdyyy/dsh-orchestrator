@@ -14,7 +14,7 @@ export const onboardingKey = id => `main_onboarding:${id}`
 
 export const ONBOARDING_PROMPT = `这是新主会话首次打开的初始化请求，不是用户手写项目指令。
 先向用户简短介绍你的角色（一句话即可：拆任务、派子会话、看回报、交付与追问；具体规则见你的系统提示词，不用复述）。
-介绍后立即调用 task_create({title:'工作区与仓库索引',goal:'只读扫描DSH已登记的全部工作区，持久化标题→路径→git仓库映射供后续需求定位',group:'工作区索引',sandbox:'readonly',worktree:false,acceptance:['逐项回报title/path、git与否、repoRoot、branch、origin、HEAD和worktree commonDir；含采样时间，非实时状态','非仓库/不存在/无权限单项记录，不中断；remote脱敏，不fetch/pull，不写文件','用task_report.workspace_index回报完整JSON，持久化后可由context({mode:'project'})查询']})。
+介绍后立即调用 task_create({title:'工作区与仓库索引',goal:'只读扫描DSH已登记的全部工作区，持久化标题→路径→git仓库映射供后续需求定位',group:'工作区索引',role:'research',sandbox:'readonly',worktree:false,acceptance:['逐项回报title/path、git与否、repoRoot、branch、origin、HEAD和worktree commonDir；含采样时间，非实时状态','非仓库/不存在/无权限单项记录，不中断；remote脱敏，不fetch/pull，不写文件','用task_report.workspace_index回报完整JSON，持久化后可由context({mode:'project'})查询']})。
 插件会在task_detail附创建时workspaceRegistry名单及只读扫描脚本，不需你直接扫描，也不要给full。任务失败可见：报告原因后停止盲重试，用户要重试用task_message({action:'retry'})；后续映射有歧义列候选，不猜路径。`
 
 export function createOnboarding({ db, resolveAgent, ensurePreset, warn = () => {} }) {

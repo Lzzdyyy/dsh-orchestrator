@@ -117,8 +117,8 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
       assert.deepEqual(actual[key], shape, `${name}.${key} 入参结构变了`)
     }
   }
-  // required 冻结：顶层只允许 group（group 必填的模型侧契约）；worker 的必填键仍是 provider + model。
-  assert.deepEqual(tools.task_create.parameters.required, ['group'], 'task_create 顶层 required 只允许 group')
+  // required 冻结：顶层只允许 group 与 role（模型侧契约）；worker 的必填键仍是 provider + model。
+  assert.deepEqual(tools.task_create.parameters.required, ['group', 'role'], 'task_create 顶层 required 只允许 group 与 role')
   assert.deepEqual(tools.task_create.parameters.properties.worker.required, ['provider', 'model'], 'worker 必填键变了')
   // 五个 task_* 的标识参数仍叫 task_id，且**没有**新增任何「引用专用」参数（值层面放宽，schema 零变化）。
   for (const name of ['task_status', 'task_message', 'task_detail', 'task_report', 'plan_save']) {

@@ -204,7 +204,7 @@ test('写域归一：只在第 200 字之后不同的两条写域必须合成一
   // 两条写域前 200 字完全相同、只在尾部不同：归一后是同一个字符串，台账 write_scopes 只能有一条。
   const prefix = `src/${'a'.repeat(196)}`
   const result = normalizeTaskCreate(
-    { title: '写域去重', goal: 'g', acceptance: ['可运行'], group: 'G', writeScopes: [`${prefix}/one`, `${prefix}/two`] },
+    { title: '写域去重', goal: 'g', acceptance: ['可运行'], group: 'G', role: 'inherit', writeScopes: [`${prefix}/one`, `${prefix}/two`] },
     {
       config: {},
       log: () => {},
@@ -219,7 +219,7 @@ test('写域归一：只在第 200 字之后不同的两条写域必须合成一
   assert.deepEqual(result.draft.writeScopes, [prefix])
   // 对照：前 200 字就不同的两条照常各留一条（去重只在截断后真的相等时发生）。
   const distinct = normalizeTaskCreate(
-    { title: '写域不误并', goal: 'g', acceptance: ['可运行'], group: 'G', writeScopes: ['src/a', 'src/b'] },
+    { title: '写域不误并', goal: 'g', acceptance: ['可运行'], group: 'G', role: 'inherit', writeScopes: ['src/a', 'src/b'] },
     {
       config: {},
       log: () => {},

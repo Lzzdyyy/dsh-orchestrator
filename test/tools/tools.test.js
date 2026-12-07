@@ -468,7 +468,7 @@ test('task_create：正常创建、子会话 spawn、台账 running，prompt 是
 
 test('task_create：缺 acceptance 返回可读提示且不建任务、不 spawn', async () => {
   const { db, dispatcher, tools } = await setup()
-  const text = await call(tools, 'task_create', { title: 'A', goal: 'g' })
+  const text = await call(tools, 'task_create', sampleBrief({ title: 'A', goal: 'g', acceptance: undefined }))
   assert.match(text, /acceptance/)
   assert.equal(listTasks(db).length, 0)
   assert.equal(dispatcher.calls.length, 0)
@@ -478,7 +478,7 @@ test('task_create：缺 acceptance 返回可读提示且不建任务、不 spawn
 test('task_create：group 必填——缺失/空白/非字符串都返回 group-required（含收到值），不建任务', async () => {
   const { db, dispatcher, tools } = await setup()
   for (const group of [undefined, '   ', 42, null]) {
-    const text = await call(tools, 'task_create', { title: 'A', goal: 'g', acceptance: ['a'], group })
+    const text = await call(tools, 'task_create', sampleBrief({ title: 'A', goal: 'g', group }))
     assert.match(text, /缺少 group/, `group=${JSON.stringify(group)} 应被拒`)
     assert.match(text, /不可省略、不会自动生成/)
     assert.match(text, /收到的是 /)
@@ -1413,7 +1413,7 @@ test('target 推断：唯一命中、多命中、无命中、空白、显式优�
   let workspaceList = [{ id: 'w1', title: '公众号文章', path: inferredDir }]
   const { db, dispatcher, tools } = await setup({ workspaces: { list: () => workspaceList } })
 
-  const unique = await call(tools, 'task_create', { title: '公众号文章选题整理', goal: '给下一篇做准备', acceptance: ['a'], group: '测试' })
+  const unique = await call(tools, 'task_create', sampleBrief({ title: '公众号文章选题整理', goal: '给下一篇做准备', acceptance: ['a'] }))
   assert.match(unique, /已派发/)
   assert.match(unique, /目标目录按工作区推断/)
   const inferred = listTasks(db)[0]
@@ -1430,7 +1430,7 @@ test('target 推断：唯一命中、多命中、无命中、空白、显式优�
     { id: 'a', title: '项目甲', path: tempDir() },
     { id: 'b', title: '项目乙', path: tempDir() },
   ]
-  const result = await call(tools, 'task_create', { title: '项目甲和项目乙的对比', goal: 'g', acceptance: ['a'], group: '测试' })
+  const result = await call(tools, 'task_create', sampleBrief({ title: '项目甲和项目乙的对比', goal: 'g', acceptance: ['a'] }))
   assert.match(result, /匹配到多个工作区/)
   assert.match(result, /项目甲/)
   assert.match(result, /项目乙/)
@@ -1438,31 +1438,31 @@ test('target 推断：唯一命中、多命中、无命中、空白、显式优�
   assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 1)
 
   workspaceList = [{ id: 'w1', title: '公众号文章', path: inferredDir }]
-  const noMatch = await call(tools, 'task_create', { title: '评审 Rust 文章', goal: '找错', acceptance: ['a'], group: '测试' })
+  const noMatch = await call(tools, 'task_create', sampleBrief({ title: '评审 Rust 文章', goal: '找错', acceptance: ['a'] }))
   assert.match(noMatch, /已派发/)
   assert.doesNotMatch(noMatch, /按工作区推断/)
   assert.equal(listTasks(db).find(task => task.title === '评审 Rust 文章').target_dir, null)
   assert.equal(dispatcher.calls.at(-1)[4], undefined)
 
-  const emptyTarget = await call(tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: '', group: '测试' })
+  const emptyTarget = await call(tools, 'task_create', sampleBrief({ title: '公众号文章选题', goal: 'g', acceptance: ['a'], target: '' }))
   assert.match(emptyTarget, /已派发/)
   assert.equal(listTasks(db).find(task => task.title === '公众号文章选题').target_dir, inferredDir)
   assert.equal(dispatcher.calls.at(-1)[4], inferredDir)
 
-  const blankTarget = await call(tools, 'task_create', { title: '无关任务', goal: 'g', acceptance: ['a'], target: '   ', group: '测试' })
+  const blankTarget = await call(tools, 'task_create', sampleBrief({ title: '无关任务', goal: 'g', acceptance: ['a'], target: '   ' }))
   assert.match(blankTarget, /已派发/)
   assert.equal(listTasks(db).find(task => task.title === '无关任务').target_dir, null)
   assert.equal(dispatcher.calls.at(-1)[4], undefined)
 
   const explicit = tempDir()
-  const explicitResult = await call(tools, 'task_create', { title: '公众号文章选题', goal: '显式目录', acceptance: ['a'], target: explicit, group: '测试' })
+  const explicitResult = await call(tools, 'task_create', sampleBrief({ title: '公众号文章选题', goal: '显式目录', acceptance: ['a'], target: explicit }))
   assert.match(explicitResult, /已派发/)
   assert.doesNotMatch(explicitResult, /按工作区推断/)
   assert.equal(listTasks(db).find(task => task.brief.goal === '显式目录').target_dir, explicit)
   db.close()
 
   const fallback = await setup()
-  const noService = await call(fallback.tools, 'task_create', { title: '公众号文章选题', goal: 'g', acceptance: ['a'], group: '测试' })
+  const noService = await call(fallback.tools, 'task_create', sampleBrief({ title: '公众号文章选题', goal: 'g', acceptance: ['a'] }))
   assert.match(noService, /已派发/)
   assert.equal(listTasks(fallback.db)[0].target_dir, null)
   fallback.db.close()

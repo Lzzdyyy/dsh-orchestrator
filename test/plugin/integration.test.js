@@ -72,6 +72,7 @@ test('集成冒烟：建任务 → 子会话 → 回报 → 卡片 → 交付通
       constraints: ['只改 src/report.js'],
       acceptance: ['空窗口输出明确说明', 'npm test 全绿'],
       user_verbatim: '返回 {"a":1} 不是数组',
+      role: 'inherit',
       group: '测试',
     }, { agent: coordinator })
     const taskId = created.match(/（(tk-[0-9a-z]{6})）/)[1]
@@ -180,7 +181,7 @@ test('追问后子会话先报 progress：主会话立刻收到；后续 progres
   try {
     await apply(ctx, { coordinatorSession: 's-1' })
     const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]))
-    const created = await byName.task_create.execute({ title: '长任务', goal: '长跑需求', acceptance: ['做完'], group: '测试' }, { agent: coordinator })
+    const created = await byName.task_create.execute({ title: '长任务', goal: '长跑需求', acceptance: ['做完'], role: 'inherit', group: '测试' }, { agent: coordinator })
     const taskId = created.match(/（(tk-[0-9a-z]{6})）/)[1]
     // 追问：投递成功即「在等回报」。
     await byName.task_message.execute({ task_id: taskId, message: '先给部分结论，再继续跑' }, { agent: coordinator })
