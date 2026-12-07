@@ -370,7 +370,9 @@
 
 进程重启/崩溃后，子会话的结算事件可能没人消费，台账会留下「running 但实际没人在跑」的幽灵。`src/reconcile.js` 在 `apply()` 与协调者 `agent/created` 晚加载时各对一次账：
 
-- 活跃性对账只认 `running`：`agents.get(session_id)` 不存在 / catalog 查不到 → 先走**自动续跑**（B：与结算同一入口 `src/auto-resume.js`，冷恢复原会话 1 次；成功则任务留在 `running`、不进汇总；预算用尽落 `waiting_user`，下游保持 `waiting_dep`），不适用（无会话 / 检出已清 / 已交付待收集）才标 `orphaned`；`waiting_user`/`waiting_auth` 不 live 但 catalog 有 → 保持原状态（靠 `task_message` 冷恢复）。
+- 活跃性对账只认 `running`：`agents.get(session_id)` 不存在 → 先走**自动续跑**（B：与结算同一入口 `src/auto-resume.js`，冷恢复原会话 1 次；成功则任务留在 `running`、不进汇总；预算用尽落 `waiting_user`，下游保持 `waiting_dep`），不适用（无会话 / 检出已清）才标 `orphaned`。**live 的 `running` 只信活跃性**，不再做目录判定——目录滞后 / 没进目录不该触发假续跑或假 `orphaned`。
+- 目录（catalog）判定按**任务自己的协调者**归属：名单里每个成员各读一份 `catalog(...)`，任务只拿 `coordinator_session` 那一份判「查不到 → 已丢失」；owner 不在名单 / 那份目录读不到 = **无法判定、保持现状**（不拿别人的目录并集当存在性证据）。存量行 `coordinator_session` 为空时按「全部 owner 可读才判」的保守口径。`waiting_user`/`waiting_auth` 不 live 但自己那份目录有 → 保持原状态（靠 `task_message` 冷恢复）。
+- 「已交付待收集」（`delivery_pending`）不参与对账：子会话已经 `task_report done`、交付自述已落库，只差回合末收集/结算；启动时的补收集循环会按**已交付**把它结算掉（`source:'startup-recovery'` 用 `stopReason:'completed'`，`pending.summary` 进台账消息与通知）。对账抢先标 `orphaned` 会把这次交付语义整段丢掉。
 - catalog 读失败只 warn，`running` 的 liveness 判定照做；标记前重读状态，已落终态的不覆盖，重复启动幂等。
 - 标记完发**一条汇总通知**（超过 10 条折叠）；启动时协调者还没加载导致投递 `skipped` 时保留待发，`agent/created` 后补发一次。
 - 汇总通知只列**仍标成 `orphaned`** 的那批（自动续跑成功/落 `waiting_user` 的不在其中，后者已单独发 `blocked` 通知带问题/选项）；出口仍是 `task_message({action:'resume'})`——标 `orphaned` 时把死因落 `last_stop_reason`，子会话 durable 就能冷恢复接着跑，会话真不可达再 `retry`。

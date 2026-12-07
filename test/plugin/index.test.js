@@ -1278,6 +1278,41 @@ test('S2 启动对账：running 无活跃子会话 → orphaned + 一条汇总�
   await second.disposers.at(-1)?.()
 }))
 
+test('重启：task_report done 已落库但回合没收尾 → 启动补收集按已交付结算并带自述', withHome(async home => {
+  const { openLedger, createTask, transition, setTaskDeliveryPending } = await import('../../src/ledger.js')
+  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
+  const task = createTask(ledger, { brief: { title: '交付未收尾', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' })
+  transition(ledger, task.id, 'running', { sessionId: 'c-collect', target: 'c-collect' })
+  // 子会话已 task_report done（delivery_pending 落库），进程在回合末收集/结算之前退出。
+  setTaskDeliveryPending(ledger, task.id, {
+    summary: '子会话自述：已按验收完成', eventSeq: 1, changedFiles: [], artifacts: [], frozen: false,
+  })
+  ledger.close()
+
+  const s1 = makeAgent('s-1')
+  const subagents = {
+    async startActivation() { throw new Error('不应派发') },
+    async sendMessage() {},
+    async interruptByParent() {},
+    async listChildren() { return [] },
+  }
+  const { ctx, disposers } = fakeCtx({ agents: [s1], subagents })
+  await apply(ctx, { coordinatorSession: 's-1' })
+  const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
+  await waitUntil(async () => {
+    const current = await readTaskRow(dbPath, 'SELECT status FROM tasks WHERE id = ?', task.id)
+    return current?.status !== 'running' ? current : undefined
+  }, { label: '启动补收集结算落库' })
+
+  const final = await readTaskRow(dbPath, 'SELECT status, delivery_pending_json, last_stop_reason FROM tasks WHERE id = ?', task.id)
+  assert.equal(final.status, 'delivered', '交付自述按已交付结算，不标 orphaned / failed')
+  assert.equal(final.delivery_pending_json, null, '补收集后清掉交付待收集')
+  assert.equal(final.last_stop_reason, 'completed')
+  const settleRow = await readTaskRow(dbPath, "SELECT rendered FROM messages WHERE task_id = ? AND kind = 'settle' ORDER BY seq DESC LIMIT 1", task.id)
+  assert.match(settleRow.rendered, /已按验收完成/, '结算消息带子会话的交付自述')
+  await disposers.at(-1)?.()
+}))
+
 test('S2 启动时协调者未加载：汇总保留待发，agent/created 后补发一次', withHome(async home => {
   const { openLedger, createTask, transition } = await import('../../src/ledger.js')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))

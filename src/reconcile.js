@@ -35,8 +35,13 @@ const CATALOG_STATUSES = new Set(statusesWith('catalog'))
 const REASON_DEAD = '进程重启后子会话没有在运行的回合（可重建）'
 const REASON_GONE = '子会话在目录里查不到（可能已被删除）'
 
-/** 扫描范围：有子会话、且状态可能需要对账的任务。 */
+/**
+ * 扫描范围：有子会话、且状态可能需要对账的任务。
+ * 「已交付待收集」（`delivery_pending`）排除在外：子会话已经 `task_report done`、交付自述已落库，
+ * 只差回合末收集与结算——启动补收集会按「已交付」把它结算掉，对账不该抢先标成 orphaned。
+ */
 const needsCheck = task => task.session_id !== null && task.session_id !== undefined
+  && (task.delivery_pending === null || task.delivery_pending === undefined)
   && (LIVENESS_STATUSES.has(task.status) || CATALOG_STATUSES.has(task.status))
 
 export async function reconcileOrphans({

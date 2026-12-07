@@ -1,6 +1,6 @@
 // worktree 服务 + 终态清理 wrapper：apply() 里唯一登记清理判据的地方。
 import { cleanupTaskWorktree, createWorktreeService } from '../worktree.js'
-import { listTasks } from '../ledger.js'
+import { getTask, listTasks } from '../ledger.js'
 import { listWaitingDependents } from '../deps.js'
 import { normalizePath } from '../write/guard.js'
 
@@ -24,7 +24,10 @@ export function wireWorktree({ db, config, logger, warnings }) {
   // - 检出被另一条活跃任务共享 → 不删（删了另一个任务就写丢了）；
   // - 命中只写 `task.worktree.cleanup.registered`（进程内同任务去重），不动磁盘；
   // - 未命中才按 `brief.worktreeCleanup` 档位清（默认 off = 保留）。
-  const registeredCleanups = new Set()
+  //
+  // 登记项必须有**消费点**：被 `waiting_dep` 下游挡住的那一半，下游完成/失败/取消后走的是它自己的清理，
+  // 不会回头看前置任务那份检出。所以每次终态清理都顺带重试登记项——判据消失就真清，否则本进程内再没机会。
+  const registeredCleanups = new Map()
   const cleanupDeferReason = task => {
     const path = typeof task.worktree_path === 'string' ? task.worktree_path.trim() : ''
     // 没有检出就没有「延后清理」这回事（清理本体自己会 skip）。
@@ -40,12 +43,27 @@ export function wireWorktree({ db, config, logger, warnings }) {
     } catch { /* 同上 */ }
     return null
   }
+  const runCleanup = task => {
+    void cleanupTaskWorktree({ db, task, service: worktreeService, log: worktreeLog })
+      .catch(error => warnings(`dsh-orchestrator: worktree 清理失败：${error?.message ?? error}`))
+  }
+  /** 消费登记的延后清理：判据（下游在等 / 被共享）已消失就真清。当前任务由调用点自己处理。 */
+  const flushRegistered = exceptId => {
+    for (const [id, registered] of registeredCleanups) {
+      if (id === exceptId) continue
+      const task = getTask(db, id) ?? registered
+      if (cleanupDeferReason(task) !== null) continue
+      registeredCleanups.delete(id)
+      runCleanup(task)
+    }
+  }
   const cleanupWorktree = task => {
     if (task === undefined || task === null) return
+    flushRegistered(task.id)
     const reason = cleanupDeferReason(task)
     if (reason !== null) {
       if (registeredCleanups.has(task.id)) return
-      registeredCleanups.add(task.id)
+      registeredCleanups.set(task.id, task)
       try {
         logger.log('task.worktree.cleanup.registered', {
           taskId: task.id,
@@ -54,8 +72,7 @@ export function wireWorktree({ db, config, logger, warnings }) {
       } catch { /* 日志失败不影响清理判定 */ }
       return
     }
-    void cleanupTaskWorktree({ db, task, service: worktreeService, log: worktreeLog })
-      .catch(error => warnings(`dsh-orchestrator: worktree 清理失败：${error?.message ?? error}`))
+    runCleanup(task)
   }
   return { worktreeService, cleanupWorktree }
 }

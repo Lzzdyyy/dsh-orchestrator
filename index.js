@@ -750,9 +750,12 @@ export async function apply(ctx, rawConfig = {}) {
   // 启动对账（S2）：running 无活跃子会话 / catalog 查不到 → orphaned，并汇总上报一次；
   // 此时协调者可能还没加载，汇总会保留到 agent/created 再补发。
   await reconciler.reconcile({ coordinatorIds: resolvedCoordinatorIds() })
+  // 崩溃窗口补收集：子会话已 task_report done（交付自述落库）但回合末收集/结算没跑完 → 现在补上。
+  // 按 `completed` 结算：交付已被子会话声明完成，落「已交付待确认」并把 `pending.summary` 带进台账与通知
+  // （按 `error` 结算会落 failed，交付语义整段丢掉）。对账已跳过 `delivery_pending`，不会抢先标 orphaned。
   for (const task of listTasks(db)) {
     if (task.delivery_pending && !isChildLive(task.session_id)) {
-      await reportSettle({ taskId: task.id, sessionId: task.session_id, stopReason: 'error', source: 'startup-recovery' })
+      await reportSettle({ taskId: task.id, sessionId: task.session_id, stopReason: 'completed', source: 'startup-recovery' })
     }
   }
 

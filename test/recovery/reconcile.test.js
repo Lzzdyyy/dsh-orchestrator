@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, createTask, getTask, transition } from '../../src/ledger.js'
+import { openLedger, createTask, getTask, setTaskDeliveryPending, transition } from '../../src/ledger.js'
 import { reconcileOrphans, createStartupReconciler, reconcileSummary } from '../../src/reconcile.js'
 import { createDispatcher } from '../../src/dispatch.js'
 import { createAutoResumer } from '../../src/auto-resume.js'
@@ -181,6 +181,20 @@ test('live 的 running 只信活跃性：目录里查不到也不假续跑、不
   assert.deepEqual(result.ids, [])
   assert.equal(resumeCalls.length, 0, 'live 的 running 不触发续跑')
   assert.equal(getTask(db, live.id).status, 'running')
+  db.close()
+})
+
+test('已交付待收集（delivery_pending）不参与对账：保持 running，交给启动补收集按已交付结算', async () => {
+  const { db, running } = await setup()
+  const collecting = running('交付已落库', 'c-collect')
+  setTaskDeliveryPending(db, collecting.id, {
+    summary: '子会话自述：已按验收完成', eventSeq: 1, changedFiles: [], artifacts: [], frozen: false,
+  })
+  const result = await reconcileOrphans({
+    db, dispatcher: { catalog: async () => [] }, coordinatorSessionId: 's-1', isLive: () => false,
+  })
+  assert.deepEqual(result.ids, [], '交付自述已落库的任务不标会话丢失')
+  assert.equal(getTask(db, collecting.id).status, 'running')
   db.close()
 })
 

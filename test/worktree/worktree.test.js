@@ -15,7 +15,8 @@ import {
 } from '../../src/worktree.js'
 import { WORKTREE_INSTALL_HINT } from '../../src/copy.js'
 import { renderWorkerPolicy } from '../../src/prompt-layers.js'
-import { tempDir, sampleBrief, markDone } from '../helpers.js'
+import { wireWorktree } from '../../src/wiring/worktree.js'
+import { tempDir, sampleBrief, markDone, waitUntil } from '../helpers.js'
 
 const NOW = 1_700_000_000_000
 const NOW_SECONDS = Math.floor(NOW / 1000)
@@ -573,6 +574,53 @@ test('P9 清理：默认 off 不清理；checkout-only 清检出并落 cleaned�
   })
   assert.equal(failed.ok, false)
   assert.equal(getTask(db, failing.id).worktree_state, 'created', '清理失败不改终态之外的隔离状态')
+  db.close()
+})
+
+test('P9 终态清理：被下游挡住的登记项，在下游完成后由下一次终态清理消费掉（真 git）', async () => {
+  const repo = tempDir()
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  execFileSync('git', ['init', '-q', repo])
+  git('config', 'user.email', 't@e.st')
+  git('config', 'user.name', 't')
+  writeFileSync(join(repo, 'a.txt'), 'a\n')
+  git('add', '.')
+  git('commit', '-q', '-m', 'init')
+
+  const db = await openLedger(tempDir())
+  const upstream = createTask(db, {
+    brief: sampleBrief({ title: '前置', worktreeCleanup: 'checkout-only' }),
+    coordinatorSession: 's-1',
+    targetDir: repo,
+    worktree: { state: 'created', source: 'task', repoRoot: repo, branch: 'feat/upstream', mode: 'new' },
+  })
+  const checkout = checkoutPathFor(repo, upstream.id)
+  git('worktree', 'add', '-q', '-b', 'feat/upstream', checkout)
+  setTaskWorktree(db, upstream.id, { path: checkout })
+  transition(db, upstream.id, 'running', { sessionId: 'c-up', target: 'c-up' })
+  markDone(db, upstream.id)
+  const downstream = createTask(db, {
+    brief: sampleBrief({ title: '下游' }), coordinatorSession: 's-1', dependsOn: [upstream.id], status: 'waiting_dep',
+  })
+
+  const logs = []
+  const warnings = []
+  const { cleanupWorktree } = wireWorktree({
+    db,
+    config: {},
+    logger: { log: (event, fields) => logs.push([event, fields]) },
+    warnings: message => warnings.push(message),
+  })
+  cleanupWorktree(getTask(db, upstream.id))
+  assert.ok(existsSync(checkout), '有下游在等时先不动检出')
+  assert.ok(logs.some(([event]) => event === 'task.worktree.cleanup.registered'), '登记延后清理')
+
+  // 下游完成（生产路径：结算/确认交付 → cleanupWorktree(下游)）：登记项的判据已消失，应当被重试清理。
+  markDone(db, downstream.id)
+  cleanupWorktree(getTask(db, downstream.id))
+  await waitUntil(() => getTask(db, upstream.id).worktree_state === 'cleaned', { label: '登记项在判据消失后被重试清理' })
+  assert.equal(existsSync(checkout), false, '检出真删掉了')
+  assert.deepEqual(warnings, [])
   db.close()
 })
 
