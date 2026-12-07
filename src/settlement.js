@@ -13,7 +13,10 @@ import {
   DEFAULT_STATE_TTL_DAYS, addMemory, projectKeyOf, taskLogText, TASK_LOG_KIND, LESSON_KIND, distillLessons,
 } from './memory.js'
 // 链式自动放行（chain:'auto'）：交付时仍有 waiting_dep 下游 → 复用确认入口收成 done（见 src/delivered.js）。
-import { autoCloseChainDelivered, releaseTaskSession } from './delivered.js'
+import { autoCloseChainDelivered } from './delivered.js'
+// 统一资源释放：结算只按目标状态生成计划，具体端口由装配层注入。
+import { planRelease } from './task/resources.js'
+import { applyReleasePlan } from './task/commit.js'
 // 自动放行的通知追加句（与 task_report 那条交付路径共用同一句）。
 import { CHAIN_AUTO_NOTICE } from './copy.js'
 // P0-1：配了可执行验收的任务，自然结束也要有「本轮通过」的证据才能落 delivered（见 acceptanceGapOf）。
@@ -21,7 +24,7 @@ import { acceptanceGapOf } from './acceptance.js'
 import { workspaceIndexSavedKey } from './workspace/scan.js'
 import { captureLastMessage, messageText, summarizeText } from './last-message.js'
 import { statusLabel } from './state.js'
-import { statusesWith } from './status-facts.js'
+import { hasCap } from './status-facts.js'
 import { notifyWorktreeOf } from './worktree/request.js'
 import { noticeIdentity } from './notify.js'
 
@@ -53,11 +56,6 @@ export function mapSettle(stopReason, { progressCount = 0 } = {}) {
 
 const MAX_SUMMARY = 240
 
-/** 结算里「要释放资源的状态」：`releases` 能力（done/failed/cancelled/orphaned）。
- *  delivered 也释放可写根（交付即放手，同目录才能新派），但它保留会话与 goal、仍可追问——
- *  别用「终态」这个词混过去：释放写根 ≠ 收口 goal，后者仍只认真终态。 */
-const RELEASING_STATUSES = new Set(statusesWith('releases'))
-
 /** 从 ContentBlock[] 取可读摘要（平台 SubagentResult.output / lastAssistantMessage 都是这个形状）。 */
 export function outputSummary(output, max = MAX_SUMMARY) {
   return summarizeText(messageText(output), max)
@@ -79,7 +77,14 @@ export function createSettlementReporter({
   reportsDir,
   releaseSession = () => {},
   pump = () => {},
+  // 统一资源释放的端口：没注入 = 只做旧口径（释放可写根 + goal 回调），不假装动其它资源。
+  // `onTerminal(task, status)` 保留为兼容入口：只覆盖 goal 收口（complete/clear 都回传对应状态）。
   onTerminal = () => {},
+  completeGoal,
+  clearGoal,
+  releaseWriteHold = () => {},
+  cleanupWorktree = () => {},
+  removeFromQueue = () => {},
   senderOf = () => undefined,
   // 记忆生命周期：自动沉淀（done → lesson）也要用同一个状态事实 TTL 口径，
   // 否则 memoryStateTtlDays 只对 memory_note 生效、对自动经验不生效（两份口径）。
@@ -115,6 +120,26 @@ export function createSettlementReporter({
     } catch (error) {
       log('task.settle.notify-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
     }
+  }
+
+  // 资源释放端口：goal 的 complete / clear 统一走端口；compat 的 onTerminal 只承担 goal 收口。
+  const goalPort = op => {
+    try {
+      if (op.action === 'complete') {
+        if (typeof completeGoal === 'function') completeGoal(op.task)
+        else onTerminal(op.task, 'done')
+        return
+      }
+      if (typeof clearGoal === 'function') clearGoal(op.task, op.status)
+      else onTerminal(op.task, op.status)
+    } catch { /* goal 收口失败不影响已落库的结算 */ }
+  }
+  const releasePorts = {
+    queue: op => removeFromQueue(op.taskId),
+    writeHold: op => releaseWriteHold(op.taskId),
+    writeRoots: op => releaseSession(op.sessionId),
+    goal: goalPort,
+    checkout: op => cleanupWorktree(op.task),
   }
 
   /**
@@ -323,8 +348,9 @@ export function createSettlementReporter({
           db,
           taskId: final.id,
           releaseSession,
-          // index 的 onTerminal 已含 goal 收口 + 按档位清理检出；closeDelivered 不再单独收一次 cleanupWorktree。
-          completeGoal: closed => onTerminal(closed, 'done'),
+          completeGoal: closed => goalPort({ action: 'complete', task: closed, status: 'done' }),
+          releaseWriteHold,
+          cleanupWorktree,
           pump,
           logger,
         })
@@ -339,13 +365,15 @@ export function createSettlementReporter({
     notify(final, notifyStatus, chainAuto.closed ? `${notifyBody}\n${CHAIN_AUTO_NOTICE}` : notifyBody)
     // 交付（delivered）也要释放可写根：交付即放手，同目录才能新建任务；追问投递成功时由
     // dispatch.send 幂等重建。goal 仍只留到真终态再收口（见 docs/ARCHITECTURE.md「两段式终态」）。
-    if (RELEASING_STATUSES.has(settledMap.status) || settledMap.status === 'delivered') {
-      releaseTaskSession(task, releaseSession)
-      if (RELEASING_STATUSES.has(settledMap.status)) {
-        // G1：终态收敛平台 goal（done → complete；cancelled/failed/orphaned → clear）。
-        // 回调内部吞错，不能因为 goal 服务缺席/失败回滚已完成的状态迁移。
-        try { onTerminal(next, settledMap.status) } catch { /* goal 收口失败不影响结算 */ }
-      }
+    // 具体释放项由 task/resources 的状态策略决定：delivered 只放写根；真终态再释放写占位、
+    // 收口 goal（done=complete，其余=clear）并按档位清检出。
+    if (hasCap(settledMap.status, 'releases') || settledMap.status === 'delivered') {
+      applyReleasePlan(planRelease(next, settledMap.status), releasePorts, {
+        onError: (error, op) => log('task.settle.release-failed', {
+          taskId: task.id,
+          detail: { kind: op.kind, error: error?.message ?? String(error) },
+        }),
+      })
     }
     try { pump() } catch { /* 队列补位失败不影响结算 */ }
     log('task.settle', {

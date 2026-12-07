@@ -18,6 +18,9 @@ import { statusesWith } from './status-facts.js'
 import { noticeIdentity } from './notify.js'
 // A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
 import { releaseTaskSession } from './delivered.js'
+// 孤儿是终态：goal / 写占位 / 检出统一按释放计划收口（不再只放可写根）。
+import { planRelease } from './task/resources.js'
+import { applyReleasePlan } from './task/commit.js'
 
 // 活跃性对账只认 running：其余状态不是「正在跑却没人」。
 // delivered（已交付待确认）刻意不在扫描范围：它的成果已经落库，只等确认/超时，
@@ -175,6 +178,9 @@ export function createStartupReconciler({
   notifier,
   labelFor,
   onOrphaned = () => {},
+  // 终态资源端口：goal 仍走 onOrphaned（兼容旧装配），写占位与检出在这里显式注入。
+  releaseWriteHold = () => {},
+  cleanupWorktree = () => {},
   // B：自动续跑钩子（index.js 注入 `autoResumer.autoResume`）。不注入 = 旧口径（全部标 orphaned）。
   autoResume,
   maxSummary = RECONCILE_SUMMARY_MAX,
@@ -248,8 +254,20 @@ export function createStartupReconciler({
       const known = new Set(pending.map(task => task.id))
       for (const task of result.tasks) if (!known.has(task.id)) pending.push(task)
       // G1：孤儿是终态，清掉平台 goal；agent 此时通常已不在注册表，桥只收口台账镜像。
+      // S10' / P9：写占位与检出也按同一份释放计划收口（可写根已在 reconcileOrphans 里放过）。
       for (const task of result.tasks) {
-        try { onOrphaned(task) } catch { /* goal 收口失败不影响对账 */ }
+        try {
+          applyReleasePlan(planRelease(task, task.status), {
+            writeHold: op => releaseWriteHold(op.taskId),
+            goal: op => onOrphaned(op.task),
+            checkout: op => cleanupWorktree(op.task),
+          }, {
+            onError: (error, op) => onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口（${op.kind}）失败：${error?.message ?? error}`),
+          })
+        } catch (error) {
+          // 收口失败不影响对账结果本身（任务已落库 orphaned）。
+          onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口失败：${error?.message ?? error}`)
+        }
       }
     }
     if (result.tasks?.length > 0 || pending.length > 0) {

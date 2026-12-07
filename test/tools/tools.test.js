@@ -81,6 +81,7 @@ async function setup(options = {}) {
     workspaceChanges: options.workspaceChanges,
     logger: options.logger,
     goalBridge: options.goalBridge,
+    cleanupWorktree: options.cleanupWorktree,
     stateDir: options.stateDir,
     // P2-4（D6）：官方 Team 板关联（不传 = 未装配，task_create.teamTaskId 会明确拒绝）。
     teamBoard: options.teamBoard,
@@ -972,6 +973,32 @@ test('task_message：重试 3 次仍失败 → waiting_user + error + 失败消�
   assert.ok(kinds.some(row => row.kind === 'delivery_failed'))
   const followup = kinds.find(row => row.kind === 'followup')
   assert.equal(JSON.parse(followup.meta_json).delivery, 'failed', '投递失败后 followup 标 failed（详情抽屉显示投递失败）')
+  db.close()
+})
+
+test('task_message 投递不可达 → orphaned，并释放写根 / 清 goal / 清占位 / 清检出', async () => {
+  const cleaned = []
+  const goalCleared = []
+  const dispatcher = fakeDispatcher()
+  dispatcher.sendReliable = async () => {
+    const error = new Error('子会话不存在：not a direct child')
+    error.code = 'SUBAGENT_NOT_FOUND'
+    throw error
+  }
+  const { db, tools } = await setup({
+    dispatcher,
+    goalBridge: { clear: taskId => goalCleared.push(taskId) },
+    cleanupWorktree: task => cleaned.push(task.id),
+  })
+  await call(tools, 'task_create', sampleBrief({ title: '丢失' }))
+  const task = listTasks(db)[0]
+  const text = await call(tools, 'task_message', { task_id: task.id, message: '继续' })
+  assert.match(text, /会话丢失/)
+  const after = getTask(db, task.id)
+  assert.equal(after.status, 'orphaned')
+  assert.ok(dispatcher.grantReleases.includes(after.session_id), 'orphaned 是终止态：要释放该会话的可写根')
+  assert.deepEqual(goalCleared, [task.id], '平台 goal 不能留在 active')
+  assert.deepEqual(cleaned, [task.id], '按 worktreeCleanup 档位清检出')
   db.close()
 })
 

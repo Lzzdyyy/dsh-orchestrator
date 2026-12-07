@@ -7,8 +7,9 @@ import { createSettlementReporter } from '../settlement.js'
 import { createDeliveredSweeper, releaseTaskSession } from '../delivered.js'
 import { createIdleWatchdog } from '../watchdog.js'
 import { createArtifactDelivery } from '../artifact/delivery.js'
-import { titleCountsOf } from '../ledger.js'
+import { listTasks, titleCountsOf } from '../ledger.js'
 import { taskLabel } from '../task/label.js'
+import { convergeReleaseResources } from '../task/commit.js'
 import { releaseWriteHold } from '../write/hold.js'
 
 /**
@@ -17,7 +18,8 @@ import { releaseWriteHold } from '../write/hold.js'
  * 只建不启：启动对账、看门狗与超时巡检的 start() 由 apply() 在对账之后按顺序调，避免
  * 「同一任务既报丢失又报卡住」。
  *
- * @returns {{ queue, autoResumer, reconciler, settlement, deliveredSweeper, watchdog, artifactDelivery, pluginWorkspaceDir: string }}
+ * @returns {{ queue, autoResumer, reconciler, settlement, deliveredSweeper, watchdog, artifactDelivery,
+ *   pluginWorkspaceDir: string, convergeResources: () => Array }}
  */
 export function createLifecycle({
   db, config, logger, warnings, dispatcher, notifier,
@@ -26,6 +28,13 @@ export function createLifecycle({
 }) {
   const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   const queue = createQueue({ db, dispatcher, config, logger, notifier, worktree: worktreeService, cleanupWorktree, writableRootJudge })
+  // S10'：终态允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
+  const releaseHold = taskId => { try { releaseWriteHold(taskId) } catch { /* 占位释放失败只影响 TTL */ } }
+  // G1：终态收敛平台 goal：done → complete；其余终态（cancelled/failed/orphaned）→ clear。
+  const completeGoal = task => { void goalBridge.complete(task.id, task.session_id) }
+  const clearGoal = (task, status) => {
+    void (status === 'done' ? goalBridge.complete(task.id, task.session_id) : goalBridge.clear(task.id, task.session_id))
+  }
 
   // 自动续跑（B）：结算器与重启对账共用同一个实例——判定/记账/投递只写一份（见 src/auto-resume.js）。
   const autoResumer = createAutoResumer({
@@ -47,6 +56,9 @@ export function createLifecycle({
     labelFor,
     // G1：对账标 orphaned 时同步收口平台 goal（agent 已不 live，桥只写台账镜像）。
     onOrphaned: task => { void goalBridge.clear(task.id, task.session_id) },
+    // 孤儿是终态：写占位与检出也要一起收口（以前只剩「释放可写根」，检出会留在磁盘上）。
+    releaseWriteHold: releaseHold,
+    cleanupWorktree,
     // B：重启对账发现的孤儿先自动续跑一次（与结算共用同一个实例）；用尽落 waiting_user，下游不连坐。
     autoResume: input => autoResumer.autoResume(input),
   })
@@ -65,14 +77,12 @@ export function createLifecycle({
     stateTtlDays: config.memoryStateTtlDays,
     // B：会话异常结束（stopReason=error）→ 自动续跑同一会话（1 次）；用尽落 waiting_user。
     autoResume: input => autoResumer.autoResume(input),
-    // G1：结算自动收场时收敛平台 goal：done → complete；其余终态（cancelled/failed/orphaned）→ clear。
-    onTerminal: (task, status) => {
-      void (status === 'done' ? goalBridge.complete(task.id, task.session_id) : goalBridge.clear(task.id, task.session_id))
-      // S10'：终态允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
-      try { releaseWriteHold(task.id) } catch { /* 占位释放失败只影响 TTL */ }
-      // P9：终态按 worktreeCleanup 档位清理检出（默认 off = 全保留）；wrapper 判 defer（有下游/共享 → 只登记）。
-      cleanupWorktree(task)
-    },
+    // 统一资源释放端口：结算只决定「迁到哪个状态」，具体放什么由 task/resources 的策略表决定。
+    completeGoal,
+    clearGoal,
+    releaseWriteHold: releaseHold,
+    cleanupWorktree,
+    removeFromQueue: taskId => { try { queue.remove(taskId) } catch { /* 队列状态不一致不影响结算 */ } },
   })
 
   // 续跑（P2-2）：不再有自建 keep-alive 注入器——goalRounds > 0 的任务由 goalBridge 在 create 时
@@ -86,6 +96,7 @@ export function createLifecycle({
     logger,
     releaseSession: target => releaseTaskSession(target, id => dispatcher.releaseWritableRoots?.(id)),
     completeGoal: task => { void goalBridge.complete(task.id, task.session_id) },
+    releaseWriteHold: releaseHold,
     cleanupWorktree,
     pump: () => queue?.pump(),
     onWarn: warnings,
@@ -116,5 +127,25 @@ export function createLifecycle({
     log: (event, fields) => logger.log(event, fields),
   })
 
-  return { queue, autoResumer, reconciler, settlement, deliveredSweeper, watchdog, artifactDelivery, pluginWorkspaceDir }
+  // 启动收敛（崩溃窗口）：状态已落库、资源还没放的终态任务，重启后把持久资源补齐。
+  // 只碰平台 goal 与磁盘检出；队列 / 写占位 / 可写根都是进程内状态，重启已经空了。
+  const convergeResources = () => {
+    const reports = convergeReleaseResources({
+      tasks: listTasks(db),
+      ports: {
+        goal: op => {
+          if (op.action === 'complete') completeGoal(op.task)
+          else clearGoal(op.task, op.status)
+        },
+        checkout: op => cleanupWorktree(op.task),
+      },
+      onError: (error, op) => warnings(`dsh-orchestrator: 启动资源收敛失败（${op.kind} / ${op.taskId ?? '?'}）：${error?.message ?? error}`),
+    })
+    if (reports.length > 0) {
+      try { logger.log('task.resources.converged', { detail: { tasks: reports.map(report => report.taskId) } }) } catch { /* 日志失败不影响启动 */ }
+    }
+    return reports
+  }
+
+  return { queue, autoResumer, reconciler, settlement, deliveredSweeper, watchdog, artifactDelivery, pluginWorkspaceDir, convergeResources }
 }

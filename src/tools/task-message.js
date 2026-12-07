@@ -23,6 +23,9 @@ import { decideFollowup, decideRegrant } from '../write/gate.js'
 import { planRetry, retryTaskPayload, writeRetryBrief } from '../task/actions.js'
 import { taskTargetDir } from '../write/guard.js'
 import { releaseWriteHold, withWriteHold } from '../write/hold.js'
+// 统一资源释放：追问失败 / 子会话不可达落到终态时，按状态策略释放写根、goal、占位与检出。
+import { planRelease } from '../task/resources.js'
+import { applyReleasePlan } from '../task/commit.js'
 import { isUnreachable } from '../unreachable.js'
 import { RESUME_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
 
@@ -56,6 +59,19 @@ export function createTaskMessageTool(deps) {
   // 「已交付待确认」交付那一刻就释放可写根（同目录才能新建任务）；追问/续派投递成功后由
   // dispatch.send 幂等重建，真终态再兜一次释放。参数可以是任务行，也可以直接是子会话 id。
   const releaseTaskSession = task => releaseSessionOf(task, id => dispatcher.releaseWritableRoots?.(id))
+  // 追问失败 / 会话不可达 → 终态收尾：状态已落库，资源按同一份策略计划释放（单个端口失败不阻断其余）。
+  const releaseResources = (task, to) => applyReleasePlan(planRelease(task, to), {
+    // S10'：追问失败 / 会话不可达 = 终态，允许无 token 强清该任务的写域占位。
+    writeHold: op => releaseWriteHold(op.taskId),
+    writeRoots: op => dispatcher.releaseWritableRoots?.(op.sessionId),
+    goal: op => { if (op.action === 'clear') void goalBridge?.clear?.(op.task.id, op.task.session_id) },
+    checkout: op => cleanupWorktree?.(op.task),
+  }, {
+    onError: (error, op) => log('task.release.failed', {
+      taskId: task.id,
+      detail: { kind: op.kind, error: error?.message ?? String(error) },
+    }),
+  })
 
   // —— P1-B：合并工具的内部实现（工具面 15 → 10）——
   //
@@ -190,7 +206,7 @@ export function createTaskMessageTool(deps) {
       if (isUnreachable(error) && canTransition(current.status, 'orphaned')) {
         log('task.orphaned', { taskId: task.id, sessionId: task.session_id, detail: { reason } })
         transition(db, task.id, 'orphaned', { error: `子会话不可达：${reason}` })
-        releaseTaskSession(task)
+        releaseResources(task, 'orphaned')
         return toolFailure('MESSAGE_UNREACHABLE', { label: labelFor(task), reason })
       }
       // 两个分支体相同，但状态字面量必须分行列出：test/state/status-facts.test.js 的静态断言
@@ -204,7 +220,7 @@ export function createTaskMessageTool(deps) {
         transition(db, task.id, 'waiting_user', { error: reason })
       } else {
         transition(db, task.id, 'failed', { error: reason })
-        releaseTaskSession(task)
+        releaseResources(task, 'failed')
       }
       return toolFailure('MESSAGE_DELIVERY_FAILED', { label: labelFor(task), reason })
     } finally {

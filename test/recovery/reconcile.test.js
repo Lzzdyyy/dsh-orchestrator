@@ -203,6 +203,30 @@ test('S2 重复启动幂等：第二次对账不重复标记、不改死因', as
   db.close()
 })
 
+test('S2 孤儿收口：标记 orphaned 后清 goal、强清写占位、按档位清检出', async () => {
+  const { db, running } = await setup()
+  const ghost = running('幽灵', 'c-1')
+  const goals = []
+  const holds = []
+  const cleaned = []
+  const reconciler = createStartupReconciler({
+    db,
+    dispatcher: { catalog: async () => [] },
+    isLive: () => false,
+    notifier: { summary: async () => ({ delivered: true }) },
+    onOrphaned: task => goals.push(task.id),
+    releaseWriteHold: id => holds.push(id),
+    cleanupWorktree: task => cleaned.push(task.id),
+  })
+  const result = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
+  assert.equal(result.count, 1)
+  assert.equal(getTask(db, ghost.id).status, 'orphaned')
+  assert.deepEqual(goals, [ghost.id], 'orphaned 是终态，平台 goal 要收口')
+  assert.deepEqual(holds, [ghost.id], '内存写占位也要放掉')
+  assert.deepEqual(cleaned, [ghost.id], '按 worktreeCleanup 档位清检出（默认 off 由 wrapper 自己跳过）')
+  db.close()
+})
+
 test('S2 汇总通知：一次只发一条，列出本轮全部孤儿任务', async () => {
   const { db, running } = await setup()
   const first = running('甲', 'c-1')

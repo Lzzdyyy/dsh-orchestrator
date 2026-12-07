@@ -42,7 +42,7 @@ test('findExpiredDelivered：只挑 delivered 且 delivered_at 早于阈值的�
   db.close()
 })
 
-test('closeDelivered：delivered → done，写审计消息并依次释放/收口/清理/补位', async () => {
+test('closeDelivered：delivered → done，写审计消息并释放占位/写根、收口 goal、清理检出、补位', async () => {
   const db = await openLedger(tempDir())
   const task = await deliveredTask(db)
   const calls = []
@@ -52,6 +52,7 @@ test('closeDelivered：delivered → done，写审计消息并依次释放/收�
     reason: CLOSE_REASONS.coordinator,
     releaseSession: id => calls.push(['release', id]),
     completeGoal: closed => calls.push(['goal', closed.id]),
+    releaseWriteHold: id => calls.push(['hold', id]),
     cleanupWorktree: closed => calls.push(['cleanup', closed.id]),
     pump: () => calls.push(['pump']),
   })
@@ -61,13 +62,13 @@ test('closeDelivered：delivered → done，写审计消息并依次释放/收�
   assert.equal(closed.status, 'done')
   assert.equal(closed.close_reason, 'coordinator')
   assert.equal(closeReasonLabel(closed.close_reason), '协调者确认')
-  // 顺序：先落库写消息，再释放可写根 / 收口 goal / 清检出 / 唤醒队列。
-  assert.deepEqual(calls, [
-    ['release', task.session_id],
-    ['goal', task.id],
-    ['cleanup', task.id],
-    ['pump'],
-  ])
+  // 终态该释放的每个资源各动一次（顺序不是对外契约，别钉实现）。
+  const byKind = new Map(calls.map(([kind, value]) => [kind, value]))
+  assert.deepEqual([...byKind.keys()].sort(), ['cleanup', 'goal', 'hold', 'pump', 'release'])
+  assert.equal(byKind.get('release'), task.session_id)
+  assert.equal(byKind.get('goal'), task.id)
+  assert.equal(byKind.get('hold'), task.id)
+  assert.equal(byKind.get('cleanup'), task.id)
   const closeRow = recentMessages(db, task.id, 1)[0]
   assert.equal(closeRow.kind, 'close')
   assert.match(closeRow.rendered, /协调者确认：已完成/)

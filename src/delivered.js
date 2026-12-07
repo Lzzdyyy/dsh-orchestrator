@@ -12,7 +12,10 @@ import { statusLabel } from './state.js'
 // 链式自动放行（默认行为）：交付钩子要知道「有没有 waiting_dep 下游在等」——判据只读台账。
 import { listWaitingDependents } from './deps.js'
 // S10'：close（确认交付）是终态动作，允许强清该任务的写域占位（owner token 只用于在途投递的 finally）。
-import { releaseWriteHold } from './write/hold.js'
+import { releaseWriteHold as defaultReleaseWriteHold } from './write/hold.js'
+// 统一资源释放：确认交付是「delivered → done」，释放计划由 task/resources 的纯策略生成。
+import { planRelease, sessionIdOf } from './task/resources.js'
+import { applyReleasePlan } from './task/commit.js'
 // P2-3 交接契约 v1：确认人/确认时间在这里落库，`task.handoff.confirmed` 也只在这里上报一次
 // （幂等关闭走已 done 的 early return，不会再写第二条事件）。
 import { acceptedByOf, emitHandoffConfirmed } from './handoff.js'
@@ -20,12 +23,8 @@ import { acceptedByOf, emitHandoffConfirmed } from './handoff.js'
 // 上报器是进程级 sink（index.js 接一次），没接 / 没关联 / 官方不可用时都是静默 no-op。
 import { emitTeamBoardConfirm } from './team-board.js'
 
-/**
- * A8b：唯一的「释放哪个子会话」推导。字符串原样；任务行取 `session_id ?? target`。
- * `?? target` 在新任务上通常是死分支（`createTask` 不写 `target`），保留只为兼容旧行/调用方。
- */
-export const sessionIdOf = target =>
-  (typeof target === 'string' ? target : (target?.session_id ?? target?.target))
+// A8b：唯一的「释放哪个子会话」推导在 task/resources.js（叶子层），这里转出保持既有导入路径可用。
+export { sessionIdOf }
 
 /**
  * A8a/A8b：唯一的子会话释放口径。
@@ -91,6 +90,7 @@ export function closeDelivered({
   by,
   releaseSession = () => {},
   completeGoal = () => {},
+  releaseWriteHold = defaultReleaseWriteHold,
   cleanupWorktree = () => {},
   pump = () => {},
   logger,
@@ -131,15 +131,20 @@ export function closeDelivered({
     log('task.delivered.message-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
   }
   const sessionId = sessionIdOf(next)
-  releaseTaskSession(next, releaseSession)
-  try { completeGoal(next) } catch { /* goal 收口失败不影响关闭 */ }
-  // S10'：close（确认交付）= 终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
-  try { releaseWriteHold(next.id) } catch { /* 占位释放失败只影响 TTL */ }
-  // P0-3/v6：清检出的**唯一判据在 index.js 的 cleanupWorktree wrapper**：
-  // 有 waiting_dep 下游（可能 `worktreeMode:'continue'` 复用这份检出）或共享检出 → 只写
-  // `task.worktree.cleanup.registered`，不删目录；其余按 `brief.worktreeCleanup` 档位处理。
-  // 这里不再自己判 waiting（以前只有这一条路径判，chain-auto / stop / 失败终态全漏）。
-  try { cleanupWorktree(next) } catch { /* 清理失败只影响磁盘 */ }
+  // 终态收尾统一走释放计划（写占位 → 可写根 → goal complete → 检出清理）。
+  // 顺序与旧实现一致，但每个资源各由策略决定，不再在这里手写四段 try/catch。
+  applyReleasePlan(planRelease(next, 'done'), {
+    // S10'：close（确认交付）是终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
+    writeHold: op => releaseWriteHold(op.taskId),
+    writeRoots: op => releaseSession(op.sessionId),
+    goal: op => { if (op.action === 'complete') completeGoal(op.task) },
+    checkout: op => cleanupWorktree(op.task),
+  }, {
+    onError: (error, op) => log('task.delivered.release-failed', {
+      taskId: next.id,
+      detail: { kind: op.kind, error: error?.message ?? String(error) },
+    }),
+  })
   try { pump() } catch { /* 队列补位失败不影响关闭 */ }
   log('task.delivered.closed', { taskId: next.id, sessionId: sessionId ?? null, detail: { reason, acceptedBy } })
   // 交接契约 v1：确认事件只在这里发一次（already 分支已提前返回，重复确认不会重复发）。
@@ -194,6 +199,7 @@ export function autoCloseChainDelivered({
   taskId,
   releaseSession = () => {},
   completeGoal = () => {},
+  releaseWriteHold = defaultReleaseWriteHold,
   cleanupWorktree = () => {},
   pump = () => {},
   logger,
@@ -213,6 +219,7 @@ export function autoCloseChainDelivered({
       by: 'chain',
       releaseSession,
       completeGoal,
+      releaseWriteHold,
       cleanupWorktree,
       pump,
       logger,
@@ -242,6 +249,7 @@ export function createDeliveredSweeper({
   logger,
   releaseSession,
   completeGoal,
+  releaseWriteHold,
   cleanupWorktree,
   pump,
   now = () => Date.now(),
@@ -262,7 +270,7 @@ export function createDeliveredSweeper({
     for (const task of expired) {
       const result = closeDelivered({
         db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout',
-        releaseSession, completeGoal, cleanupWorktree, pump, logger,
+        releaseSession, completeGoal, releaseWriteHold, cleanupWorktree, pump, logger,
       })
       if (result.ok === true && result.already !== true) closed.push(result.task.id)
     }

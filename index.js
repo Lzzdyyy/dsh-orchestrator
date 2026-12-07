@@ -751,6 +751,8 @@ export async function apply(ctx, rawConfig = {}) {
       await reportSettle({ taskId: task.id, sessionId: task.session_id, stopReason: 'error', source: 'startup-recovery' })
     }
   }
+  // 崩溃窗口收敛：状态已落库、但进程在释放持久资源（goal / 检出）之前退出 → 启动时补齐。
+  lifecycle.convergeResources()
 
   // 看门狗放在启动对账之后：先让 S2 把「进程重启后没人在跑」的 running 标 orphaned，
   // 剩下的 running 才交给看门狗判断是否空闲（避免同一任务既报丢失又报卡住）。

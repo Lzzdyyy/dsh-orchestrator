@@ -52,6 +52,8 @@ function setup(options = {}) {
     logger: { log() {} },
     // P2-4（D6）：官方 Team 板关联视图（不传 = 未装配，detail 里 teamTask 为 null）。
     teamBoard: options.teamBoard,
+    goalBridge: options.goalBridge,
+    cleanupWorktree: options.cleanupWorktree,
   })
   return {
     async init() {
@@ -1112,8 +1114,10 @@ test('delivered 追问失败：保持 delivered 只记原因，不降级', async
 // B1：面板「追加」投递失败要与工具层 task_message 同口径——子会话彻底不可达（被删/不是直接子级）时
 // 标 orphaned（releases:true）并释放会话，而不是停在 waiting_user（releases:false → 可写根与平台 goal
 // 都不释放，用户看到的还是「等你确认」而不是「会话丢失」）。
-test('message 投递失败且子会话不可达：任务标 orphaned 并释放会话（与工具层同口径）', async () => {
+test('message 投递失败且子会话不可达：任务标 orphaned 并释放写根 / 清 goal / 清占位 / 清检出（与工具层同口径）', async () => {
   const released = []
+  const goalCleared = []
+  const cleaned = []
   const env = setup({
     makeDispatcher: () => ({
       async stop() {},
@@ -1122,6 +1126,8 @@ test('message 投递失败且子会话不可达：任务标 orphaned 并释放�
         throw Object.assign(new Error('子会话不存在：not a direct child'), { code: 'SUBAGENT_NOT_FOUND' })
       },
     }),
+    goalBridge: { clear: taskId => goalCleared.push(taskId) },
+    cleanupWorktree: task => cleaned.push(task.id),
   })
   const { db, actions } = await env.init()
   const task = runningTask(db, '子会话已消失')
@@ -1133,6 +1139,8 @@ test('message 投递失败且子会话不可达：任务标 orphaned 并释放�
   assert.equal(after.status, 'orphaned')
   assert.match(after.error, /子会话不可达/)
   assert.deepEqual(released, [`c-${task.id}`], '会话丢失要释放可写根（orphaned 是 releases:true）')
+  assert.deepEqual(goalCleared, [task.id], '平台 goal 不能留在 active')
+  assert.deepEqual(cleaned, [task.id], '按 worktreeCleanup 档位清检出')
   db.close()
 })
 

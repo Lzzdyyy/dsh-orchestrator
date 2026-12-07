@@ -25,6 +25,8 @@ const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, 
   const pushed = []
   const logs = []
   const released = []
+  const cleaned = []
+  const held = []
   // 传了 terminal 数组就收集 onTerminal 收到的状态（只有真终态才会收到）。
   const terminals = terminal ?? []
   let pumped = 0
@@ -35,12 +37,14 @@ const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, 
     labelFor: item => item.title,
     reportsDir,
     releaseSession: target => released.push(target),
+    releaseWriteHold: taskId => held.push(taskId),
+    cleanupWorktree: task => cleaned.push(task.id),
     onTerminal: (_task, status) => terminals.push(status),
     pump: () => { pumped += 1 },
     ...(autoResume === undefined ? {} : { autoResume }),
   })
   return {
-    db, task, pushed, logs, released, reporter, dir, reportsDir, terminals,
+    db, task, pushed, logs, released, cleaned, held, reporter, dir, reportsDir, terminals,
     pumped: () => pumped,
     kinds: () => db.prepare('SELECT kind FROM messages WHERE task_id = ? ORDER BY seq').all(task.id).map(row => row.kind),
   }
@@ -171,18 +175,22 @@ test('completed → delivered：写 settle 消息、清空 error、发通知、�
   // 交付即释放写根（同目录才能新派）；会话与 goal 仍保留给追问/确认（两段式语义不变）。
   assert.deepEqual(f.released, ['child-1'])
   assert.deepEqual(f.terminals, [], 'delivered 不是真终态，不收口 goal')
+  assert.deepEqual(f.cleaned, [], 'delivered 不清检出：任务还可以追问复用')
+  assert.deepEqual(f.held, [], 'delivered 不强清写占位')
   assert.equal(f.pumped(), 1)
   assert.ok(f.logs.some(([event]) => event === 'task.settle'))
   f.db.close()
 })
 
-test('真终态（cancelled/failed/orphaned）才释放可写根并收口 goal', async () => {
+test('真终态（cancelled/failed/orphaned）才释放可写根、清检出、强清写占位并收口 goal', async () => {
   for (const [stopReason, expected] of [['aborted', 'cancelled'], ['error', 'failed'], [undefined, 'orphaned']]) {
     const f = await setup({ terminal: [] })
     const outcome = f.reporter.report({ taskId: f.task.id, stopReason, output: [] })
     assert.equal(outcome.to, expected, String(stopReason))
     assert.deepEqual(f.released, ['child-1'], `${expected} 应释放可写根`)
     assert.deepEqual(f.terminals, [expected], `${expected} 应收口 goal`)
+    assert.deepEqual(f.cleaned, [f.task.id], `${expected} 应按档位清检出`)
+    assert.deepEqual(f.held, [f.task.id], `${expected} 应强清写占位`)
     f.db.close()
   }
 })

@@ -32,6 +32,9 @@ import {
 } from './panel-gates.js'
 import { hasCap, statusSet } from './status-facts.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel, releaseTaskSession } from './delivered.js'
+// 统一资源释放：面板追问失败 / 子会话不可达落到终态时，与工具层走同一份状态策略。
+import { planRelease } from './task/resources.js'
+import { applyReleasePlan } from './task/commit.js'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from './handoff.js'
 import { planRetry, retryTaskPayload, writeRetryBrief } from './task/actions.js'
@@ -125,6 +128,19 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
   // A8a/A8b：释放子会话可写根的**唯一**口径（共享 `releaseTaskSession`：空 id 提前返回、异常吞掉）——
   // close 与 B1 的会话丢失共用。
   const releaseSession = target => releaseTaskSession(target, id => dispatcher.releaseWritableRoots?.(id))
+  // 追问失败 / 会话不可达 → 终态收尾：释放写根、清 goal、强清写占位、按档位清检出（端口逐个执行）。
+  const releaseResources = (task, to) => applyReleasePlan(planRelease(task, to), {
+    // S10'：追问失败 / 会话不可达 = 终态，允许无 token 强清该任务的写域占位。
+    writeHold: op => releaseWriteHold(op.taskId),
+    writeRoots: op => dispatcher.releaseWritableRoots?.(op.sessionId),
+    goal: op => { if (op.action === 'clear') void goalBridge?.clear?.(op.task.id, op.task.session_id) },
+    checkout: op => cleanupWorktree?.(op.task),
+  }, {
+    onError: (error, op) => log('ui.release.failed', {
+      taskId: task.id,
+      detail: { kind: op.kind, error: error?.message ?? String(error) },
+    }),
+  })
   // F：面板动作的「无 target 归一目录」与工具层 defaultCwd 同源（message/retry 的写域判定用它）。
   const defaultDir = () => {
     try {
@@ -577,7 +593,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
       if (latest !== undefined && isUnreachable(error) && canTransition(latest.status, 'orphaned')) {
         log('ui.orphaned', { taskId: task.id, sessionId: task.session_id, detail: { reason } })
         transition(db, task.id, 'orphaned', { error: `子会话不可达：${reason}` })
-        releaseSession(task)
+        releaseResources(task, 'orphaned')
         return panelFailure('MESSAGE_UNREACHABLE', { label: taskLabel(task), reason })
       }
       // 「等你确认」上追问失败：保持原状态只记原因。
@@ -590,7 +606,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
         transition(db, task.id, 'waiting_user', { error: reason })
       } else if (latest !== undefined) {
         transition(db, task.id, 'failed', { error: reason })
-        releaseSession(task)
+        releaseResources(task, 'failed')
       }
       log('ui.message.failed', { taskId: task.id, detail: { error: reason } })
       return panelFailure('MESSAGE_DELIVERY_FAILED', { reason })
