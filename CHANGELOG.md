@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.55.1（2026-12-08）—— 对账按协调者归属判定 + 巡检跳过在途投递 + 交付补收集与登记清理收口
+
+**一句话**：三个 bug 修复，都是「该等的时候不等 / 该判的时候判错」——重启对账不再拿别人的目录当自己任务的存在性证据，也不再误判存活的 running 任务；交付确认超时巡检让开在途投递，追问投递到已收尾任务留审计；交付补收集按已交付结算，被下游挡住的 worktree 登记清理可以在下次终态清理时真清掉。
+
+**改了什么**（三个提交：`af3a55a` / `e325eb7` / `28713dc`）：
+- **对账归属判定**（`af3a55a`）：每个协调者各读一份 catalog，任务只拿自己 `coordinator_session` 那份判定目录可达性——owner 不在名单或那份目录读不到即「无法判定、保持现状」，不再拿全部 owner 的并集当存在性证据；live 的 `running` 只信活跃性，目录滞后或没进目录不再误标 `orphaned`、也不再触发假续跑；存量行 `coordinator_session` 为空时按「全部 owner 可读才判」的保守口径。
+- **巡检让开在途投递 + 追问留痕**（`e325eb7`）：交付确认超时巡检（`createDeliveredSweeper`）收终态前先判 `isWriteHeld`，追问/续跑在途就跳这一轮（原先会无 token 强清占位，台账已 done 而会话还在写）；`task_message` 追问投递成功后若台账已被收成 done，记 `task.followup.closed-before-send` 审计（done 不回 `running`，回执照旧）。
+- **交付补收集与 worktree 登记清理**（`28713dc`）：对账跳过 `delivery_pending`（子会话已 done、只差回合末收集）；启动补收集改用 `stopReason:'completed'`，落「已交付待确认」并带上 `pending.summary`（原先落 failed，交付语义整段丢掉）；worktree 终态清理 wrapper 每次顺带重试延后登记的清理项，「下游在等 / 检出被共享」消失就真清，修掉被下游挡住的检出本进程内再没人重试。
+- 版本：root 0.55.0 → 0.55.1（`README.md` 四处版本点位同步）；`engines.dsh` 基线未动。
+
+**验证**：`CI=1 pnpm test` 全绿（1797 tests / 1791 pass / 0 fail / 6 skipped，含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`node scripts/check-version.mjs` 核对 0.55.1 的 package.json / CHANGELOG 首条 / README 四处点位一致。`npm publish` 交给 release workflow（推 `v0.55.1` tag 触发），本地不发布。
+
 ## 0.55.0（2026-12-08）—— plan-protocol 机制分析技能 + 执行回流
 
 **一句话**：把计划前的机制分析做成随包技能——先列不变量、入口矩阵与接缝，再把分析压成 3–5 小节计划；完整证据放 `plan-evidence`，执行后用 `plan-corrections` 回流偏差。工具层不新增硬门禁，结构与证据靠技能提示与复核。
