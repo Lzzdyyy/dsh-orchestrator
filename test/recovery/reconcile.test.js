@@ -8,8 +8,8 @@ import { tempDir, sampleBrief, markDone, waitUntil } from '../helpers.js'
 
 const setup = async () => {
   const db = await openLedger(tempDir())
-  const running = (title, sessionId) => {
-    const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1' })
+  const running = (title, sessionId, coordinatorSession = 's-1') => {
+    const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession })
     transition(db, task.id, 'running', { sessionId, target: sessionId })
     return task
   }
@@ -97,11 +97,12 @@ test('未绑定协调者：跳过对账', async () => {
   db.close()
 })
 
-test('0.36.0 多协调者：catalog 按名单并集——副协调者派出的子会话不误判 orphaned', async () => {
+test('0.36.0 多协调者：各协调者名下的子会话只拿自己那份目录判定，副协调者派出的不误判 orphaned', async () => {
   const { db, running } = await setup()
-  const byMain = running('主派', 'c-main')
-  const bySide = running('副派', 'c-side')
-  const gone = running('真丢了', 'c-gone')
+  const byMain = running('主派', 'c-main', 's-main')
+  const bySide = running('副派', 'c-side', 's-side')
+  const gone = running('真丢了', 'c-gone', 's-main')
+  for (const task of [byMain, bySide, gone]) transition(db, task.id, 'waiting_user')
   const catalogs = { 's-main': [{ id: 'c-main' }], 's-side': [{ id: 'c-side' }] }
   const dispatcher = {
     catalog: async id => {
@@ -112,16 +113,17 @@ test('0.36.0 多协调者：catalog 按名单并集——副协调者派出的�
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorIds: ['s-main', 's-side', 's-dead'], isLive: () => true,
   })
-  assert.deepEqual(result.ids, [gone.id], '只把两份目录都没有的标 orphaned')
-  assert.equal(getTask(db, byMain.id).status, 'running')
-  assert.equal(getTask(db, bySide.id).status, 'running')
+  assert.deepEqual(result.ids, [gone.id], '只把自己那份目录里也没有的标 orphaned')
+  assert.equal(getTask(db, byMain.id).status, 'waiting_user')
+  assert.equal(getTask(db, bySide.id).status, 'waiting_user')
   assert.equal(getTask(db, gone.id).status, 'orphaned')
   db.close()
 })
 
-test('0.36.0 多协调者：单个协调者目录读不到只降级这一份，其余并集照用', async () => {
+test('0.36.0 多协调者：单个协调者目录读不到只降级这一份，它名下的任务保持现状', async () => {
   const { db, running } = await setup()
-  const bySide = running('副派', 'c-side')
+  const bySide = running('副派', 'c-side', 's-side')
+  transition(db, bySide.id, 'waiting_user')
   const warnings = []
   const dispatcher = {
     catalog: async id => {
@@ -133,8 +135,52 @@ test('0.36.0 多协调者：单个协调者目录读不到只降级这一份，�
     db, dispatcher, coordinatorIds: ['s-main', 's-side'], isLive: () => true, onWarn: message => warnings.push(message),
   })
   assert.deepEqual(result.ids, [])
-  assert.equal(getTask(db, bySide.id).status, 'running')
+  assert.equal(getTask(db, bySide.id).status, 'waiting_user')
   assert.ok(warnings.some(message => /继续按其余协调者对账/.test(message)))
+  db.close()
+})
+
+test('0.36.0 多协调者：目录判定按任务自己的协调者归属——owner 目录读不到 / owner 已移出名单都不判丢失', async () => {
+  const { db, running } = await setup()
+  const unreadableOwner = running('副协调者目录读不到', 'c-side', 's-side')
+  transition(db, unreadableOwner.id, 'waiting_user')
+  const removedOwner = running('创建者已移出名单', 'c-removed', 's-removed')
+  transition(db, removedOwner.id, 'waiting_user')
+  const reallyGone = running('自己那份目录里查不到', 'c-missing', 's-main')
+  transition(db, reallyGone.id, 'waiting_user')
+  const dispatcher = {
+    catalog: async id => {
+      if (id === 's-side') throw new Error('目录挂了')
+      return []
+    },
+  }
+  const result = await reconcileOrphans({
+    db, dispatcher, coordinatorIds: ['s-main', 's-side'], isLive: () => true,
+  })
+  assert.deepEqual(result.ids, [reallyGone.id], '只有「自己那份目录可读且查不到」的任务才算会话丢失')
+  assert.equal(getTask(db, unreadableOwner.id).status, 'waiting_user')
+  assert.equal(getTask(db, removedOwner.id).status, 'waiting_user')
+  assert.equal(getTask(db, reallyGone.id).status, 'orphaned')
+  db.close()
+})
+
+test('live 的 running 只信活跃性：目录里查不到也不假续跑、不标 orphaned', async () => {
+  const { db, running } = await setup()
+  const live = running('活着', 'c-live')
+  const resumeCalls = []
+  const result = await reconcileOrphans({
+    db,
+    dispatcher: { catalog: async () => [] },
+    coordinatorSessionId: 's-1',
+    isLive: () => true,
+    autoResume: input => {
+      resumeCalls.push(input)
+      return { handled: true, action: 'auto-resumed' }
+    },
+  })
+  assert.deepEqual(result.ids, [])
+  assert.equal(resumeCalls.length, 0, 'live 的 running 不触发续跑')
+  assert.equal(getTask(db, live.id).status, 'running')
   db.close()
 })
 

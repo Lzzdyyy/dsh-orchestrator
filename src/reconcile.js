@@ -8,7 +8,9 @@
 //     （它们是故意停下的，靠 task_message 冷恢复），只有 catalog 明确查不到才标 orphaned；
 //   - waiting_dep 还没有子会话，完全不参与对账，避免「等前置」被误标丢失；
 //   - 终态任务不在扫描范围，重复启动天然幂等；
-//   - catalog 读不到只 warn：running 的 liveness 判定照做，其余保留现状；
+//   - catalog 按**任务自己的协调者**（`coordinator_session`）归属判定：owner 不在名单或那份目录读不到
+//     一律「无法判定 → 保持现状」（不能拿别的协调者目录的并集当存在性证据）；
+//   - live 的 running 只信活跃性（liveness 已是权威），不再做目录判定——否则会误标 orphaned 或假续跑；
 //   - 标记完发一条汇总通知（不是每个任务一条），协调者晚加载时保留待发，加载后补发一次。
 // 自动续跑（B，2026-12-05）：注入 `autoResume` 时，「running 但会话不 live」**先冷恢复同一会话一次**
 // （与结算的异常结束同一入口 `src/auto-resume.js`），成功则任务留在 running、不进汇总；预算用尽落
@@ -42,8 +44,9 @@ export async function reconcileOrphans({
 }) {
   const active = listTasks(db).filter(needsCheck)
   if (active.length === 0) return { count: 0, ids: [], tasks: [], skipped: 'nothing-active' }
-  // 0.36.0 多协调者：catalog 必须按**整份名单**求并集——副协调者派出的子会话不在主协调者的目录里，
-  // 只查主协调者会把它们全误判成 orphaned。兼容旧调用方（只传单个 coordinatorSessionId）。
+  // 0.36.0 多协调者：每个成员各读一份 catalog，按**任务自己的协调者**归属判定——副协调者派出的子会话
+  // 不在主协调者的目录里，拿别人的目录当证据会误判（多 owner 并集同样不能当「查不到」的证据）。
+  // 兼容旧调用方（只传单个 coordinatorSessionId）。
   const owners = Array.isArray(coordinatorIds)
     ? coordinatorIds.filter(id => typeof id === 'string' && id !== '')
     : (coordinatorSessionId === undefined ? [] : [coordinatorSessionId])
@@ -52,27 +55,42 @@ export async function reconcileOrphans({
     return { count: 0, ids: [], tasks: [], skipped: 'no-coordinator' }
   }
 
-  let known = new Set()
-  let catalogOk = false
+  // owner → 子会话 id 集合；值为 undefined 表示这一份目录读不到（无法判定，不是「查不到」）。
+  const catalogs = new Map()
+  let catalogOk = true
   for (const owner of owners) {
     try {
       const entries = await dispatcher.catalog(owner) ?? []
-      for (const entry of entries) known.add(String(entry.id))
-      catalogOk = true
+      catalogs.set(owner, new Set(entries.map(entry => String(entry.id))))
     } catch (error) {
-      // 单个协调者的目录读不到只降级这一份：其余协调者的并集照用，全部失败才跳过 catalog 判定。
+      // 单个协调者的目录读不到只降级这一份：它名下的任务保持现状，其余协调者名下的照常判定。
+      catalogs.set(owner, undefined)
+      catalogOk = false
       onWarn(`dsh-orchestrator: 子会话目录读取失败（协调者 ${owner}），继续按其余协调者对账：${error?.message ?? error}`)
     }
   }
-  if (!catalogOk) known = undefined
+  // 存量行（`coordinator_session` 为空）没有归属可用：保守口径 = 全部 owner 目录可读才算「查不到」。
+  const unionKnown = catalogOk ? new Set([...catalogs.values()].flatMap(known => [...known])) : undefined
+  /** 任务自己那份目录的 id 集合；undefined = 无法判定（owner 不在名单 / 那份目录读不到）。 */
+  const knownFor = task => {
+    const owner = typeof task.coordinator_session === 'string' ? task.coordinator_session.trim() : ''
+    if (owner === '') return unionKnown
+    return catalogs.has(owner) ? catalogs.get(owner) : undefined
+  }
 
   const candidates = []
   for (const task of active) {
     const sessionId = String(task.session_id)
-    if (LIVENESS_STATUSES.has(task.status) && typeof isLive === 'function' && !isLive(sessionId)) {
-      candidates.push({ task, reason: REASON_DEAD })
+    const liveStatus = LIVENESS_STATUSES.has(task.status)
+    const livenessKnown = typeof isLive === 'function'
+    if (liveStatus && livenessKnown) {
+      if (!isLive(sessionId)) {
+        candidates.push({ task, reason: REASON_DEAD })
+      }
+      // live 的 running 只信活跃性：目录滞后 / 没进目录都不该再判一次（会误标 orphaned 或假续跑）。
       continue
     }
+    const known = knownFor(task)
     if (known !== undefined && !known.has(sessionId)) {
       candidates.push({ task, reason: REASON_GONE })
     }
@@ -123,7 +141,7 @@ export async function reconcileOrphans({
         orphaned: marked.map(task => task.id),
         autoResumed: resumed,
         waitingUser: paused.map(item => item.id),
-        catalog: known === undefined ? 'unavailable' : 'ok',
+        catalog: catalogOk ? 'ok' : 'partial',
       },
     })
   } catch { /* 日志失败不影响对账 */ }
