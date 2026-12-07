@@ -3,8 +3,7 @@
 import { setTaskPlanPath, titleCountsOf } from '../ledger.js'
 import { saveArtifactDocument } from '../artifact/store.js'
 import { MAX_PLAN_CHARS, planSavedNote } from '../plan-doc.js'
-import { PLAN_SAVE_TOOL_DESC, planEvidenceRejection, planStructureRejection } from '../copy.js'
-import { planEvidenceOf, planNeedsEvidence, planStructureOf, requiresPlanStructure } from '../plan-format.js'
+import { PLAN_SAVE_TOOL_DESC } from '../copy.js'
 import { isPlanTask } from '../plan-mode.js'
 import { taskLabel } from '../task/label.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
@@ -22,7 +21,7 @@ export function createPlanSaveTool(deps) {
   const labelFor = task => taskLabel(task, { counts: titleCountsOf(db) })
   return wrap('plan_save', PLAN_SAVE_TOOL_DESC, objectSchema({
     task_id: str('任务编号，创建时给过'),
-    content: str('计划正文（Markdown）；正文口径见计划模式提示（计划角色任务会校验必需小节）'),
+    content: str('计划正文（Markdown）；正文口径见计划模式提示（3–5 个小节）'),
   }), async (args, exec) => {
     // 版本 B：与其余 task_* 同一个解析入口（t-xxxx 或 tk-），路径不再由入参拼（防逃逸也从根上去掉了）。
     const found = findTaskInput(args.task_id)
@@ -46,13 +45,7 @@ export function createPlanSaveTool(deps) {
     if (content.length > MAX_PLAN_CHARS) {
       return `计划正文太长（${content.length} 字，上限 ${MAX_PLAN_CHARS} 字）：请精简（步骤级即可）或拆成更小的计划。`
     }
-    // 结构门禁（阶段 1）：只对计划角色任务生效，其他调用方保持自由正文。
-    if (requiresPlanStructure(task)) {
-      const structure = planStructureOf(content)
-      if (structure.ok !== true) return planStructureRejection(structure.missing)
-      // 证据门禁（阶段 2）：计划含 [verified] 时必须先有可用的 plan-evidence 产物。
-      if (planNeedsEvidence(content) && planEvidenceOf(task) === undefined) return planEvidenceRejection
-    }
+    // 正文只做长度与出口清洗；小节结构与证据产物是技能/提示词约定，不在工具层解析。
     const mainDir = workspaceRoot()
     if (mainDir === undefined) return '计划未落盘：找不到主会话工作区（主会话尚未打开），请让协调者先从面板「打开主会话」。'
     // 登记产物一次写完：通知、task_status、面板抽屉都从台账产物里读，不需要另开一套视图。

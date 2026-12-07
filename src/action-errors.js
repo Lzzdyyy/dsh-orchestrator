@@ -175,12 +175,6 @@ export const ACTION_ERRORS = Object.freeze({
     http: 409,
     tool: ({ label }) => `任务「${label}」还没有落盘的计划文档（plan_path 为空）：让子会话先 plan_save 把计划写进 reports/plans/，再批准。`,
   }),
-  // 阶段 1 结构门禁：plan_save 之后文件被改坏 / 删除，批准前复核不通过；拒绝不动状态与审计。
-  PLAN_APPROVE_PLAN_INVALID: define({
-    http: 409,
-    tool: ({ label, detail }) => `任务「${label}」的计划文档复核未通过，未批准：${detail}。`
-      + '让子会话按计划模式提示的正文口径补全并重新 plan_save，再交回计划。',
-  }),
   // delete：只允许删终态任务；活跃的还有子会话/队列占位，先停止。
   DELETE_TASK_ACTIVE: define({
     http: 409,

@@ -101,29 +101,12 @@ const NO_DIRECT_HUMAN = '子会话没有直接人类，批准会悬空'
 // 计划阶段「能写什么」的原子句：沙箱说明、explore 条、task_detail 权限提示都引用它，避免同一句话写两遍。
 const SCRATCH_TEXT = '临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）'
 
-/** 计划正文的必需 / 可选小节（plan_save 结构门禁与正文口径共用一份）。 */
+/** 计划正文的必需 / 可选小节（计划模式提示的正文口径）。 */
 export const PLAN_REQUIRED_SECTIONS = Object.freeze(['概要', '关键改动', '验证'])
 export const PLAN_OPTIONAL_SECTIONS = Object.freeze(['假设与默认值', '范围边界'])
 
-/** 证据产物固定名：plan:policy、技能与证据门禁共用一份。 */
+/** 证据产物固定名：plan:policy 与技能共用一份。 */
 export const PLAN_EVIDENCE_NAME = 'plan-evidence'
-
-/** 拒绝文案里的缺项短语（plan_save 与批准前复核共用）。 */
-export const planMissingSectionsText = missing =>
-  `缺少必需小节${missing.map(name => `「${name}」`).join('')}`
-
-/** 计划结构门禁的拒绝文案：只报缺项 + 指向计划模式提示，不复述完整口径。 */
-export const planStructureRejection = missing => '计划结构不合规：'
-  + `${planMissingSectionsText(missing)}。`
-  + `正文按计划模式提示的正文口径写 3–5 个小节（${PLAN_REQUIRED_SECTIONS.join(' / ')} / ${PLAN_OPTIONAL_SECTIONS[0]}）；`
-  + '补全后用 plan_save 重新落盘。'
-
-/** 计划含 [verified] 但没有可用证据产物时的拒绝文案（plan_save 用）。 */
-export const planEvidenceRejection = `计划含 [verified] 证据，但没有可用的 ${PLAN_EVIDENCE_NAME} 产物：`
-  + `先用 artifact_save({ task_id, name: "${PLAN_EVIDENCE_NAME}", content }) 保存完整矩阵与复现，再 plan_save。`
-
-/** 批准前复核的同一缺项（短句，错误码文案用）。 */
-export const planEvidenceMissingText = `含 [verified] 证据但缺少可用的 ${PLAN_EVIDENCE_NAME} 产物`
 
 /**
  * 计划正文口径（对齐 Codex 计划模式的 final-plan 规则）：目标不是「写短」，而是
@@ -165,7 +148,7 @@ export const PLAN_PHASE_LINES = Object.freeze({
   // 计划前的分析协议：只给角色预设的 plan:policy 用；正文仍按 concise 的 3–5 小节。
   evidence: '重构/迁移/找 bug 的计划先按 skill({ name: "plan-protocol" }) 做不变量与入口分析，'
     + `先用 artifact_save 把完整矩阵、复现与分级证据（verified/mechanism/static）存成 ${PLAN_EVIDENCE_NAME} 产物；`
-    + '计划里出现 [verified] 时没有该产物会被拒绝；最终计划正文仍按 3–5 个小节写，只留改变决策的结论。',
+    + '计划里出现 [verified] 时先存这份产物；复核者会按它核对，缺了会被打回。最终计划正文仍按 3–5 个小节写，只留改变决策的结论。',
   reportSummary: REPORT_SUMMARY,
   reportQuestion: REPORT_QUESTION,
   reportRule: `summary 只写 ${REPORT_SUMMARY}；question 写「${REPORT_QUESTION}」，`
@@ -229,10 +212,10 @@ export const PLAN_MESSAGE_NOTES = Object.freeze({
 
 /**
  * `plan_save` 工具描述（模型侧唯一的入口说明）。只有 content 参数；正文格式口径仍只在
- * 计划模式提示里，这里只告知「计划角色任务会做小节结构校验」。
+ * 计划模式提示里，这里只说落盘入口与「按提示写」。
  */
 export const PLAN_SAVE_TOOL_DESC = `计划模式专用：把计划正文写入${planDocPathText()}并登记为任务产物。`
-  + '计划角色（role:"plan"）的任务会按计划模式提示的正文口径校验小节，缺必需小节会被拒绝。'
+  + '正文按计划模式提示的 3–5 小节口径写。'
   + PLAN_PHASE_LINES.saveEntry
 
 /** 计划落盘成功后的下一步（`plan_saved_note`：只报摘要，不搬正文）。 */

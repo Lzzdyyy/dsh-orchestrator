@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { toolFailure, WRITE_DOMAIN_DENIED } from '../action-errors.js'
 import { ensureArtifactDirectory } from '../artifact/store.js'
-import { CHANGE_REVIEW_FIELDS, DELIVERY_LINES, PLAN_MESSAGE_NOTES, planEvidenceMissingText } from '../copy.js'
+import { CHANGE_REVIEW_FIELDS, DELIVERY_LINES, PLAN_MESSAGE_NOTES } from '../copy.js'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel, releaseTaskSession as releaseSessionOf } from '../delivered.js'
 import { normalizeMessageId } from '../dispatch.js'
 import { objectiveForMessage } from '../goal.js'
@@ -14,7 +14,6 @@ import { addMessage, createTask, getTask, lastSentMessageId, setMessageDelivery,
 import { compactMessage } from '../message-body.js'
 import { followupGate, stopIsIdempotent } from '../panel-gates.js'
 import { approvalNote, dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planApproveGate, planPhaseMode, planStateOf, PLAN_STATE_LABEL, recordApproval } from '../plan-mode.js'
-import { planEvidenceOf, planNeedsEvidence, planStructureProblem, requiresPlanStructure, validatePlanFile } from '../plan-format.js'
 import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from '../resume.js'
 import { canTransition, statusLabel } from '../state.js'
 import { taskLabelWithRef } from '../task/label.js'
@@ -331,24 +330,7 @@ export function createTaskMessageTool(deps) {
       })
       return `任务「${labelFor(task)}」${approvalNote({ ok: true, already: true, deferred: info?.state !== 'granted' })}`
     }
-    // 阶段 1 结构门禁：批准前重读落盘文件（防 plan_save 之后被改坏/删除）。
-    // 只在首批准做；已批准的重批保持幂等，不因文件后来变化而卡住授予重试。
-    if (requiresPlanStructure(task)) {
-      const checked = validatePlanFile(task.plan_path)
-      if (checked.ok !== true) {
-        return toolFailure('PLAN_APPROVE_PLAN_INVALID', {
-          label: labelFor(task),
-          detail: planStructureProblem(checked),
-        })
-      }
-      // 证据门禁（阶段 2）：计划写着 [verified] 却没有可用的证据产物，不批准。
-      if (planNeedsEvidence(checked.content) && planEvidenceOf(task) === undefined) {
-        return toolFailure('PLAN_APPROVE_PLAN_INVALID', {
-          label: labelFor(task),
-          detail: planEvidenceMissingText,
-        })
-      }
-    }
+    // 批准只校验前置与显式动作；计划正文结构与证据产物是技能/提示词约定，工具层不解析。
     const result = recordApproval({ db, task, log, acceptedBy: 'coordinator' })
     return `任务「${labelFor(task)}」${approvalNote(result)}`
   }

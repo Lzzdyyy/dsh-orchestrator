@@ -5,7 +5,6 @@
 import { statSync } from 'node:fs'
 import { statusLabel } from '../state.js'
 import { PLAN_FIRST_DETAIL, UNAPPROVED_PLAN_STATES, isPlanTask, planStateOf, PLAN_STATE_LABEL } from '../plan-mode.js'
-import { requiresPlanStructure } from '../plan-format.js'
 import { ACCESS_FULL, PLAN_PHASE_HINT } from '../copy.js'
 import { acceptanceDetailBlock, checksOf } from '../acceptance.js'
 import { worktreeDetailLines, worktreeHasCap } from '../worktree/request.js'
@@ -149,10 +148,6 @@ export function renderTaskDetail(task = {}, { dependencies = '', experience, art
   // P8：计划任务在详情里说明「只读是预期、出口是 task_report blocked」，并给出当前编排视图。
   if (planTask) {
     lines.push(`计划状态：${PLAN_STATE_LABEL[planState] ?? planState}`)
-    // 结构门禁只提示「已启用 + 去哪看口径」，正文格式仍只由计划模式提示拥有（be01adf）。
-    if (requiresPlanStructure(task)) {
-      lines.push('计划格式：结构化校验已启用（正文口径见计划模式提示；缺必需小节时 plan_save 会拒绝）。')
-    }
     lines.push(PLAN_FIRST_DETAIL)
   }
   // P9：隔离任务说明「在哪个检出/分支、产物不在用户工作树、合并由用户决定」。

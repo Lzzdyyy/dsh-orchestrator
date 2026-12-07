@@ -27,8 +27,8 @@
 |---|---|
 | `task_report` | `progress` / `done` / `blocked` / `needs_auth`，可带 `question` / `options` / `artifacts`；失败时用可选 `failure`（tool/code/category/message/exit_code/retryable/action）结构化上报，summary 留一句后果；`done` 落「已交付待确认」，配了 `checks` 的先跑验收、失败拒绝交付；`progress` 会作为进度信号送达（合并 + 同任务水位，追问后的第一条必达） |
 | `task_detail` | 读自己任务的创建详情（只读）：目标全文、验收标准、可执行检查、约束、背景、用户原话、工作目录与权限、前置任务、经验文件、已有产物、最近一次工具失败 |
-| `plan_save` | 计划模式专用：计划正文写入任务产物目录 `docs/<任务名>-<版本>.md`，保留旧版本并更新最新计划路径；计划角色任务校验 3–5 小节结构，含 `[verified]` 时要求先有 `plan-evidence` 证据产物 |
-| `artifact_save` | 执行者专用：`task_id/name/content` 保存自己的 Markdown 阶段文档；固定目录、版本化、调用重放幂等；只读任务也可保存文档但不能修改工作区 |
+| `plan_save` | 计划模式专用：计划正文写入任务产物目录 `docs/<任务名>-<版本>.md`，保留旧版本并更新最新计划路径；正文按计划模式提示的 3–5 小节口径写，结构与证据产物是技能约定，工具层不解析 |
+| `artifact_save` | 执行者专用：`task_id/name/content` 保存自己的 Markdown 阶段文档；固定目录、版本化、调用重放幂等；只读任务也可保存文档但不能修改工作区。计划约定用固定名：分析证据 `plan-evidence`、执行回流 `plan-corrections`（见 `plan-protocol` 技能） |
 
 ### 角色差异（预设层遮挡）
 
