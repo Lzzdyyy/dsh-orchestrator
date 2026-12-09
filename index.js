@@ -642,6 +642,7 @@ export async function apply(ctx, rawConfig = {}) {
     llm: () => ctx.get?.('llm'),
     // 子会话预设（dispatch 里落到启动 spec 的 agentPreset）：默认 worker，调试时可指 orch-debug。
     workerPreset: config.workerPreset,
+    workerStartPrompt: config.workerStartPrompt,
     // 角色预设（阶段 1）：任务 brief 里的角色在本进程注册过 → 用角色预设；否则 undefined（worker 预设）。
     rolePresetOf: task => rolePresets.presetIdOf(task?.brief?.role?.id),
     onWarn: warnings,

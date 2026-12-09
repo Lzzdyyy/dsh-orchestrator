@@ -656,6 +656,7 @@ textarea.orch-input { height: auto; padding: 6px 8px; resize: vertical; }
   border: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, 0.12));
   border-radius: var(--dsw-radius-sm, 6px);
 }
+textarea.orch-cfg-input { resize: vertical; }
 .orch-cfg-input:disabled { color: var(--dsw-alias-label-tertiary, #8a8f99); background: transparent; }
 .orch-cfg-switch {
   position: relative;

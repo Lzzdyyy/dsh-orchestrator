@@ -70,7 +70,7 @@ export function sameDirectory(left, right) {
   }
 }
 
-export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
+export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, workerStartPrompt = '', llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
   // slug 序号本实例私有（spawn 的默认 label 与对外 slug() 共用同一份计数）。
   const slugify = createSlugify()
   // 协调者解析（parent.js）与 worker 钉校验（worker.js）：判定都在子模块里，这里只装配。
@@ -208,7 +208,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
       if (readOnly !== true && planFirst !== true && !fullAccess) defaultChildren.add(childId)
       // 目标目录优先；没给就沿用父会话 cwd（保持旧行为）。
       const baseCwd = cwd ?? parent.session?.header?.cwd
-      const activationPrompt = [{ type: 'text', text: String(prompt ?? '') }]
+      const activationPrompt = [{ type: 'text', text: workerStartPrompt + String(prompt ?? '') }]
       // 子会话显式用 worker 预设，绕开 composeFrom 继承协调者的 preset restrict（探针 §1）。
       // 角色预设通道（阶段 1）：per-call `agentPreset` 优先（queue 按任务角色给），没给才用 worker 预设。
       // 只有 spawn provider 支持 agentPreset；fork 没有该能力，带上去会被平台拒绝（UNSUPPORTED_CAPABILITY）。
@@ -548,6 +548,6 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
 }
 
 // 派发后端只剩 subagent：`backend` 键已随 P1-A 删除（P0-1 已删 team 实现），这里不再有分派。
-export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, llm, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
-  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, llm, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf })
+export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, workerStartPrompt, llm, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
+  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, workerStartPrompt, llm, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf })
 }

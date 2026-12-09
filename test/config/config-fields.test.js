@@ -47,6 +47,14 @@ test('P0-1 非法配置不拒载：垃圾值/非有限数都不产生 issues', (
   assert.deepEqual([ok.staleMinutes, ok.autoResumeQueue, ok.sameDirGuard], [10, true, 'warn'])
 })
 
+test('会话开头注入提示词保留换行和尾随空格，全空白视为未启用', () => {
+  const workerStartPrompt = '首行\n另起一行 '
+  const validated = raw => unwrapVolatile(Config['~standard'].validate({ workerStartPrompt: raw }).value)
+  assert.equal(loadConfig(validated(workerStartPrompt)).workerStartPrompt, workerStartPrompt)
+  assert.equal(loadConfig(validated(' \t\n')).workerStartPrompt, '')
+  assert.equal(loadConfig(validated(123)).workerStartPrompt, '')
+})
+
 // ── P0-2：volatile 漏标 = 插件页上静默少一行 ──────────────────────
 
 test('P0-2 volatile 双向比对：字段表与 schema 的 volatile 集合必须完全相同', () => {
