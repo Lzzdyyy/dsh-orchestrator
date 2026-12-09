@@ -28,8 +28,8 @@
 //     子会话预设就走这个形态——没有该遮的全局工具，又需要声明「出生即可用」。
 //   - allow 模式不需要 keep（allow 名单本身就是保留声明），给了就是配置错误。
 //
-// 时序：预设是 profile 加载时 eager 挂载的，我们的 `task_*` 可能还没注册。这里在
-// `tools/change` 上增量补 deny（只 deny 新出现的命中项），不硬抛、不一次性削成空表。
+// 时序：旧宿主在 `tools/change` 上增量补 deny；新宿主（0.2.3-alpha.4）允许预先 deny
+// 尚未注册的工具，且没有 view()。keep 仍等到工具可查后才记审计。
 //
 // 审计：平台 `ctx.logger.info` 在隔离 profile 里不一定落盘，所以同时写插件自己的
 // `$DSH_HOME/state/orchestrator/logs/orchestrator-*.jsonl`（复用 src/log.js），真机可查。
@@ -82,6 +82,12 @@ export function apply(ctx, config = {}) {
   if (conflict.length > 0) {
     throw new Error(`preset-tools: deny 与 keep 冲突（同一个工具不能既遮掉又要求可见）：${conflict.join('、')}`)
   }
+  const tools = ctx.tools
+  const hasLegacyView = typeof tools.view === 'function'
+  if (!hasLegacyView && mode === 'allow') {
+    // getAll() lists model entries, not inherited tools (a PTC root only lists run_code).
+    throw new Error('preset-tools: 当前宿主不支持旧式 allow 配置，请改用 deny / keep')
+  }
   const denied = new Set()
   const kept = new Set()
   const lifts = []
@@ -96,21 +102,27 @@ export function apply(ctx, config = {}) {
     } catch { /* 忽略 */ }
   }
   const sync = () => {
-    const known = ctx.tools.view().restrictableNames
-    // 保留式：deny 补集；遮挡式：只 deny 点名的（都只对「当前已注册的全局工具」生效）。
-    const fresh = mode === 'allow'
-      ? [...known].filter(item => !allow.has(item) && !denied.has(item) && item !== RUN_CODE)
-      : [...known].filter(item => deny.has(item) && !denied.has(item))
+    const known = hasLegacyView ? tools.view().restrictableNames : undefined
+    const fresh = [...(known ?? deny)].filter(item => item !== RUN_CODE && !denied.has(item)
+      && (mode === 'allow' ? !allow.has(item) : deny.has(item)))
     if (fresh.length > 0) {
       for (const item of fresh) denied.add(item)
-      lifts.push(ctx.tools.restrict({ deny: fresh }))
-      // 审计：记下实际被 deny 的工具；后续 tools/change 补的批次也逐条记录。
+      lifts.push(tools.restrict({ deny: fresh }))
+      // 审计：记录已经安装的限制（旧宿主可能分批安装）。
       ctx.logger?.info?.(`preset-tools: deny ${fresh.join(', ')}`)
       audit('preset.deny', fresh)
     }
     if (mode !== 'deny' || keep.size === 0) return
     // keep 声明：只报「新确认可见」的，未注册的先等 tools/change（全局工具注册晚于预设是常态）。
-    const confirmed = [...keep].filter(item => known.has(item) && !denied.has(item) && !kept.has(item))
+    let confirmed
+    try {
+      confirmed = [...keep].filter(item => !kept.has(item)
+        && (hasLegacyView ? known.has(item) : tools.get?.(item) !== undefined))
+    } catch (error) {
+      // 新宿主的工具根可能比预设晚挂载；PTC 根也不会直接暴露其程序绑定。
+      if (!hasLegacyView && error?.name === 'ToolRegistryUnavailableError') return
+      throw error
+    }
     if (confirmed.length === 0) return
     for (const item of confirmed) kept.add(item)
     ctx.logger?.info?.(`preset-tools: keep ${confirmed.join(', ')}`)

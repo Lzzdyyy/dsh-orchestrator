@@ -364,17 +364,20 @@ export async function apply(ctx, rawConfig = {}) {
   const restrictCoordinator = agent => {
     if (agent === undefined || restrictedAgents.has(agent)) return agent !== undefined
     const tools = agent?.ctx?.tools
-    if (tools === undefined || typeof tools.restrict !== 'function' || typeof tools.view !== 'function') return false
-    let known
-    try {
-      const view = tools.view(agent)
-      // restrict() 只接受全局工具名；view(agent) 收的是 agent 作用域对象（不是 session id）。
-      known = view?.restrictableNames ?? view?.knownNames
-    } catch {
-      return false
+    if (typeof tools?.restrict !== 'function') return false
+    // 新宿主的 deny 接受尚未注册的名字，并只遮继承工具；旧宿主仍需先过滤工具名。
+    let deny = [...COORDINATOR_DENY]
+    if (typeof tools.view === 'function') {
+      let known
+      try {
+        const view = tools.view(agent)
+        known = view?.restrictableNames ?? view?.knownNames
+      } catch {
+        return false
+      }
+      if (!(known instanceof Set)) return false
+      deny = deny.filter(toolName => known.has(toolName))
     }
-    if (!(known instanceof Set)) return false
-    const deny = COORDINATOR_DENY.filter(toolName => known.has(toolName))
     if (deny.length === 0) return false
     try {
       const dispose = tools.restrict({ deny })
@@ -542,7 +545,7 @@ export async function apply(ctx, rawConfig = {}) {
   // 白名单去不掉 agent scope 注册的 wait_agent，所以在执行层再拦一道。
   // guard 在绑定后对后续调用立即生效，连 task_create 当回合的 wait_agent 也能拒绝。
   // 预设层删不掉 agent-scope 自注册的团队工具（ToolsService 无移除 API、restrict 遮不到 own），
-  // 所以执行层对主会话硬拦整个 COORDINATOR_DENY 名单；agent-scope 工具只剩这一道硬闸。
+  // 所以执行层对主会话硬拦整个 COORDINATOR_DENY 名单，覆盖作用域限制遮不到的自有工具。
   // 名单只覆盖「编排正确性」（派队友/团队板/直连子代理/插件/密钥/IM）：读写工具不在这里，读只有 read_workspace
   // （没有 read / glob / grep），写没有工具（预设没挂 tool-bash/tool-pwsh）。
   const DENY_HINT = toolName => `${toolName} 是协调者禁止的工具：协调者只做协调（派活走 task_create，查进度 task_list / task_status），不派队友、不操作团队任务板、不直接调用 subagent_codex / subagent_claude_code 这类直连子代理（只允许子会话用）、不管理插件或密钥、不发 IM。读产物用 read_workspace，需要读文件或检索就派只读子任务，交付用 present。`

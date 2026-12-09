@@ -870,6 +870,18 @@ test('wait_agent 是 scope 注册，不在 restrictableNames 时 deny 不包含�
   assert.equal(deny.includes('spawn_teammate'), false)
 }))
 
+test('alpha 工具服务没有 view：只限制协调者的继承工具', withHome(async () => {
+  const agent = makeAgent('s-1')
+  const other = makeAgent('s-2')
+  delete agent.ctx.tools.view
+  delete other.ctx.tools.view
+  const { ctx, registered } = fakeCtx({ agents: [agent, other] })
+  await apply(ctx, { coordinatorSession: 's-1' })
+  assert.ok(registered.some(tool => tool.name === 'task_create'))
+  assert.deepEqual(agent.restrictions, [{ deny: [...COORDINATOR_DENY] }])
+  assert.deepEqual(other.restrictions, [])
+}))
+
 test('绑定发生在回合中时，白名单延到 idle 后才装（当前回合工具表不变）', withHome(async () => {
   const s1 = makeAgent('s-1')
   s1.status = 'running'
