@@ -121,9 +121,9 @@ export const matchesFilter = (task, filter) => {
   const status = task?.status
   if (filter === 'active') return status === 'waiting_dep' || status === 'pending' || status === 'running'
   if (filter === 'questions' || filter === 'waiting') {
-    if (status !== 'waiting_user' && status !== 'waiting_auth') return filter === 'waiting' && status === 'delivered'
+    if (status !== 'waiting_user') return filter === 'waiting' && (status === 'waiting_auth' || status === 'delivered')
     const kind = task.decision?.kind
-    const asking = kind === 'question' || ((!kind || kind === 'authorization') && textOf(task.question).trim() !== '')
+    const asking = kind === 'question' || (!kind && textOf(task.question).trim() !== '')
     return asking === (filter === 'questions')
   }
   if (filter === 'done') return status === 'done'
@@ -140,12 +140,14 @@ export const matchesQuery = (task, query) => {
     .some(value => String(value ?? '').toLowerCase().includes(needle))
 }
 
-export const composerDecisions = (snapshot, sessionId) => {
+export const composerDecisions = (snapshot, sessionId, { kind, taskId, version } = {}) => {
   const main = snapshot?.mainSession
   if (!sessionId || !(main?.ids ?? [main?.id]).includes(sessionId)) return []
   return asArray(snapshot.tasks).filter(task => {
     const decision = task?.decision
     if (decision?.ownerSessionId !== sessionId || decision.phase !== 'pending') return false
+    if ((kind && decision.kind !== kind) || (taskId && task.id !== taskId)
+      || (version !== undefined && decision.version !== version)) return false
     return (decision.kind === 'delivery' && task.status === 'delivered' && task.canClose === true && decision.capabilities?.includes('release'))
       || (decision.kind === 'continue_readonly' && task.status === 'waiting_user' && !task.deliveryPending)
   })

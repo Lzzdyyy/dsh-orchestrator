@@ -136,7 +136,7 @@ export function Alerts({ actions }) {
   const { refresh } = actions
   const mainSession = mainSessionOf(snapshot)
   const { questions, waiting } = countsOf(tasksOf(snapshot))
-  const inboxFilter = questions > 0 ? 'questions' : 'waiting'
+  const hasInbox = questions + waiting > 0
   const errors = [
     snapshotError === null ? null : `任务数据暂不可用：${snapshotError}`,
     actionError,
@@ -159,9 +159,11 @@ export function Alerts({ actions }) {
     rows.push(
       <Banner
         key="notice" tone="notice" icon="inbox"
-         action={questions + waiting > 0
-           ? <button type="button" className="orch-btn orch-btn--sm" onClick={() => { setPage('overview'); setFilter(inboxFilter) }}>{'查看'}</button>
-          : <button type="button" className="orch-btn orch-btn--sm" onClick={() => setActionNotice(null)}>{'知道了'}</button>}
+        action={<button type="button" className="orch-btn orch-btn--sm" onClick={() => {
+          if (!hasInbox) return setActionNotice(null)
+          setPage('overview')
+          setFilter(questions > 0 ? 'questions' : 'waiting')
+        }}>{hasInbox ? '查看' : '知道了'}</button>}
       >{notices.join('；')}</Banner>,
     )
   }

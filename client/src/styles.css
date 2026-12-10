@@ -89,7 +89,6 @@
 .orch-btn--lg { height: 30px; padding: 0 12px; }
 .orch-composer-decisions { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 6px; border-radius: 8px; background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06)); color: var(--dsw-alias-label-secondary, #55585f); font-size: 12px; }
 .orch-composer-decisions .orch-btn { flex: 0 0 auto; }
-.orch-composer-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 会话头「任务」入口：按面板顶栏 .orch-brand 的语言（品牌色方块 + 半粗文字）。
    不画外框，与同排的协调者预设标签、子智能体计数一致——那两个都是无描边、透明底、
    hover 只换交互底色的 chip。所以这里只覆盖尺寸/字重：描边与底色一律沿用 .orch-btn 的
@@ -148,7 +147,7 @@
 .orch-card[data-open='true'] { border-color: var(--dsw-alias-border-selected, #9aa4b2); background: var(--orch-surface-1); }
 .orch-card-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 /* 列表主标题 = 打开详情的可聚焦入口（button 复位成文字形态；键盘 Enter/Space 自带）。 */
-.orch-card-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f1f1f); }
+.orch-card-title { flex: 0 1 auto; font-size: 13px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f1f1f); }
 .orch-card-open { padding: 0; border: 0; background: transparent; font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .orch-card-open:hover { color: var(--dsw-alias-state-business-primary, #4d6bfe); }
 .orch-card-open:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, #4d6bfe); outline-offset: 2px; border-radius: var(--dsw-radius-xs, 4px); }
@@ -198,7 +197,7 @@
 }
 .orch-drawer-head { display: flex; flex-direction: column; gap: 4px; flex: 0 0 auto; padding: 12px 16px; border-bottom: 1px solid var(--orch-line); background: var(--orch-surface-1); }
 .orch-drawer-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.orch-drawer-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
+.orch-drawer-title { flex: 1 1 auto; font-size: 13px; font-weight: 600; }
 .orch-drawer-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
 .orch-drawer-body { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0; padding: 12px 16px 20px; overflow: auto; }
 .orch-drawer-sections { display: flex; flex-direction: column; gap: 8px; }
@@ -241,7 +240,7 @@
 .orch-artifact:hover { background: var(--dsw-alias-card-fill-hover, #f1f2f4); }
 .orch-artifact-path { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; font-family: var(--ds-font-family-code, 'SF Mono', Consolas, monospace); font-size: 11px; }
 /* 官方 Team（只读）分区的行标题：与产物路径同栏宽，长标题省略而不是把行撑破。 */
-.orch-board-subject { flex: 1 1 220px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-board-subject { flex: 1 1 220px; }
 /* 可点开的产物路径：在会话右侧栏打开预览（不再是行内展开）。
    总是与 .orch-artifact-path + .orch-btn 同时挂：按钮基数（handler/禁用态/焦点环）继承 .orch-btn，
    这里把它复位成「文字链」的观感——不撑高、不铺底、hover 只变字色。 */
@@ -266,8 +265,8 @@
 .orch-artifact-dot { margin-top: 6px; }
 .orch-artifact-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .orch-artifact-titleline { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.orch-artifact-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f1f1f); }
-.orch-artifact-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ds-font-family-code, 'SF Mono', Consolas, monospace); font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
+.orch-artifact-name { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f1f1f); }
+.orch-artifact-dir { font-family: var(--ds-font-family-code, 'SF Mono', Consolas, monospace); font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
 .orch-artifact-subline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 11px; line-height: 16px; }
 .orch-artifact-label { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary, #4a4f57); }
 .orch-artifact-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex-wrap: wrap; padding-top: 1px; }
@@ -322,7 +321,8 @@
 .orch-taskchip:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 1px; }
 .orch-taskchip-mark { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; flex: 0 0 auto; }
 /* 长标题：先按码点截断（chipVisibleTitle），再由 CSS 按像素补省略号；宽度不撑破动作行。 */
-.orch-taskchip-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-card-title, .orch-drawer-title, .orch-board-subject, .orch-artifact-name, .orch-artifact-dir,
+.orch-taskchip-title, .orch-composer-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 「+N」：同一行里最弱的一枚，点击打开任务面板。 */
 .orch-taskchip--more { color: var(--dsw-alias-label-tertiary, #8a8f99); font-variant-numeric: tabular-nums; }
 /* 运行中：圆环自转（留了缺口才看得出在转）。 */

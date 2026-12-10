@@ -1523,7 +1523,11 @@ test('总览：五项导航，统计与筛选分别显示待回答和待你决�
   seedPanel(loaded, { snapshot: snapshotOf([
     taskRow('普通问题', 'waiting_user', { question: '选哪个？', decision: { kind: 'question', version: 1, capabilities: ['answer', 'forward', 'delegate'] } }),
     taskRow('授权问题', 'waiting_auth', { question: '可以授权吗？', decision: { kind: 'authorization', version: 1, capabilities: [] } }),
+    taskRow('授权等待', 'waiting_auth', { decision: { kind: 'authorization', version: 2, capabilities: [] } }),
+    taskRow('授权投影缺失', 'waiting_auth', { question: '授权正文仍在' }),
+    taskRow('授权投影过期', 'waiting_auth', { question: '可以授权吗？', decision: { kind: 'question', version: 1, capabilities: ['answer', 'forward', 'delegate'] } }),
     taskRow('等放行', 'waiting_auth', { question: '   ' }),
+    taskRow('等审阅', 'waiting_user', { question: '请审阅计划', decision: { kind: 'plan', version: 1, capabilities: [] } }),
     taskRow('等确认', 'delivered', { question: '旧问题', decision: { kind: 'delivery', version: 2, capabilities: ['release'] } }),
     taskRow('运行任务', 'running', { question: '旧问题' }),
   ]) })
@@ -1535,19 +1539,21 @@ test('总览：五项导航，统计与筛选分别显示待回答和待你决�
 
   let tree = render()
   assert.deepEqual(buttons(nav(tree, '工作台页面')).map(textAll), ['总览', '任务组', '排期', '自动化', '复盘'])
-  const metric = buttons(tree).find(node => textAll(node) === '2待回答')
-  assert.ok(metric, '统计条应显示两个活题')
-  assert.ok(buttons(tree).some(node => textAll(node) === '2待你决定'))
+  const metric = buttons(tree).find(node => textAll(node) === '1待回答')
+  assert.ok(metric, '统计条只显示普通问题')
+  assert.ok(buttons(tree).some(node => textAll(node) === '7待你决定'))
   metric.props.onClick()
   tree = render()
-  assert.deepEqual(titles(tree), ['普通问题', '授权问题'])
+  assert.deepEqual(titles(tree), ['普通问题'])
   assert.ok(buttons(cards(tree)[0]).some(node => textAll(node) === '自答'))
   const filters = buttons(nav(tree, '任务筛选'))
-  assert.equal(filters.find(node => textAll(node) === '待回答2').props['aria-pressed'], true)
-  filters.find(node => textAll(node) === '待你决定2').props.onClick()
+  assert.equal(filters.find(node => textAll(node) === '待回答1').props['aria-pressed'], true)
+  filters.find(node => textAll(node) === '待你决定7').props.onClick()
   tree = render()
-  assert.deepEqual(titles(tree), ['等放行', '等确认'])
-  assert.ok(buttons(cards(tree)[1]).some(node => textAll(node) === '确认交付'))
+  assert.deepEqual(titles(tree), ['授权问题', '授权等待', '授权投影缺失', '授权投影过期', '等放行', '等审阅', '等确认'])
+  assert.ok(buttons(cards(tree).at(-1)).some(node => textAll(node) === '确认交付'))
+  assert.ok(!cards(tree).slice(0, 5).some(card => buttons(card).some(node =>
+    ['自答', '转问', '请协调者代答'].includes(textAll(node)))))
 })
 
 test('P2-5 官方 Team（只读）分区：enabled 才渲染、行不可操作、disabled 隐藏、enabled 且读不到才提示', () => {

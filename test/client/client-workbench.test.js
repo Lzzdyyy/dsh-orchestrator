@@ -4,7 +4,7 @@ import {
   monthGrid, dateKeyOf, startOfMonth, planStampOnDay, planWhenLabel, clockOf,
   groupBoard, groupTasksOf, scheduleBucketOf, scheduleGroups, SCHEDULE_GROUP_LIMIT,
   plannedOnDay, nextPlannedTask, automationStateLabel, dependencyGraph, impactOf, GRAPH_METRICS,
-  BRANCH_COLORS, elapsedTextOf,
+  BRANCH_COLORS, elapsedTextOf, countTasks, matchesFilter,
 } from '../../client/src/logic.js'
 import { BOARD_COLUMNS, WORKBENCH_PAGES, WORKBENCH_POLL_MS, DEFAULT_PLAN_HOUR, REVIEW_DAYS } from '../../client/src/constants.js'
 import { clientComponent, clientSource, serverSource } from '../helpers.js'
@@ -25,6 +25,32 @@ test('工作台页面表：五页 + 组工作台子页；独立数据源 15s 分
     assert.ok(covered.includes(status), `看板列漏了状态 ${status}`)
   }
   assert.equal(new Set(covered).size, covered.length, '同一状态只能落一列')
+})
+
+test('总览筛选：授权只归待你决定，统计与列表一致', () => {
+  const tasks = [
+    { id: 'auth-text', status: 'waiting_auth', question: '请授权', decision: { kind: 'authorization' } },
+    { id: 'auth-empty', status: 'waiting_auth', decision: { kind: 'authorization' } },
+    { id: 'auth-no-projection', status: 'waiting_auth', question: '请授权' },
+    { id: 'auth-no-projection-empty', status: 'waiting_auth' },
+    { id: 'auth-conflict', status: 'waiting_auth', decision: { kind: 'question' } },
+    { id: 'auth-projection', status: 'waiting_user', question: '请授权', decision: { kind: 'authorization' } },
+    { id: 'auth-projection-empty', status: 'waiting_user', decision: { kind: 'authorization' } },
+    { id: 'question', status: 'waiting_user', question: '请选择', decision: { kind: 'question' } },
+    { id: 'legacy-question', status: 'waiting_user', question: '请选择' },
+    { id: 'plan', status: 'waiting_user', question: '请审阅', decision: { kind: 'plan' } },
+    { id: 'delivery', status: 'delivered', question: '旧问题', decision: { kind: 'delivery' } },
+    { id: 'done', status: 'done', question: '旧问题', decision: { kind: 'question' } },
+  ]
+  const counts = countTasks(tasks)
+  for (const [filter, ids] of Object.entries({
+    questions: ['question', 'legacy-question'],
+    waiting: [...tasks.slice(0, 7).map(task => task.id), 'plan', 'delivery'],
+    done: ['done'],
+  })) {
+    assert.deepEqual(tasks.filter(task => matchesFilter(task, filter)).map(task => task.id), ids)
+    assert.equal(counts[filter], ids.length)
+  }
 })
 
 test('monthGrid：周一起始、固定 42 格、跨月补格、今天标记（翻月不跳高度）', () => {

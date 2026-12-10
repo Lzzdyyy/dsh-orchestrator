@@ -400,9 +400,9 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
         const next = await readSnapshot()
         setSnapshot(next)
         const version = origin?.version ?? extra.decisionVersion
-        if (sessionIdNow() !== scope.sessionId || !composerDecisions(next, scope.sessionId).some(row =>
-          row.id === id && row.decision.kind === scope.kind && (version === undefined || row.decision.version === version)
-          && (endpoint !== 'decision-release' || row.decision.capabilities?.includes('release')))) {
+        if (sessionIdNow() !== scope.sessionId || !composerDecisions(next, scope.sessionId,
+          { kind: scope.kind, taskId: id, version }).some(row =>
+          endpoint !== 'decision-release' || row.decision.capabilities?.includes('release'))) {
           setActionNotice('这条待办已变化，请重新查看。')
           return
         }

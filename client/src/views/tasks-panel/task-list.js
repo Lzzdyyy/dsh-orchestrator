@@ -90,14 +90,15 @@ const decisionControls = (task, runPanel) => {
         {decision.kind === 'delivery' ? '确认交付' : '按原只读权限继续'}
       </button>
     )}
-    {decision.capabilities?.includes('answer') && <form onClick={act(() => {})} onSubmit={event => {
+    {task.status === 'waiting_user' && decision.kind === 'question' && decision.capabilities?.includes('answer') && <form onClick={act(() => {})} onSubmit={event => {
       event.preventDefault()
       void run('answer', new FormData(event.currentTarget).get('answer'))
     }}>
       <input name="answer" required aria-label="你的答复" />
       <button type="submit" className={buttonClass}>自答</button>
-      <button type="button" className={buttonClass} onClick={() => void run('forward')}>转问</button>
-      <button type="button" className={buttonClass} onClick={() => void run('delegate')}>请协调者代答</button>
+      {[['forward', '转问'], ['delegate', '请协调者代答']].map(([action, label]) => (
+        <button key={action} type="button" className={buttonClass} onClick={() => void run(action)}>{label}</button>
+      ))}
     </form>}
   </>
 }
@@ -237,8 +238,7 @@ export function ListView({ actions }) {
   const { snapshot, snapshotError, filter, query, expanded, detailTaskId, decisionScope } = usePanel()
   const { runPanel, open, openDetail, previewInSidebar } = actions
   const tasks = tasksOf(snapshot)
-  const scoped = decisionScope ? composerDecisions(snapshot, decisionScope.sessionId).filter(row =>
-    row.decision.kind === decisionScope.kind && (!decisionScope.taskId || row.id === decisionScope.taskId)) : tasks
+  const scoped = decisionScope ? composerDecisions(snapshot, decisionScope.sessionId, decisionScope) : tasks
   const visible = visibleTasksOf(scoped, filter, query)
   const view = { expanded, detailTaskId, runPanel, open, openDetail, previewInSidebar }
   if (snapshot === null) {
