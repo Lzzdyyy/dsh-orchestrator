@@ -12,8 +12,22 @@ import { join } from 'node:path'
 import { envPresence } from './env.ts'
 import { defaultHealth, type PackManifest } from './manifest.ts'
 
-/** 单条健康检查结果。 */
-export interface HealthCheck {
+/** 单条健康检查结果（`outcome` 是唯一判别：通过 / 缺项 / CLI 状态）。 */
+export type HealthCheck =
+  | { id: string; kind: string; soft: boolean; ok: boolean; outcome: 'pass' }
+  | { id: string; kind: string; soft: boolean; ok: boolean; outcome: 'missing'; missing: string[] }
+  | { id: string; kind: string; soft: boolean; ok: boolean; outcome: 'command'; status: string }
+
+/** 一次健康检查的汇总快照（内部真源）。 */
+export interface PackHealth {
+  id: string
+  at: number
+  ok: boolean
+  checks: HealthCheck[]
+}
+
+/** 面板 / health.json 的检查行：线格式仍是扁平的 `id/kind/soft/ok/missing?/status?`。 */
+export interface HealthCheckView {
   id: string
   kind: string
   soft: boolean
@@ -22,12 +36,26 @@ export interface HealthCheck {
   status?: string
 }
 
-/** 一次健康检查的汇总快照。 */
-export interface PackHealth {
+/** 面板 / health.json 的健康汇总（`healthView()` 的产物）。 */
+export interface PackHealthView {
   id: string
   at: number
   ok: boolean
-  checks: HealthCheck[]
+  checks: HealthCheckView[]
+}
+
+/** 摘掉内部判别字段 `outcome`：落盘与下发的键、顺序、值逐字不变。 */
+export function healthView(health: PackHealth): PackHealthView {
+  return {
+    id: health.id,
+    at: health.at,
+    ok: health.ok,
+    checks: health.checks.map(check => {
+      if (check.outcome === 'missing') return { id: check.id, kind: check.kind, soft: check.soft, ok: check.ok, missing: check.missing }
+      if (check.outcome === 'command') return { id: check.id, kind: check.kind, soft: check.soft, ok: check.ok, status: check.status }
+      return { id: check.id, kind: check.kind, soft: check.soft, ok: check.ok }
+    }),
+  }
 }
 
 /** 安装器只暴露 statusOf 给健康检查（避免与 install.ts 循环依赖）。 */
@@ -61,17 +89,21 @@ export function checkPackHealth({
     if (item.kind === 'files') {
       const paths = Array.isArray(spec.paths) ? spec.paths : []
       const missing = paths.filter(path => !exists(join(packRoot, String(path))))
-      checks.push({ id: item.id, kind: item.kind, soft: item.soft === true, ok: missing.length === 0, ...(missing.length === 0 ? {} : { missing: missing.map(String) }) })
+      checks.push(missing.length === 0
+        ? { id: item.id, kind: item.kind, soft: item.soft === true, ok: true, outcome: 'pass' }
+        : { id: item.id, kind: item.kind, soft: item.soft === true, ok: false, outcome: 'missing', missing: missing.map(String) })
     } else if (item.kind === 'env') {
       const refs = Array.isArray(spec.refs) ? spec.refs : []
       const missing = refs.filter(ref => !envPresence(ref, env, { persistedEnv }).set)
-      checks.push({ id: item.id, kind: item.kind, soft: item.soft !== false, ok: missing.length === 0, ...(missing.length === 0 ? {} : { missing: missing.map(String) }) })
+      checks.push(missing.length === 0
+        ? { id: item.id, kind: item.kind, soft: item.soft !== false, ok: true, outcome: 'pass' }
+        : { id: item.id, kind: item.kind, soft: item.soft !== false, ok: false, outcome: 'missing', missing: missing.map(String) })
     } else if (item.kind === 'command') {
       const cli = manifest.cli[0] as PackManifest['cli'][number] | undefined
       const status = cli === undefined || installer === undefined
         ? (cli === undefined ? 'installed' : 'unknown')
         : (installer.statusOf(manifest, cli.id).status ?? 'unknown')
-      checks.push({ id: item.id, kind: item.kind, soft: item.soft !== false, ok: status === 'installed', status })
+      checks.push({ id: item.id, kind: item.kind, soft: item.soft !== false, ok: status === 'installed', outcome: 'command', status })
     }
   }
   return {
@@ -89,7 +121,7 @@ export function healthLine(health: PackHealth | undefined | null): string {
   const warn = health.checks.filter(check => check.ok !== true && check.soft === true)
   const parts: string[] = []
   if (bad.length > 0) parts.push(`失败 ${bad.map(check => check.id).join('、')}`)
-  if (warn.length > 0) parts.push(`待处理 ${warn.map(check => `${check.id}${check.missing ? `（缺 ${check.missing.join('/')}）` : ''}`).join('、')}`)
+  if (warn.length > 0) parts.push(`待处理 ${warn.map(check => `${check.id}${check.outcome === 'missing' ? `（缺 ${check.missing.join('/')}）` : ''}`).join('、')}`)
   if (parts.length === 0) return '健康：全部通过'
   return `健康：${parts.join('；')}`
 }

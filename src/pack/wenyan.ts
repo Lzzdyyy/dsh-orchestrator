@@ -57,29 +57,22 @@ export interface WenyanRunInput {
   timeoutMs?: number
 }
 
-/** 文颜子进程执行结果（不抛）。 */
-export interface WenyanRunResult {
-  code: number | null | undefined
-  timedOut: boolean
-  stdout: string
-  stderrTail: string
-  bytes: number
-  error?: string
-}
+/** 文颜子进程执行结果（不抛）：正常退出 / 超时 / 起不来或有异常，三支互斥。 */
+export type WenyanRunResult =
+  | { kind: 'exit'; code: number | null; stdout: string; stderrTail: string; bytes: number }
+  | { kind: 'timeout'; error: string; stdout: string; stderrTail: string; bytes: number }
+  | { kind: 'spawn-error'; error: string; stdout: string; stderrTail: string; bytes: number }
 
 /** 执行器（测试注入 fake）。 */
 export type WenyanRunner = (input: WenyanRunInput) => Promise<WenyanRunResult>
 
-/** runClip 的返回（成功展开完整结果，失败只带错误码）。 */
-export interface RunClipResult {
-  ok: boolean
-  code?: string | number | null | undefined
-  timedOut?: boolean
-  stdout?: string
-  stderrTail?: string
-  bytes?: number
-  error?: string
-}
+/**
+ * runClip 的返回（成功展开完整结果，失败带错误码 + error）。
+ * 失败成员的 `error` 为空串 = 子进程正常退出但退出码非 0：错误分类交给调用方（render 按 stderr/退出码映射）。
+ */
+export type RunClipResult =
+  | { ok: true; code: 0; timedOut: false; stdout: string; stderrTail: string; bytes: number }
+  | { ok: false; code: string | number | null; error: string; timedOut?: boolean; stdout?: string; stderrTail?: string; bytes?: number }
 
 /** 错误分类结果。 */
 export interface WenyanFailure {
@@ -217,7 +210,7 @@ export function parsePublishResult({ exitCode, stdout = '', stderr = '' }: { exi
 
 /**
  * 默认执行器：stdout 可直接落文件（render），也可捕获为文本（publish/version）。
- * 返回 `{ code, timedOut, stdout, stderrTail, bytes, error }`；不抛。
+ * 返回 `{ kind: 'exit'|'timeout'|'spawn-error', ... }`；不抛。
  */
 function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() }: { timeoutMs?: number; tmpRoot?: string } = {}): WenyanRunner {
   return async ({ command, args, env, cwd, stdoutFile }) => {
@@ -234,11 +227,11 @@ function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() }: {
       errFd = openSync(errFile, 'w')
     } catch (error) {
       try { rmSync(dir, { recursive: true, force: true }) } catch { /* 清理失败不掩盖原错 */ }
-      return { code: undefined, timedOut: false, stdout: '', stderrTail: '', bytes: 0, error: errorTextOf(error) }
+      return { kind: 'spawn-error', error: errorTextOf(error), stdout: '', stderrTail: '', bytes: 0 }
     }
     return await new Promise<WenyanRunResult>(resolve => {
       let settled = false
-      const finish = (code: number | null | undefined, timedOut: boolean, error: unknown) => {
+      const finish = (result: { kind: 'exit'; code: number | null } | { kind: 'timeout'; error: string } | { kind: 'spawn-error'; error: string }) => {
         if (settled) return
         settled = true
         try { closeSync(outFd) } catch { /* 已关 */ }
@@ -251,27 +244,29 @@ function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() }: {
           if (capture) stdoutText = readText(outFile).slice(-TAIL)
         } catch { /* 输出文件不存在：按空处理 */ }
         try { rmSync(dir, { recursive: true, force: true }) } catch { /* 同上 */ }
-        resolve({ code, timedOut, stdout: stdoutText, stderrTail: stderrText, bytes, error: error === undefined ? undefined : errorTextOf(error) })
+        if (result.kind === 'exit') resolve({ kind: 'exit', code: result.code, stdout: stdoutText, stderrTail: stderrText, bytes })
+        else if (result.kind === 'timeout') resolve({ kind: 'timeout', error: result.error, stdout: stdoutText, stderrTail: stderrText, bytes })
+        else resolve({ kind: 'spawn-error', error: result.error, stdout: stdoutText, stderrTail: stderrText, bytes })
       }
       let child
       try {
         child = spawn(command, args, { cwd, env, shell: false, windowsHide: true, stdio: ['ignore', outFd, errFd] })
       } catch (error) {
-        finish(undefined, false, error)
+        finish({ kind: 'spawn-error', error: errorTextOf(error) })
         return
       }
       const timer = setTimeout(() => {
         try { child.kill() } catch { /* 已退出 */ }
-        finish(undefined, true, new Error(`timeout ${timeoutMs}ms`))
+        finish({ kind: 'timeout', error: `timeout ${timeoutMs}ms` })
       }, timeoutMs)
       child.on('error', error => {
         clearTimeout(timer)
-        finish(undefined, false, error)
+        finish({ kind: 'spawn-error', error: errorTextOf(error) })
       })
       child.on('close', (code, signal) => {
         clearTimeout(timer)
-        if (signal !== null && code === null) finish(undefined, false, new Error(`signal ${signal}`))
-        else finish(code, false, undefined)
+        if (signal !== null && code === null) finish({ kind: 'spawn-error', error: `signal ${signal}` })
+        else finish({ kind: 'exit', code })
       })
     })
   }
@@ -313,7 +308,13 @@ async function runClip({ invocation, args, env, cwd, runner, timeoutMs, stdoutFi
     stdoutFile,
     timeoutMs,
   })
-  return { ...result, ok: result.code === 0 && result.error === undefined }
+  const output = { stdout: result.stdout, stderrTail: result.stderrTail, bytes: result.bytes }
+  if (result.kind === 'timeout') return { ok: false, code: null, error: result.error, timedOut: true, ...output }
+  if (result.kind === 'spawn-error') return { ok: false, code: null, error: result.error, timedOut: false, ...output }
+  return result.code === 0
+    ? { ok: true, code: 0, timedOut: false, ...output }
+    // 非 0 退出没有执行器错误：空串留给调用方按退出码/stderr 分类（见 RunClipResult）。
+    : { ok: false, code: result.code, error: '', timedOut: false, ...output }
 }
 
 /** `--version` 自检：成功时返回版本字符串。 */
@@ -324,7 +325,7 @@ export async function versionCheck({ invocation, env = process.env, runner, cwd 
   cwd?: string
 } = {}): Promise<{ ok: true; version: string } | { ok: false; code: string | number; error: string; stdout: string }> {
   const result = await runClip({ invocation, args: ['--version'], env, cwd, runner, timeoutMs: 60_000 })
-  if (result.ok !== true) return { ok: false, code: result.code ?? 'VERSION_FAILED', error: result.error ?? '--version 失败', stdout: result.stdout ?? '' }
+  if (result.ok !== true) return { ok: false, code: result.code ?? 'VERSION_FAILED', error: text(result.error) === '' ? '--version 失败' : result.error, stdout: result.stdout ?? '' }
   return { ok: true, version: String(result.stdout ?? '').trim().slice(0, 64) }
 }
 
@@ -346,9 +347,9 @@ export async function renderToFile({ invocation, inputFile, outFile, theme = DEF
   const args = buildWenyanArgs({ command: 'render', file: input, theme })
   const result = await runClip({ invocation, args, env, cwd, runner, timeoutMs, stdoutFile: out })
   if (result.ok !== true) {
-    const classified = result.error === undefined && result.code !== 0
+    const classified = text(result.error) === '' && result.code !== 0
       ? classifyWenyanFailure({ stdout: result.stdout, stderr: result.stderrTail, exitCode: result.code })
-      : { code: result.code ?? 'RENDER_FAILED', error: result.error ?? 'render 失败' }
+      : { code: result.code ?? 'RENDER_FAILED', error: text(result.error) === '' ? 'render 失败' : result.error }
     return { ok: false, ...classified, stderrTail: result.stderrTail ?? '' }
   }
   let bytes = 0

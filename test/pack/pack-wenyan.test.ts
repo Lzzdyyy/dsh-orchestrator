@@ -105,7 +105,7 @@ test('P5 renderToFile：stdout 落文件、APPDATA 重定向、入口走 resolve
     calls.push({ command, args, env, stdoutFile })
     if (stdoutFile === undefined) throw new Error('render 需要 stdoutFile')
     writeFileSync(stdoutFile, '<section id="wenyan">html</section>')
-    return { code: 0, stdout: '', stderrTail: '', bytes: 27, timedOut: false }
+    return { kind: 'exit', code: 0, stdout: '', stderrTail: '', bytes: 27 }
   }
   const out = join(dir, 'article.html')
   const result = await renderToFile({ invocation: INVOCATION, inputFile: input, outFile: out, runner, env: { PATH: 'x', APPDATA: 'C:/Users/x/AppData/Roaming' } })
@@ -120,7 +120,7 @@ test('P5 renderToFile：stdout 落文件、APPDATA 重定向、入口走 resolve
   const emptyRunner: WenyanRunner = async ({ stdoutFile }) => {
     if (stdoutFile === undefined) throw new Error('render 需要 stdoutFile')
     writeFileSync(stdoutFile, '')
-    return { code: 0, stdout: '', stderrTail: '', bytes: 0, timedOut: false }
+    return { kind: 'exit', code: 0, stdout: '', stderrTail: '', bytes: 0 }
   }
   const empty = await renderToFile({
     invocation: INVOCATION, inputFile: input, outFile: join(dir, 'empty.html'), runner: emptyRunner,
@@ -140,14 +140,14 @@ test('P5 render 冒烟：有 <section> 才算通过；失败给可读原因', as
   const goodRunner: WenyanRunner = async ({ stdoutFile }) => {
     if (stdoutFile === undefined) throw new Error('render 需要 stdoutFile')
     writeFileSync(stdoutFile, '<section>ok</section>')
-    return { code: 0, stdout: '', stderrTail: '', bytes: 18, timedOut: false }
+    return { kind: 'exit', code: 0, stdout: '', stderrTail: '', bytes: 18 }
   }
   const good = await renderSmoke({ invocation: INVOCATION, smokeFile: smoke, runner: goodRunner })
   assert.equal(good.ok, true, failureText(good))
   const badRunner: WenyanRunner = async ({ stdoutFile }) => {
     if (stdoutFile === undefined) throw new Error('render 需要 stdoutFile')
     writeFileSync(stdoutFile, '<div>not wechat</div>')
-    return { code: 0, stdout: '', stderrTail: '', bytes: 19, timedOut: false }
+    return { kind: 'exit', code: 0, stdout: '', stderrTail: '', bytes: 19 }
   }
   const bad = await renderSmoke({ invocation: INVOCATION, smokeFile: smoke, runner: badRunner })
   assert.equal(bad.ok, false)
@@ -164,7 +164,7 @@ test('P5 publish：失败只调用一次（不自动重试），成功解析 Med
   let calls = 0
   const failing: WenyanRunner = async () => {
     calls += 1
-    return { code: 1, stdout: '', stderrTail: '{"errcode":40013,"errmsg":"invalid appid"}', bytes: 0, timedOut: false }
+    return { kind: 'exit', code: 1, stdout: '', stderrTail: '{"errcode":40013,"errmsg":"invalid appid"}', bytes: 0 }
   }
   const failed = await publishDraft({ invocation: INVOCATION, inputFile: input, runner: failing })
   assert.equal(failed.ok, false)
@@ -172,7 +172,7 @@ test('P5 publish：失败只调用一次（不自动重试），成功解析 Med
   assert.equal(calls, 1, '失败不自动重试（publish 无幂等）')
   assert.match(failed.stderrTail, /40013/)
 
-  const okRunner: WenyanRunner = async () => ({ code: 0, stdout: '发布成功，Media ID: media-9', stderrTail: '', bytes: 0, timedOut: false })
+  const okRunner: WenyanRunner = async () => ({ kind: 'exit', code: 0, stdout: '发布成功，Media ID: media-9', stderrTail: '', bytes: 0 })
   const ok = await publishDraft({ invocation: INVOCATION, inputFile: input, runner: okRunner })
   assert.equal(ok.ok, true)
   assert.equal(ok.mediaId, 'media-9')
@@ -204,7 +204,7 @@ test('P5 version 自检：未装直接失败，装上输出版本', async () => 
   assert.equal(notInstalled.code, 'CLI_NOT_INSTALLED')
   const okRunner: WenyanRunner = async ({ args }) => {
     assert.equal(args[1], '--version')
-    return { code: 0, stdout: '2.0.12\n', stderrTail: '', bytes: 0, timedOut: false }
+    return { kind: 'exit', code: 0, stdout: '2.0.12\n', stderrTail: '', bytes: 0 }
   }
   const ok = await versionCheck({ invocation: INVOCATION, runner: okRunner })
   assert.equal(ok.ok, true)
