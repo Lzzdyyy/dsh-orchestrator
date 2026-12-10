@@ -151,6 +151,42 @@ test('遮挡式：后注册的 deny 目标经 tools/change 补遮，且不重复
   assert.deepEqual(ctx.visible(), ['context'])
 })
 
+test('alpha 工具服务没有 view：预设可挂载，晚注册的 deny 生效且 keep 按实际可见性审计', () => {
+  const ctx = makeCtx()
+  delete ctx.tools.view
+  let rootReady = false
+  const registered = new Set()
+  ctx.tools.get = name => {
+    if (!rootReady) {
+      const error = new Error('root not selected')
+      error.name = 'ToolRegistryUnavailableError'
+      throw error
+    }
+    return registered.has(name) ? { name } : undefined
+  }
+  applyIsolated(ctx, { deny: ['team_task_create', 'run_code'], keep: ['task_create'] })
+  assert.deepEqual(ctx.calls, [{ deny: ['team_task_create'] }])
+  assert.ok(!ctx.logLines.some(line => line.startsWith('preset-tools: keep')))
+  rootReady = true
+  for (const name of ['team_task_create', 'task_create', 'run_code']) registered.add(name)
+  ctx.setGlobals([...registered])
+  ctx.fire()
+  ctx.fire()
+  assert.deepEqual(ctx.visible(['present']), ['present', 'run_code', 'task_create'])
+  assert.deepEqual(ctx.calls, [{ deny: ['team_task_create'] }])
+  assert.deepEqual(ctx.logLines.filter(line => line.startsWith('preset-tools: keep')), ['preset-tools: keep task_create'])
+  ctx.cleanup()
+  assert.equal(ctx.listenerCount(), 0)
+  assert.ok(ctx.lifts.every(lift => lift.called))
+})
+
+test('alpha 工具服务不能枚举所有继承工具时，旧 allow 配置不静默放开', () => {
+  const ctx = makeCtx()
+  delete ctx.tools.view
+  assert.throws(() => applyIsolated(ctx, { allow: ['task_create'] }), /allow.*deny/)
+  assert.equal(ctx.listenerCount(), 0)
+})
+
 test('keep 是「出生即可用」的正向声明：确认后写 preset.keep 审计，未注册时静默等待', () => {
   const ctx = makeCtx(['memory_note', 'task_report'])
   applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_detail', 'task_report'] })
