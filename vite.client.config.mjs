@@ -21,7 +21,7 @@ const PLATFORM_MODULES = ['react', 'react/jsx-runtime', 'react-dom']
 // 于是源码里的 `import { useState } from 'react'` 自然变成 factory 内的 `require("react")`，
 // 由宿主平台模块表回答（与 dsh-context 的 tsdown 配置同款）。
 //
-// P2-5（S9′）：体积是交付预算（`dist/client.js` ≤ 172 KiB，闸门 scripts/check-client-size.mjs），
+// `scripts/check-client-size.mjs` 只报告 `dist/client.js` 的实际字节数；
 // 默认开 esbuild minify；sourcemap 保留，线上排查按 map 还原。
 // 需要读可读产物时：`CLIENT_MINIFY=0 pnpm run build`（只影响本次构建，不入库）。
 export default defineConfig({

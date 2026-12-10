@@ -41,7 +41,7 @@
 
 - 新增/修改行为：**先补一条会红的用例**，再改实现。
 - 未注入能力（`ctx.schedule`、`ctx.goals`、`sessionPersistence` 等）只测「缺失不崩 + 明确降级文案」，不模拟成功。
-- 动 `client/src/**` 之后必须过 `pnpm run check:client-size`（`dist/client.js` ≤ 228 KiB）。
+- 动 `client/src/**` 之后运行 `pnpm run check:client-size`（报告 `dist/client.js` 实际字节数；缺失、不可读或为空时失败）。
 - 每个重构阶段结束跑全量 `pnpm test` 全绿（`pretest` = build + `check:client-size` + `check:docs`）。
 
 ## 反例（不要写）

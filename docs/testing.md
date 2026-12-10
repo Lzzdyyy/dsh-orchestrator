@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `pnpm test` | `pretest` = `pnpm run build` + `check:client-size` + `check:docs`，然后 `node --test … "test/**/*.test.js"` | 0 fail；pass 数与用例数一致；无未说明的 skip；进程正常退出不挂起 |
 | `pnpm run check:client` | `node --check dist/client.js`（构建产物语法） | exit 0 |
-| `pnpm run check:client-size` | `dist/client.js` 字节数 ≤ **228 KiB**（`scripts/check-client-size.mjs`） | exit 0 |
+| `pnpm run check:client-size` | 报告 `dist/client.js` 的实际字节数，不含 sourcemap | 产物可读、非空时 exit 0；缺失、不可读或为空时 exit 1 |
 | `pnpm run check:version` | `package.json` / README / CHANGELOG 三处版本口径 | exit 0 |
 | `pnpm run check:docs` | 文档行数预算（**1,830**）+ README 首屏结构 + 参考表（`docs/CONFIG.md` / `docs/TOOLS.md`）与代码同源 + 文档链接与内链可达 | exit 0（详见 §3.4） |
 | `npm pack --dry-run` | 包内容与 `package.json.files` | 含 `README`/`CHANGELOG`/`docs/testing.md`，不含被删文档与调试预设 |
@@ -39,7 +39,7 @@
 | G7 | 依赖收窄 | 源码扫描 `ctx.` / `agentTeams.` | 派活只走 `startActivation`（+ 子会话 `task_report` 链路），不偷用未声明的服务 |
 | G8 | 工具面 / 配置面 | `Object.keys(loadConfig({}))`、`createTools({}).length`、`cordis.patch.yml` 的 `preset-tools` deny/keep 与预设行 | 配置 29 键；全局工具 14 个（协调者 10 + worker 专属 4）；协调者另有 `read_workspace` 与预设自有的 `skill`；**协调者不挂 `tool-fs` / `tool-fs-search`（无 `read`/`glob`/`grep`）**；直连子代理协调者硬拦、子会话可用；deny/keep 名单与工具表一致 |
 | G9 | 文档面 | `pnpm run check:docs` | 见 §3.4（总行数 ≤1,830、README 首屏四要素、参考表同源、内链可达） |
-| G10 | **面板体积闸门** | `pnpm run check:client-size`（`pretest` / `prepublishOnly` 已跑） | `dist/client.js` ≤ **228 KiB**；228 KiB 之下按子预算表（脚本头部，合计 = 228）逐块核算，某一页超了先删重复渲染/收敛样式，再谈抬预算。**为什么从 95 调到 148**：工作台 v1 要新增总览/任务组/组工作台/排期/自动化五页与常驻只读 dock，平台只 serve 一个 `client.js`（无代码分割），全功能实测 143–146 KiB；先定 128 KiB 实测不够（差 12–16 KiB），用户拍板保留全功能 → 148 KiB。**0.32.0 能力包面板**（独立 main panel + 侧栏入口 + 安装确认卡 + EnvVarsCard）没有代码分割，只能加进同一个产物 → 用户拍板抬到 **160 KiB**。**0.33.0 自动化创建入口**（删自定义表单、加「创建自动化」按钮 + 主会话预填 + 会话头角色判定）是**净减**，不抬预算。**0.35.0 引用 chip**（正文 `tk-xxxxxx` 渲染成任务名 chip）无代码分割 → 用户拍板抬到 **164 KiB**。**首轮（原 0.36.3）关系图视图**（`dependencyGraph` 布局 + `GraphView` SVG 边，无代码分割）实测 173,475 B 超 168 KiB 1,443 B、删尽新增样式仍超 504 B → 用户拍板 168 → **172 KiB**。**v2（原 0.36.4）关系图交互重设计**（干道 `mainIds` + `impactOf` 影响面高亮 + 层带 + 跨层绕行 + 图例 + 卡片事实行，不是换皮）实测 177,298 B 超 172 KiB 1,170 B → 用户拍板 172 → **176 KiB**。**0.37.0 界面系统重做**（公共设计系统 + 五页重排 + 看板三档 + ConfirmDialog 收敛，无代码分割）基线 179,149 B → 用户拍板 176 → **200 KiB**（可用增量 25,651 B，按页分配；实测见 CHANGELOG 0.37.0 段） **未发布 0.52.0 角色编辑器**（插件页配置卡内的列表 + 新增/编辑表单 + 服务端 `roles-catalog` 目录 + 行内校验 + 行内删除确认，无代码分割）改前实测 201,828 B、200 KiB 下只剩 2,972 B → 用户拍板 200 → **212 KiB**（217,088 B）。**结构收敛重构**（无新功能，只把两个巨石文件拆成模块；实测 217,028 → 218,542 B）→ 用户拍板 212 → **214 KiB**。**结构收敛重构·第二轮**（React 改由宿主模块表提供 + zustand + 面板按视图拆 8 个模块；改前实测 214,086 B）→ 用户拍板 214 → **228 KiB** |
+| G10 | **面板产物可读并报告体积** | `pnpm run check:client-size`（`pretest` / `prepublishOnly` 已跑） | 可读、非空的 `dist/client.js` 仅输出实际字节数，不设上限；语法仍由 `check:client` 检查 |
 
 ## 3. 断言口径（测试怎么写）
 

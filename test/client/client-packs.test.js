@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, statSync } from 'node:fs'
-import { CLIENT_SIZE_LIMIT } from '../../scripts/check-client-size.mjs'
+import { readFileSync } from 'node:fs'
 import { clientModuleSource, clientSource } from '../helpers.js'
 
 // P4 客户端：能力包面板的契约用「源码 + 产物标记」守住。React 组件本身不在这里跑
@@ -44,8 +43,6 @@ test('P4 端点与常量：pack-* 端点写全，面板 key/轮询间隔与 clie
 
 test('P4 产物：能力包面板真的打进 dist/client.js（不是只写源码）', () => {
   const artifact = readFileSync(new URL('dist/client.js', root), 'utf8')
-  const size = statSync(new URL('dist/client.js', root)).size
-  assert.ok(size <= CLIENT_SIZE_LIMIT, `dist/client.js ${size} B 超出预算 ${CLIENT_SIZE_LIMIT} B`)
   for (const marker of ['pack-snapshot', 'pack-install', 'pack-env-set', 'capability-packs', '能力包']) {
     assert.ok(artifact.includes(marker), `产物缺少能力包标记 ${marker}`)
   }

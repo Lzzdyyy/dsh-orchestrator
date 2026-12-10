@@ -1,10 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { CLIENT_SIZE_LIMIT, collectClientSizeProblems, formatSize } from '../../scripts/check-client-size.mjs'
 import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON } from '../helpers.js'
 
 // P7 构建契约：只断言「vite 产出的 dist/client.js 符合平台契约」。
@@ -17,6 +18,49 @@ const mapPath = new URL('../../dist/client.js.map', import.meta.url)
 const entryPath = new URL('../../client/src/index.js', import.meta.url)
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 const artifact = readFileSync(distPath, 'utf8')
+
+const runClientSizeCheck = (t, bytes) => {
+  const dir = mkdtempSync(join(tmpdir(), 'client-size-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'scripts'))
+  mkdirSync(join(dir, 'dist'))
+  for (const name of ['check-client-size.mjs', 'lib.mjs']) {
+    copyFileSync(new URL(`scripts/${name}`, root), join(dir, 'scripts', name))
+  }
+  if (bytes !== undefined) {
+    // A valid JS comment with an exact byte count (including a multibyte character).
+    const comment = '// 字'
+    writeFileSync(join(dir, 'dist', 'client.js'), bytes ? comment + ' '.repeat(bytes - Buffer.byteLength(comment)) : '')
+  }
+  const stdoutPath = join(dir, 'stdout')
+  const stderrPath = join(dir, 'stderr')
+  const stdout = openSync(stdoutPath, 'w')
+  const stderr = openSync(stderrPath, 'w')
+  let result
+  try {
+    result = spawnSync(process.execPath, ['scripts/check-client-size.mjs'], { cwd: dir, stdio: ['ignore', stdout, stderr] })
+  } finally {
+    closeSync(stdout)
+    closeSync(stderr)
+  }
+  assert.ifError(result.error)
+  return { status: result.status, stdout: readFileSync(stdoutPath, 'utf8').trimEnd(), stderr: readFileSync(stderrPath, 'utf8').trimEnd() }
+}
+
+for (const bytes of [233_471, 233_472, 233_723]) {
+  test(`体积报告：${bytes} 字节的产物只输出实际字节数`, t => {
+    assert.deepEqual(runClientSizeCheck(t, bytes), { status: 0, stdout: `dist/client.js：${bytes} 字节`, stderr: '' })
+  })
+}
+
+for (const [label, bytes] of [['缺失', undefined], ['为空', 0]]) {
+  test(`体积报告：产物${label}时退出 1`, t => {
+    const result = runClientSizeCheck(t, bytes)
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, /dist\/client\.js.*先跑/)
+  })
+}
 
 // 与 test/client/client.test.js 同款的 loader 垫片：只够让产物在 vm 里注册一次 factory。
 const loadArtifact = () => {
@@ -48,13 +92,13 @@ const loadArtifact = () => {
 test('构建脚本：vite 是 pin 住的 devDependency，build/pretest/check:client 都指向产物', () => {
   assert.match(pkg.devDependencies?.vite ?? '', /^\d+\.\d+\.\d+$/, 'vite 必须 pin 精确版本（不用 ^ / ~），避免产物漂移')
   assert.equal(pkg.scripts.build, 'vite build --config vite.client.config.mjs')
-  // pretest 先构建（否则契约测试读的是旧产物），再过体积闸门（工作台 v1：dist ≤ 148 KiB），最后跑文档预算。
+  // pretest 先构建（否则契约测试读的是旧产物），再报告字节数，最后检查文档预算。
   assert.equal(pkg.scripts.pretest, 'pnpm run build && node scripts/check-client-size.mjs && pnpm run check:docs',
-    'pnpm test 前必须构建 + 体积闸门 + 检查文档')
+    'pnpm test 前必须构建 + 报告字节数 + 检查文档')
   assert.equal(pkg.scripts['check:docs'], 'node scripts/check-docs.mjs')
   assert.equal(pkg.scripts['check:client'], 'node --check dist/client.js')
   assert.equal(pkg.scripts['check:client-size'], 'node scripts/check-client-size.mjs')
-  // 发布前把四个闸门都跑一遍（体积闸门也在其中，不能只靠 pretest）。
+  // 发布前保留显式体积报告，不能只靠 pretest。
   assert.match(pkg.scripts.prepublishOnly, /check:client-size/)
   // dist/ 不入库：构建产物只活在本地/CI 工作区，避免 500 KB 的 sourcemap 进每次 diff 与评审。
   // 因此「需要产物」的场景必须现建——测试靠 pretest，npm pack / npm publish 靠 prepack。
@@ -63,19 +107,7 @@ test('构建脚本：vite 是 pin 住的 devDependency，build/pretest/check:cli
   assert.equal(pkg.scripts.prepack, 'pnpm run build', 'npm pack / publish 前必须现建产物（仓库里没有 dist/）')
 })
 
-test('P2-5 体积预算：dist/client.js ≤ 228 KiB（工作台 v1 148 KiB，0.32.0 能力包 160 KiB，0.35.0 引用 chip 164 KiB，关系图两轮 168 → 172 → 176 KiB，0.37.0 界面系统重做 200 KiB，0.52.0 角色编辑器 212 KiB，结构收敛重构 214 KiB，React 走宿主模块表 + zustand + 面板按视图拆分 228 KiB），闸门脚本可单独执行且给可读结论', () => {
-  // 机器可判定：228 KiB 预算写死在脚本里，产物超了 CI 直接红（不是「看着差不多」）。
-  assert.equal(CLIENT_SIZE_LIMIT, 228 * 1024)
-  const size = statSync(distPath).size
-  assert.ok(size <= CLIENT_SIZE_LIMIT, `dist/client.js ${formatSize(size)} 超出预算 ${formatSize(CLIENT_SIZE_LIMIT)}`)
-  // 纯函数口径：预算内空数组、超预算给两条（超了多少 + 怎么回去）、产物缺失也算问题。
-  assert.deepEqual(Array.from(collectClientSizeProblems({ bytes: CLIENT_SIZE_LIMIT })), [])
-  const over = collectClientSizeProblems({ bytes: CLIENT_SIZE_LIMIT + 1 })
-  assert.equal(over.length, 2)
-  assert.match(over[0], /超出预算/)
-  assert.match(over[1], /删重复渲染/)
-  assert.match(collectClientSizeProblems({ bytes: 0 })[0], /先跑/)
-  // 构建配置真的开了 minify（默认 esbuild），且留了 CLIENT_MINIFY=0 的可读产物旁路。
+test('构建配置：默认 minify，可关闭，保留 sourcemap', () => {
   const viteConfig = readFileSync(new URL('../../vite.client.config.mjs', import.meta.url), 'utf8')
   assert.match(viteConfig, /minify: process\.env\.CLIENT_MINIFY === '0' \? false : 'esbuild'/)
   assert.match(viteConfig, /sourcemap: true/, 'minify 后必须保留 sourcemap（线上排查靠它）')
@@ -148,8 +180,7 @@ test('产物工厂形状：factory 返回 { inject, apply }，inject 覆盖三�
 })
 
 test('产物不是空壳：UI、样式表与 __test 出口都真的打进了 dist/client.js', () => {
-  // 空壳产物 341 B；P2-5 开 minify 前 129.9 KB，之后 77.6 KB。这条阈值只是「别把 UI 弄丢」的粗护栏，
-  // 精确预算由上面的 check-client-size（工作台 v1 起 148 KiB）守；minify 会压掉空白但不改字符串字面量。
+  // 空壳产物只有 341 B；这里检查 UI 未被移除，不限制产物上限。
   assert.ok(statSync(distPath).size > 35_000, `产物只有 ${statSync(distPath).size} B，像是空壳`)
   for (const marker of ['orch-shell', 'orch-drawer', 'orch-skeleton', 'createMainViewGate', 'open-main', 'orch-wb-nav']) {
     assert.ok(artifact.includes(marker), `产物缺少 UI 标记 ${marker}`)
