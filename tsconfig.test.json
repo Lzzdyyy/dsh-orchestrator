@@ -1,5 +1,5 @@
 {
-  // 测试类型检查：只检查已迁移的 `.ts` 测试（迁移中的 `.js` 测试不在 include 里，不参与检查）。
+  // 测试类型检查：只检查 `.ts` 测试。
   // 与根 tsconfig.json 同口径（NodeNext + Node 类型 + 可擦除语法），测试同样禁止 any 蒙混。
   "compilerOptions": {
     "target": "ES2023",

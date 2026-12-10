@@ -11,6 +11,6 @@
  *   由宿主的平台模块表提供（与 dsh-context 同款），所以源码直接 `import { useState } from 'react'`。
  *
  * `window.__ModuleLoader__.load({ id, factory })` 这层壳由构建的 banner / intro / footer 生成
- * （见 vite.client.config.mjs）；这里只导出插件模块本体——factory 的返回值就是这些导出。
+ * （见 vite.client.config.ts）；这里只导出插件模块本体——factory 的返回值就是这些导出。
  */
 export { apply, inject, __test } from './client.tsx'

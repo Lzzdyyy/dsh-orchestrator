@@ -6,7 +6,7 @@
  * 展示片段在 `tasks-panel/{chrome,task-list,artifacts,drawer,workbench-pages,confirm,controls,sections}.js`，
  * 副作用（轮询 / 拉取 / 存储 / 监听 / 订阅）在 `tasks-panel/use-*.js`。
  *
- * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.mjs）；
+ * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.ts）；
  * 常量 / 纯逻辑 / API / 展示组件直接 import，不再由 client.js 用工厂参数透传。
  */
 import { errorMessageOf } from '../error-text.ts'

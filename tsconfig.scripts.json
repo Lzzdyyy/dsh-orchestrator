@@ -1,0 +1,7 @@
+{
+  // 工具脚本类型检查：`scripts/**` 与 vite 配置。与根配置同口径（NodeNext + Node 类型 + 可擦除语法），
+  // 单独一份是因为发布构建（tsconfig.build.json）只该把随包源码编进 lib/，不该带上 scripts/。
+  "extends": "./tsconfig.json",
+  "include": ["scripts/**/*.ts", "vite.client.config.ts"],
+  "exclude": ["node_modules", "dist", "lib", "client", "test", "packs"]
+}

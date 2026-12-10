@@ -10,7 +10,7 @@
  * 读 `roles-snapshot`、写 `roles-save`（服务端唯一写入口），面板不直写配置、不自己判定授权。
  *
  * 读写口由 client.js 经宿主 `inject()` 当 props 传进来（组件嵌套注入，不需要工厂包装）；
- * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.mjs）。
+ * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.ts）。
  */
 import { RolesEditor, type RolesEditorProps } from './roles-editor.tsx'
 import { Icon } from './ui.tsx'

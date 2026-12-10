@@ -11,7 +11,7 @@
 //      保留 30 天），不写仓库；台账 messages 是给面板读的，JSONL 是给 IM/CI/工作流读的。
 //
 // 为什么单独一个模块：契约字段表、事件名、JSONL 上报三件事必须同源。`docs/ARCHITECTURE.md` 的
-// 「契约字段」表由 `scripts/check-docs.mjs` 与这里的 `HANDOFF_FIELDS` 逐字对齐（防漂移）。
+// 「契约字段」表由 `scripts/check-docs.ts` 与这里的 `HANDOFF_FIELDS` 逐字对齐（防漂移）。
 import type { DatabaseSync } from 'node:sqlite'
 import { countFollowups } from './ledger.ts'
 import { createLogger } from './log.ts'
@@ -19,7 +19,7 @@ import { createLogger } from './log.ts'
 /** 契约版本号：只增不改语义。读方见到不认识的版本应当忽略而不是猜。 */
 export const HANDOFF_CONTRACT_VERSION = 1
 
-/** 契约字段（顺序即文档表顺序）。`scripts/check-docs.mjs` 断言文档表与这份清单一致。 */
+/** 契约字段（顺序即文档表顺序）。`scripts/check-docs.ts` 断言文档表与这份清单一致。 */
 export const HANDOFF_FIELDS = Object.freeze([
   'contract',
   'taskId',

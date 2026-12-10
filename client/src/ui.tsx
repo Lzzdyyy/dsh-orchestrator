@@ -2,7 +2,7 @@
  * 无状态展示组件（P7 / T7.2 迁入）：图标、徽标、Chip、空态、提示条、骨架卡。
  *
  * 都只吃 props，不碰 ctx / fetch；颜色走 constants.TONE_COLOR 的语义 token。
- * React 由宿主平台模块表提供（构建里 react / react/jsx-runtime 是 external，见 vite.client.config.mjs）。
+ * React 由宿主平台模块表提供（构建里 react / react/jsx-runtime 是 external，见 vite.client.config.ts）。
  *
  * S1（JSX 迁移）：组件体用 JSX 写，构建期由 esbuild 按自动运行时编译成对 `react/jsx-runtime` 的调用；
  * 文件后缀仍是 `.js`。

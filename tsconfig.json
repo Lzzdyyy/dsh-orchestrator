@@ -1,6 +1,6 @@
 {
-  // 迁移期类型检查配置：`.ts` 严格检查，尚未迁移的 `.js` 只作为依赖参与类型推导（checkJs 暂关）。
-  // 全量迁移完成后由 tsconfig.build.json + 收尾故事把 allowJs/checkJs 收口。
+  // 服务端类型检查配置：随包源码（index / preset-tools / src）全部是 `.ts`，严格检查。
+  // scripts/ 是独立的 Node 工具脚本，由 tsconfig.scripts.json 单独检查。
   "compilerOptions": {
     "target": "ES2023",
     "lib": ["ES2023"],
@@ -23,17 +23,12 @@
     "isolatedModules": true,
 
     "noEmit": true,
-    "allowJs": true,
-    "checkJs": false,
     "skipLibCheck": true
   },
   "include": [
     "index.ts",
     "preset-tools.ts",
-    "src/**/*.ts",
-    "src/**/*.js",
-    "index.js",
-    "preset-tools.js"
+    "src/**/*.ts"
   ],
   "exclude": ["node_modules", "dist", "lib", "client", "test", "scripts", "packs"]
 }

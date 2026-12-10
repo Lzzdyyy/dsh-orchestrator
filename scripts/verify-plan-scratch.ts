@@ -8,48 +8,73 @@
 //   C) 用桩替代平台服务跑**插件真实代码路径**（createSubagentDispatcher），验证「模式」与「授权」正交：
 //      计划阶段 append workspace-write 但 registrations 为空，批准后才注册 target。
 //
-// 用法：node scripts/verify-plan-scratch.mjs [--repo <path>]
+// 用法：node scripts/verify-plan-scratch.ts [--repo <path>]
 //   默认 repo = 本仓库根；退出码 0 = 全部通过，1 = 有 FAIL。
 import { existsSync, realpathSync, unlinkSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
-import { ROOT as REPO_ROOT, parseFlags } from './lib.mjs'
+import { ROOT as REPO_ROOT, parseFlags } from './lib.ts'
 import { createSubagentDispatcher } from '../src/dispatch.ts'
+import type { ActivationSpec } from '../src/dispatch.ts'
+import type { ActivationHandle } from '../src/dispatch/activation.ts'
+import type { SandboxPolicyLike, SessionLike, SubagentsService } from '../src/dispatch/parent.ts'
 
 const ROOT = REPO_ROOT.replace(/[\\/]$/, '')
 // 只认 `--repo <path>`；其它参数一律忽略（脚本没有别的开关）。
-const { repo } = parseFlags(process.argv.slice(2), { '--repo': { key: 'repo' } }, { repo: undefined }, () => {})
+const { repo } = parseFlags<{ repo?: string }>(process.argv.slice(2), { '--repo': { key: 'repo' } }, { repo: undefined }, () => {})
 const REPO = (repo ?? ROOT).replace(/[\\/]$/, '')
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const TOUCH = '/usr/bin/touch'
 
-const results = []
-const pass = (name, detail) => results.push({ name, ok: true, detail })
-const fail = (name, detail) => results.push({ name, ok: false, detail })
-const skip = (name, detail) => results.push({ name, ok: true, skipped: true, detail })
-const line = title => console.log(`\n=== ${title} ===`)
+/** 一条取证结果。 */
+interface CheckResult {
+  name: string
+  ok: boolean
+  skipped?: boolean
+  detail: string
+}
+
+/** 沙箱策略（复刻宿主 roots.ts 读到的字段）。 */
+interface Policy {
+  mode: string
+  workspaceRoot: string
+  additionalWritableRoots: string[]
+}
+
+/** 桩会话（真实代码只读 id / header.cwd / append）。 */
+interface StubSession extends SessionLike {
+  id: string
+  header: { cwd: string }
+  append(event: string, payload: unknown): void
+}
+
+const results: CheckResult[] = []
+const pass = (name: string, detail: string): void => { results.push({ name, ok: true, detail }) }
+const fail = (name: string, detail: string): void => { results.push({ name, ok: false, detail }) }
+const skip = (name: string, detail: string): void => { results.push({ name, ok: true, skipped: true, detail }) }
+const line = (title: string): void => console.log(`\n=== ${title} ===`)
 
 // ── A. 宿主算法复刻（dsh-sandbox/src/roots.ts:62-106 + dsh-sandbox-local/src/profiles.ts:53-60）──
 // 复刻而非调用：宿主包在 asar 里、且这里要的是「独立算一遍再和真实执行面对照」。
-const canonicalPath = path => {
+const canonicalPath = (path: string): string => {
   try {
     return realpathSync.native(path) // roots.ts:68（/tmp 在 darwin 上是 /private/tmp）
   } catch {
     return path // roots.ts:71：解析失败按原样（缺的根匹配不到任何东西，是保守方向）
   }
 }
-const workspaceWritableRoots = policy => {
+const workspaceWritableRoots = (policy: Policy): string[] => {
   if (policy.mode !== 'workspace-write') return [] // roots.ts:88 —— read-only 一律空
   return [...new Set([canonicalPath(policy.workspaceRoot), ...(policy.additionalWritableRoots ?? []).map(canonicalPath)])]
 }
-const writableRoots = policy => {
+const writableRoots = (policy: Policy): string[] => {
   if (policy.mode !== 'workspace-write') return [] // roots.ts:104
   return [...new Set([...workspaceWritableRoots(policy), canonicalPath('/tmp'), canonicalPath(tmpdir())])] // roots.ts:105
 }
-const sbplString = path => `"${path.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`)}"`
-const sbplProfile = policy => {
+const sbplString = (path: string): string => `"${path.replaceAll('\\', String.raw`\\`).replaceAll('"', String.raw`\"`)}"`
+const sbplProfile = (policy: Policy): string => {
   const forms = ['(version 1)', '(allow default)', '(deny file-write*)', `(allow file-write* (literal ${sbplString('/dev/null')}))`]
   const roots = writableRoots(policy)
   if (roots.length > 0) forms.push(`(allow file-write* ${roots.map(root => `(subpath ${sbplString(root)})`).join(' ')})`)
@@ -58,8 +83,8 @@ const sbplProfile = policy => {
 
 // 计划阶段的真实形态：mode=workspace-write、workspaceRoot=指挥舱、**没有** target 可写根。
 const COCKPIT = join(homedir(), '.dsh', 'state', 'orchestrator', 'workspace')
-const planPolicy = { mode: 'workspace-write', workspaceRoot: COCKPIT, additionalWritableRoots: [] }
-const approvedPolicy = { ...planPolicy, additionalWritableRoots: [REPO] }
+const planPolicy: Policy = { mode: 'workspace-write', workspaceRoot: COCKPIT, additionalWritableRoots: [] }
+const approvedPolicy: Policy = { ...planPolicy, additionalWritableRoots: [REPO] }
 
 line('A. profile 算法（复刻宿主 roots.ts / profiles.ts）')
 {
@@ -82,7 +107,7 @@ line('A. profile 算法（复刻宿主 roots.ts / profiles.ts）')
 }
 {
   // 方案①不可行的固化证据：read-only 下额外的可写根一条都进不了 profile。
-  const readOnlyPolicy = { mode: 'read-only', workspaceRoot: COCKPIT, additionalWritableRoots: [join(tmpdir(), 'scratch')] }
+  const readOnlyPolicy: Policy = { mode: 'read-only', workspaceRoot: COCKPIT, additionalWritableRoots: [join(tmpdir(), 'scratch')] }
   const roots = writableRoots(readOnlyPolicy)
   const profile = sbplProfile(readOnlyPolicy)
   const ok = roots.length === 0 && profile === '(version 1) (allow default) (deny file-write*) (allow file-write* (literal "/dev/null"))'
@@ -93,14 +118,14 @@ line('A. profile 算法（复刻宿主 roots.ts / profiles.ts）')
 
 // ── B. 真实写入（只有 macOS + sandbox-exec 存在时才跑）──
 line('B. 真实写入（macOS Seatbelt）')
-const probeOf = (dir, name = '__plan_scratch_probe') => join(dir, name)
+const probeOf = (dir: string, name = '__plan_scratch_probe'): string => join(dir, name)
 /** 在给定 profile 下尝试创建文件；返回 {ok, stderr}。 */
-const tryTouch = (profile, target) => {
+const tryTouch = (profile: string, target: string): { ok: boolean; stderr: string } => {
   const run = spawnSync(SANDBOX_EXEC, ['-p', profile, '--', TOUCH, target], { encoding: 'utf8' })
   return { ok: run.status === 0, stderr: (run.stderr ?? '').trim() }
 }
 /** 允许写的目标：必须成功，跑完自己清理。 */
-const expectWritable = (name, dir) => {
+const expectWritable = (name: string, dir: string): void => {
   const target = probeOf(dir)
   const { ok, stderr } = tryTouch(sbplProfile(planPolicy), target)
   try { if (existsSync(target)) unlinkSync(target) } catch { /* 清理失败不影响判定 */ }
@@ -108,7 +133,7 @@ const expectWritable = (name, dir) => {
   console.log(`  ${name} ${ok ? 'PASS' : 'FAIL'} ${ok ? '写入成功' : stderr}`)
 }
 /** 必须被拒的目标：失败才算通过；万一成功立刻删掉并判 FAIL（绝不把探针留在仓库/私有目录）。 */
-const expectDenied = (name, dir) => {
+const expectDenied = (name: string, dir: string): void => {
   if (!existsSync(dir)) {
     skip(name, `目录不存在，跳过：${dir}`)
     console.log(`  ${name} SKIP 目录不存在：${dir}`)
@@ -154,18 +179,18 @@ if (process.platform !== 'darwin' || !existsSync(SANDBOX_EXEC)) {
 // ── C. 插件真实代码路径（桩平台服务）：模式 vs 授权 ──
 line('C. dispatcher 桩（模式与授权正交）')
 {
-  const appends = []
-  const sessionsById = new Map()
-  const registrations = []
+  const appends: Array<[string, string, unknown]> = []
+  const sessionsById = new Map<string, StubSession>()
+  const registrations: Array<[string, string]> = []
   const parentAgent = { id: 'a-parent', session: { id: 's-parent', header: { cwd: COCKPIT } } }
-  const subagents = {
-    async startActivation(spec) {
-      const session = {
+  const subagents: SubagentsService = {
+    async startActivation(spec: ActivationSpec): Promise<ActivationHandle> {
+      const session: StubSession = {
         id: spec.childId,
         // 复刻宿主缺陷（dispatch.ts:525-527）：子会话 header.cwd 恒为**父会话** cwd，spec.cwd 只写一条
         // working-directory 事件 —— 所以 target 永远不是 workspace root，批准后必须靠注册可写根。
         header: { cwd: COCKPIT },
-        append(event, payload) { appends.push([spec.childId, event, payload]) },
+        append(event: string, payload: unknown) { appends.push([spec.childId, event, payload]) },
       }
       sessionsById.set(spec.childId, session)
       return { childId: spec.childId, messageId: 'm1', result: Promise.resolve({ stopReason: 'completed' }), dispose: async () => {} }
@@ -175,10 +200,20 @@ line('C. dispatcher 桩（模式与授权正交）')
     async listChildren() { return [] },
   }
   // 平台折叠规则：本会话日志里最后一条 sandbox/mode 就是该会话的有效模式。
-  const modeOf = id => [...appends].reverse().find(([childId, event]) => childId === id && event === 'sandbox/mode')?.[2]?.mode
-  const sandboxPolicy = {
-    overrideOf: session => modeOf(session.id),
-    registerWritableRoot(session, dir) { registrations.push([session.id, dir]); return () => {} },
+  const modeOf = (id: string): string | undefined => {
+    for (let index = appends.length - 1; index >= 0; index -= 1) {
+      const item = appends[index]
+      if (item === undefined) continue
+      const [childId, event, payload] = item
+      if (childId !== id || event !== 'sandbox/mode') continue
+      const record = payload !== null && typeof payload === 'object' ? payload as { mode?: unknown } : undefined
+      return typeof record?.mode === 'string' ? record.mode : undefined
+    }
+    return undefined
+  }
+  const sandboxPolicy: SandboxPolicyLike = {
+    overrideOf: session => modeOf(session.id ?? ''),
+    registerWritableRoot(session, dir) { registrations.push([session.id ?? '', dir]); return () => {} },
   }
   const dispatcher = createSubagentDispatcher({
     subagents,
@@ -202,7 +237,7 @@ line('C. dispatcher 桩（模式与授权正交）')
 
   // 批准后（planApproved）：这才注册 target 可写根。
   await dispatcher.send(planMember.id, '执行', undefined, REPO, 't-1', false, undefined, undefined, { planApproved: true })
-  const okGrant = registrations.length === 1 && registrations[0][1] === REPO
+  const okGrant = registrations.length === 1 && registrations[0]?.[1] === REPO
   okGrant ? pass('C3 批准后注册', `registrations=${JSON.stringify(registrations)}`) : fail('C3 批准后注册', `registrations=${JSON.stringify(registrations)}`)
   console.log(`  C3 ${okGrant ? 'PASS' : 'FAIL'} 批准后 registrations=${JSON.stringify(registrations)}`)
 

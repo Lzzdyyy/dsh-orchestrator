@@ -59,7 +59,7 @@ export function briefOf({ args, draft, experience, workspaceIndexEntries }: Brie
     modeSource: draft.modeSource,
     ...(experience === undefined ? {} : { experience }),
     workspaceIndexEntries,
-    workspaceIndexScript: workspaceIndexEntries === undefined ? undefined : fileURLToPath(new URL('scripts/workspace-index.mjs', packageRootUrl())),
+    workspaceIndexScript: workspaceIndexEntries === undefined ? undefined : fileURLToPath(new URL('scripts/workspace-index.ts', packageRootUrl())),
   }
 }
 

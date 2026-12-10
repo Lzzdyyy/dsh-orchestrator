@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 
-const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { name: string }
 
 // 宿主外壳初始化一张冻结的平台模块表（PLATFORM_MODULES），并把 `require` 交给每个
 // `__ModuleLoader__.load({ factory })`。这些 specifier 必须留给那张表：打进产物就等于第二份 React，
@@ -21,7 +21,7 @@ const PLATFORM_MODULES = ['react', 'react/jsx-runtime', 'react-dom']
 // 于是源码里的 `import { useState } from 'react'` 自然变成 factory 内的 `require("react")`，
 // 由宿主平台模块表回答（与 dsh-context 的 tsdown 配置同款）。
 //
-// P2-5（S9′）：体积是交付预算（`dist/client.js` ≤ 172 KiB，闸门 scripts/check-client-size.mjs），
+// P2-5（S9′）：体积是交付预算（`dist/client.js` ≤ 228 KiB，闸门 scripts/check-client-size.ts），
 // 默认开 esbuild minify；sourcemap 保留，线上排查按 map 还原。
 // 需要读可读产物时：`CLIENT_MINIFY=0 pnpm run build`（只影响本次构建，不入库）。
 export default defineConfig({

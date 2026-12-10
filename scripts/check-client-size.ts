@@ -67,24 +67,31 @@
 // 单这一项 +11,189 B（同一份源码切回经典运行时实测 215,248 B），zustand 与拆视图再 +3,404 B。
 // 这是**底座与拆分本身的成本**，不是新视图/新样式；抬 14 KiB 后实测余 4,793 B，规矩不变：再加功能仍先砍范围。
 //
+//
 // 口径：只算 `dist/client.js`（平台按 exports["./client"] 原样 serve 的那个文件）。
 // sourcemap 保留（`dist/client.js.map`），不计入预算——它不随页面加载，只服务排障。
 //
-// 用法：`node scripts/check-client-size.mjs`（超预算退出码 1；产物缺失也退出 1，先 `pnpm run build`）。
+// 用法：`node scripts/check-client-size.ts`（超预算退出码 1；产物缺失也退出 1，先 `pnpm run build`）。
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { ROOT, isMainScript } from './lib.mjs'
+import { ROOT, isMainScript } from './lib.ts'
 
 /** 预算（字节）：228 KiB。0.37.0 界面系统重做 176 → 200 KiB；0.52.0 角色编辑器 200 → 212 KiB；结构收敛重构 212 → 214 KiB；结构收敛重构·第二轮（react 走宿主 external + zustand + 拆 8 个视图模块）214 → 228 KiB。 */
 export const CLIENT_SIZE_LIMIT = 228 * 1024
 
 /** 人类可读：`75.5 KB (77315 B)`。 */
-export const formatSize = bytes => `${(bytes / 1024).toFixed(1)} KB (${bytes} B)`
+export const formatSize = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB (${bytes} B)`
+
+/** 体积判定的入参：产物字节数（缺省/非法按「不存在」处理）与预算。 */
+export interface ClientSizeInput {
+  bytes?: number
+  limit?: number
+}
 
 /** 纯函数：产物字节数 → 问题清单（空数组 = 通过）。 */
-export function collectClientSizeProblems({ bytes, limit = CLIENT_SIZE_LIMIT } = {}) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return ['dist/client.js 不存在或为空：先跑 `pnpm run build`']
+export function collectClientSizeProblems({ bytes, limit = CLIENT_SIZE_LIMIT }: ClientSizeInput = {}): string[] {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes <= 0) return ['dist/client.js 不存在或为空：先跑 `pnpm run build`']
   if (bytes <= limit) return []
   const over = bytes - limit
   return [
@@ -93,7 +100,7 @@ export function collectClientSizeProblems({ bytes, limit = CLIENT_SIZE_LIMIT } =
   ]
 }
 
-async function main() {
+async function main(): Promise<void> {
   const file = join(ROOT, 'dist', 'client.js')
   let bytes = 0
   try {
@@ -111,4 +118,4 @@ async function main() {
   console.log(`客户端体积在预算内：${formatSize(bytes)} / 预算 ${formatSize(CLIENT_SIZE_LIMIT)}（余 ${formatSize(CLIENT_SIZE_LIMIT - bytes)}）`)
 }
 
-if (isMainScript('check-client-size.mjs')) await main()
+if (isMainScript('check-client-size.ts')) await main()

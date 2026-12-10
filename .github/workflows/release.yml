@@ -31,7 +31,7 @@ name: release
 #   「发布产物」段；随后上传 2 个资产并用 gh 回读 digest 校验：
 #     wjj865-code-dsh-orchestrator-<ver>.tgz（registry 上的官方 tarball）
 #     v<ver>-release-report.md（版本 / 提交 / registry shasum / npmmirror / 资产 sha256）
-#   标题、notes 与报告都由 scripts/release-assets.mjs 生成（模板取自 v0.43.0 手工补齐的那一版）。
+#   标题、notes 与报告都由 scripts/release-assets.ts 生成（模板取自 v0.43.0 手工补齐的那一版）。
 #   幂等：已存在同 tag Release 时更新标题与 notes、覆盖同名资产，不重复报错。
 #   若 publish 已把版本发上 npm 而 Release 这一步失败，重跑整条工作流会卡在「该版本不能已经在 npm 上」，
 #   此时在 Actions 页面单独 Re-run `release` job 即可（它只读 tag 与 registry，不依赖 publish 的产物）。
@@ -111,7 +111,7 @@ jobs:
         # 镜像同步失败不能让发布判红：npm 已发出，重跑工作流只会卡在「已发布」拦截上。
         shell: bash
         run: |
-          node scripts/mirror-sync.mjs --timeout 600 || {
+          node scripts/mirror-sync.ts --timeout 600 || {
             echo "::warning::镜像同步未在 10 分钟内完成，npmmirror 会继续后台回源；稍后用 pnpm run mirror:check 复查"
             exit 0
           }
@@ -141,7 +141,7 @@ jobs:
           # npm pack 不会自己建目录（ENOENT），先 mkdir。
           mkdir -p release-dist
           npm pack "${name}@${version}" --pack-destination release-dist
-          node scripts/release-assets.mjs --dist release-dist
+          node scripts/release-assets.ts --dist release-dist
 
       - name: 创建或更新 GitHub Release（标题 + notes）
         shell: bash
@@ -174,4 +174,4 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/release-assets.mjs --verify --dist release-dist
+        run: node scripts/release-assets.ts --verify --dist release-dist

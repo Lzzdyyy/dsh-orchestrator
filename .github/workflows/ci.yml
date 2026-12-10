@@ -37,16 +37,16 @@ jobs:
       - name: Version consistency
         # README / CHANGELOG / package.json 三处版本漂移过一次（README 停在 0.19.1），发版前用断言挡住。
         shell: bash
-        run: node scripts/check-version.mjs
+        run: node scripts/check-version.ts
 
       - name: Docs budget & consistency
         # 文档行数预算（README + docs 顶层 ≤1830）+ README 配置表/工具表与代码一致 + 包内文档与内链可达。
         # pretest 也会跑一遍（本地 `pnpm test` 同样挡住），这里单独一步让 CI 红点直接指向文档。
         shell: bash
-        run: node scripts/check-docs.mjs
+        run: node scripts/check-docs.ts
 
       - name: Typecheck
-        # 类型门禁：server / client / test 三份 tsconfig 分别 tsc --noEmit。
+        # 类型门禁：server / client / test / scripts 四份 tsconfig 分别 tsc --noEmit。
         # 测试由 Node 22 原生跑 .ts（类型不带运行时检查），类型错误只能在这里挡住。
         shell: bash
         run: pnpm run typecheck

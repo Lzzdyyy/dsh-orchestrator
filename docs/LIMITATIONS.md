@@ -86,7 +86,7 @@
 - **钉只读 ≠ 锁权限**：协调者会话的 `permission preset` 显式钉成宿主出厂预设 `read-only`（沙箱只读 + 审批 ask），徽标与实际工具面一致。但宿主没有锁权限选择器的 API：`/permission` 或输入区选择器**仍能切走**（宿主 `locked` 只针对 agent 预设的 `agentPresets.select`，不覆盖权限预设），插件只在下次「打开主会话」、adopt、协调者 `agent/created` 重建时把漂移拉回（`main.session.permission-pinned`）。用户切走后到下一个观察点之前，徽标如实显示他选的值。
 - **需要宿主预设表含 `read-only`**：DSH 出厂表（`@deepseek-ai/dsh-permission-presets` 在 0.2.2 系列 profile 里）有 `read-only`（沙箱只读 + 审批 ask）。被改成只剩 `workspace-write`/`danger-full-access` 的 profile 里 `set` 会抛 `unknown preset`，插件记 `main.session.permission-pin-failed` 并保持宿主默认徽标——不挡打开主会话、不挡派单。
 - **旧主会话与升级**：升级前创建的主会话仍是 `workspace-write`；下次打开、重启后协调者 `agent/created`、或 adopt 时钉成只读。插件不改宿主全局 `permission.defaultPreset`（那会连普通新会话一起变只读）。
-- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `src/dispatch.js` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
+- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `src/dispatch.ts` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
 
 ## 主会话上下文维护（0.25.0）
 
@@ -145,12 +145,12 @@
 
 ## 状态与提示词的单一事实源
 
-- **状态能力表只有一份**（`src/status-facts.js` 的 `STATUS_CAPS`）：新增状态只改这张表，其余引用自动跟上。**死边已删**：`running→done`、`orphaned→pending` 从未有调用点（要「直接完成」走 `running→delivered→done`）；v0.24 反过来给 `resume` 重开了 `failed→running` / `orphaned→running` / `done→running`（`done` 只认 `close_reason='timeout'`）。
+- **状态能力表只有一份**（`src/status-facts.ts` 的 `STATUS_CAPS`）：新增状态只改这张表，其余引用自动跟上。**死边已删**：`running→done`、`orphaned→pending` 从未有调用点（要「直接完成」走 `running→delivered→done`）；v0.24 反过来给 `resume` 重开了 `failed→running` / `orphaned→running` / `done→running`（`done` 只认 `close_reason='timeout'`）。
 - **`failed` 不是流程终态但已收尾**：`terminal:false`（能重派）、`releases:true`（释放资源）；对失败任务「停止」是幂等成功（`already:true`），不会被改成「已取消」。
 - **续跑（`resume`）的边界**：只续 `failed` / `orphaned` / 自动收尾的 `done`（超时 `timeout` 与链式自动放行 `chain`）；`cancelled`（用户主动停）与**人确认过的** `done`（`coordinator` / `panel`）不续。只读/计划任务续跑后沙箱仍按原样（`sandbox:'readonly'` 就还是只读）；历史消息 > 60 条只**建议** `retry`（冷恢复要重放历史，可能比新派贵），不拦截；子会话不可达时报错回退、**不静默新建任务**。
 - **自动续跑只覆盖 `stopReason=error`、且只有 1 次**（预算只记自动续跑，手动 resume 不占）：`max-tokens` / `refusal` 仍直接落 `failed`；`delivery_pending`（已交付待收集）与无会话/检出已清的任务不自动续跑。用尽或投递失败落 `waiting_user`（带问题/选项），下游保持 `waiting_dep` 不连坐；要接着做用 `task_message` 追加消息（= 续跑原会话），确认跑偏才 `retry`。
 - **worktree 状态转移会校验**（`WORKTREE_TRANSITIONS`）：非法转移抛错而不是静默写入。
-- **提示词五层各有独占职责**（`src/prompt-layers.js` 的 `PROMPT_LAYERS`）；`layerViolations` 是机器可读归层探针，测试用它防「删掉的重叠又抄回来」。
+- **提示词五层各有独占职责**（`src/prompt-layers.ts` 的 `PROMPT_LAYERS`）；`layerViolations` 是机器可读归层探针，测试用它防「删掉的重叠又抄回来」。
 - **偏好不是权限通道**：只是 `settings.orchestrator_preferences` 里的提示词文本，不进 config、不改 dispatch、不碰 `sandboxPolicy`；内置种子里不放「放宽安全边界」的条目。超限（默认 24 条 / 2400 字）按 priority 降序保留并写明「另有 N 条未展示」，被截掉的**不会生效**也不报错；停用只软失效（不删条，重写同一句即恢复），写入侧查重拦住同义重复（归一化全等覆盖 / 近重复拒绝并回执候选）。
 
 ## 交互规范（软约束）
@@ -203,7 +203,7 @@
 - **凭据边界**：插件不读值、不落盘；`setx` 会把密钥短暂暴露在进程命令行并写入 `HKCU\Environment`（需用户二次确认）；文颜自己可能缓存 `access_token`，已重定向到包内 `.state/wenyan`，删包即清，但插件不读不管。
 - **用户包技能质量无保证**：工厂只生成声明与文本（不生成脚本），也不做内容评分；`dry-run + 健康检查 + 一键删除` 是全部兜底。真实公众号联调（一条草稿）仍属人工验收项。
 - **删除包时若会话仍开着（Windows）**：skill watcher 可能占住 `skills/` 目录，整目录 rename 恒 `EPERM`。此时只撤预设 + registry + tools，目录延后到下次启动 `purgeUnregistered()` 清理（不硬删，避免运行中会话中途丢技能）。
-- **开包会话的跳转有宿主侧竞态（降级，不静默）**：`pack-open` 的结果走 HTTP，而新会话的目录行经 `api-session/added` 事件走 WebSocket；宿主 `sessions.retain()` 只认已经进客户端会话目录的 id，事件还没落地时会同步抛 `sessions.retain: unknown session <id>`。客户端对这类错误短退避重试 4 次（≈1.2 秒，`client/src/open-session.js`）；仍失败就如实提示「已建好（session-xxx），但打不开：<原因>。请从左侧列表打开。」——**不重试创建、不吞错**。同一竞态在「新建协调者会话」链早就有（见主会话上下文维护一节）。
+- **开包会话的跳转有宿主侧竞态（降级，不静默）**：`pack-open` 的结果走 HTTP，而新会话的目录行经 `api-session/added` 事件走 WebSocket；宿主 `sessions.retain()` 只认已经进客户端会话目录的 id，事件还没落地时会同步抛 `sessions.retain: unknown session <id>`。客户端对这类错误短退避重试 4 次（≈1.2 秒，`client/src/open-session.ts`）；仍失败就如实提示「已建好（session-xxx），但打不开：<原因>。请从左侧列表打开。」——**不重试创建、不吞错**。同一竞态在「新建协调者会话」链早就有（见主会话上下文维护一节）。
 - **包会话挂工作区**：`sessionController.create` 只给 `cwd` 时宿主不会 `attachSession`（只有 `workspaceId` 分支才挂），会话会落在「未分组」且 UI 只显示「选择一个工作区开始」。所以 open 先用 `workspaceRegistry.resolveByPath(cwd)` 找目标目录所属工作区，找到就传 `workspaceId`；目录不是已登记工作区（或服务缺失）才退回只给 `cwd`——插件**不自动建工作区**（那是主会话「指挥舱」的语义）。
 
 ## UI

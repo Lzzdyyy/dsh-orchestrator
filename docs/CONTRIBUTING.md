@@ -32,7 +32,7 @@ src/                 宿主侧逻辑（每个模块一个职责，见 docs/ARCHI
   worktree.js        git worktree 隔离（宿主侧 git）
   host-route.js      /api/orchestrator（面板只读 + 动作）
 client/src/**        面板/入口/抽屉/工作台（vite 构建成 dist/client.js，≤228 KiB）
-scripts/             文档预算、客户端体积、版本口径、镜像同步
+scripts/             文档预算、客户端体积、版本口径、镜像同步、发版资产与离线验证（全部 .ts）
 tools/debug-preset/ orch-debug 预设生成器（维护者工具，不随 npm 包发货）
 cordis.patch.yml     随包预设：协调者 + worker
 test/                node:test，按模块分目录（test/<模块>/*.test.ts，镜像 src/；helpers.ts 在根）
@@ -42,14 +42,14 @@ docs/                ARCHITECTURE / LIMITATIONS / testing / compat / api-notes /
 ## TypeScript 工作流
 
 - 源码、测试、入口全是 `.ts`/`.tsx`；`pnpm test` 由 Node 22.18+ 原生 type stripping 直接跑 `test/**/*.test.ts`，不经过转译。
-- 类型门禁是 `pnpm run typecheck`：服务端 `tsconfig.json`、客户端 `tsconfig.client.json`、测试 `tsconfig.test.json` 三份分别检查。
+- 类型门禁是 `pnpm run typecheck`：服务端 `tsconfig.json`、客户端 `tsconfig.client.json`、测试 `tsconfig.test.json`、工具脚本 `tsconfig.scripts.json` 四份分别检查。
 - 发布产物由 `pnpm run build:server`（`tsconfig.build.json`）编译到 `lib/`；`package.json` 的 `main`/`exports` 指向 `lib/`，消费方用普通 Node 加载，不需要 type stripping。
 
 ## 本地开发
 
 ```bash
 pnpm install             # 装依赖（按 pnpm-lock.yaml；CI 用 pnpm install --frozen-lockfile）
-pnpm test                # pretest = build + check:client-size + check:docs，再跑 node --test
+pnpm test                # pretest = typecheck + build + build:server + check:client-size + check:docs，再跑 node --test
 pnpm run build           # client/src/** --vite--> dist/client.js（+ .map，不入库；默认 esbuild minify）
 pnpm run check:client    # node --check dist/client.js
 pnpm run check:client-size  # dist/client.js ≤ 228 KiB 闸门
@@ -58,7 +58,7 @@ pnpm run check:version   # package.json / README / CHANGELOG 版本口径
 node tools/debug-preset/cli.mjs            # 把随包「创造模式」组合复制成可安装的 orch-debug 预设
 node tools/debug-preset/cli.mjs --check    # 升级 DSH 后查预设漂移
 node --test tools/debug-preset/test/debug-preset.test.js   # 外移工具的测试（不在 pnpm test 里）
-node scripts/verify-access-full.mjs          # 离线核对 access:'full' 整条链
+node scripts/verify-access-full.ts          # 离线核对 access:'full' 整条链
 node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 docs/probes/ 逐条重跑）
 ```
 
@@ -83,7 +83,7 @@ node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 
 
 测试怎么写、门禁判据、已知 flaky 与真机矩阵都在 [testing.md](testing.md)（唯一入口）；这里只提醒两条容易踩的：
 
-- 新增/修改行为先补一条会红的用例；涉及台账的用例走临时 `DSH_HOME`（`test/helpers.js`）。
+- 新增/修改行为先补一条会红的用例；涉及台账的用例走临时 `DSH_HOME`（`test/helpers.ts`）。
 - 全量门槛：`pnpm test` 全绿 + `pnpm run check:client` + `check:client-size` + `check:version` + `check:docs`（`prepublishOnly` 同口径）。
 - **主次**：能自动化的一律 Web 测试 profile（[testing.md §7.0](testing.md#70-起一个-web-测试-profile自动化冒烟回归的固定入口)），
   Desktop 只做用户真实入口的手工冒烟（§7.1–§7.2）；测试结论优先引用 web profile 的自动化证据。

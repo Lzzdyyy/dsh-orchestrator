@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { CLIENT_SIZE_LIMIT, collectClientSizeProblems, formatSize } from '../../scripts/check-client-size.mjs'
+import { CLIENT_SIZE_LIMIT, collectClientSizeProblems, formatSize } from '../../scripts/check-client-size.ts'
 import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON } from '../helpers.ts'
 
 // P7 构建契约：只断言「vite 产出的 dist/client.js 符合平台契约」。
@@ -55,13 +55,13 @@ const loadArtifact = (): { loadedIds: string[]; loaded: LoadedFactory } => {
 
 test('构建脚本：vite 是 pin 住的 devDependency，build/pretest/check:client 都指向产物', () => {
   assert.match(pkg.devDependencies?.vite ?? '', /^\d+\.\d+\.\d+$/, 'vite 必须 pin 精确版本（不用 ^ / ~），避免产物漂移')
-  assert.equal(pkg.scripts.build, 'vite build --config vite.client.config.mjs')
+  assert.equal(pkg.scripts.build, 'vite build --config vite.client.config.ts')
   // pretest 先类型门禁、再构建（否则契约测试读的是旧产物），再过体积闸门（工作台 v1：dist ≤ 148 KiB），最后跑文档预算。
-  assert.equal(pkg.scripts.pretest, 'pnpm run typecheck && pnpm run build && pnpm run build:server && node scripts/check-client-size.mjs && pnpm run check:docs',
+  assert.equal(pkg.scripts.pretest, 'pnpm run typecheck && pnpm run build && pnpm run build:server && node scripts/check-client-size.ts && pnpm run check:docs',
     'pnpm test 前必须类型检查 + 构建（客户端与服务端产物）+ 体积闸门 + 检查文档')
-  assert.equal(pkg.scripts['check:docs'], 'node scripts/check-docs.mjs')
+  assert.equal(pkg.scripts['check:docs'], 'node scripts/check-docs.ts')
   assert.equal(pkg.scripts['check:client'], 'node --check dist/client.js')
-  assert.equal(pkg.scripts['check:client-size'], 'node scripts/check-client-size.mjs')
+  assert.equal(pkg.scripts['check:client-size'], 'node scripts/check-client-size.ts')
   // 发布前把四个闸门都跑一遍（体积闸门也在其中，不能只靠 pretest）。
   assert.match(pkg.scripts.prepublishOnly, /check:client-size/)
   // dist/ 不入库：构建产物只活在本地/CI 工作区，避免 500 KB 的 sourcemap 进每次 diff 与评审。
@@ -87,7 +87,7 @@ test('P2-5 体积预算：dist/client.js ≤ 228 KiB（工作台 v1 148 KiB，0.
   assert.match(over[1], /删重复渲染/)
   assert.match(collectClientSizeProblems({ bytes: 0 })[0], /先跑/)
   // 构建配置真的开了 minify（默认 esbuild），且留了 CLIENT_MINIFY=0 的可读产物旁路。
-  const viteConfig = readFileSync(new URL('../../vite.client.config.mjs', import.meta.url), 'utf8')
+  const viteConfig = readFileSync(new URL('../../vite.client.config.ts', import.meta.url), 'utf8')
   assert.match(viteConfig, /minify: process\.env\.CLIENT_MINIFY === '0' \? false : 'esbuild'/)
   assert.match(viteConfig, /sourcemap: true/, 'minify 后必须保留 sourcemap（线上排查靠它）')
 })
@@ -196,7 +196,7 @@ test('React 单源：源码直接 import react，构建把它留给宿主平台�
   }
   // 源码像本地依赖一样 import react（与 dsh-context / 官方 UI 包同款），不再有运行时单源模块。
   assert.ok(!existsSync(new URL('../../client/src/runtime.js', import.meta.url)), 'runtime.js 已随宿主模块表方案删除')
-  const viteConfig = readFileSync(new URL('../../vite.client.config.mjs', import.meta.url), 'utf8')
+  const viteConfig = readFileSync(new URL('../../vite.client.config.ts', import.meta.url), 'utf8')
   assert.match(viteConfig, /external: PLATFORM_MODULES/, 'react / react\/jsx-runtime 必须是 external')
   assert.match(viteConfig, /'react', 'react\/jsx-runtime'/)
   // 产物里必须留着对注入 require 的两次请求：宿主那份 React 才是唯一一份（双 React 会废掉 hooks）。

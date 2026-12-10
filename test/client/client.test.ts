@@ -413,7 +413,7 @@ test('JSX 迁移：构建链用自动运行时（react/jsx-runtime），产物�
   assert.match(source, /<span className="orch-badge"/, 'Badge 应写成 JSX')
   assert.doesNotMatch(source, /\bh\(\s*['"`]/, '不应再有 h(\'div\') 这类手写调用（JSX 已接管）')
   // 构建链：TS 迁移后 `.tsx` 走 esbuild 的 tsx loader（vite 默认 include），JSX 用自动运行时。
-  const viteConfig = readFileSync(new URL('../../vite.client.config.mjs', import.meta.url), 'utf8')
+  const viteConfig = readFileSync(new URL('../../vite.client.config.ts', import.meta.url), 'utf8')
   assert.match(viteConfig, /jsx: 'automatic'/, 'JSX 必须编译成 react/jsx-runtime 调用')
   assert.match(viteConfig, /entry: 'client\/src\/index\.ts'/, 'vite entry 必须指向 TS 入口')
   const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true }).map(String)

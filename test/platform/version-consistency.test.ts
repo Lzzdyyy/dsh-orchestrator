@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { changelogHeadVersion, collectVersionProblems, readmeVersionPoints } from '../../scripts/check-version.mjs'
+import { changelogHeadVersion, collectVersionProblems, readmeVersionPoints } from '../../scripts/check-version.ts'
 
 const read = (name: string) => readFile(new URL(`../../${name}`, import.meta.url), 'utf8')
 const pkg = async () => JSON.parse(await read('package.json'))

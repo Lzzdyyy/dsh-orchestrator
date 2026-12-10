@@ -12,11 +12,12 @@
 // 口径：预算只算 README.md + docs/ 顶层 *.md。docs/superpowers/（历史计划/规格）与
 // docs/probes/（探针脚本与说明）是维护档案，不进预算——它们只增不改，收进去等于逼人删证据。
 //
-// 用法：`node scripts/check-docs.mjs`（有问题退出码 1）；`pnpm run check:docs`（pretest 会跑）。
+// 用法：`node scripts/check-docs.ts`（有问题退出码 1）；`pnpm run check:docs`（pretest 会跑）。
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import type { DatabaseSync } from 'node:sqlite'
 import { dirname, join, resolve } from 'node:path'
 
-import { ROOT, isMainScript, readPackageJsonSync } from './lib.mjs'
+import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
 import { loadConfig } from '../src/config.ts'
 import { createTools } from '../src/tools.ts'
 // P2-3 交接契约 v1：文档里的字段表 / 事件名必须与代码同源（防止「发布即契约」的字段漂移）。
@@ -35,8 +36,14 @@ const DOC_LINE_BUDGET = 1830
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
 const README_FIRST_SCREEN_LINES = 60
 
+/** 文档行数统计项。 */
+export interface DocLineCount {
+  file: string
+  lines: number
+}
+
 /** 参与预算的文件：README.md + docs 顶层 *.md（按文件名排序，输出稳定）。 */
-function budgetFiles(root = ROOT) {
+function budgetFiles(root: string = ROOT): string[] {
   const docs = readdirSync(join(root, 'docs'))
     .filter(name => name.endsWith('.md'))
     .sort()
@@ -45,58 +52,60 @@ function budgetFiles(root = ROOT) {
 }
 
 /** 行数口径与 `wc -l` 对齐：末尾无换行也算最后一行。 */
-function lineCount(text) {
+function lineCount(text: string): number {
   if (text === '') return 0
   return text.split('\n').length - (text.endsWith('\n') ? 1 : 0)
 }
 
 /** 取某个 `## 标题` 小节正文（到下一个同级或更高级标题为止）。 */
-function sectionOf(markdown, title) {
+function sectionOf(markdown: string, title: string): string {
   const lines = markdown.split('\n')
   const start = lines.findIndex(line => new RegExp(`^##\\s+${title}\\s*$`).test(line))
   if (start === -1) return ''
   let end = lines.length
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^##\s+/.test(lines[index])) { end = index; break }
+    const line = lines[index]
+    if (line !== undefined && /^##\s+/.test(line)) { end = index; break }
   }
   return lines.slice(start + 1, end).join('\n')
 }
 
 /** 取某个 `### 标题` 小节正文（到下一个同级或更高级标题为止）。 */
-function subsectionOf(markdown, title) {
+function subsectionOf(markdown: string, title: string): string {
   const lines = markdown.split('\n')
   const start = lines.findIndex(line => new RegExp(`^###\\s+${title}\\s*$`).test(line))
   if (start === -1) return ''
   let end = lines.length
   for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^#{1,3}\s+/.test(lines[index])) { end = index; break }
+    const line = lines[index]
+    if (line !== undefined && /^#{1,3}\s+/.test(line)) { end = index; break }
   }
   return lines.slice(start + 1, end).join('\n')
 }
 
 /** 配置表里的键（表格第一列的反引号标识符）：配置参考文档与 README 的「常用项」都按这条解析。 */
-function configKeysOf(markdown) {
+function configKeysOf(markdown: string): string[] {
   const section = sectionOf(markdown, '配置')
-  return [...section.matchAll(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|/gm)].map(match => match[1])
+  return [...section.matchAll(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|/gm)].map(match => match[1] ?? '')
 }
 
 /** 工具清单里的工具名（只看「协调者 / 子任务」两张表；后面的迁移映射表是旧名，不算工具面）。 */
-export function toolNamesOf(markdown) {
-  const section = sectionOf(markdown, '工具清单').split('\n### ')[0]
-  return [...section.matchAll(/^\|\s*`([a-z][a-z0-9_]*)`\s*\|/gm)].map(match => match[1])
+export function toolNamesOf(markdown: string): string[] {
+  const section = sectionOf(markdown, '工具清单').split('\n### ')[0] ?? ''
+  return [...section.matchAll(/^\|\s*`([a-z][a-z0-9_]*)`\s*\|/gm)].map(match => match[1] ?? '')
 }
 
-function codeConfigKeys() {
+function codeConfigKeys(): string[] {
   return Object.keys(loadConfig({}))
 }
 
-function codeToolNames() {
+function codeToolNames(): string[] {
   // 与生产同源：createTools 只需要 config 就能列出 schema（工具执行才用 db/dispatcher）。
-  return createTools({ db: {}, config: loadConfig({}) }).map(tool => tool.name)
+  return createTools({ db: {} as DatabaseSync, config: loadConfig({}) }).map(tool => tool.name)
 }
 
 /** GitHub 风格锚点：小写、去标点、空格转连字符（CJK 保留）。 */
-function slugOf(heading) {
+function slugOf(heading: string): string {
   return heading
     .replace(/^#+\s*/, '')
     .trim()
@@ -107,16 +116,22 @@ function slugOf(heading) {
 }
 
 /** 文件里所有可用锚点（`## 标题` 的 slug）。 */
-function anchorsOf(markdown) {
+function anchorsOf(markdown: string): Set<string> {
   return new Set(markdown.split('\n').filter(line => /^#{1,6}\s+/.test(line)).map(slugOf))
 }
 
+/** 文档里的一个相对链接。 */
+export interface RelativeLink {
+  target: string
+  line: number
+}
+
 /** 收集相对链接（跳过 http(s)/mailto/协议链接与纯代码块外的东西——这里只做粗粒度扫描）。 */
-function relativeLinks(markdown) {
-  const links = []
+function relativeLinks(markdown: string): RelativeLink[] {
+  const links: RelativeLink[] = []
   markdown.split('\n').forEach((line, index) => {
     for (const match of line.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
-      const target = match[1]
+      const target = match[1] ?? ''
       if (/^(?:https?:|mailto:|tel:|data:|#)/.test(target)) {
         if (target.startsWith('#')) links.push({ target, line: index + 1 })
         continue
@@ -128,10 +143,17 @@ function relativeLinks(markdown) {
   return links
 }
 
+/** 文档检查结果。 */
+export interface DocProblems {
+  problems: string[]
+  total: number
+  counts: DocLineCount[]
+}
+
 /** 主流程：返回问题清单（空数组 = 通过）。 */
-function collectProblems(root = ROOT) {
-  const problems = []
-  const read = file => readFileSync(join(root, file), 'utf8')
+function collectProblems(root: string = ROOT): DocProblems {
+  const problems: string[] = []
+  const read = (file: string): string => readFileSync(join(root, file), 'utf8')
 
   // —— 1. 行数预算 ——
   const files = budgetFiles(root)
@@ -151,7 +173,7 @@ function collectProblems(root = ROOT) {
   // 首屏曾长期是「安装手册」：npm 首页前三屏都在讲怎么装，「这是什么、怎么跑通」要翻到最后。
   // 四要素都必须在首屏，防止它慢慢长回原样；已删除的配置键也不许在 README 里教。
   const firstScreen = read('README.md').split('\n').slice(0, README_FIRST_SCREEN_LINES).join('\n')
-  const firstScreenChecks = [
+  const firstScreenChecks: Array<[string, RegExp]> = [
     ['一句话定位', /一句话定位/],
     ['兼容基线（点名 rc.5）', /兼容基线[\s\S]{0,80}rc\.5/],
     ['带版本号的安装命令', /@wjj865-code\/dsh-orchestrator@\d+\.\d+\.\d+/],
@@ -177,7 +199,7 @@ function collectProblems(root = ROOT) {
     problems.push(`docs/CONFIG.md 配置表缺少 ${missingConfig.length} 个键：${missingConfig.join('、')}（loadConfig({}) 有 ${configKeys.length} 个）`)
   }
   if (extraConfig.length > 0) {
-    problems.push(`docs/CONFIG.md 配置表多出 ${extraConfig.length} 个不存在的键：${extraConfig.join('、')}（要么删行，要么加进 src/config.js）`)
+    problems.push(`docs/CONFIG.md 配置表多出 ${extraConfig.length} 个不存在的键：${extraConfig.join('、')}（要么删行，要么加进 src/config.ts）`)
   }
   const dupConfig = tableKeys.filter((key, index) => tableKeys.indexOf(key) !== index)
   if (dupConfig.length > 0) problems.push(`docs/CONFIG.md 配置表重复行：${[...new Set(dupConfig)].join('、')}`)
@@ -204,7 +226,7 @@ function collectProblems(root = ROOT) {
 
   // —— 3. package.json.files 里的 docs 都在 ——
   const pkg = readPackageJsonSync(root)
-  for (const file of Array.isArray(pkg.files) ? pkg.files : []) {
+  for (const file of pkg !== undefined && Array.isArray(pkg.files) ? pkg.files : []) {
     if (!file.startsWith('docs/')) continue
     if (file.includes('*')) continue
     if (!existsSync(join(root, file))) problems.push(`package.json.files 指向不存在的文档：${file}（发出去就是 404）`)
@@ -214,27 +236,27 @@ function collectProblems(root = ROOT) {
   // 字段名一旦发布就是对外承诺：只允许「代码加字段同时改文档」，不允许文档自己长字段。
   const architecture = read('docs/ARCHITECTURE.md')
   const documentedFields = [...subsectionOf(architecture, '契约字段')
-    .matchAll(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|/gm)].map(match => match[1])
+    .matchAll(/^\|\s*`([A-Za-z][A-Za-z0-9]*)`\s*\|/gm)].map(match => match[1] ?? '')
   const missingFields = HANDOFF_FIELDS.filter(name => !documentedFields.includes(name))
   const extraFields = documentedFields.filter(name => !HANDOFF_FIELDS.includes(name))
   if (documentedFields.length === 0) {
     problems.push('docs/ARCHITECTURE.md 缺少「### 契约字段」小节：交接契约 v1 的字段表是唯一真源，不能只写在代码里')
   }
   if (missingFields.length > 0) {
-    problems.push(`docs/ARCHITECTURE.md 交接契约字段表缺少：${missingFields.join('、')}（src/handoff.js 的 HANDOFF_FIELDS 有 ${HANDOFF_FIELDS.length} 个）`)
+    problems.push(`docs/ARCHITECTURE.md 交接契约字段表缺少：${missingFields.join('、')}（src/handoff.ts 的 HANDOFF_FIELDS 有 ${HANDOFF_FIELDS.length} 个）`)
   }
   if (extraFields.length > 0) {
     problems.push(`docs/ARCHITECTURE.md 交接契约字段表多出：${extraFields.join('、')}（代码里没有这些字段）`)
   }
   for (const event of Object.values(HANDOFF_EVENT)) {
-    if (!architecture.includes(event)) problems.push(`docs/ARCHITECTURE.md 缺少交接事件名 ${event}（src/handoff.js 的 HANDOFF_EVENT 有它）`)
+    if (!architecture.includes(event)) problems.push(`docs/ARCHITECTURE.md 缺少交接事件名 ${event}（src/handoff.ts 的 HANDOFF_EVENT 有它）`)
   }
 
   // —— 5. 相对链接与锚点可达 ——
   for (const file of files) {
     const text = read(file)
     for (const link of relativeLinks(text)) {
-      const [rawPath, ...rest] = link.target.split('#')
+      const [rawPath = '', ...rest] = link.target.split('#')
       const anchor = rest.join('#')
       const targetFile = rawPath === '' ? file : resolve(dirname(join(root, file)), rawPath)
       if (!existsSync(targetFile)) {
@@ -252,7 +274,7 @@ function collectProblems(root = ROOT) {
   return { problems, total, counts }
 }
 
-function main() {
+function main(): void {
   const { problems, total, counts } = collectProblems(ROOT)
   const detail = counts.map(item => `${item.file}=${item.lines}`).join('，')
   if (problems.length > 0) {
@@ -265,4 +287,4 @@ function main() {
   console.log(`文档检查通过：总行数 ${total} / 预算 ${DOC_LINE_BUDGET}；配置参考 ${codeConfigKeys().length} 键、工具参考 ${codeToolNames().length} 个、README 常用项与入口齐全、包内文档与内链均可达。`)
 }
 
-if (isMainScript('check-docs.mjs')) main()
+if (isMainScript('check-docs.ts')) main()

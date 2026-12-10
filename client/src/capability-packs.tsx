@@ -10,7 +10,7 @@
  * 安全：环境变量的值只在本组件的 input state 里存在，提交后立刻清空；面板从不显示值、
  * 不显示长度、不写日志；「复制设置命令」复制的是带 `<你的值>` 占位符的命令。
  *
- * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.mjs）；
+ * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.ts）；
  * 组件本身就是函数，不需要再包一层工厂。
  */
 import { errorMessageOf } from './error-text.ts'

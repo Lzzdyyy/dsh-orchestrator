@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, statSync } from 'node:fs'
-import { CLIENT_SIZE_LIMIT } from '../../scripts/check-client-size.mjs'
+import { CLIENT_SIZE_LIMIT } from '../../scripts/check-client-size.ts'
 import { clientModuleSource, clientSource } from '../helpers.ts'
 
 // P4 客户端：能力包面板的契约用「源码 + 产物标记」守住。React 组件本身不在这里跑

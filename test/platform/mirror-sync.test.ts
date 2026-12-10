@@ -10,8 +10,8 @@ import {
   probeVersion,
   syncUrl,
   versionUrl,
-} from '../../scripts/mirror-sync.mjs'
-import type { MirrorFetch, MirrorFetchResponse } from '../../scripts/mirror-sync.mjs'
+} from '../../scripts/mirror-sync.ts'
+import type { MirrorFetch, MirrorFetchResponse } from '../../scripts/mirror-sync.ts'
 
 const NAME = '@wjj865-code/dsh-orchestrator'
 

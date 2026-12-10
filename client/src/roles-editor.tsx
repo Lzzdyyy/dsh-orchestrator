@@ -16,7 +16,7 @@
  * 取不到目录时降级成手填，保存时仍由服务端按宿主目录校验。
  *
  * 读写口（read / save / loadModels / openPlugins）由外层面板按 props 传进来（组件嵌套注入）；
- * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.mjs）。
+ * React 直接从宿主平台模块表 import（构建里 react 是 external，见 vite.client.config.ts）。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'

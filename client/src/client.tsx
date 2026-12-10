@@ -2,7 +2,7 @@
  * 客户端装配（P7 / T7.2）：把常量 / 样式 / 纯逻辑 / API / 视图装配成平台认识的 { inject, apply }。
  *
  * React 走宿主平台模块表：构建把 react / react/jsx-runtime 设为 external，产物里的
- * `require("react")` 落在 `__ModuleLoader__.load({ factory })` 闭包内（见 vite.client.config.mjs），
+ * `require("react")` 落在 `__ModuleLoader__.load({ factory })` 闭包内（见 vite.client.config.ts），
  * 所以源码就能像本地依赖一样 `import { useState } from 'react'`，不需要再包一层运行时单源。
  * apply(ctx) 负责：注入样式 → 起任务入口闸门 → 注册 main 面板 / 启动器 / 侧栏入口 / 会话头按钮。
  */

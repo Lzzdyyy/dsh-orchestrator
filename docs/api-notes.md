@@ -9,7 +9,7 @@
 
 - `agentTeams` 是服务名（`TeamService` 构造器 `super(ctx, "agentTeams")`）；平台工具插件声明 `inject = ["agents", "agentTeams", "tools", "systemPrompt"]`。
 - 本插件因此声明 `inject = ['tools', 'agentTeams', 'agents']`；缺 agent-team 包时加载失败是预期失败方式（不是静默跳过）。
-- **拿 agent 的两条路**：装配时按会话 id 查 `ctx.get('agents').get(sessionId)`（只返回当前 live 的 agent）；工具执行时用 `exec.agent`（调用方）。所以 `index.js` 采用「惰性解析 + `agent/created` 补装」，不在 `apply()` 缓存 `undefined`。
+- **拿 agent 的两条路**：装配时按会话 id 查 `ctx.get('agents').get(sessionId)`（只返回当前 live 的 agent）；工具执行时用 `exec.agent`（调用方）。所以 `index.ts` 采用「惰性解析 + `agent/created` 补装」，不在 `apply()` 缓存 `undefined`。
 
 ## 2. teammate 的 id / session_id 与必填 signal
 
@@ -55,7 +55,7 @@
 
 - 文件：`$DSH_HOME/state/orchestrator/handoff/handoff-YYYY-MM-DD.jsonl`（`$DSH_HOME` 默认 `~/.dsh`），与仓库无关、不随包发布。
 - 格式：一行一个 JSON；`event` 只有 `task.handoff.delivered`（进入待确认）与 `task.handoff.confirmed`（确认/超时收成 done）；`detail.contract` 是契约版本（v1 = 1），`detail.handoff` 是完整契约对象。
-- 追加写、按天分文件、单文件超 5 MiB 换新、保留 30 天（与运行日志共用 `src/log.js` 的轮转实现）。
+- 追加写、按天分文件、单文件超 5 MiB 换新、保留 30 天（与运行日志共用 `src/log.ts` 的轮转实现）。
 - 去重：文件只追加不改写，重复投递由读方按 `(event, taskId, deliveredAt)` 去重；`confirmed` 每次确认只写一条。
 - 消费示例（等 `confirmed` 后通知下游）：
 

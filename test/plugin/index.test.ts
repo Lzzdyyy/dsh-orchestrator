@@ -961,7 +961,7 @@ test('首次打开启动欢迎模型轮次，正常task_create只读索引回报
   const id = refOf(created)
   const detail = await byName.task_detail.execute({ task_id: id }, { agent: { id: 'm-1' } })
   assert.match(detail, /项目别名/)
-  assert.match(detail, /workspace-index.mjs/)
+  assert.match(detail, /workspace-index\.ts/)
   const payload = JSON.stringify({ entries: [{ ...entries[0], status: 'not_git', sampledAt: new Date().toISOString() }] })
   assert.match(await byName.task_report.execute({ task_id: id, status: 'done', workspace_index: payload }, { agent: main }), /被拒绝/)
   assert.match(await byName.task_report.execute({ task_id: id, status: 'done' }, { agent: { id: 'm-1' } }), /必须用 workspace_index/)

@@ -11,7 +11,7 @@ import type { ToolDefinition } from '../../src/tool-kit.ts'
 import type { AgentLike } from '../../src/dispatch/parent.ts'
 import type { ToolAgent } from '../../src/tool-kit.ts'
 import { asConfig } from '../helpers.ts'
-import { toolNamesOf } from '../../scripts/check-docs.mjs'
+import { toolNamesOf } from '../../scripts/check-docs.ts'
 
 const POLICY_EVENT = 'subagent/model-selection-policy'
 
