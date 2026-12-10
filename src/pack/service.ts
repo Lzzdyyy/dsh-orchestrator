@@ -21,7 +21,7 @@ import {
   envCommand, envSummary, executeSetx, hydrateDeclaredEnv, type EnvCommand, type EnvSummaryItem, type SetxResult,
 } from './env.ts'
 import { isObject, text } from '../util.ts'
-import { checkPackHealth, healthLine, type PackHealth } from './health.ts'
+import { checkPackHealth, healthLine, healthView, type PackHealth, type PackHealthView } from './health.ts'
 import {
   MEASURED_INSTALL, type InstallOutcome, type InstallPlan, type InstallRecord, type InstallStatus, type MeasuredInstall, type PackInstaller, type RenderSmoke,
 } from './install.ts'
@@ -85,47 +85,51 @@ export interface PackServiceOptions {
 /** 一条包条目（内置或用户包；`broken:true` 表示 manifest 缺失、包不可用）。 */
 export type PackEntry =
   | {
-      kind: 'builtin' | 'factory'
+      kind: 'builtin'
       id: string
       packRoot: string
       broken?: false
       manifest: PackManifest
+      /** 装配层建好的预设定义与注册方式：内置包专用（保留它们避免按协调者 cwd 重建）。 */
       definition?: PresetDefinition
       mode?: string
-      registryEntry?: RegistryEntry
     }
   | {
-      kind: 'builtin' | 'factory'
+      kind: 'factory'
       id: string
       packRoot: string
-      broken: true
-      error: string
+      broken?: false
+      manifest: PackManifest
       registryEntry?: RegistryEntry
     }
+  | { kind: 'builtin'; id: string; packRoot: string; broken: true; error: string }
+  | { kind: 'factory'; id: string; packRoot: string; broken: true; error: string; registryEntry?: RegistryEntry }
 
 type PackEntryWithManifest = Extract<PackEntry, { broken?: false }>
 
 const hasManifest = (entry: PackEntry): entry is PackEntryWithManifest => entry.broken !== true
 
-/** 一条 CLI 的列表投影。 */
-export interface CliStatusView {
+/** CLI 状态的载荷（与 InstallStatus 同构；状态里的 version 只用于 outdated 比较）。 */
+type CliStatusPayload =
+  | { status: 'installed'; record: InstallRecord }
+  | { status: 'not-installed' }
+  | { status: 'outdated'; installedVersion: string | undefined }
+  | { status: 'broken'; reason: string }
+  | { status: 'failed'; tail: string; at: number | null }
+  | { status: 'unknown'; error?: string }
+
+/** 一条 CLI 的列表投影（`version` 恒取清单锁定版本；面板 JSON 键集合逐字固定）。 */
+export type CliStatusView = CliStatusPayload & {
   id: string
   package: string
   version: string
   purpose: string
   license: string
-  status: string
-  error?: string
-  tail?: string
-  at?: number | null
-  installedVersion?: string
-  reason?: string
-  record?: InstallRecord
   plan?: InstallPlan
 }
 
-/** InstallStatus → 列表投影字段（`version` 恒取清单锁定版本；状态里的 version 只用于 outdated 比较）。 */
-const installStatusView = (status: InstallStatus): Pick<CliStatusView, 'status' | 'error' | 'tail' | 'at' | 'installedVersion' | 'reason' | 'record'> => {
+/** InstallStatus → 列表投影的状态载荷（各状态只带自己的字段）。 */
+const installStatusView = (status: InstallStatus): CliStatusPayload => {
   switch (status.status) {
     case 'installed':
       return { status: 'installed', record: status.record }
@@ -155,7 +159,7 @@ export interface PackView {
   skills: PackSkill[]
   cli: CliStatusView[]
   env: EnvSummaryItem[]
-  health: PackHealth
+  health: PackHealthView
   healthLine: string
   dir: string
   deletable: boolean
@@ -222,7 +226,7 @@ export interface PackWriteSuccess {
   mode: 'runtime' | 'static'
   warning?: string
   staticYaml?: string
-  health: PackHealth
+  health: PackHealthView
   healthLine: string
   files: string[]
   previousTrash?: string
@@ -245,14 +249,14 @@ export interface PackDeleteResult {
 }
 
 /** install 结果（安装结果 + 回填后的健康）。 */
-export type PackInstallResult = (InstallOutcome & { health: PackHealth; healthLine: string }) | PackFailure
+export type PackInstallResult = (InstallOutcome & { health: PackHealthView; healthLine: string }) | PackFailure
 
 /** uninstall 结果。 */
 export interface PackUninstallResult {
   ok: true
   id: string
   cliId: string | undefined
-  health: PackHealth
+  health: PackHealthView
   healthLine: string
 }
 
@@ -260,7 +264,7 @@ export interface PackUninstallResult {
 export interface PackHealthResult {
   ok: true
   id: string
-  health: PackHealth
+  health: PackHealthView
   healthLine: string
 }
 
@@ -423,7 +427,8 @@ export function createPackService({
   }
 
   const definitionOf = (entry: PackEntryWithManifest): PresetDefinition => {
-    if (entry.definition !== undefined) return entry.definition
+    const saved = entry.kind === 'builtin' ? entry.definition : undefined
+    if (saved !== undefined) return saved
     return buildPresetDefinition({
       manifest: entry.manifest,
       packRoot: entry.packRoot,
@@ -444,7 +449,7 @@ export function createPackService({
       now,
     })
     if (persist === true && entry.kind === 'factory') {
-      try { store.writeHealth(entry.id, health) } catch { /* 状态写失败不影响展示 */ }
+      try { store.writeHealth(entry.id, healthView(health)) } catch { /* 状态写失败不影响展示 */ }
     }
     return health
   }
@@ -478,13 +483,13 @@ export function createPackService({
       skills: manifest.skills,
       cli: installStatus,
       env: envSummary(manifest, env, { persistedEnv }),
-      health,
+      health: healthView(health),
       healthLine: healthLine(health),
       dir: entry.packRoot,
       deletable: entry.kind === 'factory',
       updatable: entry.kind === 'factory',
-      lastOpenedAt: entry.registryEntry?.lastOpenedAt ?? null,
-      ...(entry.mode === undefined ? {} : { presetMode: entry.mode }),
+      lastOpenedAt: entry.kind === 'factory' ? entry.registryEntry?.lastOpenedAt ?? null : null,
+      ...(entry.kind === 'builtin' && entry.mode !== undefined ? { presetMode: entry.mode } : {}),
     }
   }
 
@@ -585,7 +590,7 @@ export function createPackService({
       presetId: definition.id,
       mode: registered.mode,
       ...(registered.ok === true ? {} : { warning: registered.error, staticYaml: presets.staticFallback(definition) }),
-      health,
+      health: healthView(health),
       healthLine: healthLine(health),
       files: Object.keys(files).sort(),
       ...(written.replaced === true ? { previousTrash: written.previousTrash } : {}),
@@ -636,16 +641,17 @@ export function createPackService({
     return await idempotentRun(clientRequestId, { action: 'delete', id, confirm }, async () => {
       await presets.unregister(manifest.preset.id)
       const removed = store.removePack(id)
-      if (removed.ok !== true) return { ok: false, code: 'DELETE_FAILED', error: removed.error as string } as const
-      log('pack.action', { detail: { action: 'delete', id, deferred: removed.deferred === true } })
+      if (removed.outcome === 'failed') return { ok: false, code: 'DELETE_FAILED', error: removed.error } as const
+      const deferred = removed.outcome === 'deferred'
+      log('pack.action', { detail: { action: 'delete', id, deferred } })
       return {
         ok: true,
         id,
         deleted: true,
-        deferred: removed.deferred === true,
-        trashPath: removed.trashPath ?? null,
+        deferred,
+        trashPath: removed.outcome === 'removed' ? removed.trashPath ?? null : null,
         presetUnregistered: true,
-        ...(removed.deferred === true
+        ...(deferred
           ? { note: '包会话仍在运行：预设与 registry 已撤销，目录将在下次启动 DSH 时移入 .trash（避免硬删让运行中会话丢技能）。' }
           : {}),
       } as const
@@ -674,7 +680,7 @@ export function createPackService({
     const code = result.ok === true ? ('code' in result ? result.code : null) : result.code
     const reused = result.ok === true && 'reused' in result
     log('pack.install.result', { detail: { id, cliId, ok: result.ok, code, reused } })
-    return { ...result, health, healthLine: healthLine(health) }
+    return { ...result, health: healthView(health), healthLine: healthLine(health) }
   }
 
   const uninstall = (id: string, cliId: string | undefined): PackUninstallResult | PackFailure => {
@@ -687,7 +693,7 @@ export function createPackService({
     const result = installer.uninstall(id)
     if (result.ok !== true) return { ok: false, code: 'UNINSTALL_FAILED', error: result.error as string }
     const health = healthOf(entry)
-    return { ok: true, id, cliId, health, healthLine: healthLine(health) }
+    return { ok: true, id, cliId, health: healthView(health), healthLine: healthLine(health) }
   }
 
   const health = (id: string): PackHealthResult | PackFailure => {
@@ -697,7 +703,7 @@ export function createPackService({
     if (entry === undefined) return { ok: false, code: 'PACK_NOT_FOUND', error: `没有能力包 ${JSON.stringify(id)}` }
     if (!hasManifest(entry)) return { ok: false, code: 'PACK_BROKEN', error: entry.error ?? '包不可读' }
     const result = healthOf(entry)
-    return { ok: true, id, health: result, healthLine: healthLine(result) }
+    return { ok: true, id, health: healthView(result), healthLine: healthLine(result) }
   }
 
   // ── 开包会话 ────────────────────────────────────────────────

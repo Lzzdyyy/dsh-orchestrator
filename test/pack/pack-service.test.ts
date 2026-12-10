@@ -1,20 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tempDir } from '../helpers.ts'
 import { createPackStore } from '../../src/pack/store.ts'
 import { createPresetRegistry } from '../../src/pack/preset-registry.ts'
 import type { BuiltinPack } from '../../src/pack/preset-registry.ts'
 import { createInstaller } from '../../src/pack/install.ts'
-import type { InstallPlanCard, ProcessRunner } from '../../src/pack/install.ts'
+import type { InstallPlanCard, InstallRecord, ProcessRunner } from '../../src/pack/install.ts'
 import { createPackService } from '../../src/pack/service.ts'
-import type { PackBrokenEntry, PackView, WorkspaceRegistryLike } from '../../src/pack/service.ts'
+import type { PackBrokenEntry, PackService, PackView, WorkspaceRegistryLike } from '../../src/pack/service.ts'
 import { createCapabilityPackTool, renderInstallCard } from '../../src/pack/tool.ts'
 import type { PackToolOptions } from '../../src/pack/tool.ts'
 import { validateManifest } from '../../src/pack/manifest.ts'
 import type { ManifestResult, PackManifest } from '../../src/pack/manifest.ts'
-import type { HealthCheck, PackHealth } from '../../src/pack/health.ts'
+import type { HealthCheckView, PackHealthView } from '../../src/pack/health.ts'
 import type { hydrateDeclaredEnv } from '../../src/pack/env.ts'
 import { buildPresetDefinition, type PresetDefinition } from '../../src/pack/preset-template.ts'
 import { skillFiles, validManifest } from './pack-fixtures.ts'
@@ -45,7 +45,7 @@ const packViewOf = (packs: Array<PackView | PackBrokenEntry>, id: string): PackV
   return entry
 }
 
-const checkOf = (health: PackHealth, kind: string): HealthCheck => {
+const checkOf = (health: PackHealthView, kind: string): HealthCheckView => {
   const check = health.checks.find(item => item.kind === kind)
   if (check === undefined) throw new Error(`健康检查缺少 ${kind}`)
   return check
@@ -74,6 +74,43 @@ const makeRunner = (): ProcessRunner => async ({ args }) => {
   return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', tail: 'ok' }
 }
 
+/** 演示 CLI 声明（面板视图快照与安装回执共用一份，避免两处漂移）。 */
+const DEMO_CLI = {
+  id: 'demo-cli',
+  purpose: '演示',
+  install: {
+    manager: 'pnpm', package: '@demo/cli', version: '1.0.0', scope: 'pack-local',
+    registry: 'https://registry.npmjs.org', integrity: 'sha512-x', license: 'MIT', sourceUrl: 'https://e.x',
+  },
+}
+
+/** 假装 pnpm 装成功：在 argv 的 -C 目录里造出 package.json + bin 入口（安装回执要走成功分支）。 */
+const installingRunner = (): ProcessRunner => async ({ args }) => {
+  if (args.includes('--version')) return { code: 0, signal: null, timedOut: false, stdout: '1.0.0\n', stderr: '', tail: '1.0.0' }
+  const index = args.indexOf('-C')
+  const packageDir = join(args[index + 1] ?? '', 'node_modules', '@demo', 'cli')
+  mkdirSync(join(packageDir, 'dist'), { recursive: true })
+  writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: '@demo/cli', version: '1.0.0', bin: { demo: 'dist/cli.js' } }))
+  writeFileSync(join(packageDir, 'dist', 'cli.js'), '')
+  return { code: 0, signal: null, timedOut: false, stdout: '', stderr: '', tail: 'installed' }
+}
+
+/** 假 wrap/schema：包住工具执行结果供断言，不引入宿主 tools 装配。 */
+const packTool = (packs: PackService) => {
+  const wrapFake: PackToolOptions['wrap'] = (name, description, parameters, execute) => ({
+    name,
+    description,
+    parameters,
+    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value ?? '') }] },
+    execute: async (args, exec) => execute(args ?? {}, exec ?? {}),
+  })
+  const schemaFake: PackToolOptions['schema'] = {
+    objectSchema: properties => ({ type: 'object', properties, additionalProperties: false }),
+    str: description => ({ type: 'string', description }),
+  }
+  return createCapabilityPackTool({ packs, wrap: wrapFake, schema: schemaFake })
+}
+
 interface BuiltinFixture extends BuiltinPack {
   kind: 'builtin'
   mode: 'runtime'
@@ -97,9 +134,11 @@ interface SetupOptions {
   workspaces?: () => WorkspaceRegistryLike | undefined
   env?: Record<string, string | undefined>
   hydrateEnv?: typeof hydrateDeclaredEnv
+  /** `false` = 不装配安装器；传 runner = 用这次安装的假执行器。 */
+  installer?: false | ProcessRunner
 }
 
-const setup = ({ builtin = [], config = {}, workspaces, env, hydrateEnv }: SetupOptions = {}) => {
+const setup = ({ builtin = [], config = {}, workspaces, env, hydrateEnv, installer: installRunner }: SetupOptions = {}) => {
   const stateDir = tempDir()
   const store = createPackStore({ stateDir, now: () => 1700000000000 })
   const registered = new Map<string, PresetDefinition>()
@@ -117,11 +156,11 @@ const setup = ({ builtin = [], config = {}, workspaces, env, hydrateEnv }: Setup
   }
   const logs: Array<{ event: string, fields?: object }> = []
   const setxCalls: Array<{ ref?: string, value?: string, confirm?: boolean, allowedRefs?: string[] }> = []
-  const installer = createInstaller({ store, runner: makeRunner(), now: () => 1700000000000 })
+  const installer = installRunner === false ? undefined : createInstaller({ store, runner: installRunner ?? makeRunner(), now: () => 1700000000000 })
   const service = createPackService({
     store,
     presets,
-    installer,
+    ...(installer === undefined ? {} : { installer }),
     config: { capabilityPacks: true, capabilityPacksAllowOnWeb: true, ...config },
     hostInfo: { desktop: true },
     builtin,
@@ -411,19 +450,7 @@ test('P3 service：平台停用 / Web 不支持时所有动作返回可读错误
 
 test('P3 tool：dry-run/列表/确认提示的文案可直接给模型用', async () => {
   const { service } = setup()
-  // 假 wrap/schema：包住工具执行结果供断言，不引入宿主 tools 装配。
-  const wrapFake: PackToolOptions['wrap'] = (name, description, parameters, execute) => ({
-    name,
-    description,
-    parameters,
-    output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value ?? '') }] },
-    execute: async (args, exec) => execute(args ?? {}, exec ?? {}),
-  })
-  const schemaFake: PackToolOptions['schema'] = {
-    objectSchema: properties => ({ type: 'object', properties, additionalProperties: false }),
-    str: description => ({ type: 'string', description }),
-  }
-  const tool = createCapabilityPackTool({ packs: service, wrap: wrapFake, schema: schemaFake })
+  const tool = packTool(service)
   assert.equal(tool.name, 'capability_pack')
   const dry = String(await tool.execute({ action: 'create', draft: draftOf() }))
   assert.match(dry, /将创建能力包/)
@@ -440,4 +467,150 @@ test('P3 tool：dry-run/列表/确认提示的文案可直接给模型用', asyn
   assert.match(exported, /@deepseek-ai\/dsh-agent-preset/)
   const unknown = String(await tool.execute({ action: 'bogus' }))
   assert.match(unknown, /未知 action/)
+})
+
+test('P3 service：面板视图与 health.json 的线格式逐字固定（改载体类型前的基线快照）', async () => {
+  // 只锁键集不够：收窄载体时最容易顺手增删字段或改键序，这里把整份 JSON 按固定顺序比一遍。
+  const { service, store } = setup({ installer: false })
+  await service.create(draftOf({ cli: [DEMO_CLI] }), { confirm: true })
+  const view = packViewOf(service.list().packs, 'demo-pack')
+  // dir 是随机临时目录：只把这一项换成占位符，其余键/顺序/值逐字比对。
+  assert.equal(JSON.stringify({ ...view, dir: '<dir>' }), JSON.stringify({
+    id: 'demo-pack',
+    kind: 'factory',
+    name: '演示包',
+    description: '演示用能力包',
+    version: '0.1.0',
+    publisher: 'factory',
+    presetId: 'dsh-orchestrator-pack-demo-pack',
+    presetRegistered: true,
+    skills: [{ name: 'demo-skill', description: '演示技能' }],
+    cli: [{ id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'unknown' }],
+    env: [{ ref: 'DEMO_TOKEN', kind: 'secret', required: true, purpose: '演示凭据', consumers: [], set: false, valid: true }],
+    health: {
+      id: 'demo-pack',
+      at: 1700000000000,
+      ok: true,
+      checks: [
+        { id: 'skills', kind: 'files', soft: false, ok: true },
+        { id: 'cli', kind: 'command', soft: true, ok: false, status: 'unknown' },
+        { id: 'env', kind: 'env', soft: true, ok: false, missing: ['DEMO_TOKEN'] },
+      ],
+    },
+    healthLine: '健康：待处理 cli、env（缺 DEMO_TOKEN）',
+    dir: '<dir>',
+    deletable: true,
+    updatable: true,
+    lastOpenedAt: null,
+  }))
+  // health.json 是落盘线格式：文件文本逐字固定（含缩进与末尾换行）。
+  const healthFile = readFileSync(store.healthStatePath('demo-pack'), 'utf8')
+  assert.equal(JSON.stringify(healthFile), JSON.stringify(`{
+  "id": "demo-pack",
+  "at": 1700000000000,
+  "ok": true,
+  "checks": [
+    {
+      "id": "skills",
+      "kind": "files",
+      "soft": false,
+      "ok": true
+    },
+    {
+      "id": "cli",
+      "kind": "command",
+      "soft": true,
+      "ok": false,
+      "status": "unknown"
+    },
+    {
+      "id": "env",
+      "kind": "env",
+      "soft": true,
+      "ok": false,
+      "missing": [
+        "DEMO_TOKEN"
+      ]
+    }
+  ]
+}
+`))
+})
+
+test('capability_pack 回执快照：删除文案逐字固定（改载体类型前的基线）', async () => {
+  const { service } = setup()
+  const tool = packTool(service)
+  await tool.execute({ action: 'create', draft: draftOf(), confirm: true, clientRequestId: 'del-1' })
+  const denied = String(await tool.execute({ action: 'delete', id: 'demo-pack' }))
+  assert.equal(JSON.stringify(denied), JSON.stringify(
+    '删除未执行（CONFIRM_REQUIRED）：删除「演示包」需要确认：会撤销预设、把包目录移进 .trash（保留 24h）、删除 tools/demo-pack。确认后再调 confirm:true',
+  ))
+  const removed = String(await tool.execute({ action: 'delete', id: 'demo-pack', confirm: true }))
+  assert.equal(JSON.stringify(removed), JSON.stringify(
+    '已删除能力包 demo-pack（预设已撤销，旧会话保旧 revision；包目录进 .trash 保留 24h）。',
+  ))
+})
+
+test('P3 service：CliStatusView 六种 status 的面板键集合逐字固定（改载体类型前的基线）', async () => {
+  // 六支各自只带本状态的载荷：这里按 install.json 的真实状态逐支比一遍 JSON。
+  const { service, store, stateDir } = setup()
+  await service.create(draftOf({ cli: [DEMO_CLI] }), { confirm: true })
+  const entryFile = join(stateDir, 'wenyan-entry.js')
+  writeFileSync(entryFile, '')
+  const installedRecord = {
+    status: 'installed', cliId: 'demo-cli', version: '1.0.0',
+    resolved: { node: process.execPath, entry: entryFile },
+  }
+  const cases: unknown[] = [
+    undefined,
+    { status: 'weird' },
+    { status: 'failed', tail: 'boom', finishedAt: 1700000000000 },
+    { ...installedRecord, version: '0.9.0' },
+    { ...installedRecord, resolved: { node: join(stateDir, 'nope-node'), entry: join(stateDir, 'nope-entry') } },
+    installedRecord,
+  ]
+  const snapshots: unknown[] = []
+  for (const record of cases) {
+    if (record === undefined) rmSync(store.installStatePath('demo-pack'), { force: true })
+    else store.writeInstall('demo-pack', record)
+    const cli = packViewOf(service.list().packs, 'demo-pack').cli[0]
+    if (cli === undefined) throw new Error('列表缺少 CLI 行')
+    // plan 是安装确认卡（含机器相关 argv）：这里只钉状态载荷的键与值。
+    const { plan: _plan, ...statusFields } = cli
+    snapshots.push(statusFields)
+  }
+  assert.equal(JSON.stringify(snapshots), JSON.stringify([
+    { id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'not-installed' },
+    { id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'unknown' },
+    { id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'failed', tail: 'boom', at: 1700000000000 },
+    { id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'outdated', installedVersion: '0.9.0' },
+    { id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'broken', reason: 'resolved 入口/解释器已不存在' },
+    { id: 'demo-cli', package: '@demo/cli', version: '1.0.0', purpose: '演示', license: 'MIT', status: 'installed', record: installedRecord },
+  ]))
+})
+
+test('capability_pack 回执快照：安装完成文案逐字固定（改载体类型前的基线）', async () => {
+  const builtin = builtinFixture()
+  builtin.manifest = manifestOf(validateManifest({ ...builtin.manifest, cli: [DEMO_CLI] }))
+  const { service, store } = setup({ builtin: [builtin], installer: installingRunner() })
+  const tool = packTool(service)
+  // 未确认安装先回确认卡：确认卡里的 planHash 才是真正能执行的那个。
+  const planned = await service.install('builtin-pack', 'demo-cli')
+  assert.equal(planned.ok, false, '未确认安装应先回确认卡')
+  const receipt = String(await tool.execute({
+    action: 'install', id: 'builtin-pack', cliId: 'demo-cli', confirm: true, planHash: planOf(planned).planHash,
+  }))
+  // 入口与解释器是机器相关路径：换成占位符，其余文案逐字固定。
+  const record = store.readInstall('builtin-pack') as InstallRecord
+  const normalized = receipt
+    .replace(String(record.resolved?.entry), '<entry>')
+    .replace(String(record.resolved?.node), '<node>')
+  assert.equal(JSON.stringify(normalized), JSON.stringify([
+    '安装完成：@demo/cli@1.0.0',
+    '入口（realpath）：<entry>',
+    '解释器：<node>',
+    '耗时：0 秒',
+    '健康：全部通过',
+    '下一步：面板「环境变量」段设置 WECHAT_APP_ID / WECHAT_APP_SECRET（需彻底重启 DSH），再用包会话建草稿。',
+  ].join('\n')))
 })

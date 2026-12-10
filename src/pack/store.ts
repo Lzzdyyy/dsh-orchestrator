@@ -49,13 +49,11 @@ export type WritePackResult =
   | { ok: true; dir: string; replaced: boolean; previousTrash?: string }
   | { ok: false; errors: string[] }
 
-/** 删除包结果（deferred：目录被 watcher 占用，延后清理）。 */
-export interface RemovePackResult {
-  ok: boolean
-  deferred?: boolean
-  trashPath?: string
-  error?: string
-}
+/** 删除包结果（三支互斥：目录进 trash / 被 watcher 占用延后清理 / 失败）。 */
+export type RemovePackResult =
+  | { outcome: 'removed'; trashPath?: string }
+  | { outcome: 'deferred' }
+  | { outcome: 'failed'; error: string }
 
 /** 读 registry 的结果。 */
 export interface RegistryRead {
@@ -69,11 +67,10 @@ export interface StateRead {
   error?: string
 }
 
-/** 恢复旧版本的结果。 */
-export interface RestoreResult {
-  ok: boolean
-  error?: string
-}
+/** 恢复旧版本的结果（`missing`：trash 里没有旧版本，或搬回失败）。 */
+export type RestoreResult =
+  | { outcome: 'restored' }
+  | { outcome: 'missing'; error: string }
 
 /** 包存储的公开接口。 */
 export interface PackStore {
@@ -278,14 +275,14 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
   /** 更新失败回滚：把 `.trash` 里的旧目录搬回来（先删当前失败版本）。 */
   const restoreTrash = (id: string, trashPath: string): RestoreResult => {
     const target = idDir(id)
-    if (!existsSync(trashPath)) return { ok: false, error: `trash 里找不到旧版本：${trashPath}` }
+    if (!existsSync(trashPath)) return { outcome: 'missing', error: `trash 里找不到旧版本：${trashPath}` }
     try {
       if (existsSync(target)) rmSync(target, { recursive: true, force: true })
       renameWithRetry(trashPath, target)
       log('pack.restore', { detail: { id } })
-      return { ok: true }
+      return { outcome: 'restored' }
     } catch (error) {
-      return { ok: false, error: `回滚旧版本失败：${errorTextOf(error)}` }
+      return { outcome: 'missing', error: `回滚旧版本失败：${errorTextOf(error)}` }
     }
   }
 
@@ -423,9 +420,10 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       rmSync(tools, { recursive: true, force: true })
       forgetPack(id)
       log('pack.remove', { detail: { id, trash: existsSync(trashPath), deferred } })
-      return { ok: true, deferred, trashPath: deferred || !existsSync(trashPath) ? undefined : trashPath }
+      if (deferred) return { outcome: 'deferred' }
+      return existsSync(trashPath) ? { outcome: 'removed', trashPath } : { outcome: 'removed' }
     } catch (error) {
-      return { ok: false, error: `删除包失败：${errorTextOf(error)}` }
+      return { outcome: 'failed', error: `删除包失败：${errorTextOf(error)}` }
     }
   }
 
