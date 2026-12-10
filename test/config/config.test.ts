@@ -525,17 +525,17 @@ test('package.json 导出 preset-tools', () => {
   assert.equal(pkg.scripts['preset:debug:check'], undefined)
   assert.equal(pkg.files.some((entry: string) => entry.startsWith('tools/')), false, 'files 白名单不能把 tools/ 带进包')
   for (const file of [
-    'tools/debug-preset/cli.mjs',
-    'tools/debug-preset/src/debug-preset.js',
+    'tools/debug-preset/cli.ts',
+    'tools/debug-preset/src/debug-preset.ts',
     'tools/debug-preset/README.md',
     'tools/debug-preset/package.json',
-    'tools/debug-preset/test/debug-preset.test.js',
+    'tools/debug-preset/test/debug-preset.test.ts',
   ]) {
     assert.equal(existsSync(new URL(`../../${file}`, import.meta.url)), true, `外移工具缺文件：${file}`)
   }
   const toolsPkg = JSON.parse(readFileSync(new URL('../../tools/debug-preset/package.json', import.meta.url), 'utf8'))
   assert.equal(toolsPkg.private, true)
-  assert.equal(toolsPkg.scripts.generate, 'node cli.mjs')
+  assert.equal(toolsPkg.scripts.generate, 'node cli.ts')
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
   assert.match(readme, /`workerPreset`/)
   assert.match(readme, /tools\/debug-preset\/README\.md/, 'README 必须给出调试预设的新位置')

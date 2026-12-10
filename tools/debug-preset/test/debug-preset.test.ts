@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tempDir } from '../../../test/helpers.js'
+import { tempDir } from '../../../test/helpers.ts'
 import {
   DEBUG_PRESET_ID,
   DEBUG_PRESET_ORDER,
@@ -25,7 +25,7 @@ import {
   replaceSkillDirs,
   skillNamesOf,
   splitPluginRows,
-} from '../src/debug-preset.js'
+} from '../src/debug-preset.ts'
 
 // 结构照抄随包发货的 presets/cordis.patch.yml（去掉长 prompt，保留分组/块量与 !!js 行）。
 const CORDIS_PATCH = `# 随包发货示例
@@ -75,29 +75,46 @@ const CORDIS_PATCH = `# 随包发货示例
         name: '@deepseek-ai/dsh-tool-fs'
 `
 
-function writeSource(dir, text = CORDIS_PATCH) {
+/** 夹具里的插件列表（找不到时直接失败：后续断言都需要它）。 */
+const pluginsOf = (text: string, id = 'cordis'): string => {
+  const plugins = extractPluginsBlock(text, id)
+  if (plugins === undefined) throw new Error('夹具里没有 plugins 列表')
+  return plugins
+}
+
+function writeSource(dir: string, text: string = CORDIS_PATCH): string {
   const path = join(dir, 'cordis.patch.yml')
   writeFileSync(path, text, 'utf8')
   return path
+}
+
+/** asar 目录树节点（测试自己拼的最小形状）。 */
+interface AsarTree {
+  files?: Record<string, AsarTree>
+  size?: number
+  offset?: string
 }
 
 /**
  * 造一个和 Electron asar 同布局的最小归档：
  * 16 字节 pickle 头（u32(4) 负载大小 / u32(8) 目录长度 / u32(12) 目录长度）+ 目录 JSON + 内容区。
  */
-function buildAsar(files) {
-  const header = { files: {} }
-  const contents = []
+function buildAsar(files: Array<{ path: string; content: string }>): Buffer {
+  const header: AsarTree = { files: {} }
+  const contents: Buffer[] = []
   let offset = 0
   for (const file of files) {
     const parts = file.path.split('/')
-    let node = header
+    let node: AsarTree = header
     for (const part of parts.slice(0, -1)) {
-      if (node.files[part] === undefined) node.files[part] = { files: {} }
-      node = node.files[part]
+      node.files ??= {}
+      node = node.files[part] ?? (node.files[part] = { files: {} })
     }
+    const last = parts[parts.length - 1]
+    if (last === undefined) throw new Error('空的 asar 路径')
     const buffer = Buffer.from(file.content, 'utf8')
-    node.files[parts.at(-1)] = { size: buffer.length, offset: String(offset) }
+    node.files ??= {}
+    node.files[last] = { size: buffer.length, offset: String(offset) }
     contents.push(buffer)
     offset += buffer.length
   }
@@ -112,8 +129,7 @@ function buildAsar(files) {
 }
 
 test('extractPluginsBlock 抠出 cordis 的 plugins 列表并统一左移', () => {
-  const plugins = extractPluginsBlock(CORDIS_PATCH, 'cordis')
-  assert.ok(plugins !== undefined)
+  const plugins = pluginsOf(CORDIS_PATCH)
   assert.match(plugins, /^- id: persona$/m)
   assert.match(plugins, /^  name: '@deepseek-ai\/dsh-persona'$/m)
   // 块量内容保持相对缩进（section 从 18 列左移到 8 列，正文 20 → 10）。
@@ -135,7 +151,7 @@ test('extractPluginsBlock 找不到声明行返回 undefined', () => {
 })
 
 test('renderBundlePatch 生成 preset-orch-debug 声明，plugins 原样嵌进 config.plugins', () => {
-  const plugins = extractPluginsBlock(CORDIS_PATCH, 'cordis')
+  const plugins = pluginsOf(CORDIS_PATCH)
   const patch = renderBundlePatch({ plugins })
   assert.match(patch, /^- insert:$/m)
   assert.match(patch, /^    - id: preset-orch-debug$/m)
@@ -162,14 +178,14 @@ test('renderBundleManifest 指向同目录补丁', () => {
 
 test('materializeDebugPreset 落两个文件，重复执行幂等', () => {
   const outDir = join(tempDir(), 'orch-debug')
-  const plugins = extractPluginsBlock(CORDIS_PATCH, 'cordis')
+  const plugins = pluginsOf(CORDIS_PATCH)
   const first = materializeDebugPreset({ outDir, plugins })
-  assert.equal(first.ok, true)
+  assert.equal(first.ok, true, first.ok ? '' : first.hint)
   assert.deepEqual(first.files, [join(outDir, 'package.json'), join(outDir, 'cordis.patch.yml')])
   assert.equal(readFileSync(join(outDir, 'cordis.patch.yml'), 'utf8'), first.patch)
   assert.equal(JSON.parse(readFileSync(join(outDir, 'package.json'), 'utf8')).dsh.bundle.patch, './cordis.patch.yml')
   const second = materializeDebugPreset({ outDir, plugins })
-  assert.equal(second.ok, true)
+  assert.equal(second.ok, true, second.ok ? '' : second.hint)
   assert.equal(second.patch, first.patch)
 })
 
@@ -189,7 +205,7 @@ test('debugPresetDir 落在 state/orchestrator/debug-presets/orch-debug', () => 
 })
 
 test('replaceSkillDirs 把 baseUrl 解析换成 bundle 绝对路径，传 undefined 时整段删掉', () => {
-  const plugins = extractPluginsBlock(CORDIS_PATCH, 'cordis')
+  const plugins = pluginsOf(CORDIS_PATCH)
   const skillDir = join('C:', 'bundle', 'skills')
   const withDir = replaceSkillDirs(plugins, skillDir)
   assert.match(withDir, /^ {4}customSkillDirs:$/m)
@@ -212,7 +228,7 @@ test('prepareDebugPreset 从本地补丁文件复制 cordis 组合（无技能�
   const source = writeSource(dir)
   const outDir = join(dir, 'bundle')
   const result = prepareDebugPreset({ outDir, source, env: {}, platform: 'linux' })
-  assert.equal(result.ok, true, result.hint)
+  assert.equal(result.ok, true, result.ok ? '' : result.hint)
   assert.equal(result.source.kind, 'file')
   assert.equal(result.source.path, source)
   assert.equal(result.skills, 'skipped:no-asar-source')
@@ -230,7 +246,7 @@ test('prepareDebugPreset 能从 app.asar 里读源预设（Desktop 安装形态�
   writeFileSync(asarPath, buildAsar([{ path: SOURCE_PRESET_ENTRY, content: CORDIS_PATCH }]))
   const outDir = join(dir, 'bundle')
   const result = prepareDebugPreset({ outDir, env: { DSH_ASAR: asarPath }, platform: 'linux' })
-  assert.equal(result.ok, true, result.hint)
+  assert.equal(result.ok, true, result.ok ? '' : result.hint)
   assert.equal(result.source.kind, 'asar')
   assert.equal(result.source.entry, SOURCE_PRESET_ENTRY)
   // 归档里没有 skills 目录：技能跳过，但补丁仍然可用（不写坏表达式）。
@@ -249,7 +265,7 @@ test('prepareDebugPreset 把 dsh-doc 技能抄进 bundle，customSkillDirs 指�
   ]))
   const outDir = join(dir, 'bundle')
   const result = prepareDebugPreset({ outDir, env: { DSH_ASAR: asarPath }, platform: 'linux' })
-  assert.equal(result.ok, true, result.hint)
+  assert.equal(result.ok, true, result.ok ? '' : result.hint)
   assert.equal(result.skills, 'copied:2')
   assert.equal(result.skillDir, join(outDir, 'skills'))
   assert.equal(readFileSync(join(outDir, 'skills', 'dsh-doc', 'SKILL.md'), 'utf8'), '# dsh-doc\n')
@@ -264,12 +280,12 @@ test('prepareDebugPreset 支持 --skills-dir 指定技能目录 / --no-skills �
   const source = writeSource(dir)
   const external = join(dir, 'my-skills')
   const withExternal = prepareDebugPreset({ outDir: join(dir, 'a'), source, skillsDir: external, env: {}, platform: 'linux' })
-  assert.equal(withExternal.ok, true, withExternal.hint)
+  assert.equal(withExternal.ok, true, withExternal.ok ? '' : withExternal.hint)
   assert.equal(withExternal.skills, 'external')
   assert.match(readFileSync(join(dir, 'a', 'cordis.patch.yml'), 'utf8'), new RegExp(`'${external.replace(/\\/g, '\\\\')}'`))
 
   const disabled = prepareDebugPreset({ outDir: join(dir, 'b'), source, skills: false, env: {}, platform: 'linux' })
-  assert.equal(disabled.ok, true, disabled.hint)
+  assert.equal(disabled.ok, true, disabled.ok ? '' : disabled.hint)
   assert.equal(disabled.skills, 'skipped:disabled')
   assert.doesNotMatch(readFileSync(join(dir, 'b', 'cordis.patch.yml'), 'utf8'), /customSkillDirs/)
 })
@@ -282,14 +298,18 @@ test('listAsarEntries / copyAsarTree 只列给定目录并原样落盘', () => {
     { path: `${SKILLS_ENTRY}/dsh-doc/templates/x/cordis.patch.yml`, content: 'b' },
     { path: 'elsewhere/other.md', content: 'c' },
   ]))
-  assert.deepEqual(listAsarEntries(asarPath, SKILLS_ENTRY).map(item => item.path).sort(),
+  const entries = listAsarEntries(asarPath, SKILLS_ENTRY)
+  assert.ok(entries !== undefined)
+  assert.deepEqual(entries.map(item => item.path).sort(),
     ['dsh-doc/SKILL.md', 'dsh-doc/templates/x/cordis.patch.yml'])
   assert.equal(listAsarEntries(asarPath, 'nope'), undefined)
   const copied = copyAsarTree(asarPath, SKILLS_ENTRY, join(dir, 'out'))
   assert.equal(copied.ok, true)
   assert.equal(copied.files.length, 2)
   assert.equal(readFileSync(join(dir, 'out', 'dsh-doc', 'templates', 'x', 'cordis.patch.yml'), 'utf8'), 'b')
-  assert.equal(copyAsarTree(asarPath, 'nope', join(dir, 'out2')).reason, 'entry-missing')
+  const missing = copyAsarTree(asarPath, 'nope', join(dir, 'out2'))
+  assert.equal(missing.ok, false)
+  assert.equal(missing.reason, 'entry-missing')
 })
 
 test('readAsarFile 读不到条目时返回 undefined（不抛）', () => {
@@ -338,19 +358,22 @@ test('locateSourcePreset 支持 Electron resourcesPath 候选', () => {
 })
 
 test('splitPluginRows 按顶层插件行切分，组内子行随父行保留', () => {
-  const plugins = extractPluginsBlock(CORDIS_PATCH, 'cordis')
+  const plugins = pluginsOf(CORDIS_PATCH)
   const rows = splitPluginRows(plugins)
   assert.deepEqual(rows.map(row => row.id),
     ['persona', 'tool-pwsh', 'planning', 'tool-cordis', 'skill-filesystem', 'tool-skill'])
   const planning = rows.find(row => row.id === 'planning')
+  assert.ok(planning !== undefined)
   assert.match(planning.text, /^ {4}- id: plan-mode$/m, '组内子行留在 planning 行文本里，不单列')
   assert.equal(planning.disabled, '')
-  assert.equal(rows.find(row => row.id === 'tool-pwsh').disabled, "!!js process.platform !== 'win32'")
+  const pwsh = rows.find(row => row.id === 'tool-pwsh')
+  assert.ok(pwsh !== undefined)
+  assert.equal(pwsh.disabled, "!!js process.platform !== 'win32'")
 })
 
 test('comparePresetPlugins 对生成物返回 aligned（技能根落点不算差异）', () => {
-  const source = extractPluginsBlock(CORDIS_PATCH, 'cordis')
-  const generated = extractPluginsBlock(
+  const source = pluginsOf(CORDIS_PATCH)
+  const generated = pluginsOf(
     renderBundlePatch({ plugins: replaceSkillDirs(source, join('C:', 'bundle', 'skills')) }),
     DEBUG_PRESET_ID,
   )
@@ -362,8 +385,12 @@ test('comparePresetPlugins 对生成物返回 aligned（技能根落点不算差
 })
 
 test('comparePresetPlugins 指出缺少/多出/包名/权限条件/配置差异', () => {
-  const source = extractPluginsBlock(CORDIS_PATCH, 'cordis')
-  const rowText = id => splitPluginRows(source).find(row => row.id === id).text
+  const source = pluginsOf(CORDIS_PATCH)
+  const rowText = (id: string): string => {
+    const row = splitPluginRows(source).find(candidate => candidate.id === id)
+    if (row === undefined) throw new Error(`夹具缺少插件行 ${id}`)
+    return row.text
+  }
 
   const missing = comparePresetPlugins(source, source.replace(`${rowText('tool-cordis')}\n`, ''))
   assert.equal(missing.aligned, false)
@@ -383,11 +410,13 @@ test('comparePresetPlugins 指出缺少/多出/包名/权限条件/配置差异'
   const promptChanged = comparePresetPlugins(source,
     source.replace('You are a coding agent.', 'You are a debugging agent.'))
   assert.ok(promptChanged.differences.some(d => d.kind === 'config' && d.id === 'persona'), JSON.stringify(promptChanged.differences))
-  assert.match(promptChanged.differences.find(d => d.id === 'persona').detail, /第 \d+ 行/)
+  const persona = promptChanged.differences.find(d => d.id === 'persona')
+  assert.ok(persona !== undefined)
+  assert.match(persona.detail, /第 \d+ 行/)
 })
 
 test('normalizeSkillDirsBlock 抹平技能根；customSkillDirOf 读生成物路径', () => {
-  const source = extractPluginsBlock(CORDIS_PATCH, 'cordis')
+  const source = pluginsOf(CORDIS_PATCH)
   const generated = replaceSkillDirs(source, 'C:/bundle/skills')
   assert.match(source, /createRequire\(baseUrl\)/)
   assert.doesNotMatch(normalizeSkillDirsBlock(source), /createRequire/)
@@ -416,7 +445,7 @@ test('prepareDebugPreset 自检：plugins 与源组合对齐并报告技能目�
     { path: `${SKILLS_ENTRY}/dsh-doc/SKILL.md`, content: '# dsh-doc\n' },
   ]))
   const result = prepareDebugPreset({ outDir: join(dir, 'bundle'), env: { DSH_ASAR: asarPath }, platform: 'linux' })
-  assert.equal(result.ok, true, result.hint)
+  assert.equal(result.ok, true, result.ok ? '' : result.hint)
   assert.equal(result.alignment.aligned, true, JSON.stringify(result.alignment.differences))
   assert.deepEqual(result.alignment.differences, [])
   assert.deepEqual(result.skillNames, ['dsh-doc'])
@@ -427,10 +456,10 @@ test('checkDebugPreset：刚生成时对齐，组合漂移时给出逐行差异'
   const source = writeSource(dir)
   const outDir = join(dir, 'bundle')
   const made = prepareDebugPreset({ outDir, source, env: {}, platform: 'linux' })
-  assert.equal(made.ok, true, made.hint)
+  assert.equal(made.ok, true, made.ok ? '' : made.hint)
 
   const clean = checkDebugPreset({ outDir, source, env: {}, platform: 'linux' })
-  assert.equal(clean.ok, true, clean.hint)
+  assert.equal(clean.ok, true, clean.ok ? '' : clean.hint)
   assert.equal(clean.plugins, 6)
   assert.equal(clean.skills.dshDoc, false, '普通文件源没有技能复制：检查只报告，不算漂移')
 
@@ -443,8 +472,8 @@ test('checkDebugPreset：刚生成时对齐，组合漂移时给出逐行差异'
   const broken = checkDebugPreset({ outDir, source, env: {}, platform: 'linux' })
   assert.equal(broken.ok, false)
   assert.equal(broken.reason, 'drift')
-  assert.ok(broken.differences.some(d => d.kind === 'extra' && d.id === 'tool-extra'), JSON.stringify(broken.differences))
-  assert.match(broken.hint, /重新跑 node tools\/debug-preset\/cli\.mjs/)
+  assert.ok(broken.differences?.some(d => d.kind === 'extra' && d.id === 'tool-extra') === true, JSON.stringify(broken.differences))
+  assert.match(broken.hint, /重新跑 node tools\/debug-preset\/cli\.ts/)
 
   const absent = checkDebugPreset({ outDir: join(dir, 'nope'), source, env: {}, platform: 'linux' })
   assert.equal(absent.ok, false)
@@ -455,7 +484,7 @@ test('调试子任务文档覆盖安装步骤、宿主重启与能力边界', ()
   const doc = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   for (const needle of [
     'workerPreset', 'orch-debug', 'install_bundle', '彻底退出 DSH',
-    'cordis_inspect_list', '不是沙箱', 'tools/debug-preset/cli.mjs', '.agent-presets', 'createRequire(baseUrl)',
+    'cordis_inspect_list', '不是沙箱', 'tools/debug-preset/cli.ts', '.agent-presets', 'createRequire(baseUrl)',
     '--check', 'plugin_manager', 'client-hmr', 'restart-required', '动态',
     // P1-E：文档必须写明它在主包外、不随包发货，并给回退口径。
     '不随', 'git revert',

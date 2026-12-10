@@ -5,13 +5,13 @@
 // 安装与回退说明见同目录 README.md。
 //
 // 用法（在仓库根执行）：
-//   node tools/debug-preset/cli.mjs                      # 生成到 $DSH_HOME/state/orchestrator/debug-presets/orch-debug
-//   node tools/debug-preset/cli.mjs --out <dir>          # 生成到指定目录
-//   node tools/debug-preset/cli.mjs --source <path>      # 指定源 presets/cordis.patch.yml（源码检出时用）
-//   node tools/debug-preset/cli.mjs --skills-dir <path>  # 用现成的技能目录（默认从安装包抄 dsh-doc）
-//   node tools/debug-preset/cli.mjs --no-skills          # 不挂 dsh-doc 技能
-//   node tools/debug-preset/cli.mjs --print              # 只打印补丁文本，不落盘
-//   node tools/debug-preset/cli.mjs --check              # 检查已生成的 bundle 是否仍与随包 cordis 对齐
+//   node tools/debug-preset/cli.ts                      # 生成到 $DSH_HOME/state/orchestrator/debug-presets/orch-debug
+//   node tools/debug-preset/cli.ts --out <dir>          # 生成到指定目录
+//   node tools/debug-preset/cli.ts --source <path>      # 指定源 presets/cordis.patch.yml（源码检出时用）
+//   node tools/debug-preset/cli.ts --skills-dir <path>  # 用现成的技能目录（默认从安装包抄 dsh-doc）
+//   node tools/debug-preset/cli.ts --no-skills          # 不挂 dsh-doc 技能
+//   node tools/debug-preset/cli.ts --print              # 只打印补丁文本，不落盘
+//   node tools/debug-preset/cli.ts --check              # 检查已生成的 bundle 是否仍与随包 cordis 对齐
 //   pnpm --dir tools/debug-preset generate               # 等价快捷方式（目录内 package.json 的 script）
 //
 // 失败（找不到源组合 / 写盘失败 / 对齐检查发现漂移）打印可读原因并以退出码 1 结束，不抛栈。
@@ -27,14 +27,26 @@ import {
   locateSourcePreset,
   replaceSkillDirs,
   SOURCE_PRESET_ID,
-} from './src/debug-preset.js'
+} from './src/debug-preset.ts'
 
-const USAGE = '用法：node tools/debug-preset/cli.mjs [--out <dir>] [--source <path>] [--skills-dir <path>] [--no-skills] [--print] [--check]'
+const USAGE = '用法：node tools/debug-preset/cli.ts [--out <dir>] [--source <path>] [--skills-dir <path>] [--no-skills] [--print] [--check]'
 
-function parseArgs(argv) {
-  const args = { out: undefined, source: undefined, skillsDir: undefined, skills: undefined, print: false, check: false }
+/** 解析后的命令行参数。 */
+interface CliArgs {
+  out?: string
+  source?: string
+  skillsDir?: string
+  skills?: boolean
+  print: boolean
+  check: boolean
+  help?: boolean
+}
+
+function parseArgs(argv: string[]): CliArgs {
+  const args: CliArgs = { print: false, check: false }
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index]
+    if (arg === undefined) break
     if (arg === '--print') args.print = true
     else if (arg === '--check') args.check = true
     else if (arg === '--no-skills') args.skills = false
@@ -47,14 +59,16 @@ function parseArgs(argv) {
   return args
 }
 
-const stateDir = () => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'state', 'orchestrator')
+const stateDir = (): string => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'state', 'orchestrator')
 
-function main() {
-  let args
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+function main(): number {
+  let args: CliArgs
   try {
     args = parseArgs(process.argv.slice(2))
   } catch (error) {
-    console.error(error.message)
+    console.error(messageOf(error))
     return 1
   }
   if (args.help === true) {
@@ -66,7 +80,7 @@ function main() {
     // 对齐检查：DSH 升级后组合会变，这个命令回答「已装的 bundle 还跟不跟得上」。只读，不写盘。
     const result = checkDebugPreset({ outDir: args.out ?? debugPresetDir(stateDir()), source: args.source })
     if (result.ok !== true) {
-      console.error(`对齐检查失败（${result.reason}）：${result.hint ?? ''}`)
+      console.error(`对齐检查失败（${result.reason}）：${result.hint}`)
       for (const difference of result.differences ?? []) console.error(`  - ${difference.detail}`)
       return 1
     }
@@ -82,7 +96,7 @@ function main() {
     const located = locateSourcePreset({ source: args.source })
     if (located.ok !== true) {
       console.error(`没找到源预设：${located.reason}`)
-      for (const item of located.tried ?? []) console.error(`  - ${item}`)
+      for (const item of located.tried) console.error(`  - ${item}`)
       return 1
     }
     const plugins = extractPluginsBlock(located.text, SOURCE_PRESET_ID)
@@ -103,7 +117,7 @@ function main() {
     skillsDir: args.skillsDir,
   })
   if (result.ok !== true) {
-    console.error(`生成 ${DEBUG_PRESET_ID} 预设失败（${result.reason}）：${result.hint ?? ''}`)
+    console.error(`生成 ${DEBUG_PRESET_ID} 预设失败（${result.reason}）：${result.hint}`)
     return 1
   }
   console.log(`已生成 ${DEBUG_PRESET_ID} 预设：${result.outDir}`)
@@ -119,7 +133,7 @@ function main() {
   console.log(`  2) 在插件配置里打开调试预设：workerPreset: ${DEBUG_PRESET_ID}`)
   console.log('  3) 彻底退出 DSH 再启动（只关窗口不生效），新派发的子会话才用新组合')
   console.log('  4) 派调试任务后用子会话工具表确认 cordis_inspect_list / cordis_inspect_query / plugin_manager')
-  console.log('  5) 升级 DSH 后先跑 node tools/debug-preset/cli.mjs --check 看组合是否漂移')
+  console.log('  5) 升级 DSH 后先跑 node tools/debug-preset/cli.ts --check 看组合是否漂移')
   return 0
 }
 

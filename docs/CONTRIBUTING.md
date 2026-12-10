@@ -55,9 +55,9 @@ pnpm run check:client    # node --check dist/client.js
 pnpm run check:client-size  # dist/client.js ≤ 228 KiB 闸门
 pnpm run check:docs      # 文档行数预算（1,830）+ docs/CONFIG.md 配置表与 docs/TOOLS.md 工具表同源 + README 入口 + 内链
 pnpm run check:version   # package.json / README / CHANGELOG 版本口径
-node tools/debug-preset/cli.mjs            # 把随包「创造模式」组合复制成可安装的 orch-debug 预设
-node tools/debug-preset/cli.mjs --check    # 升级 DSH 后查预设漂移
-node --test tools/debug-preset/test/debug-preset.test.js   # 外移工具的测试（不在 pnpm test 里）
+node tools/debug-preset/cli.ts            # 把随包「创造模式」组合复制成可安装的 orch-debug 预设
+node tools/debug-preset/cli.ts --check    # 升级 DSH 后查预设漂移
+node --test tools/debug-preset/test/debug-preset.test.ts   # 外移工具的测试（不在 pnpm test 里）
 node scripts/verify-access-full.ts          # 离线核对 access:'full' 整条链
 node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 docs/probes/ 逐条重跑）
 ```

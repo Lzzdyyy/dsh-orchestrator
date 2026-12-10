@@ -12,9 +12,9 @@
 
 | 入口 | 作用 |
 |---|---|
-| `config.workerPreset` | 派发子会话时落到启动 spec 的 `agentPreset`（`src/config.js:29`，`index.js:232`，`src/dispatch.js:334`） |
-| `node tools/debug-preset/cli.mjs` | 把随包「创造模式」(`cordis`) 组合复制成可安装的 `orch-debug` bundle |
-| `node tools/debug-preset/cli.mjs --check` | 只读检查：已生成的 bundle 是否仍与当前随包 `cordis` 组合逐行对齐（退出码 1 = 有漂移） |
+| `config.workerPreset` | 派发子会话时落到启动 spec 的 `agentPreset`（`src/config.ts:29`，`index.ts:232`，`src/dispatch.ts:334`） |
+| `node tools/debug-preset/cli.ts` | 把随包「创造模式」(`cordis`) 组合复制成可安装的 `orch-debug` bundle |
+| `node tools/debug-preset/cli.ts --check` | 只读检查：已生成的 bundle 是否仍与当前随包 `cordis` 组合逐行对齐（退出码 1 = 有漂移） |
 | `tools/debug-preset/README.md` | 本文：对齐差异、安装、插件更新流程、边界、回滚（开发仓库内，不随包发货） |
 
 ## 2. 与随包「创造模式」(`cordis`) 的差异
@@ -42,7 +42,7 @@
 **对齐检查**：`--check` 会重新读取当前安装的随包 `cordis`，与已生成 bundle 的 `plugins` 逐行比较（技能根落点抹平、`skills` 单独报告）：
 
 ```powershell
-node tools/debug-preset/cli.mjs --check
+node tools/debug-preset/cli.ts --check
 # 已对齐：…\debug-presets\orch-debug\cordis.patch.yml
 #   插件行：23（工具 / 技能 / 权限条件 / 系统提示与随包 cordis 一致）
 #   技能：已挂 dsh-doc（…\debug-presets\orch-debug\skills）
@@ -76,7 +76,7 @@ DSH 0.2.2-rc.3 起，预设是 **bundle 补丁里的 `@deepseek-ai/dsh-agent-pre
 ## 4. 生成
 
 ```powershell
-node tools/debug-preset/cli.mjs
+node tools/debug-preset/cli.ts
 # 等价快捷方式：pnpm --dir tools/debug-preset generate
 ```
 
@@ -166,7 +166,7 @@ plugin_manager({ action: 'install_bundle', target: '<上一步打印的绝对目
 - `failed` / `cancelled`：看 `error.code` 与 `nextStep`；失败会回滚 `package.json` / `pnpm-lock.yaml`。
 
 每次调用都需要 `danger-full-access` 权限，或当次审批。调试子会话的审批请求会回到同一 Web 页面；
-`readOnly: true` 派生的任务只读沙箱，**不能**更新插件。子会话的 `target` 目录会被登记为可写根，
+`sandbox:"readonly"` 派生的任务只读沙箱，**不能**更新插件。子会话的 `target` 目录会被登记为可写根，
 所以直接把插件源码目录当 `task_create.target` 最省事。
 
 ### 7.2 client 插件（浏览器 bundle）：`client-hmr` 热重载
@@ -213,8 +213,8 @@ DSH 没有「运行期注册插件」的工具。插件是 Loader entry，随组
 `orch-debug` 的组合在**生成时**定格：DSH 升级 / 随包 `cordis` 变了以后，先 `--check` 看漂移，再重新生成并重装：
 
 ```powershell
-node tools/debug-preset/cli.mjs --check     # 有差异会打印逐行 diff，退出码 1
-node tools/debug-preset/cli.mjs             # 重新生成 bundle
+node tools/debug-preset/cli.ts --check     # 有差异会打印逐行 diff，退出码 1
+node tools/debug-preset/cli.ts             # 重新生成 bundle
 # plugin_manager: remove_bundle → install_bundle（或直接重装生成目录）
 # 彻底退出 DSH 再启动
 ```
@@ -234,7 +234,7 @@ node tools/debug-preset/cli.mjs             # 重新生成 bundle
 |---|---|
 | `cordis_inspect_list` / `cordis_inspect_query` | 2 个只读工具：列 Inspect Provider、按 provider/method 查询。不能调用业务方法、不能改运行时；Client 侧查询需要页面在响应。可用性证据见 §7.4。 |
 | `dsh-doc` 技能 | 生成时从安装包把 `@deepseek-ai/dsh-agent-preset/skills/dsh-doc` 抄进 bundle，`skill-filesystem` 的 `customSkillDirs` 指向那个绝对目录；`SKILL.md` + `references/` 覆盖插件开发、补丁方言、MCP、Web UI、预设、HMR 等。移动/删除生成目录只会丢技能，不影响其余能力（重新生成即可）。 |
-| `plugin_manager` / `plugin_market` | 与创造模式同一行，带 `disabled: !!js "!ctx.get('profileContext')"`：Desktop/Web profile 的 `profileContext` 存在时**启用**（调试子会话也继承宿主服务），Headless/SDK/ACP 里关闭。每次调用需 `danger-full-access` 或当次批准；`readOnly` 任务不能用。 |
+| `plugin_manager` / `plugin_market` | 与创造模式同一行，带 `disabled: !!js "!ctx.get('profileContext')"`：Desktop/Web profile 的 `profileContext` 存在时**启用**（调试子会话也继承宿主服务），Headless/SDK/ACP 里关闭。每次调用需 `danger-full-access` 或当次批准；只读任务不能用。 |
 | 文件/shell/web/todo/present/skill | 与 worker 预设同级；调试任务可以读写仓库、跑测试。子会话的可写根 = `task_create.target`，别把 profile 目录漏配。 |
 | planning（plan mode）、schedule | 创造模式自带的交互能力；调试时一般用不到，但会出现在工具表里。`tool-goal` 现在 worker 预设也有（只读 `get_goal`），不再是差异。 |
 | delegation（`subagent` / `subagent_fork` / workflow） | 子会话可以再派自己的子会话；注意别和编排台账混用。 |
@@ -242,19 +242,19 @@ node tools/debug-preset/cli.mjs             # 重新生成 bundle
 边界与坑：
 
 - **不是沙箱**：预设可执行 Host 代码（registry README 明示「Presets are not security sandboxes」）。只给可信任务用。
-- **只读洞察不等于只读文件**：`cordis_*` 只读运行时 API；文件写入能力仍在，`readOnly: true` 打开的沙箱才是硬约束。
+- **只读洞察不等于只读文件**：`cordis_*` 只读运行时 API；文件写入能力仍在，`sandbox:"readonly"` 打开的沙箱才是硬约束。
 - **插件更新受沙箱/审批约束**：`plugin_manager` 需要 `danger-full-access` 或当次审批；只读子任务改不了 profile。
 - **任务工具不受预设影响**：`task_report` / `task_create` 等来自插件全局注册，换了预设仍有；调试子任务照样要 `task_report` 收尾，否则台账停在 `running`。
-- **升级 DSH 后要重新生成**：组合随版本变化，包名/行 id 变更会让声明行激活失败（插件页显示 broken），旧组合不会自动跟随；先 `--check` 再 `node tools/debug-preset/cli.mjs` 重装。
+- **升级 DSH 后要重新生成**：组合随版本变化，包名/行 id 变更会让声明行激活失败（插件页显示 broken），旧组合不会自动跟随；先 `--check` 再 `node tools/debug-preset/cli.ts` 重装。
 - **源不可得时降级，不崩**：`no-source`（找不到安装/asar）、`no-preset-row`（版本换了预设格式）、`write-failed`（目录不可写）都返回可读原因；技能成分单独降级（`skipped:*`），`prepareDebugPreset` 从不抛异常。
 - **不要手改生成物**：`package.json` / `cordis.patch.yml` 是生成器输出；升级 DSH 或换安装目录后重跑生成器，别直接编辑（`customSkillDirs` 里写着绝对路径）。
 - **不影响默认路径**：不配 `workerPreset` 时派发行为与之前完全一致（同样的 `dsh-orchestrator-worker`）。
 
 ## 9. 验证清单
 
-1. `node tools/debug-preset/cli.mjs` → 打印输出目录、两个文件、`技能：copied:N`、`对齐：与随包 cordis 逐行一致（N 个插件行）`；重复执行幂等。
-2. `node tools/debug-preset/cli.mjs --check` → 退出码 0，打印插件行数与 `dsh-doc` 状态。
-3. `node tools/debug-preset/cli.mjs --print | Select-String 'tool-cordis'` → 有 `tool-cordis` 行，且输出里没有 `createRequire(baseUrl)`。
+1. `node tools/debug-preset/cli.ts` → 打印输出目录、两个文件、`技能：copied:N`、`对齐：与随包 cordis 逐行一致（N 个插件行）`；重复执行幂等。
+2. `node tools/debug-preset/cli.ts --check` → 退出码 0，打印插件行数与 `dsh-doc` 状态。
+3. `node tools/debug-preset/cli.ts --print | Select-String 'tool-cordis'` → 有 `tool-cordis` 行，且输出里没有 `createRequire(baseUrl)`。
 4. `plugin_manager list_plugins`（或插件页）→ `preset-orch-debug` 已激活、无 broken 诊断。
 5. 配 `workerPreset: orch-debug` → 彻底重启 → `task_create` 派一个调试任务。
 6. 子任务工具表有 `cordis_inspect_list` / `cordis_inspect_query` / `plugin_manager`；技能列表有 `dsh-doc`。

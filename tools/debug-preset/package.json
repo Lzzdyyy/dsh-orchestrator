@@ -4,11 +4,11 @@
   "type": "module",
   "description": "orch-debug 预设生成器（维护者工具）：已从 @wjj865-code/dsh-orchestrator 主包外移，不随 npm 包发货。",
   "engines": {
-    "node": ">=22.15"
+    "node": ">=22.18"
   },
   "scripts": {
-    "generate": "node cli.mjs",
-    "check": "node cli.mjs --check",
-    "test": "node --test test/debug-preset.test.js"
+    "generate": "node cli.ts",
+    "check": "node cli.ts --check",
+    "test": "node --test test/debug-preset.test.ts"
   }
 }

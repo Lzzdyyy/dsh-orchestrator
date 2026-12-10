@@ -32,11 +32,167 @@ export const DEBUG_PRESET_PACKAGE_NAME = '@local/dsh-orch-debug-preset'
 
 const SOURCE_HINT = '找不到随包发货的 presets/cordis.patch.yml：用 --source <path> 指定（源码检出在 packages/bundle/web-app/presets/cordis.patch.yml），'
   + '或设置 DSH_ORCH_DEBUG_PRESET_SOURCE / DSH_ASAR 指向安装目录里的 app.asar。'
-const escapeRe = value => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const indentOf = line => line.length - line.trimStart().length
+const escapeRe = (value: unknown): string => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const indentOf = (line: string): number => line.length - line.trimStart().length
+/** 错误的可读 message（非 Error 回退 `String(error)`）。 */
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+/** asar 目录树节点（Electron 16 字节 pickle 头后面的 JSON 目录）。 */
+export interface AsarNode {
+  files?: Record<string, AsarNode>
+  size?: number
+  offset?: string
+}
+
+/** 打开的 asar 索引：fd + 目录 JSON + 内容区起点。 */
+interface AsarIndex {
+  fd: number
+  header: AsarNode
+  contentBase: number
+}
+
+/** `listAsarEntries` 的一行（相对给定目录的路径 + 字节数）。 */
+export interface AsarEntry {
+  path: string
+  size: number
+}
+
+/** 源路径候选的注入面（CLI 用 process.env / process.platform）。 */
+export interface SourceLookupOptions {
+  source?: string
+  env?: NodeJS.ProcessEnv
+  platform?: NodeJS.Platform
+  resourcesPath?: string
+}
+
+/** 定位源组合的结果。 */
+export type LocatedSourcePreset =
+  | { ok: true; kind: 'file'; path: string; text: string; entry?: undefined }
+  | { ok: true; kind: 'asar'; path: string; text: string; entry: string }
+  | { ok: false; reason: 'no-source'; tried: string[] }
+
+/** 定位成功的两种形态（resolveSkillDir 只读 kind / path）。 */
+export type LocatedSourceSuccess = Extract<LocatedSourcePreset, { ok: true }>
+
+/** 把 asar 目录树抄到本地的结果。 */
+export type AsarCopyResult =
+  | { ok: true; dir: string; files: string[] }
+  | { ok: false; reason: string; hint?: string }
+
+/** 插件列表的一行（组内子行随父行保留）。 */
+export interface PluginRow {
+  id: string
+  name: string
+  disabled: string
+  text: string
+}
+
+/** 对齐差异的种类。 */
+export type PresetDifferenceKind = 'missing' | 'extra' | 'order' | 'name' | 'disabled' | 'config'
+
+/** 一条对齐差异（id + 可读定位）。 */
+export interface PresetDifference {
+  kind: PresetDifferenceKind
+  id: string
+  detail: string
+}
+
+/** 两份 plugins 列表的对齐结论。 */
+export interface PresetComparison {
+  aligned: boolean
+  sourceRows: number
+  generatedRows: number
+  differences: PresetDifference[]
+}
+
+/** 源组合的身份（kind / path / asar 内的 entry 路径）。 */
+export interface DebugPresetSourceInfo {
+  kind: 'asar' | 'file'
+  path: string
+  entry: string | undefined
+}
+
+/** 技能目录的状态（`checkDebugPreset` 只报告，不算漂移）。 */
+export interface DebugPresetSkills {
+  dir: string | undefined
+  dshDoc: boolean
+}
+
+/** `checkDebugPreset` 的注入面。 */
+export interface CheckDebugPresetOptions extends SourceLookupOptions {
+  outDir?: string
+}
+
+/** `checkDebugPreset` 的结论。 */
+export type CheckDebugPresetResult =
+  | { ok: true; path: string; source: DebugPresetSourceInfo; plugins: number; skills: DebugPresetSkills }
+  | {
+      ok: false
+      reason: string
+      hint: string
+      path?: string
+      source?: DebugPresetSourceInfo
+      skills?: DebugPresetSkills
+      differences?: PresetDifference[]
+    }
+
+/** `renderBundlePatch` 的入参（plugins 来自文本边界，运行时仍校验）。 */
+export interface RenderBundleOptions {
+  plugins: unknown
+  id?: string
+  name?: string
+  description?: string
+  order?: number
+}
+
+/** `materializeDebugPreset` 的入参。 */
+export interface MaterializeDebugPresetOptions {
+  outDir?: string
+  plugins?: unknown
+  id?: string
+  name?: string
+  description?: string
+  order?: number
+  version?: string
+}
+
+/** 落盘结果。 */
+export type MaterializeDebugPresetResult =
+  | { ok: true; outDir: string; files: string[]; patch: string }
+  | { ok: false; reason: string; hint: string }
+
+/** `prepareDebugPreset` 的入参。 */
+export interface PrepareDebugPresetOptions extends SourceLookupOptions {
+  outDir?: string
+  skills?: boolean
+  skillsDir?: string
+  version?: string
+}
+
+/** 一步生成的结果（成功时带技能与对齐报告）。 */
+export type PrepareDebugPresetResult =
+  | {
+      ok: true
+      outDir: string
+      files: string[]
+      patch: string
+      source: DebugPresetSourceInfo
+      skills: string
+      skillDir: string | undefined
+      skillNames: string[]
+      alignment: PresetComparison
+    }
+  | { ok: false; reason: string; hint: string }
+
+/** 技能目录解析结果。 */
+interface ResolvedSkillDir {
+  dir: string | undefined
+  status: string
+  names: string[]
+}
 
 /** 调试预设 bundle 的落地目录：$DSH_HOME/state/orchestrator/debug-presets/orch-debug。 */
-export function debugPresetDir(stateDir) {
+export function debugPresetDir(stateDir: string): string {
   return join(stateDir, 'debug-presets', DEBUG_PRESET_ID)
 }
 
@@ -44,8 +200,8 @@ export function debugPresetDir(stateDir) {
  * 打开 asar 归档的目录索引（Electron 布局：16 字节 pickle 头 + JSON 目录 + 内容区）。
  * 读不到/结构不合法就返回 undefined，让调用方走降级分支。
  */
-function openAsarIndex(asarPath) {
-  let fd
+function openAsarIndex(asarPath: string): AsarIndex | undefined {
+  let fd: number | undefined
   try {
     fd = openSync(asarPath, 'r')
     const head = Buffer.alloc(16)
@@ -56,7 +212,8 @@ function openAsarIndex(asarPath) {
     const headerBuffer = Buffer.alloc(headerSize)
     if (readSync(fd, headerBuffer, 0, headerSize, 16) !== headerSize) throw new Error('目录读不全')
     // 内容区起点 = 8 + pickle 负载大小（头里第 2 个 u32）；文件 offset 相对内容区起点。
-    return { fd, header: JSON.parse(headerBuffer.toString('utf8')), contentBase: 8 + head.readUInt32LE(4) }
+    const header = JSON.parse(headerBuffer.toString('utf8')) as AsarNode
+    return { fd, header, contentBase: 8 + head.readUInt32LE(4) }
   } catch {
     if (fd !== undefined) {
       try { closeSync(fd) } catch { /* 关失败不影响结果 */ }
@@ -65,8 +222,8 @@ function openAsarIndex(asarPath) {
   }
 }
 
-const asarNodeAt = (header, entryPath) => {
-  let node = header
+const asarNodeAt = (header: AsarNode, entryPath: string): AsarNode | undefined => {
+  let node: AsarNode | undefined = header
   for (const part of entryPath.split('/')) {
     if (node?.files === undefined) return undefined
     node = node.files[part]
@@ -75,7 +232,7 @@ const asarNodeAt = (header, entryPath) => {
   return node
 }
 
-const readAsarNode = (index, node) => {
+const readAsarNode = (index: AsarIndex, node: AsarNode | undefined): string | undefined => {
   if (node?.files !== undefined || typeof node?.size !== 'number' || node.size < 0) return undefined
   const content = Buffer.alloc(node.size)
   if (node.size === 0) return ''
@@ -84,7 +241,7 @@ const readAsarNode = (index, node) => {
 }
 
 /** 从 asar 归档里读一个文件；读不到返回 undefined。 */
-export function readAsarFile(asarPath, entryPath) {
+export function readAsarFile(asarPath: string, entryPath: string): string | undefined {
   const index = openAsarIndex(asarPath)
   if (index === undefined) return undefined
   try {
@@ -95,14 +252,14 @@ export function readAsarFile(asarPath, entryPath) {
 }
 
 /** 列出 asar 归档里某个目录下的所有文件（相对该目录的路径 + 字节数）；目录不存在返回 undefined。 */
-export function listAsarEntries(asarPath, entryPath) {
+export function listAsarEntries(asarPath: string, entryPath: string): AsarEntry[] | undefined {
   const index = openAsarIndex(asarPath)
   if (index === undefined) return undefined
   try {
     const root = asarNodeAt(index.header, entryPath)
     if (root?.files === undefined) return undefined
-    const out = []
-    const walk = (node, prefix) => {
+    const out: AsarEntry[] = []
+    const walk = (node: AsarNode, prefix: string): void => {
       for (const [name, child] of Object.entries(node.files ?? {})) {
         const path = `${prefix}${name}`
         if (child.files !== undefined) walk(child, `${path}/`)
@@ -120,14 +277,14 @@ export function listAsarEntries(asarPath, entryPath) {
  * 把 asar 里的一棵目录树原样抄到本地目录（用于把 dsh-doc 技能带进生成的 bundle）。
  * 返回 { ok:true, dir, files:[相对路径] } 或 { ok:false, reason }；不抛异常。
  */
-export function copyAsarTree(asarPath, entryPath, outDir) {
+export function copyAsarTree(asarPath: string, entryPath: string, outDir: string): AsarCopyResult {
   const index = openAsarIndex(asarPath)
   if (index === undefined) return { ok: false, reason: 'asar-unreadable' }
   try {
     const root = asarNodeAt(index.header, entryPath)
     if (root?.files === undefined) return { ok: false, reason: 'entry-missing' }
-    const files = []
-    const walk = (node, prefix) => {
+    const files: string[] = []
+    const walk = (node: AsarNode, prefix: string): void => {
       for (const [name, child] of Object.entries(node.files ?? {})) {
         const relative = prefix === '' ? name : `${prefix}/${name}`
         if (child.files !== undefined) {
@@ -145,17 +302,16 @@ export function copyAsarTree(asarPath, entryPath, outDir) {
     walk(root, '')
     return files.length === 0 ? { ok: false, reason: 'entry-empty' } : { ok: true, dir: outDir, files }
   } catch (error) {
-    return { ok: false, reason: 'copy-failed', hint: error?.message ?? String(error) }
+    return { ok: false, reason: 'copy-failed', hint: messageOf(error) }
   } finally {
     try { closeSync(index.fd) } catch { /* 关失败不影响结果 */ }
   }
 }
 
-
 /** 候选源路径：显式参数 > 环境变量 > Electron 资源目录 > 各平台默认安装位置。 */
-export function sourcePresetCandidates({ source, env = process.env, platform = process.platform, resourcesPath } = {}) {
-  const candidates = []
-  const add = value => {
+export function sourcePresetCandidates({ source, env = process.env, platform = process.platform, resourcesPath }: SourceLookupOptions = {}): string[] {
+  const candidates: string[] = []
+  const add = (value: unknown): void => {
     if (typeof value === 'string' && value !== '') candidates.push(value)
   }
   add(source)
@@ -180,8 +336,8 @@ export function sourcePresetCandidates({ source, env = process.env, platform = p
  * 定位源组合文本：`.asar` 走归档读，其它路径按普通 YAML 读。
  * 返回 { ok:true, kind, path, entry?, text } 或 { ok:false, reason, tried }。
  */
-export function locateSourcePreset({ source, env = process.env, platform = process.platform, resourcesPath } = {}) {
-  const tried = []
+export function locateSourcePreset({ source, env = process.env, platform = process.platform, resourcesPath }: SourceLookupOptions = {}): LocatedSourcePreset {
+  const tried: string[] = []
   for (const candidate of sourcePresetCandidates({ source, env, platform, resourcesPath })) {
     if (!existsSync(candidate)) {
       tried.push(`${candidate}（不存在）`)
@@ -198,7 +354,7 @@ export function locateSourcePreset({ source, env = process.env, platform = proce
       }
       return { ok: true, kind: 'file', path: candidate, text: readFileSync(candidate, 'utf8') }
     } catch (error) {
-      tried.push(`${candidate}（读取失败：${error?.message ?? error}）`)
+      tried.push(`${candidate}（读取失败：${messageOf(error)}）`)
     }
   }
   return { ok: false, reason: 'no-source', tried }
@@ -208,45 +364,49 @@ export function locateSourcePreset({ source, env = process.env, platform = proce
  * 从补丁文本里抠出某个预设声明行的 `plugins:` 子列表，统一去掉缩进后返回。
  * 只做行级扫描：源文件是随包发货的固定结构，够用且不引 yaml 依赖。
  */
-export function extractPluginsBlock(text, presetId = SOURCE_PRESET_ID) {
+export function extractPluginsBlock(text: unknown, presetId: string = SOURCE_PRESET_ID): string | undefined {
   if (typeof text !== 'string' || text === '') return undefined
   const lines = text.split(/\r?\n/)
   const rowRe = new RegExp(`^(\\s*)-\\s*id:\\s*preset-${escapeRe(presetId)}\\s*$`)
   let rowIndex = -1
   for (let index = 0; index < lines.length; index += 1) {
-    if (rowRe.test(lines[index])) { rowIndex = index; break }
+    if (rowRe.test(lines[index] ?? '')) { rowIndex = index; break }
   }
   if (rowIndex < 0) return undefined
-  const rowIndent = indentOf(lines[rowIndex])
+  const rowLine = lines[rowIndex]
+  if (rowLine === undefined) return undefined
+  const rowIndent = indentOf(rowLine)
   let pluginsIndex = -1
   let pluginsIndent = -1
   for (let index = rowIndex + 1; index < lines.length; index += 1) {
     const line = lines[index]
+    if (line === undefined) continue
     if (line.trim() === '') continue
     const indent = indentOf(line)
     if (indent <= rowIndent) break
     const match = /^(\s*)plugins:\s*$/.exec(line)
     if (match !== null) {
       pluginsIndex = index
-      pluginsIndent = match[1].length
+      pluginsIndent = match[1]?.length ?? 0
       break
     }
   }
   if (pluginsIndex < 0) return undefined
-  const body = []
+  const body: string[] = []
   for (let index = pluginsIndex + 1; index < lines.length; index += 1) {
     const line = lines[index]
+    if (line === undefined) continue
     if (line.trim() === '') { body.push(''); continue }
     const indent = indentOf(line)
     if (indent <= pluginsIndent) break
     // 列表项在 pluginsIndent+2：统一左移到第 0 列，其余层级保持相对缩进。
     body.push(line.slice(Math.min(indent, pluginsIndent + 2)))
   }
-  while (body.length > 0 && body[body.length - 1].trim() === '') body.pop()
+  while (body.length > 0 && (body[body.length - 1] ?? '').trim() === '') body.pop()
   return body.length === 0 ? undefined : body.join('\n')
 }
 
-const yamlQuote = value => `'${String(value).replace(/'/g, "''")}'`
+const yamlQuote = (value: unknown): string => `'${String(value).replace(/'/g, "''")}'`
 
 /**
  * 改写 plugins 列表里 skill-filesystem 的 `customSkillDirs`。
@@ -257,27 +417,30 @@ const yamlQuote = value => `'${String(value).replace(/'/g, "''")}'`
  * 所以这里换成 bundle 自己的技能目录绝对路径；传 undefined 时整段删掉（退回默认技能根）。
  * 找不到这段就原样返回。
  */
-export function replaceSkillDirs(pluginsText, skillDir) {
+export function replaceSkillDirs(pluginsText: string, skillDir?: string): string {
   if (typeof pluginsText !== 'string' || pluginsText === '') return pluginsText
   const lines = pluginsText.split('\n')
   const rowIndex = lines.findIndex(line => /^\s*-\s*id:\s*skill-filesystem\s*$/.test(line))
   if (rowIndex < 0) return pluginsText
-  const rowIndent = indentOf(lines[rowIndex])
+  const rowLine = lines[rowIndex]
+  if (rowLine === undefined) return pluginsText
+  const rowIndent = indentOf(rowLine)
   let keyIndex = -1
   let keyIndent = -1
   for (let index = rowIndex + 1; index < lines.length; index += 1) {
     const line = lines[index]
+    if (line === undefined) continue
     if (line.trim() === '') continue
     const indent = indentOf(line)
     if (indent <= rowIndent) break
     const match = /^(\s*)customSkillDirs:\s*$/.exec(line)
-    if (match !== null) { keyIndex = index; keyIndent = match[1].length; break }
+    if (match !== null) { keyIndex = index; keyIndent = match[1]?.length ?? 0; break }
   }
   if (keyIndex < 0) return pluginsText
   let end = keyIndex + 1
   while (end < lines.length) {
     const line = lines[end]
-    if (line.trim() !== '' && indentOf(line) <= keyIndent) break
+    if (line !== undefined && line.trim() !== '' && indentOf(line) <= keyIndent) break
     end += 1
   }
   const replacement = typeof skillDir === 'string' && skillDir !== ''
@@ -295,22 +458,24 @@ const CUSTOM_SKILLS_RE = /^(\s*)customSkillDirs:\s*$/
  * （`--no-skills` / 源码检出无技能源）：三者语义差别只在技能根落点，工具/权限/系统提示不受影响。
  * 所以比较插件列表时整块抹平；技能根是否真的可用由 `checkDebugPreset` 的 `skills` 单独查。
  */
-export function normalizeSkillDirsBlock(pluginsText) {
+export function normalizeSkillDirsBlock(pluginsText: string): string {
   if (typeof pluginsText !== 'string' || pluginsText === '') return pluginsText
   const lines = pluginsText.split('\n')
-  const out = []
+  const out: string[] = []
   for (let index = 0; index < lines.length; index += 1) {
-    const match = CUSTOM_SKILLS_RE.exec(lines[index])
+    const line = lines[index]
+    if (line === undefined) continue
+    const match = CUSTOM_SKILLS_RE.exec(line)
     if (match === null) {
-      out.push(lines[index])
+      out.push(line)
       continue
     }
-    const keyIndent = match[1].length
+    const keyIndent = match[1]?.length ?? 0
     // 跳过键和值块（比 key 更深的行），下一轮从块的下一行继续。
     let end = index + 1
     while (end < lines.length) {
-      const line = lines[end]
-      if (line.trim() !== '' && indentOf(line) <= keyIndent) break
+      const next = lines[end]
+      if (next !== undefined && next.trim() !== '' && indentOf(next) <= keyIndent) break
       end += 1
     }
     index = end - 1
@@ -322,20 +487,23 @@ export function normalizeSkillDirsBlock(pluginsText) {
  * 从生成物里读 `customSkillDirs` 指向的技能根（只认生成器写的单引号绝对路径）。
  * 源组合的 `!!js` 表达式返回 undefined——它不是可检查的本地路径。
  */
-export function customSkillDirOf(pluginsText) {
+export function customSkillDirOf(pluginsText: string): string | undefined {
   if (typeof pluginsText !== 'string' || pluginsText === '') return undefined
   const lines = pluginsText.split('\n')
   for (let index = 0; index < lines.length; index += 1) {
-    const match = CUSTOM_SKILLS_RE.exec(lines[index])
+    const line = lines[index]
+    if (line === undefined) continue
+    const match = CUSTOM_SKILLS_RE.exec(line)
     if (match === null) continue
-    const keyIndent = match[1].length
+    const keyIndent = match[1]?.length ?? 0
     for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
-      const line = lines[cursor]
-      if (line.trim() === '') continue
-      if (indentOf(line) <= keyIndent) break
-      const value = /^\s*-\s*(.+)$/.exec(line)
+      const valueLine = lines[cursor]
+      if (valueLine === undefined) continue
+      if (valueLine.trim() === '') continue
+      if (indentOf(valueLine) <= keyIndent) break
+      const value = /^\s*-\s*(.+)$/.exec(valueLine)
       if (value === null) continue
-      let raw = value[1].trim()
+      let raw = (value[1] ?? '').trim()
       if (raw.startsWith('!!js')) return undefined
       if (raw.startsWith("'") && raw.endsWith("'")) raw = raw.slice(1, -1).replace(/''/g, "'")
       return raw
@@ -345,14 +513,16 @@ export function customSkillDirOf(pluginsText) {
 }
 
 /** 插件列表按顶层行（`- id:` 在第 0 列）切成一行一条；组内子行随父行保留。 */
-export function splitPluginRows(pluginsText) {
+export function splitPluginRows(pluginsText: string): PluginRow[] {
   if (typeof pluginsText !== 'string' || pluginsText.trim() === '') return []
-  const rows = []
-  let current
+  const rows: Array<{ id: string; lines: string[] }> = []
+  let current: { id: string; lines: string[] } | undefined
   for (const line of pluginsText.split('\n')) {
     const rowMatch = /^- id:\s*(\S+)\s*$/.exec(line)
     if (rowMatch !== null) {
-      current = { id: rowMatch[1], lines: [line] }
+      const id = rowMatch[1]
+      if (id === undefined) continue
+      current = { id, lines: [line] }
       rows.push(current)
     } else if (current !== undefined) {
       current.lines.push(line)
@@ -368,13 +538,13 @@ export function splitPluginRows(pluginsText) {
 }
 
 /** 找两段文本的第一处不同，给对齐差异一句可读定位。 */
-function firstLineDifference(left, right) {
+function firstLineDifference(left: string, right: string): string {
   const leftLines = left.split('\n')
   const rightLines = right.split('\n')
   const total = Math.max(leftLines.length, rightLines.length)
   for (let index = 0; index < total; index += 1) {
     if (leftLines[index] === rightLines[index]) continue
-    const format = line => line === undefined ? '(结束)' : JSON.stringify(line.trim() === '' ? ' ' : line.trim())
+    const format = (line: string | undefined): string => line === undefined ? '(结束)' : JSON.stringify(line.trim() === '' ? ' ' : line.trim())
     return `第 ${index + 1} 行：源 ${format(leftLines[index])}，生成物 ${format(rightLines[index])}`
   }
   return '内容不同'
@@ -387,10 +557,10 @@ function firstLineDifference(left, right) {
  * plugins 列表本身必须逐字一致——工具、技能、`disabled` 权限条件、persona 系统提示都在里面。
  * 对齐比较是 `prepareDebugPreset` 的自检，也是 `--check` 在 DSH 升级后判断「要不要重新生成」的依据。
  */
-export function comparePresetPlugins(sourcePlugins, generatedPlugins) {
+export function comparePresetPlugins(sourcePlugins: string, generatedPlugins: string): PresetComparison {
   const source = splitPluginRows(sourcePlugins)
   const generated = splitPluginRows(generatedPlugins)
-  const differences = []
+  const differences: PresetDifference[] = []
   const generatedById = new Map(generated.map(row => [row.id, row]))
   const sourceById = new Map(source.map(row => [row.id, row]))
   for (const row of source) {
@@ -410,7 +580,7 @@ export function comparePresetPlugins(sourcePlugins, generatedPlugins) {
     if (commonSource[index] === commonGenerated[index]) continue
     differences.push({
       kind: 'order',
-      id: commonSource[index],
+      id: commonSource[index] ?? '',
       detail: `共同插件行第 ${index + 1} 个应为 ${commonSource[index]}，实际 ${commonGenerated[index]}`,
     })
   }
@@ -449,20 +619,20 @@ export function comparePresetPlugins(sourcePlugins, generatedPlugins) {
  * `missing-bundle` / `invalid-bundle` / `no-source` / `no-preset-row` / `drift`。
  * 技能只做报告：`skills.dshDoc` 为 false 表示没挂（`--no-skills` 或复制失败），不算漂移。
  */
-export function checkDebugPreset({ outDir, source, env = process.env, platform = process.platform, resourcesPath } = {}) {
+export function checkDebugPreset({ outDir, source, env = process.env, platform = process.platform, resourcesPath }: CheckDebugPresetOptions = {}): CheckDebugPresetResult {
   if (typeof outDir !== 'string' || outDir === '') {
     return { ok: false, reason: 'no-out-dir', hint: '未指定输出目录（--out <dir>）' }
   }
   const dir = resolve(outDir)
   const patchPath = join(dir, 'cordis.patch.yml')
   if (!existsSync(patchPath)) {
-    return { ok: false, reason: 'missing-bundle', hint: `没找到 ${patchPath}：先跑一次 node tools/debug-preset/cli.mjs 生成并安装` }
+    return { ok: false, reason: 'missing-bundle', hint: `没找到 ${patchPath}：先跑一次 node tools/debug-preset/cli.ts 生成并安装` }
   }
-  let existingText
+  let existingText: string
   try {
     existingText = readFileSync(patchPath, 'utf8')
   } catch (error) {
-    return { ok: false, reason: 'read-failed', hint: `读取 ${patchPath} 失败：${error?.message ?? error}` }
+    return { ok: false, reason: 'read-failed', hint: `读取 ${patchPath} 失败：${messageOf(error)}` }
   }
   const existingPlugins = extractPluginsBlock(existingText, DEBUG_PRESET_ID)
   if (existingPlugins === undefined) {
@@ -470,8 +640,8 @@ export function checkDebugPreset({ outDir, source, env = process.env, platform =
   }
   const located = locateSourcePreset({ source, env, platform, resourcesPath })
   if (located.ok !== true) {
-    const tried = located.tried?.length ? `（已尝试：${located.tried.join('；')}）` : ''
-    return { ok: false, reason: located.reason ?? 'no-source', hint: SOURCE_HINT + tried }
+    const tried = located.tried.length > 0 ? `（已尝试：${located.tried.join('；')}）` : ''
+    return { ok: false, reason: located.reason, hint: SOURCE_HINT + tried }
   }
   const sourcePlugins = extractPluginsBlock(located.text, SOURCE_PRESET_ID)
   if (sourcePlugins === undefined) {
@@ -483,8 +653,8 @@ export function checkDebugPreset({ outDir, source, env = process.env, platform =
   }
   const comparison = comparePresetPlugins(sourcePlugins, existingPlugins)
   const skillDir = customSkillDirOf(existingPlugins)
-  const skills = { dir: skillDir, dshDoc: skillDir !== undefined && existsSync(join(skillDir, 'dsh-doc', 'SKILL.md')) }
-  const sourceInfo = { kind: located.kind, path: located.path, entry: located.entry }
+  const skills: DebugPresetSkills = { dir: skillDir, dshDoc: skillDir !== undefined && existsSync(join(skillDir, 'dsh-doc', 'SKILL.md')) }
+  const sourceInfo: DebugPresetSourceInfo = { kind: located.kind, path: located.path, entry: located.entry }
   if (comparison.aligned !== true) {
     return {
       ok: false,
@@ -493,14 +663,14 @@ export function checkDebugPreset({ outDir, source, env = process.env, platform =
       source: sourceInfo,
       skills,
       differences: comparison.differences,
-      hint: 'bundle 与当前随包 cordis 组合不一致：重新跑 node tools/debug-preset/cli.mjs，再重装 bundle 并彻底重启 DSH。',
+      hint: 'bundle 与当前随包 cordis 组合不一致：重新跑 node tools/debug-preset/cli.ts，再重装 bundle 并彻底重启 DSH。',
     }
   }
   return { ok: true, path: patchPath, source: sourceInfo, plugins: comparison.generatedRows, skills }
 }
 
 /** 技能根下的技能目录名（用于报告「挂了哪些技能」，读不到时为空数组）。 */
-export function skillNamesOf(dir) {
+export function skillNamesOf(dir: string | undefined): string[] {
   if (typeof dir !== 'string' || dir === '' || !existsSync(dir)) return []
   try {
     return readdirSync(dir, { withFileTypes: true })
@@ -513,7 +683,12 @@ export function skillNamesOf(dir) {
 }
 
 /** 解析技能目录：显式目录 > 从 asar 抄到 bundle > 跳过（缺源时）。 */
-function resolveSkillDir({ outDir, skills, skillsDir, located }) {
+function resolveSkillDir({ outDir, skills, skillsDir, located }: {
+  outDir: string
+  skills: boolean | undefined
+  skillsDir: string | undefined
+  located: LocatedSourceSuccess
+}): ResolvedSkillDir {
   if (typeof skillsDir === 'string' && skillsDir !== '') {
     const dir = resolve(skillsDir)
     return { dir, status: 'external', names: skillNamesOf(dir) }
@@ -534,13 +709,13 @@ export function renderBundlePatch({
   name = DEBUG_PRESET_NAME,
   description = DEBUG_PRESET_DESCRIPTION,
   order = DEBUG_PRESET_ORDER,
-} = {}) {
+}: RenderBundleOptions): string {
   if (typeof plugins !== 'string' || plugins.trim() === '') throw new Error('renderBundlePatch 需要非空的 plugins 内容')
   const body = plugins.split('\n').map(line => line === '' ? '' : `          ${line}`).join('\n')
   return [
     `# 由 dsh-orchestrator 生成（勿手改）：preset ${id} = 随包「创造模式」(${SOURCE_PRESET_ID}) 组合的副本。`,
-    '# 重新生成：node tools/debug-preset/cli.mjs',
-    '# 对齐检查：node tools/debug-preset/cli.mjs --check',
+    '# 重新生成：node tools/debug-preset/cli.ts',
+    '# 对齐检查：node tools/debug-preset/cli.ts --check',
     '- insert:',
     `    - id: preset-${id}`,
     "      name: '@deepseek-ai/dsh-agent-preset'",
@@ -556,7 +731,7 @@ export function renderBundlePatch({
 }
 
 /** 生成 bundle 的 package.json 文本（dsh.bundle.patch 指向同目录补丁）。 */
-export function renderBundleManifest({ version = '1.0.0' } = {}) {
+export function renderBundleManifest({ version = '1.0.0' }: { version?: string } = {}): string {
   return `${JSON.stringify({
     name: DEBUG_PRESET_PACKAGE_NAME,
     version,
@@ -570,13 +745,13 @@ export function renderBundleManifest({ version = '1.0.0' } = {}) {
  * 把 bundle 落到 outDir（幂等：同内容重写不报错）。
  * 返回 { ok:true, outDir, files, patch } 或 { ok:false, reason:'write-failed', hint }。
  */
-export function materializeDebugPreset({ outDir, plugins, ...options } = {}) {
+export function materializeDebugPreset({ outDir, plugins, ...options }: MaterializeDebugPresetOptions = {}): MaterializeDebugPresetResult {
   if (typeof outDir !== 'string' || outDir === '') return { ok: false, reason: 'no-out-dir', hint: '未指定输出目录' }
-  let patch
+  let patch: string
   try {
     patch = renderBundlePatch({ plugins, ...options })
   } catch (error) {
-    return { ok: false, reason: 'invalid-plugins', hint: error?.message ?? String(error) }
+    return { ok: false, reason: 'invalid-plugins', hint: messageOf(error) }
   }
   const patchPath = join(outDir, 'cordis.patch.yml')
   const manifestPath = join(outDir, 'package.json')
@@ -585,7 +760,7 @@ export function materializeDebugPreset({ outDir, plugins, ...options } = {}) {
     writeFileSync(patchPath, patch, 'utf8')
     writeFileSync(manifestPath, renderBundleManifest(options), 'utf8')
   } catch (error) {
-    return { ok: false, reason: 'write-failed', hint: `写入 ${outDir} 失败：${error?.message ?? error}` }
+    return { ok: false, reason: 'write-failed', hint: `写入 ${outDir} 失败：${messageOf(error)}` }
   }
   return { ok: true, outDir, files: [manifestPath, patchPath], patch }
 }
@@ -594,7 +769,7 @@ export function materializeDebugPreset({ outDir, plugins, ...options } = {}) {
  * 一步到位：定位源组合 → 抠 plugins → 改写技能目录 → 落 bundle。
  * 失败不抛异常，返回 { ok:false, reason, hint }，调用方决定怎么提示。
  */
-export function prepareDebugPreset({ outDir, source, skills, skillsDir, env = process.env, platform = process.platform, resourcesPath, ...options } = {}) {
+export function prepareDebugPreset({ outDir, source, skills, skillsDir, env = process.env, platform = process.platform, resourcesPath, ...options }: PrepareDebugPresetOptions = {}): PrepareDebugPresetResult {
   if (typeof outDir !== 'string' || outDir === '') {
     return { ok: false, reason: 'no-out-dir', hint: '未指定输出目录（--out <dir>）' }
   }
@@ -602,8 +777,8 @@ export function prepareDebugPreset({ outDir, source, skills, skillsDir, env = pr
   const targetDir = resolve(outDir)
   const located = locateSourcePreset({ source, env, platform, resourcesPath })
   if (located.ok !== true) {
-    const tried = located.tried?.length ? `（已尝试：${located.tried.join('；')}）` : ''
-    return { ok: false, reason: located.reason ?? 'no-source', hint: SOURCE_HINT + tried }
+    const tried = located.tried.length > 0 ? `（已尝试：${located.tried.join('；')}）` : ''
+    return { ok: false, reason: located.reason, hint: SOURCE_HINT + tried }
   }
   const extracted = extractPluginsBlock(located.text, SOURCE_PRESET_ID)
   if (extracted === undefined) {

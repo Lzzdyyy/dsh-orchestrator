@@ -79,7 +79,7 @@
 - `config.coordinatorSession` 覆盖的会话没有预设保证，运行期 `restrict` 挂在回合边界：绑定当回合仍是全工具表，下一回合才收窄。同一回合并行发出、且在 guard 判定前就开始执行的 `wait_agent` 不承诺拦住。
 - `run_code` / PTC：平台禁止 `restrict` 指名 PTC 保留传输 `run_code`；profile 配了 PTC executor 时协调者可能经它间接调用被 deny 的工具（desktop 默认没有）。
 - **`workerPreset` 只在派发时生效**：续派/冷恢复沿用会话创建时的 `agentPreset`，改配置不切换已有子会话；值非法时静默回落 `dsh-orchestrator-worker`（日志一行 warn）。
-- **`orch-debug` 调试预设**：复制随包「创造模式」组合，预设声明装在 profile 里；升级 DSH 后必须先 `node tools/debug-preset/cli.mjs --check` 看漂移，再重新生成并重装。预设可执行 Host 代码，不是沙箱；生成器与文档自 P1-E 起不随 npm 包发货（开发仓库 `tools/debug-preset/`）。
+- **`orch-debug` 调试预设**：复制随包「创造模式」组合，预设声明装在 profile 里；升级 DSH 后必须先 `node tools/debug-preset/cli.ts --check` 看漂移，再重新生成并重装。预设可执行 Host 代码，不是沙箱；生成器与文档自 P1-E 起不随 npm 包发货（开发仓库 `tools/debug-preset/`）。
 
 ## 主会话权限徽标（0.25.1）
 

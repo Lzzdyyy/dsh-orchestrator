@@ -155,7 +155,7 @@
 | P1-B 工具面 | 15→10、旧名迁移提示、文案面三处同步、输出逐字等价 | CHANGELOG `0.21.0`；`test/tools/tool-migrations.test.ts` |
 | P1-C 文案单源 | 计划文案单一真源、12k 步状态迁移 + 10k 组文案属性测试 | CHANGELOG `0.21.0`；`test/state/status-property.test.ts` |
 | P1-D 文档合并 | 文档 3,128→1,985 行、README 配置表/工具表与代码同源、内链可达 | `scripts/check-docs.ts`（预算 2,250）；CHANGELOG `0.21.0` |
-| P1-E 调试预设外移 | 生成器/测试/文档移出主包、`files` 不含 `docs/DEBUG-PRESET.md`、`tools/debug-preset/` 四件套 | CHANGELOG `0.21.0`；`node tools/debug-preset/cli.mjs --check` |
+| P1-E 调试预设外移 | 生成器/测试/文档移出主包、`files` 不含 `docs/DEBUG-PRESET.md`、`tools/debug-preset/` 四件套 | CHANGELOG `0.21.0`；`node tools/debug-preset/cli.ts --check` |
 | P2-2 续跑委托宿主 goal | 28 键（再删 7 键各一条弃用警告）、`goalRounds=0` create+disarm / `>0` create 带 maxGoalRounds 且保持 armed、`src/` 无 `turn-stopping` 订阅 | `test/config/config-deprecated.test.ts`、`test/goal/goal.test.ts`、`test/plugin/index.test.ts` |
 | P2-2 通知合并窗口 | 配置键删除后仍按 5 秒合并；测试用 `DSH_ORCH_NOTIFY_MERGE_MS` 旁路（只调窗口，不改语义） | `test/notify/notify.test.ts`、`test/plugin/index.test.ts` |
 | 追问必达 / progress 送达 | `report_expected_at` 置位与清标记、`answeredFollowup` 跳过水位与窗口、同任务水位尾沿补投、投递失败不占水位、每条 progress 都有 `notifications` 行；水位测试用 `DSH_ORCH_PROGRESS_MS` 旁路（只调水位，不改语义） | `test/notify/notify.test.ts`、`test/tools/tools.test.ts`、`test/ledger/ledger.test.ts`、`test/recovery/resume.test.ts`、`test/plugin/integration.test.ts`（端到端：追问 → 先报 progress → 主会话立刻收到） |
