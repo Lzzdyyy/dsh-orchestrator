@@ -11,6 +11,7 @@ import {
   worktreeNoteLines, worktreeStatusLine,
 } from '../../src/worktree/request.ts'
 import type { WorktreeRequest } from '../../src/worktree/request.ts'
+import type { RepoFacts } from '../../src/worktree/service.ts'
 import { loadConfig } from '../../src/config.ts'
 
 const requestOf = (args: Parameters<typeof parseWorktreeRequest>[0] = {}): WorktreeRequest => {
@@ -157,18 +158,13 @@ test('P0-2 候选检出：dependsOn 链优先、同 group 次之、按 id 去重
 
 // —— 三、物理事实分档（n=0 / 1 / ≥2 / 基线不存在 / 非仓库） ——
 
-interface RepoFacts {
-  isRepo: boolean
-  repoRoot: string
-  defaultBranch: string
-  recentBranches: Array<{ name?: string }>
-  n: number
-  suggestedBase?: string
-  needsBranchChoice: boolean
-}
+/** 事实夹具只有一个真源（worktree/service 的 `RepoFacts`），这里只补默认值。 */
+type RepoFactsOfRepo = Extract<RepoFacts, { isRepo: true }>
 
-const repoFacts = (overrides: Partial<RepoFacts> = {}): RepoFacts => ({
-  isRepo: true, repoRoot: 'C:/repo', defaultBranch: 'main',
+const branchOf = (name: string): RepoFactsOfRepo['recentBranches'][number] => ({ name, committerdate: 0, subject: '' })
+
+const repoFacts = (overrides: Partial<RepoFactsOfRepo> = {}): RepoFactsOfRepo => ({
+  isRepo: true, repoRoot: 'C:/repo', head: 'abc1234', defaultBranch: 'main',
   recentBranches: [], n: 0, suggestedBase: 'main', needsBranchChoice: false, ...overrides,
 })
 
@@ -180,7 +176,7 @@ test('P9 事实分档：n=0 用默认分支，n=1 直接用那条，n≥2 返回
 
   const one = decideWorktreeFacts({
     intent,
-    facts: repoFacts({ n: 1, recentBranches: [{ name: 'feat/a' }], suggestedBase: 'feat/a' }),
+    facts: repoFacts({ n: 1, recentBranches: [branchOf('feat/a')], suggestedBase: 'feat/a' }),
   })
   assert.equal(one.action, 'create')
   assert.equal(one.base, 'feat/a')
@@ -189,7 +185,7 @@ test('P9 事实分档：n=0 用默认分支，n=1 直接用那条，n≥2 返回
     intent,
     facts: repoFacts({
       n: 3,
-      recentBranches: [{ name: 'feat/a' }, { name: 'feat/b' }, { name: 'main' }],
+      recentBranches: [branchOf('feat/a'), branchOf('feat/b'), branchOf('main')],
       suggestedBase: undefined,
       needsBranchChoice: true,
     }),
@@ -203,12 +199,12 @@ test('P9 事实分档：n=0 用默认分支，n=1 直接用那条，n≥2 返回
 
 test('P9 事实分档：非 git 仓库降级、基线不存在拒绝、显式基线直接用', () => {
   const intent = decideWorktreeIntent({ request: requestOf({ worktree: true, worktreeBranch: 'feat/x' }), policy: 'auto' })
-  const degraded = decideWorktreeFacts({ intent, facts: { isRepo: false, reason: 'NOT_A_REPO' } })
+  const degraded = decideWorktreeFacts({ intent, facts: { isRepo: false, code: 'NOT_A_REPO', message: '不是仓库' } })
   assert.equal(degraded.action, 'degrade')
   assert.equal(degraded.hint, DEGRADE_HINT)
 
   const explicit = decideWorktreeIntent({ request: requestOf({ worktree: true, worktreeBranch: 'fix/x', worktreeBase: 'release' }), policy: 'auto' })
-  const missing = decideWorktreeFacts({ intent: explicit, facts: repoFacts({ recentBranches: [{ name: 'main' }] }), baseExists: false })
+  const missing = decideWorktreeFacts({ intent: explicit, facts: repoFacts({ recentBranches: [branchOf('main')] }), baseExists: false })
   assert.equal(missing.action, 'reject')
   assert.equal(missing.code, 'BASE_NOT_FOUND')
   assert.match(missing.error, /release/)

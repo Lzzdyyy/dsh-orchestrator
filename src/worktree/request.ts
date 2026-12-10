@@ -6,7 +6,7 @@
 //
 // 本模块只放纯映射与文案，交给 tools.ts（创建期）与 queue/worktree（派发期）共用，
 // 避免「工具层一套、派发层一套」两处口径（R11/R19 的来源）。
-import { branchNameLooksValid } from './service.ts'
+import { branchNameLooksValid, type RepoFacts } from './service.ts'
 import { text as trim } from '../util.ts'
 // 状态事实源在叶子模块（无依赖），这里 re-export 保持既有 import 路径可用。
 export {
@@ -311,28 +311,21 @@ export function decideWorktreeIntent({
  */
 export function decideWorktreeFacts({
   intent = {},
-  facts = {},
+  facts,
   baseExists,
   recentDays = 7,
 }: {
   intent?: { source?: string; base?: string; branch?: string }
-  facts?: {
-    isRepo?: boolean
-    reason?: unknown
-    recentBranches?: Array<{ name?: string }>
-    defaultBranch?: string
-    needsBranchChoice?: boolean
-    n?: number
-    suggestedBase?: string
-  }
+  facts?: RepoFacts
   baseExists?: boolean
   recentDays?: number
 } = {}): WorktreeFactsResult {
-  if (facts.isRepo !== true) {
+  // 事实形状的唯一真源是 worktree/probeRepo 的 `RepoFacts`（判别键 isRepo）；缺省按「不是仓库」降级。
+  if (facts === undefined || facts.isRepo !== true) {
     return {
       action: 'degrade',
       source: intent.source ?? 'default',
-      code: facts.reason ?? 'NOT_A_REPO',
+      code: facts?.code ?? 'NOT_A_REPO',
       hint: DEGRADE_HINT,
     }
   }

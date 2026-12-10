@@ -27,12 +27,21 @@ export interface GitState {
   ignoreProbe?: 'failed'
 }
 
+/** 清单里一条文件记录的落盘状态（生产值只有这几个，见 materializeFiles / materializeDocuments）。 */
+export type StageFileStatus =
+  | 'git-reference'   // git 仓库：只记引用，不复制
+  | 'unknown'         // git 探测不了：没复制也没判死
+  | 'saved'           // 复制进快照目录
+  | 'unstable'        // 复制期间源文件被改，没进快照
+  | 'missing-or-deleted'
+  | 'rejected'
+
 /** 阶段清单里的一条工作文件记录。 */
 export interface StageFileRecord {
   source: string
   origin: string
   path: string | null
-  status: string
+  status: StageFileStatus
   reason?: unknown
 }
 

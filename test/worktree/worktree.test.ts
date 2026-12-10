@@ -138,12 +138,12 @@ test('P9 probeRepo：非仓库 / 没装 git 都给可读分类', async () => {
   const service = createWorktreeService({ exec: notRepo.exec, now: () => NOW })
   const facts = await service.probeRepo('C:/plain')
   assert.equal(facts.isRepo, false)
-  assert.equal(facts.reason, 'NOT_A_REPO')
+  assert.equal(facts.code, 'NOT_A_REPO')
 
   const missing = fakeExec({ missing: true })
   const factsMissing = await createWorktreeService({ exec: missing.exec, now: () => NOW }).probeRepo('C:/plain')
   assert.equal(factsMissing.isRepo, false)
-  assert.equal(factsMissing.reason, 'GIT_MISSING')
+  assert.equal(factsMissing.code, 'GIT_MISSING')
   assert.match(String(factsMissing.message), /git/)
 })
 
@@ -170,6 +170,7 @@ test('P9 probeRepo：近 N 天分支统计、suggestedBase、多分支 needsBran
     ],
   })
   const factsMany = await createWorktreeService({ exec: many.exec, now: () => NOW }).probeRepo('C:/repo')
+  assert.equal(factsMany.isRepo, true)
   assert.equal(factsMany.n, 3)
   assert.equal(factsMany.needsBranchChoice, true)
   assert.equal(factsMany.suggestedBase, undefined)
@@ -888,7 +889,7 @@ test('P9 brief：brief 只留一次性参数；装依赖提示改由 W1 按 work
 
 test('P9 brief：隔离降级（不是 git 仓库）不给装依赖提示——仍在原工作树里跑', async () => {
   const target = tempDir()
-  const { db, tools } = await setupTools({ worktree: fakeServiceWithFacts({ isRepo: false, reason: 'NOT_A_REPO' }) })
+  const { db, tools } = await setupTools({ worktree: fakeServiceWithFacts({ isRepo: false, code: 'NOT_A_REPO' }) })
   await call(tools, 'task_create', sampleBrief({ title: '降级任务', goal: 'g', target, worktree: true, worktreeBranch: 'chore/degrade' }), {})
   const [task] = listTasks(db, { active: true })
   assert.equal(task.worktree_state, 'degraded')
@@ -926,7 +927,7 @@ test('P9 brief：重派隔离任务时 brief 仍是纯参数（装依赖归 W1�
 test('P9 task_create：非 git 目录 → 降级普通模式（不报错），cwd 仍是原 target', async () => {
   const target = tempDir()
   const { db, dispatcher, tools } = await setupTools({
-    worktree: fakeServiceWithFacts({ isRepo: false, reason: 'NOT_A_REPO' }),
+    worktree: fakeServiceWithFacts({ isRepo: false, code: 'NOT_A_REPO' }),
   })
   const text = await call(tools, 'task_create', sampleBrief({ title: '降级', goal: 'g', target, worktree: true, worktreeBranch: 'chore/degrade-2' }), {})
   assert.match(text, /已派发/)
@@ -1197,7 +1198,7 @@ test('P9 视图接线：task_status 隔离行、task_list「·隔离」、通知
 
 interface FakeFacts {
   isRepo?: boolean
-  reason?: string
+  code?: string
   repoRoot?: string
   defaultBranch?: string
   n?: number
@@ -1216,10 +1217,10 @@ function fakeServiceWithFacts(facts: FakeFacts = {}): FakeService {
     ...base,
     async probeRepo(dir: unknown): Promise<RepoFacts> {
       base.probeCalls.push(String(dir))
-      if (facts.isRepo === false) return { isRepo: false, reason: facts.reason ?? 'NOT_A_REPO', message: '不是仓库' }
+      if (facts.isRepo === false) return { isRepo: false, code: facts.code ?? 'NOT_A_REPO', message: '不是仓库' }
       return {
         isRepo: true,
-        repoRoot: facts.repoRoot,
+        repoRoot: facts.repoRoot ?? 'C:/repo',
         defaultBranch: facts.defaultBranch ?? 'main',
         head: 'abc1234',
         n: facts.n ?? 0,
