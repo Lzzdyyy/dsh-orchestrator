@@ -39,14 +39,26 @@ const PACK_WRITES = new Set(['pack-open', 'pack-install', 'pack-uninstall', 'pac
 const ROLES_READS = new Set(['roles-snapshot', 'roles-catalog'])
 const ROLES_WRITES = new Set(['roles-save'])
 
-/** 协调者状态（快照/重派归属用；只读子集）。 */
-export interface HostRouteCoordinatorStatus {
-  id?: string
-  ids?: string[]
-  live?: boolean
-  anyLive?: boolean
-  coordinators?: unknown
+/** 协调者名单里的一个成员（面板「协调者 N」/「本会话退出」用；`live:null` = 这份装配没给成员状态）。 */
+export interface CoordinatorStatusMember {
+  id: string
+  primary: boolean
+  live: boolean | null
 }
+
+/**
+ * 协调者状态投影（**唯一声明**：`index.ts#coordinatorStatus` 生产，工具/面板/宿主路由共用）。
+ * 判别 `live` = 主协调者是否在线（面板「主会话在线/已失效」用它）；`anyLive` = 名单里**任一**在线
+ * （副协调者在跑也算可用，`task_*` 的失效提示用它）。`ids` 是名单本身——离线也要能读到；老装配只给
+ * 单值 `id` 时由 `coordinatorIdsOf` 归一（唯一的兜底处，不要在各消费点重写）。
+ */
+export type CoordinatorStatus =
+  | { live: true; id?: string; ids?: string[]; anyLive?: boolean; coordinators?: CoordinatorStatusMember[] }
+  | { live: false; id?: string; ids?: string[]; anyLive?: boolean; coordinators?: CoordinatorStatusMember[] }
+
+/** 协调者名单（唯一归一入口：`ids` 优先，老装配只有单值 `id` 时退化成单元素名单）。 */
+export const coordinatorIdsOf = (status: CoordinatorStatus): string[] =>
+  status.ids ?? (status.id === undefined ? [] : [status.id])
 
 /** 上下文观测快照（0.25.0 只读诊断缓存）。 */
 export interface HostRouteContextSnapshot {
@@ -151,7 +163,7 @@ export interface HostRoutePackPanel {
 /** `createHostRoute` 的装配依赖。 */
 export interface HostRouteDeps {
   db: DatabaseSync
-  coordinatorStatus?: () => HostRouteCoordinatorStatus
+  coordinatorStatus?: () => CoordinatorStatus
   openMain?: () => Promise<HostRouteOpenMainResult | null | undefined>
   adoptSession?: (input: { sessionId: string }) => Promise<MainSessionCoordinatorResult | null | undefined>
   dropCoordinator?: (input: { sessionId: string }) => Promise<MainSessionCoordinatorResult | null | undefined>
@@ -288,6 +300,8 @@ export function createHostRoute({
   const packDedupe = createRequestDedupe({ max: 200 })
   // 角色保存的请求级幂等：重复点击/网络重发不该整表写两次（键只含 endpoint + 会话 id）。
   const rolesDedupe = createRequestDedupe({ max: 200 })
+  // 协调者状态的唯一读取口：没装配（老装配/测试）按「名单为空」降级，不伪造在线。
+  const coordinator = (): CoordinatorStatus => coordinatorStatus?.() ?? { live: false, ids: [] }
   // 官方 Team 板：读失败也只降级（快照是面板的轮询入口，不能因为一块只读分区 500）。
   const boardSnapshot = () => {
     if (typeof teamBoard !== 'function') {
@@ -302,7 +316,7 @@ export function createHostRoute({
     }
   }
   const snapshot = () => {
-    const status = coordinatorStatus?.() ?? {}
+    const status = coordinator()
     const at = now()
     // 上下文观测（0.25.0，只读诊断）：打开主会话时算过一次，这里只读内存缓存。
     // 注意：**面板不常驻渲染压力/阈值**（用户明确要求），这些字段只给诊断与未来 UI 用。
@@ -334,18 +348,16 @@ export function createHostRoute({
     const tasks = [...activeTasks, ...listHistoryTasks(db, limit)]
     // 0.36.0 多协调者：`mainSession.id` 仍是**主协调者**（面板「主会话在线/已失效」沿用它），
     // 另下发整份名单与每个成员的在线状态，供面板渲染「协调者 N」与「本会话退出」。
-    const ids = Array.isArray(status.ids) ? status.ids : (status.id === undefined ? [] : [status.id])
-    const coordinators = Array.isArray(status.coordinators)
-      ? status.coordinators
-      : ids.map((id, index) => ({ id, primary: index === 0, live: null }))
+    const ids = coordinatorIdsOf(status)
+    const coordinators = status.coordinators ?? ids.map((id, index) => ({ id, primary: index === 0, live: null }))
     return {
       ok: true,
       at,
       mainSession: {
         id: status.id ?? null,
         ids,
-        live: status.live === true,
-        anyLive: status.anyLive === true || status.live === true,
+        live: status.live,
+        anyLive: status.anyLive === true || status.live,
         coordinators,
         // 观测字段（诊断用；客户端不渲染成常驻元素）。
         context,
@@ -502,8 +514,7 @@ export function createHostRoute({
       // 客户端面板闸门：只回答「这个会话是不是协调者」，不写台账、不建会话。
       // 0.36.0：判定 = 会话 ∈ 协调者名单（主/副协调者一视同仁）；响应形状保持 `{ ok, isMain }`，
       // 客户端 gate.js 的三角色语义不变（因此客户端侧零改动就能让所有协调者看到「任务」入口）。
-      const status = coordinatorStatus?.() ?? {}
-      const ids = Array.isArray(status.ids) ? status.ids : (status.id === undefined ? [] : [status.id])
+      const ids = coordinatorIdsOf(coordinator())
       const sessionId = typeof body?.sessionId === 'string' ? body.sessionId : ''
       return json({ ok: true, isMain: isCoordinator(sessionId, ids), coordinatorCount: ids.length }, 200)
     }

@@ -125,13 +125,18 @@ export function planStatusLine(task: unknown): string | undefined {
   return PLAN_STATUS_LINES[planStateOf(task)] ?? PLAN_STATUS_LINES.none
 }
 
-/** 批准前置判定的结果（拒绝时带错误码与当前计划状态）。 */
-export interface PlanApproveGateResult {
-  ok: boolean
-  already?: boolean
-  code?: string
-  planState?: PlanState
-}
+/** 批准前置判定的拒绝码（`task_message` 的 toolFailure 文案按它取）。 */
+export type PlanApproveCode =
+  | 'PLAN_APPROVE_NOT_PLAN'
+  | 'PLAN_APPROVE_NO_BLOCKED'
+  | 'PLAN_APPROVE_NOT_WAITING'
+  | 'PLAN_APPROVE_NO_PLAN_PATH'
+
+/** 批准前置判定的结果：可批（首批准 / 幂等重批）或拒绝（带错误码与当前计划状态）。 */
+export type PlanApproveGateResult =
+  | { ok: true; already: false; planState: PlanState }
+  | { ok: true; already: true; planState: 'approved' }
+  | { ok: false; code: PlanApproveCode; planState?: PlanState }
 
 /**
  * 显式批准的前置判定（纯函数，tools.js 与测试共用，拒绝时不动任何运行期/台账状态）。
@@ -157,7 +162,7 @@ export function planApproveGate(task: unknown): PlanApproveGateResult {
   if (typeof view.plan_path !== 'string' || view.plan_path === '') {
     return { ok: false, code: 'PLAN_APPROVE_NO_PLAN_PATH', planState: state }
   }
-  return { ok: true, planState: state }
+  return { ok: true, already: false, planState: state }
 }
 
 /** `recordApproval` 的入参。 */

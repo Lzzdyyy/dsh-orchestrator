@@ -19,6 +19,8 @@ import { ensureArtifactDirectory } from './artifact/store.ts'
 import { canTransition, statusLabel } from './state.ts'
 import { panelFailure } from './action-errors.ts'
 import type { PanelFailure } from './action-errors.ts'
+import { coordinatorIdsOf } from './host-route.ts'
+import type { CoordinatorStatus } from './host-route.ts'
 // P0-2/P0-3：面板「追加」与 task_message 同口径——判定走 write/gate 门面（共用同一份判定 + 内存占位），
 // 面板重派（retry）同样必须在建任务前判写域（以前这里完全绕过）。
 import { decideFollowup } from './write/gate.ts'
@@ -66,13 +68,6 @@ export interface PanelLogger {
   log?: (event: string, fields?: Record<string, unknown>) => unknown
 }
 
-/** 面板读取的协调者状态（只读子集；`ids`/`id` 供重派归属判定）。 */
-export interface PanelCoordinatorStatus {
-  id?: string
-  live?: boolean
-  ids?: string[]
-}
-
 /** 面板动作依赖的派发器子集（与队列/工具共用同一实例）。 */
 export interface PanelDispatcher {
   send(target: string, message: string, signal: AbortSignal | undefined, targetDir: string | undefined, taskId: string | undefined, readOnly: boolean | undefined, objective: string | undefined, access: string | undefined, options?: SendOptions): Promise<unknown>
@@ -99,7 +94,7 @@ export interface PanelActionsDeps {
   dispatcher: PanelDispatcher
   queue: Pick<QueueHandle, 'remove' | 'pump' | 'enqueueAndPump'>
   config?: PanelConfig
-  coordinatorStatus?: () => PanelCoordinatorStatus
+  coordinatorStatus?: () => CoordinatorStatus
   logger?: PanelLogger
   goalBridge?: PanelGoalBridge
   cleanupWorktree?: (task?: unknown) => unknown
@@ -232,7 +227,7 @@ export function createPanelActions({
     } catch { /* 取不到就走下面的回落 */ }
     return defaultDir()
   }
-  const current = (): PanelCoordinatorStatus => typeof coordinatorStatus === 'function' ? coordinatorStatus() : { id: undefined, live: true }
+  const current = (): CoordinatorStatus => typeof coordinatorStatus === 'function' ? coordinatorStatus() : { live: false, ids: [] }
   // 正文读取器（P1）：细节接口按需冷读宿主会话日志；没装配时一律按摘要降级（不报错）。
   const readBody = (task: Task) => resolveLastMessage(task.last_message, { body: bodySource, sessionId: task.session_id ?? undefined })
   // P2-4（D6）：官方 Team 板关联视图。读失败只让这一块消失，不能让抽屉 500。
@@ -541,7 +536,7 @@ export function createPanelActions({
         // 0.36.0：重派沿用原任务的协调者归属（同一次需求的延续）；创建者已不在名单时才回落主协调者。
         coordinatorSession: (() => {
           const owner = task.coordinator_session
-          const ids = Array.isArray(status.ids) ? status.ids : []
+          const ids = coordinatorIdsOf(status)
           return typeof owner === 'string' && ids.includes(owner) ? owner : (status.id ?? owner)
         })(),
       }))

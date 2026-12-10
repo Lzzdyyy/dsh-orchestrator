@@ -6,7 +6,7 @@ import type { PanelActions, PanelDispatcher, PanelGoalBridge, PanelLogger } from
 import { createWorkbench } from '../workbench.ts'
 import type { ScheduleHost, Workbench } from '../workbench.ts'
 import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from '../host-route.ts'
-import type { HostRouteContextSnapshot, HostRouteCoordinatorStatus, HostRouteOpenMainResult } from '../host-route.ts'
+import type { CoordinatorStatus, HostRouteContextSnapshot, HostRouteOpenMainResult } from '../host-route.ts'
 import type { QueueHandle } from '../queue.ts'
 import type { ConfigShape } from '../config.ts'
 import type { LastMessageBodyPort } from '../last-message.ts'
@@ -59,7 +59,7 @@ export interface PanelWiringDeps {
   warnings: (message: string) => void
   dispatcher: PanelDispatcher
   queue: Pick<QueueHandle, 'remove' | 'pump' | 'enqueueAndPump'>
-  coordinatorStatus: () => HostRouteCoordinatorStatus
+  coordinatorStatus: () => CoordinatorStatus
   goalBridge?: PanelGoalBridge
   cleanupWorktree?: (task?: unknown) => unknown
   teamBoard: TeamBoardWiring['teamBoard']

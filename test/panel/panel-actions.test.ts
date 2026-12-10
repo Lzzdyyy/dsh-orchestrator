@@ -8,7 +8,8 @@ import {
 import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
 import type { TaskStatus } from '../../src/status-facts.ts'
 import { createPanelActions } from '../../src/panel-actions.ts'
-import type { PanelActions, PanelConfig, PanelCoordinatorStatus, PanelDispatcher } from '../../src/panel-actions.ts'
+import type { PanelActions, PanelConfig, PanelDispatcher } from '../../src/panel-actions.ts'
+import type { CoordinatorStatus } from '../../src/host-route.ts'
 import type { QueueHandle } from '../../src/queue.ts'
 import { resolveMessageBody } from '../../src/message-body.ts'
 import { __resetHolds, isWriteHeld } from '../../src/write/hold.ts'
@@ -93,7 +94,7 @@ interface SetupOptions {
   defaultCwd?: string
   artifactCwd?: string
   config?: PanelConfig
-  coordinatorStatus?: () => PanelCoordinatorStatus
+  coordinatorStatus?: () => CoordinatorStatus
   teamBoard?: (task: Task) => unknown
   goalBridge?: { clear?: (taskId: unknown, sessionId: unknown) => unknown; complete?: (taskId: unknown, sessionId: unknown) => unknown }
   cleanupWorktree?: (task?: unknown) => unknown

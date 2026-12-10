@@ -29,6 +29,7 @@ import {
   PLAN_STATE_LABEL, PLAN_STATES, PLAN_FIRST_DETAIL, EXIT_PLAN_MODE_DENIAL, UNAPPROVED_PLAN_STATES,
   planApproveGate, planListMarker, planStatusLine, dispatchReadOnly,
 } from '../../src/plan-mode.ts'
+import type { PlanApproveGateResult } from '../../src/plan-mode.ts'
 import { __resetHolds, isWriteHeld, writeHoldCount } from '../../src/write/hold.ts'
 import { tempDir, sampleBrief, markDone, clientSource, asConfig, asDispatcher } from '../helpers.ts'
 import type { ConfigShape } from '../../src/config.ts'
@@ -77,12 +78,13 @@ test('P8 计划状态映射：六值 = 四态 + none/rejected；列表只标未�
 
 test('P0-4 planApproveGate：四条前置（计划任务 / 已交回 blocked / 停在等你确认 / 计划已落盘）', () => {
   const base = { id: 't-1', plan_first: true, status: 'waiting_user', plan_state: 'waiting_user', plan_path: 'C:/ws/reports/plans/x.md' }
+  const codeOf = (result: PlanApproveGateResult): string | undefined => (result.ok === true ? undefined : result.code)
   assert.deepEqual(planApproveGate({ ...base, plan_first: false, plan_state: 'none' }), { ok: false, code: 'PLAN_APPROVE_NOT_PLAN' })
-  assert.equal(planApproveGate({ ...base, plan_state: 'planning' }).code, 'PLAN_APPROVE_NO_BLOCKED')
-  assert.equal(planApproveGate({ ...base, plan_state: 'revising' }).code, 'PLAN_APPROVE_NOT_WAITING')
-  assert.equal(planApproveGate({ ...base, status: 'running' }).code, 'PLAN_APPROVE_NOT_WAITING')
-  assert.equal(planApproveGate({ ...base, plan_path: null }).code, 'PLAN_APPROVE_NO_PLAN_PATH')
-  assert.deepEqual(planApproveGate(base), { ok: true, planState: 'waiting_user' })
+  assert.equal(codeOf(planApproveGate({ ...base, plan_state: 'planning' })), 'PLAN_APPROVE_NO_BLOCKED')
+  assert.equal(codeOf(planApproveGate({ ...base, plan_state: 'revising' })), 'PLAN_APPROVE_NOT_WAITING')
+  assert.equal(codeOf(planApproveGate({ ...base, status: 'running' })), 'PLAN_APPROVE_NOT_WAITING')
+  assert.equal(codeOf(planApproveGate({ ...base, plan_path: null })), 'PLAN_APPROVE_NO_PLAN_PATH')
+  assert.deepEqual(planApproveGate(base), { ok: true, already: false, planState: 'waiting_user' })
   assert.deepEqual(planApproveGate({ ...base, plan_state: 'approved' }), { ok: true, already: true, planState: 'approved' })
 })
 

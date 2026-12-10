@@ -7,6 +7,7 @@ import {
 import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
 import type { TaskStatus } from '../../src/status-facts.ts'
 import { reconcileOrphans, createStartupReconciler, reconcileSummary } from '../../src/reconcile.ts'
+import type { ReconcileOrphansResult } from '../../src/reconcile.ts'
 import { createDispatcher } from '../../src/dispatch.ts'
 import type { SubagentsService } from '../../src/dispatch/parent.ts'
 import { createAutoResumer } from '../../src/auto-resume.ts'
@@ -25,6 +26,14 @@ const foundOf = <T>(value: T | undefined, message = '期望值应存在'): T => 
   assert.ok(value, message)
   return value
 }
+
+/** 跑过的那支（有扫描载荷）；跳过两支由 `skippedOf` 断言原因。 */
+const ranOf = (result: ReconcileOrphansResult): Extract<ReconcileOrphansResult, { count: number }> => {
+  assert.equal('skipped' in result, false, '期望对账真的跑过（不是跳过）')
+  return result as Extract<ReconcileOrphansResult, { count: number }>
+}
+const skippedOf = (result: ReconcileOrphansResult): 'nothing-active' | 'no-coordinator' | undefined =>
+  'skipped' in result ? result.skipped : undefined
 
 const setup = async (): Promise<{ db: DatabaseSync; running: (title: string, sessionId: string, coordinatorSession?: string) => Task }> => {
   const db = await openLedger(tempDir())
@@ -46,7 +55,7 @@ test('catalog 里查不到 → orphaned；live 的 running 保持；waiting 查�
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorSessionId: 's-1', isLive: id => id === 'c-1',
   })
-  assert.deepEqual(new Set(result.ids), new Set([gone.id, waiting.id]))
+  assert.deepEqual(new Set(ranOf(result).ids), new Set([gone.id, waiting.id]))
   assert.equal(getTask(db, alive.id).status, 'running')
   assert.equal(getTask(db, gone.id).status, 'orphaned')
   assert.equal(getTask(db, waiting.id).status, 'orphaned')
@@ -65,7 +74,7 @@ test('running 不 live：catalog 有也标 orphaned；waiting 不 live 保持（
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorSessionId: 's-1', isLive: () => false,
   })
-  assert.deepEqual(result.ids, [ghost.id])
+  assert.deepEqual(ranOf(result).ids, [ghost.id])
   assert.equal(getTask(db, ghost.id).status, 'orphaned')
   assert.match(String(getTask(db, ghost.id).error), /没有在运行的回合/)
   assert.equal(getTask(db, waiting.id).status, 'waiting_auth')
@@ -82,7 +91,7 @@ test('catalog 读取失败：只 warn，不把 live 的 running 和 waiting 判�
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorSessionId: 's-1', isLive: () => true, onWarn: message => warnings.push(message),
   })
-  assert.equal(result.count, 0)
+  assert.equal(ranOf(result).count, 0)
   assert.match(warnings[0], /目录读取失败/)
   assert.equal(getTask(db, task.id).status, 'running')
   assert.equal(getTask(db, waiting.id).status, 'waiting_user')
@@ -102,7 +111,7 @@ test('dispatcher.catalog 抛错（派发后端不可用口径）：走不可用�
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorSessionId: 's-1', isLive: () => true, onWarn: message => warnings.push(message),
   })
-  assert.equal(result.count, 0)
+  assert.equal(ranOf(result).count, 0)
   assert.equal(getTask(db, task.id).status, 'running')
   assert.ok(warnings.some(message => /目录读取失败/.test(message)))
   db.close()
@@ -113,7 +122,7 @@ test('未绑定协调者：跳过对账', async () => {
   const task = running('任务', 'c-1')
   const dispatcher = { catalog: async () => [] }
   const result = await reconcileOrphans({ db, dispatcher, coordinatorSessionId: undefined })
-  assert.equal(result.skipped, 'no-coordinator')
+  assert.equal(skippedOf(result), 'no-coordinator')
   assert.equal(getTask(db, task.id).status, 'running')
   db.close()
 })
@@ -134,7 +143,7 @@ test('0.36.0 多协调者：各协调者名下的子会话只拿自己那份目�
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorIds: ['s-main', 's-side', 's-dead'], isLive: () => true,
   })
-  assert.deepEqual(result.ids, [gone.id], '只把自己那份目录里也没有的标 orphaned')
+  assert.deepEqual(ranOf(result).ids, [gone.id], '只把自己那份目录里也没有的标 orphaned')
   assert.equal(getTask(db, byMain.id).status, 'waiting_user')
   assert.equal(getTask(db, bySide.id).status, 'waiting_user')
   assert.equal(getTask(db, gone.id).status, 'orphaned')
@@ -155,7 +164,7 @@ test('0.36.0 多协调者：单个协调者目录读不到只降级这一份，�
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorIds: ['s-main', 's-side'], isLive: () => true, onWarn: message => warnings.push(message),
   })
-  assert.deepEqual(result.ids, [])
+  assert.deepEqual(ranOf(result).ids, [])
   assert.equal(getTask(db, bySide.id).status, 'waiting_user')
   assert.ok(warnings.some(message => /继续按其余协调者对账/.test(message)))
   db.close()
@@ -178,7 +187,7 @@ test('0.36.0 多协调者：目录判定按任务自己的协调者归属——o
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorIds: ['s-main', 's-side'], isLive: () => true,
   })
-  assert.deepEqual(result.ids, [reallyGone.id], '只有「自己那份目录可读且查不到」的任务才算会话丢失')
+  assert.deepEqual(ranOf(result).ids, [reallyGone.id], '只有「自己那份目录可读且查不到」的任务才算会话丢失')
   assert.equal(getTask(db, unreadableOwner.id).status, 'waiting_user')
   assert.equal(getTask(db, removedOwner.id).status, 'waiting_user')
   assert.equal(getTask(db, reallyGone.id).status, 'orphaned')
@@ -199,7 +208,7 @@ test('live 的 running 只信活跃性：目录里查不到也不假续跑、不
       return { handled: true, action: 'auto-resumed', task: input.task }
     },
   })
-  assert.deepEqual(result.ids, [])
+  assert.deepEqual(ranOf(result).ids, [])
   assert.equal(resumeCalls.length, 0, 'live 的 running 不触发续跑')
   assert.equal(getTask(db, live.id).status, 'running')
   db.close()
@@ -214,7 +223,7 @@ test('已交付待收集（delivery_pending）不参与对账：保持 running�
   const result = await reconcileOrphans({
     db, dispatcher: { catalog: async () => [] }, coordinatorSessionId: 's-1', isLive: () => false,
   })
-  assert.deepEqual(result.ids, [], '交付自述已落库的任务不标会话丢失')
+  assert.equal(skippedOf(result), 'nothing-active', '交付自述已落库的任务不标会话丢失')
   assert.equal(getTask(db, collecting.id).status, 'running')
   db.close()
 })
@@ -227,7 +236,7 @@ test('没有活跃任务时不读 catalog', async () => {
     dispatcher: { catalog: async () => { called = true; return [] } },
     coordinatorSessionId: 's-1',
   })
-  assert.equal(result.skipped, 'nothing-active')
+  assert.equal(skippedOf(result), 'nothing-active')
   assert.equal(called, false)
   db.close()
 })
@@ -252,9 +261,9 @@ test('S2 仅 running 参与活跃性对账：waiting_dep / waiting_* / 终态都
   const result = await reconcileOrphans({
     db, dispatcher, coordinatorSessionId: 's-1', isLive: () => false, // 全部不 live
   })
-  assert.deepEqual(result.ids, [ghost.id])
-  assert.equal(result.tasks.length, 1)
-  assert.equal(result.tasks[0].id, ghost.id)
+  assert.deepEqual(ranOf(result).ids, [ghost.id])
+  assert.equal(ranOf(result).tasks.length, 1)
+  assert.equal(ranOf(result).tasks[0].id, ghost.id)
   assert.equal(getTask(db, ghost.id).status, 'orphaned')
   assert.equal(getTask(db, ghost.id).error, '进程重启后子会话没有在运行的回合（可重建）')
   for (const task of [waitingUser, waitingAuth, finished, waitingDep]) {
@@ -272,13 +281,12 @@ test('S2 重复启动幂等：第二次对账不重复标记、不改死因', as
   const ghost = running('幽灵', 'c-1')
   const dispatcher = { catalog: async () => [] }
   const first = await reconcileOrphans({ db, dispatcher, coordinatorSessionId: 's-1', isLive: () => false })
-  assert.equal(first.count, 1)
+  assert.equal(ranOf(first).count, 1)
   const marked = getTask(db, ghost.id)
   assert.equal(marked.status, 'orphaned')
   const firstError = marked.error
   const second = await reconcileOrphans({ db, dispatcher, coordinatorSessionId: 's-1', isLive: () => false })
-  assert.equal(second.count, 0)
-  assert.deepEqual(second.ids, [])
+  assert.equal(skippedOf(second), 'nothing-active')
   assert.equal(getTask(db, ghost.id).status, 'orphaned')
   assert.equal(getTask(db, ghost.id).error, firstError)
   db.close()
@@ -300,7 +308,7 @@ test('S2 孤儿收口：标记 orphaned 后清 goal、强清写占位、按档�
     cleanupWorktree: task => cleaned.push(task.id ?? ''),
   })
   const result = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
-  assert.equal(result.count, 1)
+  assert.equal(ranOf(result).count, 1)
   assert.equal(getTask(db, ghost.id).status, 'orphaned')
   assert.deepEqual(goals, [ghost.id], 'orphaned 是终态，平台 goal 要收口')
   assert.deepEqual(holds, [ghost.id], '内存写占位也要放掉')
@@ -327,8 +335,8 @@ test('S2 汇总通知：一次只发一条，列出本轮全部孤儿任务', as
     labelFor: task => String(recordOf(task).title ?? ''),
   })
   const result = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
-  assert.equal(result.count, 2)
-  assert.equal(recordOf(result.summary).delivered, true)
+  assert.equal(ranOf(result).count, 2)
+  assert.equal(recordOf(ranOf(result).summary).delivered, true)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].items.length, 2)
   assert.deepEqual(calls[0].items.map(item => item.taskId).sort(), [first.id, second.id].sort())
@@ -361,15 +369,15 @@ test('S2 汇总被跳过时保留待发，协调者加载后补发一次、不�
     notifier,
   })
   const first = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
-  assert.equal(first.count, 1)
-  assert.equal(recordOf(first.summary).delivered, false)
+  assert.equal(ranOf(first).count, 1)
+  assert.equal(recordOf(ranOf(first).summary).delivered, false)
   assert.equal(calls.length, 1)
   assert.equal(reconciler.pendingCount(), 1)
 
   deliverable = true
   // 第二次对账：任务已不是 running，但上一次的汇总要补发。
   const second = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
-  assert.equal(second.count, 0)
+  assert.equal(skippedOf(second), 'nothing-active')
   assert.equal(recordOf(second.summary).delivered, true)
   assert.equal(calls.length, 2)
   assert.match(String(calls[1]), /启动对账：1 个任务/)
@@ -377,7 +385,7 @@ test('S2 汇总被跳过时保留待发，协调者加载后补发一次、不�
 
   // 第三次：没有新孤儿也没有待发，不再发。
   const third = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
-  assert.equal(third.count, 0)
+  assert.equal(skippedOf(third), 'nothing-active')
   assert.equal(calls.length, 2)
   db.close()
 })
@@ -450,8 +458,8 @@ test('B（重启）：模拟重启发现孤儿 → 自动续跑同一会话一�
     isLive: () => false,
     autoResume: input => f.autoResumer.autoResume(input),
   })
-  assert.deepEqual(result.ids, [], '自动续跑成立时不再标 orphaned')
-  assert.deepEqual(result.resumed, [f.task.id])
+  assert.deepEqual(ranOf(result).ids, [], '自动续跑成立时不再标 orphaned')
+  assert.deepEqual(ranOf(result).resumed, [f.task.id])
   // 投递是后台完成的（结算/对账不等它）：等投递落库再断言审计与通知，别靠微任务顺序。
   await waitUntil(() => f.logs.some(([event]) => event === 'task.auto-resume'), { label: '续跑投递完成' })
   const after = getTask(f.db, f.task.id)
@@ -476,8 +484,8 @@ test('B（重启）：预算已用尽 → 落 waiting_user（不标 orphaned）�
     isLive: () => false,
     autoResume: input => f.autoResumer.autoResume(input),
   })
-  assert.deepEqual(result.ids, [])
-  assert.deepEqual(result.paused, [f.task.id])
+  assert.deepEqual(ranOf(result).ids, [])
+  assert.deepEqual(ranOf(result).paused, [f.task.id])
   assert.equal(f.sends.length, 0, '预算用尽不再投递')
   const after = getTask(f.db, f.task.id)
   assert.equal(after.status, 'waiting_user')
@@ -496,7 +504,7 @@ test('B（重启）：不可续跑（检出已清理）→ 仍标 orphaned（保
     isLive: () => false,
     autoResume: input => f.autoResumer.autoResume(input),
   })
-  assert.deepEqual(result.ids, [f.task.id])
+  assert.deepEqual(ranOf(result).ids, [f.task.id])
   assert.equal(getTask(f.db, f.task.id).status, 'orphaned')
   assert.equal(f.sends.length, 0)
   f.db.close()
@@ -512,7 +520,7 @@ test('B（重启）：不注入 autoResume = 旧口径（全部标 orphaned，�
     labelFor: task => String(recordOf(task).title ?? ''),
   })
   const result = await reconciler.reconcile({ coordinatorSessionId: 's-1' })
-  assert.equal(result.count, 1)
+  assert.equal(ranOf(result).count, 1)
   assert.equal(getTask(f.db, f.task.id).status, 'orphaned')
   f.db.close()
 })

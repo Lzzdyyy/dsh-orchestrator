@@ -70,9 +70,12 @@ export interface MainSessionAgentsService {
   get?: (id: unknown) => MainSessionAgent | undefined
 }
 
-/** `sessionController.create` 的返回值。 */
+/**
+ * `sessionController.create` 的返回值（成功载荷：`sessionId` 必填；宿主回执缺 id 时
+ * 调用点各自走 `create-failed`/`ADOPT_CREATE_FAILED`，不再等类型层提醒）。
+ */
 export interface MainSessionCreated {
-  sessionId?: string
+  sessionId: string
   agentPreset?: string
 }
 

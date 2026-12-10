@@ -85,21 +85,16 @@ export interface ReconcileOrphansOptions {
   autoResume?: ReconcileAutoResume
 }
 
-export interface ReconcileOrphansResult {
-  count: number
-  ids: string[]
-  tasks: Task[]
-  skipped?: 'nothing-active' | 'no-coordinator'
-  resumed?: string[]
-  paused?: string[]
-  summary?: unknown
-}
+/** 对账结果：跳过（没有可查的任务 / 没有协调者）不带扫描载荷；跑过时给孤儿清单。`summary` 两支都可能挂（补发上一轮待发汇总）。 */
+export type ReconcileOrphansResult =
+  | { skipped: 'nothing-active' | 'no-coordinator'; summary?: unknown }
+  | { count: number; ids: string[]; tasks: Task[]; resumed?: string[]; paused?: string[]; summary?: unknown }
 
 export async function reconcileOrphans({
   db, dispatcher, coordinatorSessionId, coordinatorIds, isLive, logger, onWarn = () => {}, autoResume,
 }: ReconcileOrphansOptions): Promise<ReconcileOrphansResult> {
   const active = listTasks(db).filter(needsCheck)
-  if (active.length === 0) return { count: 0, ids: [], tasks: [], skipped: 'nothing-active' }
+  if (active.length === 0) return { skipped: 'nothing-active' }
   // 0.36.0 多协调者：每个成员各读一份 catalog，按**任务自己的协调者**归属判定——副协调者派出的子会话
   // 不在主协调者的目录里，拿别人的目录当证据会误判（多 owner 并集同样不能当「查不到」的证据）。
   // 兼容旧调用方（只传单个 coordinatorSessionId）。
@@ -108,7 +103,7 @@ export async function reconcileOrphans({
     : (coordinatorSessionId === undefined ? [] : [coordinatorSessionId])
   if (owners.length === 0) {
     onWarn('dsh-orchestrator: 未绑定协调者会话，跳过子会话可达性对账')
-    return { count: 0, ids: [], tasks: [], skipped: 'no-coordinator' }
+    return { skipped: 'no-coordinator' }
   }
 
   // owner → 子会话 id 集合；值为 undefined 表示这一份目录读不到（无法判定，不是「查不到」）。
@@ -260,11 +255,10 @@ export function reconcileSummary(tasks: unknown, {
   ].join('\n')
 }
 
-/** 汇总投递的结果（`delivered` 决定是否清空待发队列）。 */
-export interface ReconcileFlushResult {
-  delivered: boolean
-  reason?: string | null
-}
+/** 汇总投递的结果（`delivered` 决定是否清空待发队列；未送达只给四种可枚举原因）。 */
+export type ReconcileFlushResult =
+  | { delivered: true }
+  | { delivered: false; reason: 'empty' | 'no-notifier' | 'send-failed' | null }
 
 export interface ReconcileNotifier {
   summary?: (items: Array<Record<string, unknown>>, text: string | null) => unknown
@@ -366,7 +360,8 @@ export function createStartupReconciler({
     const record = recordOf(outcome)
     const reason = record?.reason ?? (record?.skipped === true ? 'skipped' : (record?.delivered === false ? null : 'unknown'))
     log('task.reconcile.summary-pending', { count: pending.length, reason })
-    return { delivered: false, reason: typeof reason === 'string' ? reason : null }
+    // 通知层的原因可能是任意文本（含 skipped 的说明）：对外只收成「这次没送达」。
+    return { delivered: false, reason: typeof reason === 'string' ? 'send-failed' : null }
   }
 
   const flushSummary = (): Promise<ReconcileFlushResult> => {
@@ -383,12 +378,14 @@ export function createStartupReconciler({
     const result = await reconcileOrphans({
       db, dispatcher, coordinatorSessionId, coordinatorIds, isLive, logger, onWarn, autoResume,
     })
-    if (Array.isArray(result.tasks) && result.tasks.length > 0) {
+    // 跳过（没任务/没协调者）时没有扫描载荷；待发汇总仍要按下面同一判据补发。
+    const ran = 'skipped' in result ? undefined : result
+    if (ran !== undefined && ran.tasks.length > 0) {
       const known = new Set(pending.map(task => task.id))
-      for (const task of result.tasks) if (!known.has(task.id)) pending.push(task)
+      for (const task of ran.tasks) if (!known.has(task.id)) pending.push(task)
       // G1：孤儿是终态，清掉平台 goal；agent 此时通常已不在注册表，桥只收口台账镜像。
       // S10' / P9：写占位与检出也按同一份释放计划收口（可写根已在 reconcileOrphans 里放过）。
-      for (const task of result.tasks) {
+      for (const task of ran.tasks) {
         try {
           applyReleasePlan(planRelease(task, task.status), {
             writeHold: op => releaseWriteHold(op.taskId),
@@ -403,7 +400,8 @@ export function createStartupReconciler({
         }
       }
     }
-    if (result.tasks.length > 0 || pending.length > 0) {
+    // 跳过的那轮也要补发上一轮没送出去的汇总（待发是进程内事实，不随扫描范围清空）。
+    if ((ran !== undefined && ran.tasks.length > 0) || pending.length > 0) {
       result.summary = await flushSummary()
     }
     return result

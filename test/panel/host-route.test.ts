@@ -353,6 +353,36 @@ test('session-role：只有单值 id 的旧装配也按单元素名单判定；�
   db.close()
 })
 
+// 线格式基线：协调者状态收窄前先钉死三处响应体的字节（键顺序 + 字段集合 + 取值）。
+test('线格式快照：session-role / main-nav-ack 响应体与 mainSession 投影逐字固定', async () => {
+  const db = await openLedger(tempDir())
+  const coordinators = [
+    { id: 's-main', primary: true, live: true },
+    { id: 's-side', primary: false, live: false },
+  ]
+  const handler = createHostRoute({
+    db,
+    coordinatorStatus: () => ({ id: 's-main', ids: ['s-main', 's-side'], live: true, anyLive: true, coordinators }),
+    mainNav: {
+      read: () => null,
+      ack: ({ id } = {}) => (String(id ?? '') === 'nav-1'
+        ? { cleared: true, kind: 'notice', sessionId: null }
+        : { cleared: false }),
+    },
+  })
+  const role = await handler(request({ endpoint: 'session-role', sessionId: 's-side' }))
+  assert.equal(JSON.stringify(await jsonOf(role)), '{"ok":true,"isMain":true,"coordinatorCount":2}')
+  assert.equal(JSON.stringify(await jsonOf(handler(request({ endpoint: 'main-nav-ack', id: 'nav-1', ok: true })))),
+    '{"ok":true,"cleared":true}')
+  assert.equal(JSON.stringify(await jsonOf(handler(request({ endpoint: 'main-nav-ack', id: 'nav-x', ok: true })))),
+    '{"ok":true,"cleared":false}')
+  const body = await snapshotOf(handler(request({ endpoint: 'snapshot' })))
+  assert.equal(JSON.stringify(body.mainSession),
+    '{"id":"s-main","ids":["s-main","s-side"],"live":true,"anyLive":true,'
+    + '"coordinators":[{"id":"s-main","primary":true,"live":true},{"id":"s-side","primary":false,"live":false}],"context":null}')
+  db.close()
+})
+
 // t-a79e12d8：客户端只能通过轮询拿到「要不要跳到新主会话」这条待办（服务端不假装能导航）。
 test('adopt-session：回传 ids/primary/added（多协调者加入语义）；空 sessionId 409', async () => {
   const db = await openLedger(tempDir())
@@ -481,9 +511,10 @@ test('main-nav / main-nav-ack：读待办、ack 要 id 匹配、未装配时降�
     ack: ({ id, ok, error } = {}) => {
       acks.push({ id, ok, error })
       const key = String(id ?? '')
-      if (!pending.has(key)) return { cleared: false }
+      const record = pending.get(key)
+      if (record === undefined) return { cleared: false }
       pending.delete(key)
-      return { cleared: true }
+      return { cleared: true, kind: record.kind, sessionId: record.sessionId ?? null }
     },
   }
   const handler = createHostRoute({ db, mainNav, coordinatorStatus: () => ({ id: 's-main', live: true }) })

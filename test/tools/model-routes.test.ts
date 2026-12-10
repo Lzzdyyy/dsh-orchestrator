@@ -228,7 +228,7 @@ test('只对协调者开放：子会话 / 无主会话时拒绝（与 role_manag
   assert.match(denied, /请从协调者会话操作任务/)
   assert.equal(denied.includes('deepseek-account'), false, '被拒时不许泄露可派路由')
   // 没有主会话：提示先打开主会话，也不返回清单。
-  const unbound = createTools({ config: asConfig({}), llm: () => llmOf(EFFORTS), coordinatorStatus: () => ({}) })
+  const unbound = createTools({ config: asConfig({}), llm: () => llmOf(EFFORTS), coordinatorStatus: () => ({ live: false, ids: [] }) })
     .find(item => item.name === 'model_routes')
   assert.ok(unbound, 'model_routes 工具应注册')
   assert.match(String(await unbound.execute({}, { agent: { id: 's-main' } })), /尚未打开主会话/)

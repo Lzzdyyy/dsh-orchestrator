@@ -28,6 +28,7 @@ import { createTools } from './src/tools.ts'
 import { legacyToolHint } from './src/tool-migrations.ts'
 import { createContextObserver, probeCompaction } from './src/main-context.ts'
 import { createMainNav, coordinatorToNavInput, planCoordinatorNav } from './src/main-nav.ts'
+import type { CoordinatorStatus } from './src/host-route.ts'
 // 2026-11-23：子会话工具失败监听（只观察 tools/result，不改结果、不拦子会话自我纠错）。
 import { createChildToolFailureWatcher } from './src/child-tool-failure.ts'
 import { createGoalBridge } from './src/goal.ts'
@@ -469,18 +470,16 @@ export async function apply(ctx: OrchestratorPluginContext, rawConfig: Record<st
   // status 的两条 live 口径要分清：
   //   - `live`：**主协调者**是否在线（面板「主会话在线/已失效」用它，语义与旧版一致）；
   //   - `anyLive`：名单里**任意**一个在线（task_* 的失效提示用它——副协调者在跑也算可用）。
-  const coordinatorStatus = () => {
+  const coordinatorStatus = (): CoordinatorStatus => {
     const ids = resolvedCoordinatorIds()
     const agents = agentsRegistry()
     const liveIds = ids.filter(id => agents?.get?.(id) !== undefined)
     const primary = ids[0]
-    return {
-      id: primary,
-      ids,
-      live: primary !== undefined && liveIds.includes(primary),
-      anyLive: liveIds.length > 0,
-      coordinators: ids.map((id, index) => ({ id, primary: index === 0, live: liveIds.includes(id) })),
-    }
+    const coordinators = ids.map((id, index) => ({ id, primary: index === 0, live: liveIds.includes(id) }))
+    const anyLive = liveIds.length > 0
+    return primary !== undefined && liveIds.includes(primary)
+      ? { live: true, id: primary, ids, anyLive, coordinators }
+      : { live: false, id: primary, ids, anyLive, coordinators }
   }
 
   // 官方 Team 板只读视图 + 确认反写 sink：src/wiring/team-board.js。

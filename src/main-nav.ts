@@ -142,12 +142,10 @@ export interface MainNavAckPayload {
   error?: unknown
 }
 
-/** `ack` 的回执。 */
-export interface MainNavAckResult {
-  cleared: boolean
-  kind?: MainNavKind
-  sessionId?: string | null
-}
+/** `ack` 的回执：清掉时给出被清的那条待办（客户端日志用），没清就只有 `cleared:false`。 */
+export type MainNavAckResult =
+  | { cleared: false }
+  | { cleared: true; kind: MainNavKind; sessionId: string | null }
 
 /** 审计日志的字段形状（与 logger.log 的第二个参数一致）。 */
 export interface MainNavLogFields {

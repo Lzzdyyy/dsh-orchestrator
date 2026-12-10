@@ -294,7 +294,8 @@ test('主会话失效时重建；创建失败不写台账', async () => {
 test('创建成功但平台没回 sessionId：失败回执带 create-failed，不写台账', async () => {
   const db = await ledger()
   const f = fake()
-  f.sessionController.create = async request => { f.created.push(request); return {} }
+  // 宿主没按契约回 sessionId（类型层已要求必填，这里模拟运行时越界回执）。
+  f.sessionController.create = async request => { f.created.push(request); return {} as unknown as MainSessionCreated }
   const main = createMainSession({ db, config: {}, agents: f.agents, sessionController: f.sessionController, workspacePath: 'C:/ws' })
   const result = await main.open()
   const failed = failedOpenOf(result)

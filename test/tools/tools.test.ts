@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, recentMessages, transition as transitionUnchecked, setTaskLastMessage, setTaskWorktree } from '../../src/ledger.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, recentMessages, transition as transitionUnchecked, setPlanState, setTaskPlanPath, setTaskLastMessage, setTaskWorktree } from '../../src/ledger.ts'
 import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
 import type { TaskStatus } from '../../src/status-facts.ts'
 import { loadPreferences, renderPreferenceBlock } from '../../src/preferences.ts'
@@ -3251,5 +3251,64 @@ test('task_message resume：投递成功后的台账记账抛错不回执成投�
     '投递只发生一次，且投给原会话')
   assert.equal(rowOf<{ n: number }>(db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'delivery_failed'").get(task.id)).n, 0,
     '已投递的消息不许被写成投递失败')
+  db.close()
+})
+
+// 线格式基线：批准回执与各拒绝文案逐字固定（收窄 PlanApproveGateResult 前先钉死）。
+test('task_message approve：批准 / 幂等重批与各拒绝的回执文案逐字固定', async () => {
+  const { db, tools } = await setup()
+  const planRow = async ({ planPath = null, blocked = false }: { planPath?: string | null; blocked?: boolean } = {}) => {
+    const task = createTask(db, { brief: sampleBrief({ title: '计划任务', goal: 'g' }), coordinatorSession: 's-1', planFirst: true })
+    transition(db, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+    if (planPath !== null) setTaskPlanPath(db, task.id, planPath)
+    if (blocked) {
+      await tools.task_report.execute(
+        { task_id: task.id, status: 'blocked', summary: '计划已就绪', question: '批准执行？' },
+        { agent: { id: 'c-1' } },
+      )
+    }
+    return getTask(db, task.id)
+  }
+
+  const plain = createTask(db, { brief: sampleBrief({ title: '普通' }), coordinatorSession: 's-1' })
+  transition(db, plain.id, 'running', { sessionId: 'c-9', target: 'c-9' })
+  const notPlan = await call(tools, 'task_message', { action: 'approve', task_id: plain.id })
+
+  const planning = await planRow()
+  const noBlocked = await call(tools, 'task_message', { action: 'approve', task_id: planning.id })
+
+  const noPath = await planRow({ blocked: true })
+  const noPlanPath = await call(tools, 'task_message', { action: 'approve', task_id: noPath.id })
+
+  const busy = await planRow({ planPath: 'C:/ws/reports/plans/x.md' })
+  setPlanState(db, busy.id, 'waiting_user')
+  const busyText = await call(tools, 'task_message', { action: 'approve', task_id: busy.id })
+
+  const revising = await planRow({ planPath: 'C:/ws/reports/plans/x.md' })
+  setPlanState(db, revising.id, 'revising')
+  const revisingText = await call(tools, 'task_message', { action: 'approve', task_id: revising.id })
+
+  const waiting = await planRow({ planPath: 'C:/ws/reports/plans/x.md', blocked: true })
+  const approved = await call(tools, 'task_message', { action: 'approve', task_id: waiting.id })
+  const already = await call(tools, 'task_message', { action: 'approve', task_id: waiting.id })
+
+  // 同名任务会追加引用（tk-xxxxxx）：快照前归一成固定 token，其余字节逐字比较。
+  const pin = (text: string): string => JSON.stringify(text.replace(/（tk-[0-9a-z]{6}）/g, '（tk-REF）'))
+  assert.equal(pin(notPlan),
+    '"任务「普通」不是计划任务（gate:\\"plan\\"），没有计划可批准；要推进直接 task_message 续派，要新活请 task_create。"')
+  assert.equal(pin(noBlocked),
+    '"任务「计划任务」还没交回计划（plan_state=planning，子会话仍在只读探索）：等它 task_report blocked 上报摘要 + 计划文档路径后再批准。"')
+  assert.equal(pin(noPlanPath),
+    '"任务「计划任务（tk-REF）」还没有落盘的计划文档（plan_path 为空）：让子会话先 plan_save 把计划写进 reports/plans/，再批准。"')
+  assert.equal(pin(busyText),
+    '"任务「计划任务（tk-REF）」现在不能批准：子会话还在跑（任务状态「进行中」）；等它 task_report blocked 停下来后再批。"')
+  assert.equal(pin(revisingText),
+    '"任务「计划任务（tk-REF）」现在不能批准：计划状态是「修订中（子会话只读改计划）」，修订版还没交回；等子会话再次 task_report blocked 后再批。"')
+  assert.equal(pin(approved),
+    '"任务「计划任务（tk-REF）」计划已批准（沙箱待续派时切换）：批准只记账，这次没有改沙箱，也不影响批准生效；'
+    + '下一步用 task_message 续派实现——**续派投递后才切可写**，批完还不能直接写。"')
+  assert.equal(pin(already),
+    '"任务「计划任务（tk-REF）」计划已经是「已批准执行」，无需重复批准（这次重试授予仍未切回可写——续派投递时会再授予一次）。'
+    + '下一步用 task_message 续派实现。"')
   db.close()
 })

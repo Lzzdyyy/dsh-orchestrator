@@ -59,6 +59,8 @@ import type { RolePersistOutcome, RoleWriteGuard } from '../role-service.ts'
 import type { ToolExecContext } from '../tool-kit.ts'
 import type { TaskCheck } from '../task/create-args.ts'
 import type { PackService } from '../pack/service.ts'
+import { coordinatorIdsOf } from '../host-route.ts'
+import type { CoordinatorStatus } from '../host-route.ts'
 
 /** 日志字段包（事件自定，消费方自行收窄）。 */
 export type LogFields = Record<string, unknown>
@@ -84,14 +86,6 @@ export type WorkspacesSource = (() => WorkspaceService | undefined) | WorkspaceS
 
 /** 默认工作目录来源（task_report 会带任务行再问一次，历史装配允许忽略参数）。 */
 export type DefaultCwdSource = string | ((task?: Task) => string | undefined)
-
-/** 协调者名单的只读状态（副协调者在线也算可用）。 */
-export interface CoordinatorStatus {
-  id?: string
-  ids?: string[]
-  live?: boolean
-  anyLive?: boolean
-}
 
 /** `project` 参数推断结果（`resolveProjectHint` 的产物）。 */
 export interface ProjectHint {
@@ -333,6 +327,7 @@ export function createToolDeps({
   })
   const status: () => CoordinatorStatus = typeof coordinatorStatus === 'function'
     ? coordinatorStatus
+    // 未装配状态源（老装配）：按旧口径视为可用，名单取配置里的单值（可能为空）。
     : () => ({
       id: config?.coordinatorSession,
       ids: config?.coordinatorSession === undefined ? [] : [config.coordinatorSession],
@@ -342,11 +337,7 @@ export function createToolDeps({
   // 记忆文件目录：插件唯一写入根（$DSH_HOME/state/orchestrator）；没给就退回内联记忆块。
   const configStateDir = (config as Record<string, unknown> | undefined)?.stateDir
   const lessonStateDir = stateDir ?? (typeof configStateDir === 'string' ? configStateDir : undefined)
-  const coordinatorIds = (): string[] => {
-    const value = status()
-    if (Array.isArray(value?.ids)) return value.ids
-    return value?.id === undefined ? [] : [value.id]
-  }
+  const coordinatorIds = (): string[] => coordinatorIdsOf(status())
   // 失效提示：只看「有没有任何一个协调者在线」——副协调者在跑也算可用，不该劝用户重建主会话。
   const invalidHint = (): string => {
     const value = status()
