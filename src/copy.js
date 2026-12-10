@@ -246,7 +246,8 @@ export const ADVANCE_LOOP_LINES = Object.freeze({
 })
 
 /** 通知尾部的动作指令（done / delivered / blocked / needs_auth 的通知末尾各贴一次）。 */
-export const ADVANCE_NOTICE_HINT = '下一步：按权限推进 / 提问 / 宣布完成前先问新任务；宿主明确拒绝时说明原因并停下'
+export const ADVANCE_NOTICE_HINT = '下一步：推进 / 提问 / 宣布完成前先问新任务。'
+  + '仅在权限允许时推进；宿主明确拒绝时说明原因并停下'
   + `（口径见协调者「${ADVANCE_LOOP_LINES.heading}」）。`
 
 /**
