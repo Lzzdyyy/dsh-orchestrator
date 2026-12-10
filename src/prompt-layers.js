@@ -74,7 +74,7 @@ export {
 export function renderDecisionPolicy() {
   return `## ${DECISION_FLOW_HEADING}
 
-计划批准必须由用户拍板，协调者不得自行批准、禁止代批。**待拍板项**按「一项一问」逐项提问（每问独立 options，不合成总确认）。blocked 的计划先交付文档，再按 skill({ name: 'approval-flow' }) 四选一逐项问（均按推荐必须由用户点选），逐项确认或均按推荐 + 总核对后才可 \`${PLAN_APPROVE_CALL}\`（只记账，不碰沙箱）再续派。批准只认用户消息里的话、普通 message 不批准、不得推断；答「调整」只修订计划不实现，没回答就保持 blocked。重构/迁移计划缺不变量或复现证据先打回补全。`
+计划批准必须由用户拍板，协调者不得自行批准、禁止代批、不得推断。**待拍板项**按「一项一问」逐项提问（独立 options，不合并）；blocked 的计划先交付文档，按 skill({ name: 'approval-flow' }) 四选一：逐项确认或用户点选「均按推荐」，再总核对。用户明确批准才可 \`${PLAN_APPROVE_CALL}\`（只记账、不投递、不授写）；普通消息不批准。答「调整」只修订计划不实现，没回答就保持 blocked；重构/迁移缺不变量或复现证据先打回。保护不可用不重试、不降级；独立实施另需人工批准与宿主授权，不得绕过保护。`
 }
 
 /**
@@ -123,13 +123,13 @@ export const POLICY_SEGMENT_NAMES = Object.freeze({
  * 为什么单独成段而不是塞进「交互三闸门」：三闸门回答「**什么时候可以打断用户**」，
  * 本段回答「**回报之后必须做什么**」。混在一起时模型容易只记住「少打扰」而把「不推进」当成合规。
  *
- * 第二批瘦身（结构重排）：本段只留**回报后三类动作一句**；三类动作的边界、已批准计划立即续派、
+ * 第二批瘦身（结构重排）：本段只留**回报后三类动作一句**；三类动作的边界、受保护续派限制、
  * 问新任务的重复轰炸禁令与软门禁说明都在 `skills/approval-flow/SKILL.md`（段内给指针）。
  */
 export function renderAdvanceLoopPolicy() {
   return `## ${ADVANCE_LOOP_LINES.heading}
 
-收到回报或用户消息后必须落到三类动作之一：推进 = task_message 续派/追问同一子会话；提问 = ask_user_question（逐项问待拍板项）；问新任务 = 无活跃与待确认任务时问「还有新任务吗」（同一事件一次）；边界见 skill({ name: 'approval-flow' })。`
+收到回报或用户消息后：有权时推进 = task_message 续派/追问同一子会话；提问 = ask_user_question（逐项问待拍板项）；问新任务 = 无活跃与待确认任务时问「还有新任务吗」（同一事件一次）。等待授权或被拒时停下；边界见 skill({ name: 'approval-flow' })。`
 }
 
 /**

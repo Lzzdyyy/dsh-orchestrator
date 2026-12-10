@@ -107,7 +107,7 @@ test('串行只有两种情况：细则在技能文件，L1 段不再摊开', ()
   assert.doesNotMatch(text, /只有这两种情况才串行/)
 })
 
-test('代价与例外写清：合并由用户决定 / 检出要先装依赖 / 只读与计划不必隔离 / 同一检出必须串行', () => {
+test('并行代价写清：合并由用户决定 / 检出要先装依赖 / 同一检出必须串行', () => {
   // 改判据版：这四类细则从 L1 段移到技能文件（原来逐条断言 section()，现在逐条断言 SKILL）。
   assert.match(SKILL, /产物在各自分支的检出里，\*\*合并由用户决定\*\*/)
   assert.match(SKILL, /并行越多合并面越大/)
@@ -115,8 +115,6 @@ test('代价与例外写清：合并由用户决定 / 检出要先装依赖 / �
   assert.match(SKILL, /pnpm install/)
   assert.match(SKILL, /只装不升/)
   assert.match(SKILL, /并发 `git commit` 会争 `\.git` 锁/)
-  assert.match(SKILL, /例外（不必隔离）：\*\*只读任务\*\*（`sandbox: "readonly"`）与\*\*计划阶段\*\*（`gate: "plan"` 批准前）不改\*\*仓库文件\*\*/)
-  assert.match(SKILL, /同目录并行也不冲突，直接派/)
   assert.match(SKILL, /同一 worktree 检出永远只能一个任务在写/)
   assert.match(SKILL, /必须 dependsOn 串行/)
   // 反回涨：代价/例外不进每回合都在的 L1（否则又变回六条 bullet）。

@@ -277,7 +277,7 @@ export function createTaskMessageTool(deps) {
       // 别让「投递成功」被误解成「已切可写」。
       const readOnlyNote = (wasWaiting || wasDelivered) && task.read_only === true && isPlanTask(task) !== true
         ? '\n注意：该任务是只读任务（sandbox:"readonly"），续派后子会话仍是 read-only 沙箱、写操作会被拒。'
-          + '要落地执行请新派一个可写任务，不要依赖本任务续派。计划任务的 action:\'approve\' 只记账，不续派、不授写；受保护续派会被拒绝，需要在宿主侧独立审批。'
+          + '需要实施时，另获明确人工批准和宿主独立授权后才可派独立实施单，不能借新单绕过强制保护。'
         : ''
       const deliveredNote = wasDelivered
         ? `\n该任务此前是「${DELIVERY_LINES.state}」，已回到进行中并在同一子会话继续；`

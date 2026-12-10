@@ -55,7 +55,7 @@ whenToUse: 判为「先确认」（需求给的是现象、多方案代价不同
 
 - **直答 / 直接做 不 grill**：能直接答就答；单点可回退的改动直接做，只在回复里写一句「我的理解：…」。
 - **先确认**：先 Grill（通常 1–2 问就够），再**一次**把「我的理解 + 决策记录」给用户，用 `ask_user_question` 确认；确认后才 `task_create`。
-- **先计划**：Grill 的结论写进计划任务的 `goal` / `constraints` / `user_verbatim`，然后走 `task_create({ gate: "plan" })` 的四步——计划批准仍然**必须用户拍板**，grill 不替代它。
+- **先计划**：把 Grill 结论作为拟计划的输入，按 `dispatch-gates` 判断宿主能否派受保护计划任务；若派单，再把结论写进 `goal` / `constraints` / `user_verbatim`。Grill 不代替人工批准或宿主授权。
 - **执行期不 grill**：开工后只处理四类堵塞项（验收不可达 / 需要新授权 / 子会话卡住 / 事实查不到）；需求追加先评估、再确认。
 
 ## grill ≠ 批准

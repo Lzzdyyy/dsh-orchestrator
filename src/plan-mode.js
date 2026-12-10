@@ -186,19 +186,17 @@ export function recordApproval({ db, task, log = () => {}, acceptedBy = 'coordin
 export const needsPlanWriteSwitch = task =>
   isPlanTask(task) === true && planStateOf(task) === 'approved'
 
-/** 工具结果里补一句「批准已生效 / 沙箱何时切 / 已经批过」，不让协调者以为批完就能写。 */
+/** 工具结果分别说明批准记账与宿主授权，不把批准当成授写。 */
 export function approvalNote(result) {
   const deferred = result?.deferred === true
   if (result?.already === true) {
     return deferred
-      ? '计划已经是「已批准执行」，无需重复批准（这次重试授予仍未切回可写——续派投递时会再授予一次）。下一步用 task_message 续派实现。'
-      : '计划已经是「已批准执行」，无需重复批准（本次重试授予已确认可写根）。下一步用 task_message 续派实现。'
+      ? '计划已批准，无需重复批准；本次未确认授写。当前入口不支持受保护续派，实施另需明确人工批准和宿主独立授权。'
+      : '计划已批准，无需重复批准；本次已确认可写根，仍须遵守宿主的投递限制。'
   }
   if (result?.ok === true) {
-    return deferred
-      ? '计划已批准（沙箱待续派时切换）：批准只记账，这次没有改沙箱，也不影响批准生效；'
-        + '下一步用 task_message 续派实现——**续派投递后才切可写**，批完还不能直接写。'
-      : '计划已批准；下一步用 task_message 续派实现（子会话按计划继续执行）。'
+    return '计划已批准；只记账，不投递、不授写。'
+      + '当前入口不支持受保护续派，实施另需明确人工批准和宿主独立授权，不得绕过强制保护。'
   }
   const reason = result?.reason ?? '未知原因'
   return `计划未批准：${reason}。子会话仍是只读；先补前置（计划落盘 / blocked 报告），或 task_message({ action: 'stop' }) 后重派。`

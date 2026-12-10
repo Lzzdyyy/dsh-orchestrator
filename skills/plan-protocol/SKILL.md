@@ -125,7 +125,7 @@ final-plan 的“验证”小节只写：发现了什么、哪条 `verified`、�
 
 ## 执行与回流
 
-- 批准后按阶段派 `implement` / `fix` / `refactor`，每阶段带自己的 `checks`。
+- 按 `approval-flow` 取得人工批准和宿主授权后，才可按阶段派允许的 `implement` / `fix` / `refactor`；每阶段带自己的 `checks`，不得用新单绕过强制保护。
 - 每阶段结束（或验收失败后）如果计划前提不成立，用 `artifact_save` 存固定名 `plan-corrections`：
   一行一个阶段，写原计划前提、实测结果与命令、判定（计划偏差 / 实现问题 / 环境或 flaky）、是否回滚。
   这是提示词约定，不拦交付；没有偏差就不写。

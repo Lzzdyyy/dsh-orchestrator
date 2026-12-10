@@ -180,9 +180,9 @@ export function decideWorktreeIntent({
   if (explicitTrue && readOnly === true) {
     return { action: 'reject', code: 'READONLY_CONFLICT', source, error: '只读任务（readOnly:true）不写文件，worktree 与 readOnly 互斥：要隔离就派可写任务。' }
   }
-  // #7 计划阶段本来就只读：建了也写不进；批准后要隔离请重新派发。
+  // #7 计划阶段不建隔离；实施单不能替代宿主授权。
   if (explicitTrue && planFirst === true) {
-    return { action: 'reject', code: 'PLAN_CONFLICT', source, error: '计划阶段不建隔离（planFirst + worktree 互斥）；批准后如需隔离，请带 worktree:true 重新派发。' }
+    return { action: 'reject', code: 'PLAN_CONFLICT', source, error: '计划阶段不建隔离（planFirst + worktree 互斥）；人工批准后仍须宿主授权，且不绕过强制保护，才可为独立实施单配置隔离。' }
   }
   // #8 / #9 复用已有检出。
   if (request.mode === 'continue') {
@@ -384,4 +384,3 @@ export function worktreeDetailLines(task = {}) {
     '- 你就在这份检出目录里干活：产物路径都落在它下面，用户的工作树里没有这些改动；合并/提交到主线由用户决定（除非任务目标或协调者明确授权，否则不切分支、不合并、不 push）。',
   ]
 }
-

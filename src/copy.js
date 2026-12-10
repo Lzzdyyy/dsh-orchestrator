@@ -155,7 +155,7 @@ export const PLAN_PHASE_LINES = Object.freeze({
     + '不要把计划正文贴进 question（上限 500 字，会截断）。',
   reportCallFull: `task_report({ status: "blocked", summary: "<${REPORT_SUMMARY_SHORT}>", question: "<${REPORT_QUESTION}>" })`,
   noExitPlanMode: `不要调用 exit_plan_mode：${NO_DIRECT_HUMAN}（调用会被插件拒绝）。`,
-  resume: `用户明确批准后协调者先 ${PLAN_APPROVE_CALL}（切可写 + 落审计）再 task_message 续派，插件不会因为普通 message 自动批准。`,
+  resume: `用户明确批准后，由协调者调用 ${PLAN_APPROVE_CALL}，只记账，不投递、不授写；普通消息不会批准或授写。当前入口不支持受保护续派，执行须走宿主授权。`,
   options: `- options 可给「${PLAN_APPROVAL_OPTIONS_TEXT}」（批准要逐项确认或均按推荐，再总批准核对）。`,
 })
 
@@ -180,7 +180,7 @@ export const PLAN_PHASE_HINT = `计划阶段：仓库目录不可写（写仓库
 /** 子会话被拒 `exit_plan_mode` 时的出口文案（dispatch 层直接返回，不改任何状态）。 */
 export const EXIT_PLAN_MODE_DENIAL = `exit_plan_mode 在编排子任务里不可用：${NO_DIRECT_HUMAN}。`
   + `计划阶段的出口是先在 plan_save 里把计划写进${planDocPathText()}，再用 ${PLAN_PHASE_LINES.reportCallFull} 上报，`
-  + `由协调者转交用户批准；用户明确批准后协调者先 ${PLAN_APPROVE_CALL} 切回可写，再 task_message 续派执行。`
+  + `由协调者转交用户。${PLAN_PHASE_LINES.resume}`
 
 /** 计划状态行（`task_status` 与面板同口径；六值 = 四态 + none/rejected）。 */
 export const PLAN_STATUS_LINES = Object.freeze({
@@ -189,15 +189,15 @@ export const PLAN_STATUS_LINES = Object.freeze({
   waiting_user: '计划：待拍板｜已收到 blocked 报告与计划文档，等用户拍板；'
     + `批准只走 ${PLAN_APPROVE_CALL}（普通 message 只记修订）`,
   revising: '计划：修订中｜子会话仍在只读改计划（仓库不可写）；修订版 blocked 后再由用户拍板批准',
-  approved: '计划：已批准｜沙箱已切回可写；下一步 task_message 续派实现',
+  approved: '计划：已批准｜仅记录人工批准，未授写；当前入口不支持受保护续派',
   rejected: '计划：未批准｜计划阶段已结束（停止或结算时未获批准）',
   none: '计划：无进行中的计划',
 })
 
 /** `task_create` 回执里的计划模式提示（给协调者看的动作指令；路径按**任务名**说）。 */
-export const planCreateReceipt = title => `计划模式：子会话只读探索（仓库不可写、${PLAN_PHASE_LINES.scratch}），探索完先 plan_save 把计划写入${planDocPathText(title)}（文件名=任务名加版本，自动登记为产物），`
+export const planCreateReceipt = title => `计划模式：仅在宿主验证保护并成功启动后，子会话才只读探索（仓库不可写、${PLAN_PHASE_LINES.scratch}），探索完先 plan_save 把计划写入${planDocPathText(title)}（文件名=任务名加版本，自动登记为产物），`
   + `再用 ${PLAN_PHASE_LINES.reportCall} 只上报 ${PLAN_PHASE_LINES.reportSummaryShort} + ${PLAN_PHASE_LINES.reportQuestion}；`
-  + `你转交用户，用户明确批准后先 ${PLAN_APPROVE_CALL} 再 task_message 续派（插件不会因为普通 message 自动批准）。`
+  + `你转交用户。${PLAN_PHASE_LINES.resume}`
 
 /**
  * 普通 `message` 在计划任务上的回执（P0-4）：只记讨论/修订，绝不批准。
@@ -232,23 +232,21 @@ export const planSavedNextStep = `下一步用 ${PLAN_PHASE_LINES.reportCall}：
  * 与既有口径的边界（不得互相推翻）：
  * - 「不主动问任务能否关闭」不变：问新任务 ≠ 问能否关闭（`distinct` 一句写死这个区别）；
  * - 「少打扰」是执行期口径：本段不新增打断点，只是把「回报之后要接动作」补上；
- * - 计划批准四步与两段式交付不变：已批准计划的续派仍只由用户在协调者这条链上批准之后发生。
+ * - 计划批准与宿主授写分开；受保护续派不可用时按拍板流程处理。
  */
 export const ADVANCE_LOOP_LINES = Object.freeze({
   heading: '推进循环（报告之后必须推进，不许只汇报）',
-  rule: '收到任何任务回报或用户消息后，必须落到下面三类动作之一；'
-    + '**禁止只输出汇报文字，那不算响应**：',
-  advance: '推进：按已批准的计划 task_message 续派/追问同一个子会话（复用上下文），或任务已授权时 task_create 继续做',
+  rule: '收到任务回报或用户消息后按下面三类动作处理；等待批准、授权或遇宿主拒绝时，说明原因并停下：',
+  advance: '推进：仅在宿主允许时追问原会话，或为已授权的独立工作派单',
   ask: '提问：ask_user_question；待拍板项按「拍板流程」逐项问，其余待决合成一条清单',
   askNewTask: '问新任务：仅当「没有活跃任务、也没有待确认任务」时，用 ask_user_question 问「还有新任务吗」；'
     + '用户明确说没有才静默；同一事件只问一次，用户不答不重复轰炸，也不许宣称「已全部完成」然后静默',
-  approvedPlan: '已批准的计划任务（plan_state=approved）：用户批准后立即 task_message 续派实现，不要只回一句确认；'
-    + '要调整或遇卡点就按拍板流程处理，不自己改范围',
+  approvedPlan: '已批准的计划任务（plan_state=approved）只记账；受保护续派不可用时不重试或降级',
   soft: '这是提示词约束（软门禁），不是执行层拦截；只汇报不推进时按本段纠正并继续',
 })
 
 /** 通知尾部的动作指令（done / delivered / blocked / needs_auth 的通知末尾各贴一次）。 */
-export const ADVANCE_NOTICE_HINT = '下一步：推进 / 提问 / 宣布完成前先问新任务——只输出汇报文字不算推进'
+export const ADVANCE_NOTICE_HINT = '下一步：按权限推进 / 提问 / 宣布完成前先问新任务；宿主明确拒绝时说明原因并停下'
   + `（口径见协调者「${ADVANCE_LOOP_LINES.heading}」）。`
 
 /**
@@ -519,7 +517,7 @@ export const WORKER_POLICY_HEADING = '回报与确认（任务子会话每回合
  */
 export const ROLE_LINES = Object.freeze({
   heading: '专家角色',
-  hint: '详见配置 roles',
+  hint: '详见配置 roles；角色也可默认启用计划闸门（如内置 plan 角色），同样受宿主保护能力约束',
 })
 
 /** W1 的固定句子：一句一件事，渲染顺序也在这里定。 */

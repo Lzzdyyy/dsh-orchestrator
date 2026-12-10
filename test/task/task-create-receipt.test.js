@@ -111,11 +111,11 @@ test('回执全序：sandbox:"readonly" 不追加 note', async () => {
 test('回执全序：gate:"plan" 追加计划模式说明', async () => {
   const [text] = await receiptsOf([{ title: '计划', goal: 'g', gate: 'plan' }])
   assert.equal(normalize(text), '任务「计划（tk-REF）」已派发，子会话 c-N。'
-    + '\n计划模式：子会话只读探索（仓库不可写、临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）），'
+    + '\n计划模式：仅在宿主验证保护并成功启动后，子会话才只读探索（仓库不可写、临时文件可写（$TMPDIR 或主会话工作区 scratch/<任务引用>/）），'
     + '探索完先 plan_save 把计划写入任务产物目录的 docs/计划-<版本>.md（文件名=任务名加版本，自动登记为产物），'
     + '再用 task_report 报 blocked 只上报 3–8 行摘要 + 计划文档绝对路径 + 待拍板问题清单；'
-    + '你转交用户，用户明确批准后先 task_message({ action: "approve" }) 再 task_message 续派'
-    + '（插件不会因为普通 message 自动批准）。')
+    + '你转交用户。用户明确批准后，由协调者调用 task_message({ action: "approve" })，只记账，不投递、不授写；'
+    + '普通消息不会批准或授写。当前入口不支持受保护续派，执行须走宿主授权。')
 })
 
 test('回执全序：checks 追加验收说明', async () => {

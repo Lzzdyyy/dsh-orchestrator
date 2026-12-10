@@ -77,8 +77,7 @@ export const TASK_CREATE_SCHEMA = objectSchema({
   gate: {
     type: 'string',
     enum: [...ROLE_GATE_VALUES],
-    description: '执行闸门：none（默认）｜plan（计划模式：先探索并交回计划，用户批准后才执行；'
-      + '探索期沙箱 workspace-write、仓库不可写；只接受 sandbox:"write"）',
+    description: '执行闸门：省略取角色默认值，无则 none。plan 需宿主验证启动保护，仅接受 sandbox:"write"；批准不授写。',
   },
   dependsOn: strList(TASK_CHAIN_TOOL_DESC),
   chain: {
@@ -214,7 +213,7 @@ export function normalizeTaskCreate(args, ctx) {
   // ④ 互斥：计划闸门只接受 sandbox:"write"（只读永远不切回可写；完整访问与计划阶段兜底相悖）。
   if (planFirst && readOnly) {
     return conflict('SANDBOX_GATE_CONFLICT', '计划闸门（gate:"plan"）与只读沙箱（sandbox:"readonly"）互斥：'
-      + '只读任务永远不切回可写，计划任务批准后要执行。请按用户授权二选一，省略另一个字段。')
+      + '须按真实需求和宿主授权二选一；只读任务永远不切回可写，不能通过改权限参数绕过保护。')
   }
   if (planFirst && fullAccess) {
     return conflict('SANDBOX_GATE_CONFLICT', '计划闸门（gate:"plan"）与完整访问（sandbox:"full"）互斥：'
@@ -229,8 +228,8 @@ export function normalizeTaskCreate(args, ctx) {
   }
   // 计划模式 + 自动续跑互斥：计划任务每轮都要停下来等批准，续轮会绕过「批准」这道闸门。
   if (goalRounds > 0 && planFirst) {
-    return reject('goal-rounds-plan-conflict', '计划闸门（gate:"plan"）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
-      + '先用 gate:"plan" 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。')
+    return reject('goal-rounds-plan-conflict', '计划闸门（gate:"plan"）不接受 goalRounds：自动续轮会绕过批准闸门。'
+      + '保留所需计划闸门，移除 goalRounds；执行另需人工批准和宿主授权。')
   }
   // 链式自动放行（用户 2026-11-23 拍板的名字 chain:'auto'）：2026-12-05 起是**默认行为**，
   // 参数只作兼容保留——传不传行为完全一样，所以只做形状校验（其余值明确拒绝），不进 draft/brief/日志/回执。
