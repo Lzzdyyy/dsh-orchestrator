@@ -51,11 +51,11 @@ export const CHIP_STATE_VIEW = {
 // 注入的 <style> id：HMR/重复 apply 时按 id 去重，避免样式表被插两遍。
 export const STYLE_ID = 'dsh-orchestrator-styles'
 export const FILTERS = [
-  ['all', '全部'], ['active', '进行中'], ['waiting', '待你决定'],
+  ['all', '全部'], ['active', '进行中'], ['questions', '待回答'], ['waiting', '待你决定'],
   ['done', '已完成'], ['failed', '失败'], ['closed', '已取消/丢失'], ['artifacts', '产物'],
 ]
 // 概览卡（三段式第一段）：点卡片等价于切筛选项。
-export const METRICS = [['active', '进行中'], ['waiting', '待你决定'], ['done', '已完成'], ['failed', '失败']]
+export const METRICS = [['active', '进行中'], ['questions', '待回答'], ['waiting', '待你决定'], ['done', '已完成'], ['failed', '失败']]
 
 export const STATUS_LABEL = {
   waiting_dep: '等前置', pending: '待派发', running: '进行中', waiting_user: '等你确认', waiting_auth: '要授权',

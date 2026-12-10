@@ -41,6 +41,7 @@ export const initialPanelState = () => {
     // 列表：展开的产物行 / 筛选 / 搜索词。
     expanded: [],
     filter: 'all',
+    decisionScope: null,
     query: '',
     // 右侧抽屉：detail 是数据；detailError 是抽屉自己的错误态；detailTaskId 让「已点开、正文还在路上」
     // 的抽屉也有标题。加载态**不落库**——由 `detailLoadingOf` 从这三个字段派生（见文件末尾）。
@@ -96,7 +97,7 @@ export const setRefreshing = value => update('refreshing', value)
 export const setOpeningMain = value => update('openingMain', value)
 export const setOpenedMain = value => update('openedMain', value)
 export const setExpanded = value => update('expanded', value)
-export const setFilter = value => update('filter', value)
+export const setFilter = value => panelStore.setState({ filter: value, decisionScope: null })
 export const setQuery = value => update('query', value)
 export const setDetail = value => update('detail', value)
 export const setDetailError = value => update('detailError', value)

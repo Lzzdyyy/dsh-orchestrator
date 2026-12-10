@@ -540,9 +540,10 @@ test('P8 task_detail 纯渲染：批准前仓库只读（可写临时目录）�
 
 // —— 四、派发层：进入（只读 + plan mode + guard）、退出（切可写 + plan off + 释放 guard）——
 
-const coordinator = { id: 's-1', session: { id: 's-1', header: { cwd: 'C:/parent' } } }
+const coordinator = { id: 's-1', session: { id: 's-1', header: { cwd: process.cwd() } } }
 
-function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', presetService = false } = {}) {
+function planEnv({ service = true, hookOnStart = true, ctxStyle = 'plain', presetService = false,
+  guardMissing = false, unsafeRoot = false, appendFails = false, workerStartPrompt } = {}) {
   const sandboxEvents = []
   const modes = new Map()
   const planEvents = []
@@ -553,6 +554,9 @@ function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', pres
   const agentsById = new Map()
   const sessionsById = new Map()
   const hooks = []
+  const inbox = []
+  const wakes = []
+  const exitAtAdmission = []
   const planMode = service
     ? {
       set(agent, active) { planEvents.push([agent.id, active]); return 'committed' },
@@ -578,7 +582,7 @@ function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', pres
         return () => { record.disposed = true }
       },
     }
-    const services = { tools: toolService }
+    const services = { tools: guardMissing ? undefined : toolService }
     if (planMode !== undefined) services.planMode = planMode
     if (presetService) {
       // 宿主公开 API：读 agent 预设 isolate 组里的服务（plan-mode 实际装在 preset 的隔离域）。
@@ -588,7 +592,7 @@ function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', pres
     }
     const ctx = ctxStyle === 'cordis'
       ? cordisLikeCtx(services)
-      : { get: name => (name === 'planMode' ? services.planMode : undefined), planMode: services.planMode, tools: toolService }
+      : { get: name => (name === 'planMode' ? services.planMode : undefined), planMode: services.planMode, tools: services.tools }
     const agent = {
       id,
       session: sessionsById.get(id),
@@ -603,6 +607,7 @@ function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', pres
         id: spec.childId,
         header: { cwd: 'C:\\work' },
         append(event, payload) {
+          if (appendFails) throw new Error('append unavailable')
           sandboxEvents.push({ id: spec.childId, event, payload })
           if (event === 'sandbox/mode') modes.set(spec.childId, payload.mode)
         },
@@ -611,16 +616,22 @@ function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', pres
       const agent = registerAgent(spec.childId)
       if (hookOnStart) {
         await tick()
-        for (const hook of hooks) hook(agent)
+        for (const hook of hooks) assert.equal(await hook(agent), undefined)
       }
+      spec.signal.throwIfAborted()
+      exitAtAdmission.push(guardRecords.filter(record => !record.disposed)
+        .map(({ fn }) => fn({ name: 'exit_plan_mode', agent })).find(Boolean))
+      inbox.push(spec.prompt.map(part => part.text).join(''))
+      wakes.push(spec.childId)
       return { childId: spec.childId, messageId: 'm1', result: new Promise(() => {}), dispose: async () => {} }
     },
-    async sendMessage() { return 'm' },
+    async sendMessage() { inbox.push('followup'); return 'm' },
     async interruptByParent() {},
     async listChildren() { return [] },
   }
   const sandboxPolicy = {
     overrideOf: session => modes.get(session.id),
+    resolve: ({ session }) => ({ workspaceRoot: unsafeRoot ? process.cwd() : tempDir(), additionalWritableRoots: [], mode: modes.get(session.id) }),
     registerWritableRoot(session, dir) {
       registrations.push([session.id, dir])
       return () => {}
@@ -633,54 +644,68 @@ function planEnv({ service = true, hookOnStart = false, ctxStyle = 'plain', pres
     sessions: () => ({ get: id => sessionsById.get(id) }),
     sandboxPolicy: () => sandboxPolicy,
     onAgentCreated: handler => { hooks.push(handler) },
+    verifiedPlanStartup: () => hookOnStart,
+    workerStartPrompt,
     onWarn: message => { warnings.push(message) },
     onEvent: () => {},
     sessionWaitMs: 0,
   })
   return {
     dispatcher, sandboxEvents, modes, planEvents, warnings, guards, guardRecords, registrations,
-    agentsById, sessionsById, hooks,
+    agentsById, sessionsById, hooks, inbox, wakes, exitAtAdmission,
   }
 }
 
 const sandboxModeEvents = env => env.sandboxEvents.filter(item => item.event === 'sandbox/mode')
 
+const assertProtectedFirstTurn = (env, member, prompt = 'p') => {
+  const childAgent = env.agentsById.get(member.id)
+  assert.equal(env.guards[0]({ name: 'exit_plan_mode', agent: childAgent }), EXIT_PLAN_MODE_DENIAL)
+  assert.deepEqual(env.exitAtAdmission, [EXIT_PLAN_MODE_DENIAL])
+  assert.deepEqual(env.inbox, [prompt])
+  assert.deepEqual(env.wakes, [member.id])
+  assert.deepEqual(env.registrations, [])
+}
+
 test('P8 派发：计划任务设 workspace-write 沙箱（不注册可写根）+ planMode.set(true) + agent 作用域 exit guard', async () => {
   const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
+  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: process.cwd(), planFirst: true })
   assert.equal(sandboxModeEvents(env).length, 1)
   // 2026-11-25：模式是 workspace-write（让 $TMPDIR/scratch 可写），仓库不可写由「不注册可写根」承担。
   assert.deepEqual(sandboxModeEvents(env)[0].payload, { mode: 'workspace-write', source: 'delegation' })
   assert.deepEqual(env.planEvents, [[member.id, true]])
   assert.equal(env.guards.length, 1)
+  assertProtectedFirstTurn(env, member)
   const childAgent = env.agentsById.get(member.id)
-  assert.equal(env.guards[0]({ name: 'exit_plan_mode', agent: childAgent }), EXIT_PLAN_MODE_DENIAL)
   // 别的会话（协调者）与别的工具都不受影响。
   assert.equal(env.guards[0]({ name: 'exit_plan_mode', agent: { id: 's-1' } }), undefined)
   assert.equal(env.guards[0]({ name: 'task_list', agent: childAgent }), undefined)
-  // 计划阶段不注册 target 可写根（批准只记账；首次授予在续派 send 的 post-send）。
-  assert.deepEqual(env.registrations, [])
 })
 
 test('P8 派发：agent/created 先生效（首回合窗口），激活后不重复设置', async () => {
-  const env = planEnv({ hookOnStart: true })
-  await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
+  const prefix = '/compact\n'
+  const env = planEnv({ hookOnStart: true, workerStartPrompt: prefix })
+  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: process.cwd(), planFirst: true })
   await tick()
   assert.equal(sandboxModeEvents(env).length, 1)
   assert.equal(env.planEvents.length, 1)
   assert.equal(env.planEvents[0][1], true)
   assert.equal(env.guards.length, 1)
+  assertProtectedFirstTurn(env, member, `${prefix}p`)
 })
 
 test('P8 派发：普通任务不碰 plan mode / guard，沙箱钉 workspace-write（可写根照旧）', async () => {
   const env = planEnv({ hookOnStart: true })
-  await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target' })
+  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target' })
   await tick()
   assert.deepEqual(env.planEvents, [])
   assert.deepEqual(env.guards, [])
   // C：父会话被钉只读后宿主会把覆盖种进子会话，普通任务必须显式钉回可写。
   assert.deepEqual(sandboxModeEvents(env).map(item => item.payload), [{ mode: 'workspace-write', source: 'delegation' }])
   assert.equal(env.registrations.length, 1)
+  assert.deepEqual(env.inbox, ['p'])
+  assert.deepEqual(env.wakes, [member.id])
+  assert.deepEqual(env.exitAtAdmission, [undefined])
 })
 
 test('P8 派发：planMode 服务缺失只 warn 降级，只读沙箱仍生效', async () => {
@@ -692,6 +717,7 @@ test('P8 派发：planMode 服务缺失只 warn 降级，只读沙箱仍生效',
   // agent 作用域 guard 仍装上（不依赖 planMode 服务）。
   assert.equal(env.guards.length, 1)
   assert.ok(member.id)
+  assertProtectedFirstTurn(env, member)
 })
 
 // 回归（真机 t-e36f85f3）：planFirst 创建时报 `cannot get property "planMode" without inject`。
@@ -706,13 +732,15 @@ test('P8 派发：cordis 代理读 ctx.planMode 会抛 —— 服务不可见时
   assert.match(env.warnings.join('\n'), /planMode 服务不可用/)
   // exit guard 仍装上（读 ctx.tools 是已有服务，不触发代理抛错）。
   assert.equal(env.guards.length, 1)
+  assertProtectedFirstTurn(env, member)
 })
 
 test('P8 派发：planMode 装在预设隔离域时走 agentPresets.serviceFor，不碰会抛的属性读', async () => {
   const env = planEnv({ ctxStyle: 'cordis', presetService: true })
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
+  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: process.cwd(), planFirst: true })
   assert.deepEqual(env.planEvents, [[member.id, true]])
   assert.equal(env.warnings.length, 0)
+  assertProtectedFirstTurn(env, member)
 })
 
 test('P8 生命周期：只读任务 blocked 续派 → 回 running 但明说仍是只读（不伪装可写）', async () => {
@@ -725,6 +753,8 @@ test('P8 生命周期：只读任务 blocked 续派 → 回 running 但明说仍
   assert.match(text, /只读任务/)
   assert.match(text, /仍是 read-only 沙箱/)
   assert.match(text, /新派一个可写任务/)
+  assert.match(text, /approve.*只记账.*不续派.*不授写/)
+  assert.match(text, /受保护续派会被拒绝.*宿主侧.*独立审批/)
   assert.equal(getTask(db, task.id).status, 'running')
   assert.equal(dispatcher.calls.some(item => item[0] === 'retryPlanGrant'), false)
   const send = dispatcher.calls.filter(item => item[0] === 'sendReliable').at(-1)
@@ -794,50 +824,27 @@ test('P1-4 审计：借条行写失败时不泄漏 hold（acquire 必须在 addM
   db.close()
 })
 
-test('P8 批准：planMode 服务缺失时 post-send 仍把沙箱切回可写（阻塞→批准→续派→原会话继续）', async () => {
-  const env = planEnv({ service: false, ctxStyle: 'cordis' })
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  // v7 §2：批准后的沙箱切换由 send({planApproved}) 负责（先关 plan mode，再 post-send 授予）。
-  await env.dispatcher.send(member.id, '执行', undefined, 'C:/target', 't-1', false, undefined, undefined, { planApproved: true })
-  // 计划阶段派发时已是 workspace-write，批准只需**注册可写根**（不再 append 第二条模式事件）。
+for (const service of [true, false]) test(`受保护续派被拒绝，保留首轮守卫 (planMode=${service})`, async () => {
+  const env = planEnv({ service, ctxStyle: 'cordis' })
+  const member = await env.dispatcher.spawn({ prompt: 'verified-first', planFirst: true })
+  for (const options of [{}, { planPhase: 'workspace-write' }, { planApproved: true }]) {
+    await assert.rejects(env.dispatcher.send(member.id, '受保护续派', undefined, process.cwd(), 't-1',
+      !options.planApproved, undefined, undefined, options), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+  }
+  assert.deepEqual(env.inbox, ['verified-first'])
+  assert.deepEqual(env.wakes, [member.id])
   assert.deepEqual(sandboxModeEvents(env).map(item => item.payload.mode), ['workspace-write'])
-  assert.deepEqual(env.registrations, [[member.id, 'C:/target']])
-  // 服务缺失不产生 plan off 调用，但投递/授予本身不能失败。
-  assert.deepEqual(env.planEvents, [])
-  assert.equal(env.guardRecords[0].disposed, true)
-  assert.equal(env.dispatcher.planWriteInfo(member.id).state, 'granted')
-})
-
-test('P8 批准后恢复执行：send({planApproved}) → 注册 target 可写根、plan off、释放 guard', async () => {
-  const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  const sent = await env.dispatcher.send(member.id, '执行', undefined, 'C:/target', 't-1', false, undefined, undefined, { planApproved: true })
-  assert.equal(sent, 'm')
-  const modes = sandboxModeEvents(env).map(item => item.payload.mode)
-  // 模式在计划阶段就已是 workspace-write；批准带来的变化是**注册可写根**（下一行断言）。
-  assert.deepEqual(modes, ['workspace-write'])
-  // planEvents=[true,false] 由 send 的 `applyPlanMode(target,false)` 产生（v7 §2 写死）。
-  assert.deepEqual(env.planEvents, [[member.id, true], [member.id, false]])
-  assert.equal(env.guardRecords[0].disposed, true)
-  assert.deepEqual(env.registrations, [[member.id, 'C:/target']])
-  assert.equal(env.dispatcher.planWriteInfo(member.id).state, 'granted')
-})
-
-test('P0-2 派发：未批准计划任务按「不注册」续派 → 不 append 可写、registrations 仍为空', async () => {
-  const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  assert.deepEqual(env.registrations, [], '派发阶段就不注册（批准前）')
-  await env.dispatcher.send(member.id, '继续探索', undefined, 'C:/target', 't-1', true, undefined, undefined, { planPhase: 'workspace-write' })
-  assert.deepEqual(env.registrations, [], '批准前续派同样不得注册可写根')
-  assert.deepEqual(sandboxModeEvents(env).map(item => item.payload.mode), ['workspace-write'], '沙箱是 workspace-write（scratch 可写），但没注册任何可写根')
-  assert.equal(env.dispatcher.planWriteInfo(member.id).state, 'unknown', '未批准任务不该有写入意图行')
+  assert.deepEqual(env.planEvents, service ? [[member.id, true]] : [])
+  assert.equal(env.guardRecords[0].disposed, false)
+  assert.deepEqual(env.registrations, [])
+  assert.equal(env.dispatcher.planWriteInfo(member.id).state, 'unknown')
 })
 
 // —— 六、模式与授权解耦（2026-11-25）：模式（能不能写 $TMPDIR）与授权（能不能写 target）是两件事 ——
 
 test('P8 解耦：planFirst 与 readOnly 的沙箱模式已分叉（计划阶段 workspace-write、只读任务 read-only），两者都不注册', async () => {
   const env = planEnv()
-  const planMember = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
+  const planMember = await env.dispatcher.spawn({ prompt: 'p', cwd: process.cwd(), planFirst: true })
   const readOnlyMember = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', readOnly: true })
   const events = sandboxModeEvents(env)
   assert.equal(events.length, 2, '两个子会话各一条模式事件')
@@ -847,64 +854,23 @@ test('P8 解耦：planFirst 与 readOnly 的沙箱模式已分叉（计划阶段
   assert.deepEqual(env.registrations, [], '两条路径都不注册 target 可写根')
 })
 
-test('P8 解耦：未批准续派带 planPhase 只补模式、不注册，且重复续派不重复 append（幂等）', async () => {
-  const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  const before = sandboxModeEvents(env).length
-  for (let index = 0; index < 2; index += 1) {
-    await env.dispatcher.send(member.id, '继续探索', undefined, 'C:/target', 't-1', true, undefined, undefined, { planPhase: 'workspace-write' })
-  }
-  assert.equal(sandboxModeEvents(env).length, before, '已是 workspace-write 就不再 append')
-  assert.deepEqual(env.registrations, [], '未批准 → 一次都不许注册可写根')
+for (const [name, flags] of [
+  ['覆盖仓库且只读注入失败', { unsafeRoot: true, appendFails: true }],
+  ['安全根缺失守卫', { guardMissing: true }],
+  ['覆盖仓库且缺失守卫', { unsafeRoot: true, guardMissing: true }],
+]) test(`首次计划激活 ${name} 时零入箱、唤醒和授写`, async () => {
+  const env = planEnv(flags)
+  await assert.rejects(env.dispatcher.spawn({ prompt: name, planFirst: true }), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+  assert.deepEqual(env.inbox, [])
+  assert.deepEqual(env.wakes, [])
+  assert.deepEqual(env.registrations, [])
 })
 
-test('P8 解耦：批准前后对比 —— 批准前 registrations 为空，批准后才注册 target', async () => {
-  const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  await env.dispatcher.send(member.id, '继续探索', undefined, 'C:/target', 't-1', true, undefined, undefined, { planPhase: 'workspace-write' })
-  assert.deepEqual(env.registrations, [], '批准前：仓库物理不可写')
-  await env.dispatcher.send(member.id, '执行', undefined, 'C:/target', 't-1', false, undefined, undefined, { planApproved: true })
-  assert.deepEqual(env.registrations, [[member.id, 'C:/target']], '批准后才把 target 登记成可写根')
-})
-
-test('P8 解耦：漏传 planPhase 的降级方向 —— 回落到 read-only，绝不变成仓库可写', async () => {
-  const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  // 调用方忘了带 planPhase（新字段）：模式退回只读，但注册条件同样不成立 → 仓库仍不可写。
-  await env.dispatcher.send(member.id, '继续探索', undefined, 'C:/target', 't-1', true)
-  assert.deepEqual(sandboxModeEvents(env).map(item => item.payload.mode), ['workspace-write', 'read-only'], '漏传字段 ⇒ 退回只读（安全方向）')
-  assert.deepEqual(env.registrations, [], '任何情况下批准前都不注册')
-})
-
-test('P8 批准失败：拿不到子会话时 retry grant 停在 switching（不静默假装切好了、不抛错）', async () => {
-  const env = planEnv()
-  const info = env.dispatcher.retryPlanGrant('missing-session', { taskId: 't-1', targetDir: 'C:/target' })
-  assert.equal(info.state, 'switching')
-  assert.equal(info.reason, 'retry-no-session')
-})
-
-// 宿主事实（H1）：agent/created 是 cordis serial，逐条 await、不吞错——任一监听器 throw 都会 reject announce，
-// 投递根本不发生。我们的监听器因此必须：整段 try/catch、返回恒 undefined、不 append read-only、不删 planWrite。
-test('hook 约束：approved 提前授予时 append 抛错也不外抛、返回 undefined、不 append read-only', async () => {
-  const env = planEnv()
-  const member = await env.dispatcher.spawn({ prompt: 'p', cwd: 'C:/target', planFirst: true })
-  // 先登记 approved 写入意图（retry grant 用真实 session 成功一次），再让 hook 拿到会抛的 session。
-  env.dispatcher.retryPlanGrant(member.id, { taskId: 't-1', targetDir: 'C:/target' })
-  assert.equal(env.dispatcher.planWriteInfo(member.id).state, 'granted')
-  const before = sandboxModeEvents(env).map(item => item.payload.mode)
-  // 让 hook 走「append workspace-write」分支并失败：清掉该会话的投影模式，append 抛错。
-  env.modes.delete(member.id)
-  const throwing = {
-    id: member.id,
-    header: { cwd: 'C:\\work' },
-    append() { throw new Error('append boom') },
-  }
-  for (const hook of env.hooks) {
-    assert.equal(hook({ id: member.id, session: throwing }), undefined, '监听器绝不能返回非 undefined（返回即 bail）')
-  }
-  // 授予失败只把状态降级为 switching，不删 planWrite、不追加 read-only。
-  assert.equal(env.dispatcher.planWriteInfo(member.id).state, 'switching')
-  assert.deepEqual(sandboxModeEvents(env).map(item => item.payload.mode), before, 'hook 内绝不 append read-only')
+test('覆盖仓库时首次计划激活读回只读后才入箱', async () => {
+  const env = planEnv({ unsafeRoot: true })
+  const member = await env.dispatcher.spawn({ prompt: 'verified-readonly-first', planFirst: true })
+  assert.equal(env.dispatcher.isReadOnly(member.id), true)
+  assertProtectedFirstTurn(env, member, 'verified-readonly-first')
 })
 
 // —— 五、面板与快照：字段下发 + 面板追加消息同样批准 ——

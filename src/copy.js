@@ -440,12 +440,12 @@ export const WORKER_SKILL_HINT = '动手写代码或设计方案前先加载技�
  *
  * 关键事实（平台约束，别写错）：`ask_user_question` 对 subagent 来源的会话直接拒绝——
  * `assertLiveRoot` 见到 `session.header.origin === 'subagent'` 就抛 `DELEGATED_CALLER`。
- * 所以「问用户」始终由协调者做：子会话只负责把问题与选项交回去（blocked + question/options）。
+ * 普通产品问题才用 blocked + question/options；执行求助和新授权分别交回协调者处理。
  */
 export const BLOCKED_HINT = `执行中只把**堵塞项**交给用户拍板：${BLOCKER_RULE}；`
-  + '用 task_report 的 blocked 交回「问题 + 选项建议」，协调者转问用户后再经 task_message 续派。'
-  + '多条待拍板项在 question 里以「待拍板：」开头、每条「- 」一行、用问句原文（通知据此计数）。'
-  + '不要假设意图或阻塞等待；blocked 不等于授权，转来的新方向超出原范围就先 blocked 要范围。'
+  + '普通决定用 blocked + question/options，兼有失败见 failure 字段。仅需协调者协助用 blocked + summary，可带 failure。'
+  + '工作指令和普通答复都不授权；新授权用 needs_auth，由协调者另走正式审批。'
+  + '不猜意图、不等待；转来的新方向超范围就先 blocked 确认范围。'
 
 /** 交付与确认（W1 唯一措辞；`done` 会清空 question/options 是平台事实）。 */
 export const CONFIRM_HINT = '完成后用 task_report 回报：'

@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { buildOps, isDirty, clampFieldNumber, CONFIG_ENTRY_ID, CONFIG_SLOT_KEY } from '../../client/src/config-logic.js'
 import { CONFIG_FIELDS, EDITABLE_KEYS, FIELD_BY_KEY } from '../../src/config-fields.js'
 import { loadConfig } from '../../src/config.js'
-import { Config } from '../../src/config-schema.js'
+import { Config, unwrapVolatile } from '../../src/config-schema.js'
 
 // 客户端配置卡片：只守「保存什么」与「注册在哪」两个对外契约 + 一次四态渲染冒烟。
 // 纯函数直接 import（config-logic.js 不含 JSX）；渲染断言跑构建产物 dist/client.js。
@@ -235,14 +235,48 @@ test('保存回执：写明「重载插件或重启 DSH 后生效」，不再承
   assert.match(intro, /运行中的插件不热重载，需重载插件或重启 DSH 后生效/)
 })
 
+test('在插件配置关闭「主动拆分复杂任务」时，以当前修订保存布尔 false', async () => {
+  const key = 'coordinatorDefaultDecompose'
+  const writes = []
+  const { reg, hooks } = renderCard({
+    status: 'ready', value: unwrapVolatile(Config({})), user: {}, revision: 7, writable: true,
+  }, async (ops, revision) => {
+    writes.push({ ops, revision })
+    return true
+  })
+  const render = () => { hooks.cursor = 0; return collectNodes(expandTree(reg.c({ view: 'page' }))) }
+  const switchOf = nodes => nodes.find(node =>
+    node.props?.role === 'switch' && node.props?.['aria-label'] === '主动拆分复杂任务')
+  const initial = render()
+  const before = switchOf(initial)
+  assert.ok(before, '应在配置卡片渲染开关')
+  const hint = FIELD_BY_KEY[key].hint
+  assert.ok(hint && initial.some(node => node.type === 'div' && textOf(node) === hint), '应展示该开关的说明')
+  assert.equal(before.props['aria-checked'], true)
+  assert.equal(before.props.disabled, false)
+  before.props.onClick()
+
+  const after = render()
+  assert.equal(switchOf(after).props['aria-checked'], false)
+  const save = after.find(node => node.type === 'button' && textOf(node) === '保存')
+  assert.ok(save)
+  assert.equal(save.props.disabled, false)
+  await save.props.onClick()
+  assert.deepEqual(structuredClone(writes), [
+    { ops: [{ op: 'set', path: [key], value: false }], revision: 7 },
+  ])
+})
+
 test('配置保存口径同源：回执 / README / ARCHITECTURE / LIMITATIONS / CHANGELOG 一致', () => {
   const read = file => readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
   for (const file of ['README.md', 'docs/ARCHITECTURE.md', 'docs/LIMITATIONS.md', 'CHANGELOG.md']) {
     assert.match(read(file), /重载插件或重启 DSH 后生效/, `${file} 没写「重载插件或重启 DSH 后生效」`)
-    assert.doesNotMatch(read(file), /即时生效/, `${file} 仍写着「即时生效」`)
+    const text = read(file).replace('`questionAnswerPolicy` 和 `autoReleaseAll` 即时生效', '')
+    assert.doesNotMatch(text, /即时生效/, `${file} 只允许两个任务设置即时生效`)
   }
   // README 的「生效方式」一行必须直说，不能只在别处提一句。
   assert.match(read('README.md'), /^\| 生效方式 \|.*重载插件或重启 DSH 后生效/m)
+  assert.match(read('README.md'), /^\| 生效方式 \|.*`questionAnswerPolicy` 和 `autoReleaseAll` 即时生效/m)
   // 产物里也带同一句（dist 是用户实际拿到的东西，源码改了没构建等于没改）。
   assert.match(artifact, /需重载插件或重启 DSH 后生效/)
   assert.doesNotMatch(artifact, /即时生效/)
@@ -280,6 +314,21 @@ test('渲染四态：loading / unavailable / ready 可写 / ready 只读', () =>
   const readonly = renderCard({ status: 'ready', value: { maxQueue: 50 }, user: {}, revision: 1, writable: false })
   const roText = textOf(readonly.reg.c({ view: 'page' }))
   assert.ok(roText.includes('只读') && !roText.includes('放弃改动'), '只读态应标注且无编辑动作')
+})
+
+test('设置页普通问题策略显示中文选项并即时保存原配置值', async () => {
+  const saved = []
+  const { reg } = renderCard({ status: 'ready', value: { questionAnswerPolicy: 'partial' }, user: {}, revision: 7, writable: true },
+    async (ops, revision) => { saved.push({ ops, revision }); return true })
+  const select = collectNodes(expandTree(reg.c({ view: 'page' })))
+    .find(node => node.type === 'select' && node.props['aria-label'] === '普通问题策略')
+  assert.ok(select)
+  assert.equal(select.props.value, 'partial')
+  assert.deepEqual(collectNodes(select).filter(node => node.type === 'option').map(node => [node.props.value, textOf(node)]), [
+    ['forward_all', '逐题转问'], ['partial', '能答则答，否则转问'], ['take_over', '仅由归属协调者代答'],
+  ])
+  await select.props.onChange({ target: { value: 'take_over' } })
+  assert.equal(JSON.stringify(saved), JSON.stringify([{ ops: [{ op: 'set', path: ['questionAnswerPolicy'], value: 'take_over' }], revision: 7 }]))
 })
 
 test('可写态渲染：每个字段一行，压力提醒阈值可编辑、coordinatorSession 单行只读（带「只读」标记且控件禁用）', () => {

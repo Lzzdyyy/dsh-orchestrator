@@ -21,6 +21,7 @@ import { TASK_REF_UNKNOWN } from '../task/ref.js'
 import { objectSchema, str, wrap } from '../tool-kit.js'
 import { decideFollowup, decideRegrant } from '../write/gate.js'
 import { planRetry, retryTaskPayload, writeRetryBrief } from '../task/actions.js'
+import { requiresDecisionAction, sameDecisionGeneration } from '../task/decisions.js'
 import { taskTargetDir } from '../write/guard.js'
 import { releaseWriteHold, withWriteHold } from '../write/hold.js'
 // 统一资源释放：追问失败 / 子会话不可达落到终态时，按状态策略释放写根、goal、占位与检出。
@@ -29,12 +30,12 @@ import { applyReleasePlan } from '../task/commit.js'
 import { isUnreachable } from '../unreachable.js'
 import { RESUME_STATUS, TERMINAL_STATUS, WAITING_STATUS, labelOf } from './shared.js'
 
-const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close']
+const MESSAGE_ACTIONS = ['message', 'approve', 'resume', 'stop', 'retry', 'close', 'answer', 'forward']
 
 export function createTaskMessageTool(deps) {
   const {
     db, dispatcher, queue, config, logger, goalBridge, cleanupWorktree, findTaskInput, labelFor, log,
-    workspaceRoot, defaultDir, status, invalidHint, attributorOf, requireMain, unbound, UNBOUND_HINT,
+    workspaceRoot, defaultDir, status, invalidHint, attributorOf, requireMain, unbound, UNBOUND_HINT, runDecision,
   } = deps
 
   // targetDir 用于续派前幂等补注册 target 可写根（resume 后 session 对象会换，旧授权不生效）。
@@ -119,6 +120,8 @@ export function createTaskMessageTool(deps) {
     if (found.ok !== true) return found.message
     const task = found.task
     if (task.delivery_pending) return '交付收集中，暂不能追加；请等回合结束。'
+    if (requiresDecisionAction(task)) return '任务正在等待决定，请使用对应的议题操作。'
+    const permit = () => sameDecisionGeneration(getTask(db, task.id), task)
     // P0-3：交付时已释放写根，追问会让原会话重新开工——投递前按 target / 写域复判（与面板「追加」同源）。
     // 被占用就不投递、不改状态、不写 followup 行：否则等于静默放行两个子会话写同一份工作树。
     const pre = deliveryPrologue({
@@ -178,7 +181,7 @@ export function createTaskMessageTool(deps) {
         // attemptKey 同一次 followup 行的逻辑投递键：重放时只重试授予，不再二次投递。
         // planPhase：计划阶段把沙箱补成 workspace-write（$TMPDIR/scratch 可写），但仍不注册可写根。
         // coordinatorSession（0.36.0）：parent/默认 cwd 用任务自己的协调者；它没打开时给可读失败。
-        { planApproved, planPhase: planPhaseMode(task), attemptKey: `followup:${task.id}:${seq}`, coordinatorSession: task.coordinator_session },
+        { planApproved, planPhase: planPhaseMode(task), attemptKey: `followup:${task.id}:${seq}`, coordinatorSession: task.coordinator_session, permit },
       )
       messageId = normalizeMessageId(sent)
     } catch (error) {
@@ -204,6 +207,7 @@ export function createTaskMessageTool(deps) {
       setMessageDelivery(db, task.id, seq, 'failed', { error: reason })
       addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[投递失败] ${reason}` })
       const current = getTask(db, task.id)
+      if (!sameDecisionGeneration(current, task)) return '未投递：议题已变化，请刷新。'
       if (isUnreachable(error) && canTransition(current.status, 'orphaned')) {
         log('task.orphaned', { taskId: task.id, sessionId: task.session_id, detail: { reason } })
         transition(db, task.id, 'orphaned', { error: `子会话不可达：${reason}` })
@@ -233,20 +237,20 @@ export function createTaskMessageTool(deps) {
         messageId: messageId ?? null,
         planWrite: planApproved ? (dispatcher.planWriteInfo?.(task.target)?.state ?? null) : null,
       })
-      touchTask(db, task.id)
-      // 追问必达（t-99d4a98c）：投递成功 = 协调者在等这条任务的下一份回报。下一份 progress 不看
-      // 通知水位、立刻送达（判据在 task_report → notify.push 的 answeredFollowup）。
-      markReportExpected(db, task.id)
       const current = getTask(db, task.id)
       // 投递在途时交付确认超时巡检可能已经把任务收成 done（sweep 已跳过在途投递，这里是兜底）：
       // done 不在 RESUME_STATUS 里，状态不会被改回 running——如实留一条审计，别让回执假装一切正常。
-      if (current.status === 'done') {
+      if (current?.status === 'done') {
         log('task.followup.closed-before-send', {
           taskId: task.id,
           sessionId: task.session_id,
           detail: { closeReason: current.close_reason, callId: exec?.callId },
         })
       }
+      if (!sameDecisionGeneration(current, task)) return `已把消息追加给任务「${labelFor(task)}」；任务已有更新，保留当前状态。`
+      touchTask(db, task.id)
+      // 追问必达：下一份 progress 不看通知水位，立刻送达。
+      markReportExpected(db, task.id)
       // 「等你确认」状态收到续派：计划任务上只是「讨论/修订」，**不是批准**（P0-4）。
       const wasWaiting = WAITING_STATUS.has(current.status)
       // 「已交付待确认」上的追问：投递成功即回到 running，复用同一个子会话（可写根没释放，仍能写）。
@@ -270,10 +274,10 @@ export function createTaskMessageTool(deps) {
       }
       // 只读任务的「等你确认」/「待确认」续派：沙箱仍是 read-only（契约如此，见 docs/LIMITATIONS.md）。
       // 真机踩过：协调者拿不准这条，最后新开可写任务/新会话，原会话永远停在「等你确认」。
-      // 这里如实说清代价并给出两条出口，别让「投递成功」被误解成「已切可写」。
+      // 别让「投递成功」被误解成「已切可写」。
       const readOnlyNote = (wasWaiting || wasDelivered) && task.read_only === true && isPlanTask(task) !== true
         ? '\n注意：该任务是只读任务（sandbox:"readonly"），续派后子会话仍是 read-only 沙箱、写操作会被拒。'
-          + '要落地执行请二选一：①新派一个可写任务（不要依赖本任务续派）；②下次用 gate:"plan" 计划任务，用 action:\'approve\' 批准后同一会话会切回可写。'
+          + '要落地执行请新派一个可写任务，不要依赖本任务续派。计划任务的 action:\'approve\' 只记账，不续派、不授写；受保护续派会被拒绝，需要在宿主侧独立审批。'
         : ''
       const deliveredNote = wasDelivered
         ? `\n该任务此前是「${DELIVERY_LINES.state}」，已回到进行中并在同一子会话继续；`
@@ -458,6 +462,8 @@ export function createTaskMessageTool(deps) {
     const task = found.task
     const history = countTaskMessages(db, task.id)
     if (task.delivery_pending) return '交付收集中，暂不能续跑。'
+    if (requiresDecisionAction(task)) return '任务正在等待决定，请使用对应的议题操作。'
+    const permit = () => sameDecisionGeneration(getTask(db, task.id), task)
     // P0-2：续跑也会重新拿写根（原会话冷恢复后就能写 target），必须与追问/建任务走**同一次判定**。
     // 以前这里完全绕过判定：同一目录上一条活跃任务在写，resume 照样投进去，两个子会话互相覆盖。
     const pre = deliveryPrologue({
@@ -506,7 +512,7 @@ export function createTaskMessageTool(deps) {
         task.access === 'full' ? 'full' : undefined,
         // planPhase：计划阶段把沙箱补成 workspace-write（$TMPDIR/scratch 可写），但仍不注册可写根。
         // coordinatorSession（0.36.0）：parent/默认 cwd 用任务自己的协调者；它没打开时给可读失败。
-        { planApproved, planPhase: planPhaseMode(task), attemptKey: `resume:${task.id}:${seq}`, coordinatorSession: task.coordinator_session },
+        { planApproved, planPhase: planPhaseMode(task), attemptKey: `resume:${task.id}:${seq}`, coordinatorSession: task.coordinator_session, permit },
       )
       messageId = normalizeMessageId(sent)
     } catch (error) {
@@ -535,6 +541,7 @@ export function createTaskMessageTool(deps) {
     // （与 messageTask 的 post-send 同一纪律：记账失败只是台账少一笔，不能让上层以为要重发。）
     try {
       setMessageDelivery(db, task.id, seq, 'delivered', { messageId: messageId ?? null })
+      if (!permit()) return `续跑消息已投递给「${labelFor(task)}」；任务已有更新，保留当前状态。`
       // 投递成功才迁状态（gate 已保证这条边存在）。清死因/关闭原因（done(timeout) 续跑后不再是「已关闭」、
       // 旧问题也不再有效）——都跟下一次结算重新写。
       transition(db, task.id, 'running', { error: null, lastStopReason: null, closeReason: null })
@@ -598,17 +605,29 @@ export function createTaskMessageTool(deps) {
   return (
     // P1-B：task_stop / task_retry / task_close 并入本工具的 action（业务实现一字未改，只换入口）。
     // v0.24：新增 action:"resume"（续跑原会话），与 retry 的分工见 resumeTask 的注释。
-    wrap('task_message', '子任务动作统一入口；每个 action 的语义、前置与副作用见 action 字段。task_id 必填，message 仅 message/resume 可选。', objectSchema({
+    wrap('task_message', '子任务动作统一入口；task_id 必填。answer/forward 只处理普通问题，须带 questionVersion 和 requestId。', objectSchema({
       task_id: str('任务编号'),
       action: {
         type: 'string',
         enum: MESSAGE_ACTIONS,
-        description: '动作：message（默认，追加消息/续派；计划任务上只记讨论或转修订，不批准）｜approve（显式批准计划：只记账（plan_state=approved + 审批审计 + 清问题），沙箱在下一次续派时切回可写）｜resume（续跑原会话：同任务同子会话冷恢复，用于失败/会话丢失后接着干）｜stop（停止任务，吸收原 task_stop）｜retry（重派 failed/orphaned：新任务新会话，吸收原 task_retry）｜close（确认已交付待确认 → done，吸收原 task_close）',
+        description: 'message（默认，追加消息；不批准）｜approve（显式批准计划：仅记账）｜resume（续跑原会话）｜stop（停止）｜retry（重派 failed/orphaned）｜close（确认交付）｜answer（代答普通问题）｜forward（把普通问题转问用户）',
       },
-      message: str('要追加的内容（action:"message" 必填；action:"resume" 可选，作为本轮续跑指示）。用户追加调整时先按协调者 policy 评估（'
+      message: str('要追加的内容（message 和 answer 动作必填；resume 可选）。用户追加调整时先按协调者 policy 评估（'
         + `${CHANGE_REVIEW_FIELDS}）并取得确认，消息里写清新方向、不动的部分、验收是否变`),
+      questionVersion: { type: 'integer', description: '待回答议题的版本' },
+      requestId: str('本次操作的唯一请求键；重试同一次请求用原键'),
     }), async (args, exec) => {
       const action = typeof args.action === 'string' ? args.action.trim() : ''
+      if (action === 'answer' || action === 'forward') {
+        const found = mainTask(exec, args.task_id)
+        if (!found.ok) return found.message
+        if (typeof runDecision !== 'function') return '普通问题处理能力未装配；议题未变。'
+        const result = await runDecision({ taskId: found.task.id, action, version: args.questionVersion,
+          requestId: args.requestId, actor: { kind: 'owner', sessionId: exec.agent.id }, text: args.message, signal: exec.signal })
+        if (!result.ok) return result.error
+        if (result.state === 'accepted') return '人类答复已接纳，但没有入箱回执；原议题仍保留。'
+        return result.state === 'received' ? '答复已入箱。' : result.state === 'skipped' ? '未收到答复，原议题仍保留。' : '问题已提交，原议题仍保留。'
+      }
       if (action === 'approve') return approveTask(args, exec)
       if (action === 'resume') return resumeTask(args, exec)
       if (action === 'stop') return stopTask(args, exec)

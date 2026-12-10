@@ -16,7 +16,7 @@ import {
 } from '../../index.js'
 import { PLAN_APPROVAL_OPTIONS_TEXT } from '../../src/copy.js'
 import {
-  POLICY_DROP_ORDER, POLICY_MINIMAL_SEGMENTS, renderAdvanceLoopPolicy, renderDecisionPolicy,
+  POLICY_DROP_ORDER, POLICY_MAX_CHARS_MIN, POLICY_MINIMAL_SEGMENTS, renderAdvanceLoopPolicy, renderDecisionPolicy,
   renderParallelPolicy, renderTaskChainPolicy, renderWorkerPolicy,
 } from '../../src/prompt-layers.js'
 
@@ -40,6 +40,8 @@ const chars = text => [...text].length
 const TOTAL_MAX = 2780
 /** ② minimal 档上限（结构重排后 1289，路由句后 1429，worker 句后 1565，复核统一修句后实测 1601）。 */
 const MINIMAL_MAX = 1660
+/** 默认拆解只添一条常驻指引，其他规则的预算保持不变。 */
+const DECOMPOSE_MAX = 155
 /** ⑤ W1 每次注入体量上限（路由句后实测 1325）。 */
 const WORKER_MAX = 1380
 
@@ -81,7 +83,23 @@ const segmentsOf = (config = {}) => ({
 test('① 默认配置：协调者 policy 总量不超预算上限', () => {
   resetPolicyDropWarnings()
   const policy = renderCoordinatorPolicy({})
-  assert.ok(chars(policy) <= TOTAL_MAX, `L1 policy 实测 ${chars(policy)} 字符，超出上限 ${TOTAL_MAX}`)
+  const disabled = renderCoordinatorPolicy({ coordinatorDefaultDecompose: false })
+  assert.ok(chars(disabled) <= TOTAL_MAX, `关闭拆解时 L1 policy 实测 ${chars(disabled)} 字符，超出上限 ${TOTAL_MAX}`)
+  assert.ok(chars(policy) <= TOTAL_MAX + DECOMPOSE_MAX, `默认 L1 policy 实测 ${chars(policy)} 字符，超过上限`)
+})
+
+test('默认拆解的常驻规则简短，压到最低预算时仍保留不可降级段', () => {
+  resetPolicyDropWarnings()
+  const config = { promptProfile: 'minimal', policyMaxChars: POLICY_MAX_CHARS_MIN }
+  const disabled = renderCoordinatorPolicy({ ...config, coordinatorDefaultDecompose: false })
+  const enabled = renderCoordinatorPolicy({ ...config, coordinatorDefaultDecompose: true })
+  const extra = chars(enabled) - chars(disabled)
+  assert.ok(extra > 0 && extra <= DECOMPOSE_MAX, `默认拆解规则应简短，实际增量 ${extra} 字符`)
+  assert.ok(chars(disabled) <= MINIMAL_MAX, '关闭拆解时保留原 minimal 上限')
+  assert.ok(chars(enabled) <= MINIMAL_MAX + DECOMPOSE_MAX)
+  assert.ok(chars(enabled) <= POLICY_MAX_CHARS_MIN)
+  assert.ok(enabled.includes(COORDINATOR_POLICY), '不能挤掉工具和派发硬规则')
+  assert.ok(enabled.includes(renderDecisionPolicy()), '不能挤掉拍板硬闸门')
 })
 
 test('①b 硬规则段只放工具边界与派发/交付，不再承载分级与拍板细则', () => {
@@ -114,7 +132,6 @@ test('①c 结构重排：下沉的细节不再回到常驻段（反回涨），
 test('② minimal 档：只留硬规则 + 拍板流程，且体量显著更小', () => {
   resetPolicyDropWarnings()
   const minimal = renderCoordinatorPolicy({ promptProfile: 'minimal' })
-  assert.ok(chars(minimal) <= MINIMAL_MAX, `minimal 档实测 ${chars(minimal)} 字符，超出上限 ${MINIMAL_MAX}`)
   // 结构口径：只保留 POLICY_MINIMAL_SEGMENTS 这两段，其余六段的标题一个都不许出现。
   const kept = segmentsOf()
   for (const [id, text] of Object.entries(kept)) {

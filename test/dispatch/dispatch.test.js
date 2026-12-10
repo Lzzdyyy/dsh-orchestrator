@@ -39,6 +39,15 @@ function fakeSubagents({ failStart = false, failTimes = 0, deferred = false } = 
   }
 }
 
+test('无必达创建监听的宿主零启动，受保护会话也不发首条续派', async () => {
+  const subagents = fakeSubagents()
+  const dispatcher = createSubagentDispatcher({ subagents, agent })
+  await assert.rejects(dispatcher.spawn({ prompt: 'protected-first', planFirst: true }), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+  await assert.rejects(dispatcher.send('child', 'protected-followup', undefined, undefined, 'task', false, undefined, undefined,
+    { planApproved: true }), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+  assert.deepEqual(subagents.calls, [])
+})
+
 // 只读沙箱环境：session.append 记录事件；overrideOf 读已设模式；可选择性在 startActivation 内触发 agent/created。
 function readOnlyEnv({ callHookOnStart = false, modeOverride } = {}) {
   const appends = []
@@ -911,8 +920,9 @@ test('G1b：post-send 段抛错不影响已投递（send 仍 resolve、sendRelia
 
 test('V6 M2：send 的 messageId / attemptKey 幂等重放——只重试授予，不二次 sendMessage', async () => {
   let sends = 0
-  let grants = 0
-  const session = { id: 'c-7', header: { cwd: 'C:\\work' }, append() {} }
+  const grants = []
+  let session = { id: 'c-7', header: { cwd: 'C:\\work' }, append() {} }
+  const original = session
   const dispatcher = createSubagentDispatcher({
     subagents: {
       async sendMessage() { sends += 1; return { messageId: 'm-7' } },
@@ -922,24 +932,28 @@ test('V6 M2：send 的 messageId / attemptKey 幂等重放——只重试授予�
     agent,
     sessions: () => ({ get: () => session }),
     agents: () => ({ get: id => id === 'c-7' ? { id, session } : undefined }),
-    sandboxPolicy: () => ({ overrideOf: () => 'workspace-write', registerWritableRoot: () => { grants += 1; return () => {} } }),
+    taskForSession: id => id === 'c-7' ? { id: 't-7', plan_first: false, read_only: false } : undefined,
+    sandboxPolicy: () => ({ overrideOf: () => 'workspace-write', registerWritableRoot: current => { grants.push(current); return () => {} } }),
     sessionWaitMs: 0,
   })
   const first = await dispatcher.send('c-7', 'x', undefined, 'C:/target', 't-7', false, undefined, undefined, { attemptKey: 'followup:t-7:1' })
   assert.equal(first, 'm-7')
   assert.equal(sends, 1)
-  // 同 attemptKey 重放：直接返回缓存 id，只走 retryPlanGrant（不再投递）。
+  // 同对象直接重放，不再投递或重复登记。
   const replay = await dispatcher.send('c-7', 'x', undefined, 'C:/target', 't-7', false, undefined, undefined, { attemptKey: 'followup:t-7:1' })
   assert.equal(replay, 'm-7')
   assert.equal(sends, 1)
+  assert.deepEqual(grants, [original])
   // 跨重启重放：调用方带 followup 行 meta.messageId。
+  session = { ...original }
   const replayed = await dispatcher.send('c-7', 'x', undefined, 'C:/target', 't-7', false, undefined, undefined, { messageId: 'm-7' })
   assert.equal(replayed, 'm-7')
   assert.equal(sends, 1)
-  assert.equal(grants >= 1, true, '重放仍按当前 Session 幂等重试授予')
+  assert.equal(grants.length, 2)
+  assert.equal(grants[1], session, '重放按新的实际 Session 补授予')
 })
 
-test('V6 M2：retryPlanGrant 不投递、按 live Session 切 ws；无 Session 停在 switching', async () => {
+test('未验证计划回执：在线和离线均不投递、不切沙箱、不授写', async () => {
   let sends = 0
   const modes = new Map()
   const registrations = []
@@ -957,14 +971,15 @@ test('V6 M2：retryPlanGrant 不投递、按 live Session 切 ws；无 Session �
     sessionWaitMs: 0,
   })
   const granted = dispatcher.retryPlanGrant('c-8', { taskId: 't-8', targetDir: 'C:/target' })
-  assert.equal(granted.state, 'granted')
-  assert.equal(modes.get('c-8'), 'workspace-write')
-  assert.deepEqual(registrations, [['c-8', 'C:/target']])
+  assert.equal(granted.state, 'switching')
+  assert.equal(granted.reason, 'PLAN_PROTECTION_UNAVAILABLE')
+  assert.equal(modes.has('c-8'), false)
+  assert.deepEqual(registrations, [])
   assert.equal(sends, 0, 'retry grant 绝不投递')
   // 无 Session：诚实停在 switching（可再试），不抛错。
   const missing = dispatcher.retryPlanGrant('c-missing', { taskId: 't-8', targetDir: 'C:/target' })
   assert.equal(missing.state, 'switching')
-  assert.equal(missing.reason, 'retry-no-session')
+  assert.equal(missing.reason, 'PLAN_PROTECTION_UNAVAILABLE')
 })
 
 // —— 审计 2026-11-23 的 3 个 P0（每条一个能复现的最小用例）——
@@ -998,22 +1013,23 @@ function approvedWriteEnv(childId) {
   return { dispatcher, modes, registrations, session }
 }
 
-test('P0-1 审计：approved 且 target == session.header.cwd → 沙箱仍要切 workspace-write（不能只跳过注册）', async () => {
+test('已批准计划无法安全接纳时，即使目标就是 cwd 也不切换沙箱', async () => {
   const env = approvedWriteEnv('c-same')
   env.modes.set('c-same', 'read-only') // 升级前就在计划阶段的老会话：日志里最后一条仍是 read-only
-  await env.dispatcher.send('c-same', '执行', undefined, 'C:\\work', 't-same', false, undefined, undefined, { planApproved: true })
-  assert.equal(env.modes.get('c-same'), 'workspace-write', '同 cwd 只是「不用注册可写根」，沙箱必须切回可写')
-  assert.deepEqual(env.registrations, [], '平台根就是 target：不重复注册')
-  assert.equal(env.dispatcher.planWriteInfo('c-same').state, 'granted')
-  assert.equal(env.dispatcher.planWriteInfo('c-same').reason, 'platform-root')
+  await assert.rejects(env.dispatcher.send('c-same', '执行', undefined, 'C:\\work', 't-same', false, undefined, undefined,
+    { planApproved: true }), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+  assert.equal(env.modes.get('c-same'), 'read-only')
+  assert.deepEqual(env.registrations, [])
+  assert.equal(env.dispatcher.planWriteInfo('c-same').state, 'unknown')
 })
 
-test('P0-1 审计：approved 但没有 target（继承父 cwd）→ 同样切可写，不再「granted 但写不了」', async () => {
+test('已批准计划无法安全接纳时，缺省 cwd 也不切换沙箱', async () => {
   const env = approvedWriteEnv('c-notarget')
   env.modes.set('c-notarget', 'read-only')
-  await env.dispatcher.send('c-notarget', '执行', undefined, undefined, 't-notarget', false, undefined, undefined, { planApproved: true })
-  assert.equal(env.modes.get('c-notarget'), 'workspace-write')
-  assert.equal(env.dispatcher.planWriteInfo('c-notarget').state, 'granted')
+  await assert.rejects(env.dispatcher.send('c-notarget', '执行', undefined, undefined, 't-notarget', false, undefined, undefined,
+    { planApproved: true }), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+  assert.equal(env.modes.get('c-notarget'), 'read-only')
+  assert.equal(env.dispatcher.planWriteInfo('c-notarget').state, 'unknown')
 })
 
 test('P0-3 审计：只读任务的 messageId/attemptKey 重放不 append workspace-write、不注册', async () => {
@@ -1264,4 +1280,3 @@ test('多协调者：catalog 可按协调者取；stop 的创建者离线时退�
     '停止是清理动作：创建者没打开时退回主协调者，不能因此失败',
   )
 })
-

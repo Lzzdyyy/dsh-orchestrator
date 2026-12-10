@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { createPanelActions } from '../panel-actions.js'
 import { createWorkbench } from '../workbench.js'
 import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from '../host-route.js'
+import { injectNotification } from '../inject.js'
 
 /**
  * 建面板动作、工作台与客户端路由，并把路由注册到 connection。
@@ -35,6 +36,19 @@ export function wirePanel({
     defaultCwd: () => resolveCoordinator()?.session?.header?.cwd ?? join(dir, 'workspace'),
     // 面板「重派/追问」的产物根与工具层同源（固定插件工作区，不落用户仓库）。
     artifactCwd: pluginWorkspaceDir,
+    ownerAgent: id => resolvedCoordinatorIds().includes(id) ? host.agents()?.get?.(id) : undefined,
+    async askOwner(task, agent, signal) {
+      const questions = service('userQuestions')
+      if (typeof questions?.ask !== 'function') throw Object.assign(new Error('未装配普通问答服务'), { code: 'NO_PROVIDER' })
+      const id = `${task.ref}:${task.question_version}`
+      const result = await questions.ask({ agent, signal, questions: [{ id, header: task.title,
+        question: task.question, options: task.options.map(label => ({ label })) }] })
+      const answer = result?.answers?.find(item => item.id === id)
+      return answer?.custom?.trim() || answer?.selected?.[0]
+    },
+    delegateOwner(task, agent, _signal, { canForward }) {
+      injectNotification(agent, { senderId: agent.id, text: `任务 ${task.ref} 请求代答：${task.question}\n选项：${task.options.join('、') || '无'}\n先核实这是普通问题；误报的执行求助请核实并由协调者处理，不要原样转问。授权、审批或不可逆动作不要用普通问答；确需新授权，向有权者另行说明具体操作和范围并走正式审批。\n仅在确知普通问题的答案时，用 task_message action:"answer"（task_id: ${task.ref}, questionVersion: ${task.question_version}，自选唯一 requestId）；${canForward ? '仅当确实需要用户做普通决定时，才用 action:"forward"。' : '否则保留原题，不转问用户。'}` })
+    },
   })
 
   // 工作台 v1（P11）：组 / 排期（L1）/ 自动化（L2，宿主 ctx.schedule 的桥）。

@@ -116,7 +116,8 @@ export function createPlanModeControl({ childAgentOf, onWarn }) {
         if (caller !== undefined && caller !== childId) return undefined
         return EXIT_PLAN_MODE_DENIAL
       })
-      if (typeof dispose === 'function') guards.set(childId, dispose)
+      if (typeof dispose !== 'function') return false
+      guards.set(childId, dispose)
       return true
     } catch (error) {
       onWarn(`dsh-orchestrator: 安装 exit_plan_mode guard 失败：${errorText(error)}`)

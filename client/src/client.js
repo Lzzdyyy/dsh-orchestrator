@@ -30,7 +30,8 @@ import { createTaskFeed } from './feed.js'
 import { createMainViewGate } from './gate.js'
 import { ensureStyles, STYLE_TEXT } from './styles.js'
 // 面板状态单源（zustand）：只经 __test 暴露给单测预置状态。
-import { initialPanelState, panelStore } from './views/tasks-panel/store.js'
+import { initialPanelState, panelStore, setConfirm, setFilter, setPage, setQuery } from './views/tasks-panel/store.js'
+import { ComposerDecisions } from './views/composer-decisions.js'
 import { HeaderButton, LauncherIcon, LauncherPanel, TaskChipRow, TasksPanel } from './views.js'
 // 工作台页面组件：只经 __test 暴露给单测直接渲染（面板自己 import 同一份）。
 import {
@@ -347,6 +348,24 @@ export function apply(ctx) {
       refreshRole: () => mainView.refresh(),
     }),
   }, HeaderButton))
+
+  ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'orchestrator-decisions', order: 30,
+    inject: sessionId => ({
+      sessionId,
+      readSessionId,
+      subscribeSession: listener => subscribeSession(listener) ?? (() => {}),
+      mainView,
+      open: (snapshot, scope, version) => {
+        setPage('overview')
+        setFilter('waiting')
+        setQuery('')
+        panelStore.setState({ snapshot, snapshotError: null, decisionScope: scope, detailTaskId: null })
+        setConfirm(scope.taskId && scope.kind === 'delivery' ? { kind: 'close', taskId: scope.taskId, version, scope } : null)
+        openTasksPanel()
+      },
+    }),
+  }, ComposerDecisions))
 
   // 回复底部「关联任务」chip：官方 chat 槽位 conversation.chat.turnTail（每轮已完成回复的尾部、
   // 动作行之上），只追加一个带新 id 的 list 条目 —— 不碰宿主时钟、不注入 DOM、不抢别人的条目。

@@ -107,7 +107,7 @@ test('出口：task_report 回执 / 问题 / 选项 / 产物 label 全部清洗�
   writeFileSync(artifact, 'x', 'utf8')
   const receipt = await tools.task_report.execute({
     task_id: ref,
-    status: 'blocked',
+    status: 'needs_auth',
     summary: `卡在 ${task.id} 这条任务的验收上`,
     question: `任务 ${task.id} 要不要先停？`,
     options: [`保留 ${task.id}`, '停掉重派'],

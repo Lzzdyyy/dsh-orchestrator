@@ -1,8 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, createTask, transition, markQueued, setTaskArtifacts } from '../../src/ledger.js'
+import { openLedger, createTask, getTask, transition, markQueued, setTaskArtifacts, setTaskQuestion, recentMessages, setCoordinatorIds } from '../../src/ledger.js'
+import { createDispatcher } from '../../src/dispatch.js'
+import { composerDecisions } from '../../client/src/logic.js'
+import { artifactProtection } from '../../src/artifact/protection.js'
 import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from '../../src/host-route.js'
+import { createPanelActions } from '../../src/panel-actions.js'
 import { createWorkbench } from '../../src/workbench.js'
+import { createMainSession } from '../../src/main-session.js'
+import { createTaskReportTool } from '../../src/tools/task-report.js'
+import { wirePanel } from '../../src/wiring/panel.js'
 import { tempDir, sampleBrief, markDone } from '../helpers.js'
 
 const request = body => new Request('http://localhost/api/orchestrator', {
@@ -101,6 +108,488 @@ test('snapshot 返回待决计数（waiting_user / waiting_auth / delivered）',
   // 没交付过的任务没有交接（null，而不是空壳对象）。
   assert.equal(body.tasks.find(item => item.id === waiting.id).handoff, null)
   db.close()
+})
+
+test('snapshot 将普通问题与待决定分桶，重提同题也更新版本', async t => {
+  const { db, handler } = await setup()
+  t.after(() => db.close())
+  const snapshot = async () => (await handler(request({ endpoint: 'snapshot' }))).json()
+  const wait = (owner, status) => {
+    const task = createTask(db, { brief: sampleBrief(), coordinatorSession: owner })
+    transition(db, task.id, 'running', { sessionId: 'c-' + owner, target: 'c-' + owner })
+    transition(db, task.id, status)
+    return task.id
+  }
+  const taskId = wait('s-other', 'waiting_user')
+  const authorization = wait('s-1', 'waiting_auth')
+  wait('s-1', 'delivered')
+  const ask = { question: '选哪一个？', options: ['A', 'B'] }
+  setTaskQuestion(db, taskId, ask)
+  setTaskQuestion(db, authorization, { question: '批准权限？' })
+
+  const first = await snapshot()
+  assert.equal(first.inboxCount, 3)
+  assert.equal(first.questionDecisionCount, 1)
+  assert.equal(first.releaseDecisionCount, 2)
+  const question = first.tasks.find(row => row.id === taskId)
+  assert.equal(question.decision.kind, 'question')
+  assert.equal(question.decision.ownerSessionId, 's-other')
+  assert.equal(question.question, ask.question)
+  assert.deepEqual(question.options, ask.options)
+  assert.ok(Number.isSafeInteger(question.decision.version))
+  assert.equal(first.tasks.find(row => row.id === authorization).decision.kind, 'authorization')
+
+  setTaskQuestion(db, taskId, ask)
+  const next = (await snapshot()).tasks.find(row => row.id === taskId)
+  assert.ok(next.decision.version > question.decision.version)
+})
+
+test('自答按世代与请求键投递，迟到回执保留新题', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const task = createTask(db, { brief: sampleBrief(), coordinatorSession: 's-other', readOnly: true })
+  transition(db, task.id, 'running', { sessionId: 'child', target: 'child' })
+  transition(db, task.id, 'waiting_user')
+  let finish
+  const sends = []
+  const panel = createPanelActions({ db, config: {}, dispatcher: {
+    send(target, text) {
+      sends.push([target, text])
+      return new Promise(resolve => { finish = resolve })
+    },
+  } })
+  const handler = createHostRoute({ db, panel })
+  const first = setTaskQuestion(db, task.id, { question: '第一题' })
+  const payload = { endpoint: 'question-answer', taskId: task.id, clientRequestId: 'answer-1', text: 'A' }
+  const post = questionVersion => handler(request({ ...payload, questionVersion }))
+  const stale = await post(first.question_version - 1)
+  assert.equal(stale.status, 409)
+  assert.equal((await stale.json()).code, 'QUESTION_STALE')
+  assert.deepEqual(sends, [])
+
+  const pending = post(first.question_version)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(sends, [['child', 'A']])
+  const next = setTaskQuestion(db, task.id, { question: '第二题' })
+  finish({ messageId: 'confirmed-inbox-id' })
+  assert.equal((await pending).status, 200)
+  const duplicate = await post(first.question_version)
+  assert.equal(duplicate.status, 200)
+  assert.equal((await duplicate.json()).already, true)
+  assert.equal(sends.length, 1)
+  assert.equal(getTask(db, task.id).question_version, next.question_version)
+  assert.equal(getTask(db, task.id).question, '第二题')
+  assert.equal(getTask(db, task.id).status, 'waiting_user')
+  const audit = recentMessages(db, task.id).find(message => message.kind === 'decision')
+  assert.equal(audit.meta.source, 'panel')
+  assert.equal(audit.meta.actor, 'user')
+})
+
+test('普通题按实时策略只交给归属协调者，跳过不清题也不重问', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const config = { questionAnswerPolicy: 'forward_all' }
+  const calls = []
+  const owner = { id: 'secondary' }
+  const panel = createPanelActions({ db, config, dispatcher: {}, ownerAgent: id => id === owner.id ? owner : undefined,
+    askOwner(task, agent) { calls.push(['forward', task.id, agent.id]) },
+    delegateOwner(task, agent, _signal, options) { calls.push([options.canForward ? 'partial' : 'take_over', task.id, agent.id]) },
+  })
+  const make = name => {
+    const task = createTask(db, { brief: sampleBrief({ title: name }), coordinatorSession: owner.id })
+    transition(db, task.id, 'running', { sessionId: name, target: name })
+    transition(db, task.id, 'waiting_user')
+    return setTaskQuestion(db, task.id, { question: name, kind: 'question' })
+  }
+  const first = make('first')
+  await panel.scanDecisions()
+  assert.equal(getTask(db, first.id).question, 'first')
+  await panel.scanDecisions()
+  assert.deepEqual(calls, [['forward', first.id, owner.id]])
+  config.questionAnswerPolicy = 'partial'
+  const second = make('second')
+  await panel.scanDecisions()
+  config.questionAnswerPolicy = 'take_over'
+  const third = make('third')
+  await panel.scanDecisions()
+  assert.deepEqual(calls, [['forward', first.id, owner.id], ['partial', second.id, owner.id], ['take_over', third.id, owner.id]])
+  const refused = await panel.runDecision({ taskId: third.id, version: third.question_version,
+    requestId: 'owner-forward', action: 'forward', actor: { kind: 'owner', sessionId: owner.id } })
+  assert.equal(refused.code, 'DECISION_ACTOR_DENIED')
+})
+
+test('宿主旧题未答时热切换仍处理新题和低风险交付', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const config = { questionAnswerPolicy: 'forward_all', autoReleaseAll: false }
+  const owner = { id: 'owner' }
+  const calls = []
+  const ask = Promise.withResolvers()
+  const panel = createPanelActions({ db, config, dispatcher: {}, ownerAgent: () => owner,
+    askOwner(task) { calls.push(`ask:${task.title}`); return ask.promise },
+    delegateOwner(task) { calls.push(`delegate:${task.title}`) },
+  })
+  const make = (title, status) => {
+    const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: owner.id })
+    transition(db, task.id, 'running', { sessionId: title, target: title })
+    const row = transition(db, task.id, status)
+    return status === 'delivered' ? row : setTaskQuestion(db, task.id, { question: title, kind: 'question' })
+  }
+  const old = make('old', 'waiting_user')
+  const firstScan = panel.scanDecisions()
+  try {
+    make('new', 'waiting_user')
+    const delivered = make('delivered', 'delivered')
+    config.questionAnswerPolicy = 'take_over'
+    config.autoReleaseAll = true
+    panel.invalidateDecisionSettings()
+    await panel.scanDecisions()
+    assert.deepEqual(calls, ['ask:old', 'delegate:new'])
+    assert.equal(getTask(db, delivered.id).status, 'done')
+    assert.equal(getTask(db, old.id).question, 'old')
+  } finally {
+    ask.resolve()
+    await firstScan
+  }
+})
+
+test('只读继续只发送固定意图，权限不可证实时仍提示所属协调者', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const task = createTask(db, { brief: sampleBrief(), coordinatorSession: 'secondary', readOnly: true })
+  transition(db, task.id, 'running', { sessionId: 'readonly-child', target: 'readonly-child' })
+  const sends = []
+  const owner = { id: 'secondary' }
+  const child = { id: 'readonly-child' }
+  const sessions = new Map([[child.id, child]])
+  const dispatcher = createDispatcher({ agentById: id => id === owner.id ? owner : undefined, sessions,
+    sandboxPolicy: { resolve: ({ session }) => ({ mode: session === child ? 'read-only' : 'workspace-write' }) },
+    subagents: { async sendMessage(_parent, target, content) {
+      sends.push([target, content])
+      return { messageId: 'read-only-receipt' }
+    } },
+  })
+  const report = createTaskReportTool({ db, dispatcher, findTaskInput: id => ({ ok: true, task: getTask(db, id) }),
+    labelFor: row => row.title, sanitizeFacing: text => text, invalidHint: () => '', log() {}, notifier: { push() {} },
+  })
+  const blocked = await report.execute({ task_id: task.id, status: 'blocked', releaseRequest: 'continue_readonly',
+    question: '不能作为执行指令' }, { agent: { id: child.id, session: child } })
+  assert.match(blocked, /已记录.*blocked 回报/)
+  const row = getTask(db, task.id)
+  sessions.delete(child.id)
+  const panel = createPanelActions({ db, config: {}, dispatcher })
+  const handler = createHostRoute({ db, panel, coordinatorStatus: () => ({ id: 'primary', ids: ['primary', owner.id] }) })
+  const post = clientRequestId => handler(request({ endpoint: 'decision-release', taskId: task.id,
+    decisionVersion: row.question_version, clientRequestId, text: '不能作为执行指令' }))
+  const snapshot = async () => (await handler(request({ endpoint: 'snapshot' }))).json()
+  const unavailable = await snapshot()
+  assert.deepEqual(composerDecisions(unavailable, owner.id).map(task => task.id), [task.id])
+  assert.deepEqual(composerDecisions(unavailable, 'primary'), [])
+  assert.deepEqual(unavailable.tasks[0].decision, { kind: 'continue_readonly', ownerSessionId: owner.id, phase: 'pending',
+    version: row.question_version, capabilities: [], manualReason: '暂不能按原只读权限继续。' })
+  assert.equal((await post('not-readonly')).status, 409)
+  assert.deepEqual(sends, [])
+  assert.equal(getTask(db, task.id).status, 'waiting_user')
+  sessions.set(child.id, child)
+  const available = composerDecisions(await snapshot(), owner.id)
+  assert.equal(available.length, 1)
+  assert.deepEqual(available[0].decision.capabilities, ['release'])
+  assert.equal(available[0].decision.manualReason, undefined)
+  assert.equal((await post('readonly')).status, 200)
+  assert.deepEqual(sends, [[child.id, [{ type: 'text', text: '请在原只读权限下继续任务。不要修改文件、授权或执行待确认操作。' }]]])
+  assert.equal(getTask(db, task.id).status, 'running')
+  assert.deepEqual(composerDecisions(await snapshot(), owner.id), [])
+})
+
+for (const change of ['replacement', 'closing', 'release-setting']) {
+  const release = change === 'release-setting'
+  test(release ? '调用宿主前自动放行设置失效，不发起投递'
+    : `宿主调用发起后发生 ${change}，迟到回执不改写当前任务`, async t => {
+    const db = await openLedger(tempDir())
+    t.after(() => db.close())
+    const config = { autoReleaseAll: true }
+    const task = createTask(db, { brief: sampleBrief(), coordinatorSession: 'owner', readOnly: true })
+    transition(db, task.id, 'running', { sessionId: 'child-A', target: 'child-A' })
+    transition(db, task.id, 'waiting_user')
+    const row = setTaskQuestion(db, task.id, { question: '继续吗？', kind: release ? 'continue_readonly' : 'question' })
+    const admit = Promise.withResolvers()
+    const sends = []
+    const owner = { id: 'owner' }
+    const dispatcher = createDispatcher({
+      agentById(id) {
+        if (id !== owner.id) return undefined
+        if (release) {
+          // 在生产 dispatcher 解析协调者时换代，仍早于宿主调用。
+          config.autoReleaseAll = false
+          panel.invalidateDecisionSettings()
+          config.autoReleaseAll = true
+          panel.invalidateDecisionSettings()
+        }
+        return owner
+      },
+      sessions: new Map([['child-A', { id: 'child-A' }]]),
+      sandboxPolicy: { resolve: () => ({ mode: 'read-only' }) },
+      subagents: {
+        async interrupt() {},
+        async sendMessage(_parent, target, content) {
+          sends.push([target, content])
+          await admit.promise
+          return { messageId: 'admitted' }
+        },
+      },
+    })
+    const panel = createPanelActions({ db, config, queue: { remove() {} }, dispatcher })
+    const pending = release ? panel.scanDecisions() : panel.runDecision({ taskId: row.id, version: row.question_version,
+      requestId: 'answer', actor: { kind: 'user' }, text: '继续' })
+    const expectedSends = release ? [] : [['child-A', [{ type: 'text', text: '继续' }]]]
+    try {
+      assert.deepEqual(sends, expectedSends)
+      if (change === 'replacement') {
+        transition(db, task.id, 'running', { sessionId: 'child-B', target: 'child-B' })
+        transition(db, task.id, 'waiting_user')
+      } else if (change === 'closing') {
+        assert.equal((await panel.stop(task.id)).ok, true)
+      }
+    } finally {
+      admit.resolve()
+      await pending
+    }
+    if (!release) assert.deepEqual(await pending, { ok: true, taskId: task.id, state: 'received' })
+    const latest = getTask(db, task.id)
+    assert.equal(latest.status, change === 'closing' ? 'cancelled' : 'waiting_user')
+    assert.equal(latest.target, change === 'replacement' ? 'child-B' : 'child-A')
+    assert.equal(latest.question_version, row.question_version)
+    assert.equal(latest.question, row.question)
+    assert.deepEqual(sends, expectedSends, '拒绝不发起宿主调用；已发起的调用也不会重发给当前目标')
+  })
+}
+
+test('自动确认只收低风险交付，不执行泛清理、Team 反写或队列补位', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const config = { autoReleaseAll: false }
+  const calls = []
+  const panel = createPanelActions({ db, config,
+    dispatcher: { releaseWritableRoots: target => calls.push(target) },
+    cleanupWorktree: () => calls.push('checkout'), queue: { pump: () => calls.push('pump') },
+  })
+  const make = (title, teamTaskId) => {
+    const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 'owner',
+      teamTask: teamTaskId ? { id: teamTaskId, revision: 1 } : undefined })
+    transition(db, task.id, 'running', { sessionId: title, target: title })
+    return transition(db, task.id, 'delivered')
+  }
+  const plain = make('plain')
+  const team = make('team', 'external')
+  await panel.scanDecisions()
+  assert.equal(getTask(db, plain.id).status, 'delivered')
+  config.autoReleaseAll = true
+  await panel.scanDecisions()
+  assert.equal(getTask(db, plain.id).status, 'done')
+  assert.equal(getTask(db, team.id).status, 'delivered')
+  assert.deepEqual(calls, ['plain'])
+})
+
+test('宿主未返回入箱回执，重开台账后同键和不同键都不重发', async t => {
+  const home = tempDir()
+  let db = await openLedger(home)
+  t.after(() => db.close())
+  const task = createTask(db, { brief: sampleBrief(), coordinatorSession: 's-1' })
+  transition(db, task.id, 'running', { sessionId: 'child', target: 'child' })
+  transition(db, task.id, 'waiting_user')
+  const row = setTaskQuestion(db, task.id, { question: '这个答复是否送达？' })
+  let sends = 0
+  const dispatcher = { async send() { sends += 1 } }
+  const post = async clientRequestId => {
+    const handler = createHostRoute({ db, panel: createPanelActions({ db, dispatcher, config: {} }) })
+    return handler(request({ endpoint: 'question-answer', taskId: task.id, questionVersion: row.question_version,
+      text: '答复', clientRequestId }))
+  }
+  const first = await post('answer')
+  assert.equal(first.status, 503)
+  assert.equal((await first.json()).code, 'DELIVERY_UNCONFIRMED')
+  db.close()
+  db = await openLedger(home)
+  for (const key of ['answer', 'new-request']) {
+    assert.equal((await (await post(key)).json()).code, 'DELIVERY_UNCONFIRMED')
+  }
+  assert.equal(sends, 1)
+  assert.equal(getTask(db, task.id).question, row.question)
+  assert.equal(getTask(db, task.id).status, 'waiting_user')
+})
+
+test('显式转问只找非主归属者；离线与跳过都保留原题', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const task = createTask(db, { brief: sampleBrief(), coordinatorSession: 's-other' })
+  transition(db, task.id, 'running', { sessionId: 'child', target: 'child' })
+  transition(db, task.id, 'waiting_user')
+  const row = setTaskQuestion(db, task.id, { question: '请选 A 或 B', options: ['A', 'B'] })
+  const owner = { id: 's-other' }
+  let online = false
+  const asked = []
+  const panel = createPanelActions({ db, config: {}, dispatcher: {},
+    ownerAgent: id => id === 's-main' ? { id } : online && id === owner.id ? owner : undefined,
+    async askOwner(task, agent) { asked.push([task.question, agent.id]) },
+  })
+  const handler = createHostRoute({ db, panel })
+  const post = async (clientRequestId = 'f-1') => (await handler(request({ endpoint: 'question-forward', taskId: task.id,
+    questionVersion: row.question_version, clientRequestId }))).json()
+  assert.equal((await post()).code, 'OWNER_OFFLINE')
+  assert.deepEqual(asked, [])
+  online = true
+  assert.equal((await post()).state, 'skipped')
+  assert.equal((await post()).already, true)
+  assert.deepEqual(asked, [['请选 A 或 B', 's-other']])
+  const reopened = await post('f-2')
+  assert.equal(reopened.state, 'skipped', JSON.stringify(reopened))
+  assert.equal((await post('f-2')).already, true)
+  assert.deepEqual(asked, [['请选 A 或 B', 's-other'], ['请选 A 或 B', 's-other']])
+  assert.equal(getTask(db, task.id).question, row.question)
+})
+
+for (const change of ['owner-exit', 'owner-offline', 'owner-offline-writable', 'policy-unreadable', 'send-failed', 'no-receipt', 'new-question', 'new-target', 'authorization']) {
+  test(`宿主 UI 答复只接纳原普通议题（${change}）`, async t => {
+    const db = await openLedger(tempDir())
+    t.after(() => db.close())
+    const owner = { id: 'owner' }
+    const child = { id: 'child', session: { id: 'child' } }
+    let ownerOnline = true
+    const writable = change === 'owner-offline-writable' || change === 'policy-unreadable'
+    let policyReadable = !writable
+    const sandboxPolicy = { resolve: () => policyReadable ? { mode: 'workspace-write', workspaceRoot: tempDir() } : undefined }
+    const privateStore = tempDir()
+    setCoordinatorIds(db, [owner.id])
+    const mainSession = createMainSession({ db })
+    const agentById = id => ownerOnline && id === owner.id ? owner : undefined
+    const makeQuestion = (target, coordinatorSession = owner.id) => {
+      const task = createTask(db, { brief: sampleBrief(), coordinatorSession, readOnly: !writable })
+      transition(db, task.id, 'running', { sessionId: target, target })
+      transition(db, task.id, 'waiting_user')
+      return setTaskQuestion(db, task.id, { question: '普通题', kind: 'question' })
+    }
+    const row = makeQuestion('child')
+    const other = makeQuestion('other-child', 'other-owner')
+    const opened = Promise.withResolvers()
+    const reply = Promise.withResolvers()
+    const sends = []
+    let deliveryCalls = 0
+    let asks = 0
+    let handler
+    wirePanel({ db, config: {}, ctx: {}, dir: tempDir(),
+      dispatcher: createDispatcher({ agentById, agents: { get: id => id === child.id ? child : agentById(id) },
+        artifactProtectionJudge: ({ session, target }) => artifactProtection({ store: privateStore,
+          policy: sandboxPolicy.resolve({ session }), target, temporaryRoots: [] }),
+        subagents: { async sendMessage(parent, target, content) {
+          deliveryCalls++
+          if (change === 'send-failed') throw new Error('宿主投递失败')
+          if (change === 'no-receipt') return undefined
+          sends.push([parent.id, target, content])
+          return 'message-id'
+        },
+      } }),
+      host: { agents: () => ({ get: agentById }), connection: () => ({ fetch: { register(options) {
+        handler = options.fetch
+        return () => {}
+      } } }) },
+      resolvedCoordinatorIds: mainSession.currentIds,
+      mainSession,
+      service: name => name === 'userQuestions' ? { ask({ agent, questions }) {
+        asks += 1
+        opened.resolve({ agent, id: questions[0].id })
+        return reply.promise
+      } } : undefined,
+    })
+    const payload = { endpoint: 'question-forward', taskId: row.id, questionVersion: row.question_version, clientRequestId: 'request-key' }
+    const post = body => handler(request(body)).then(res => res.json())
+    const pending = post(payload)
+    const { agent, id } = await opened.promise
+    assert.equal(agent, owner)
+    if (change.startsWith('owner-')) {
+      assert.equal((await post({ endpoint: 'drop-coordinator', sessionId: owner.id })).ok, true)
+      ownerOnline = change === 'owner-exit'
+    } else if (change === 'new-question') {
+      setTaskQuestion(db, row.id, { question: '新题', kind: 'question' })
+    } else if (change === 'authorization') {
+      transition(db, row.id, 'running')
+      transition(db, row.id, 'waiting_auth')
+    } else if (change === 'new-target') {
+      transition(db, row.id, 'running', { sessionId: 'replacement', target: 'replacement' })
+      transition(db, row.id, 'waiting_user')
+    }
+    const before = getTask(db, row.id)
+    reply.resolve({ answers: [{ id, selected: [], custom: '我的答复' }] })
+    const result = await pending
+    assert.deepEqual(getTask(db, other.id), other)
+    assert.deepEqual(recentMessages(db, other.id), [])
+    if (change.startsWith('owner-') || ['policy-unreadable', 'send-failed', 'no-receipt'].includes(change)) {
+      const received = change === 'owner-exit'
+      assert.deepEqual(result, { ok: true, taskId: row.id, state: received ? 'received' : 'accepted' })
+      ownerOnline = true
+      policyReadable = true
+      assert.deepEqual(await post(payload), { ...result, already: true })
+      const audit = recentMessages(db, row.id).filter(message => message.kind === 'decision')
+      assert.equal(audit.length, 1)
+      assert.equal(audit[0].meta.source, 'host_ui')
+      assert.equal(audit[0].meta.actor, 'user')
+      assert.equal(audit[0].meta.version, row.question_version)
+      assert.equal(deliveryCalls, received || ['send-failed', 'no-receipt'].includes(change) ? 1 : 0)
+      if (received) {
+        assert.deepEqual(sends, [[owner.id, row.target, [{ type: 'text', text: '我的答复' }]]])
+        assert.equal(getTask(db, row.id).status, 'running')
+      } else {
+        assert.deepEqual(sends, [])
+        assert.equal(audit[0].meta.messageId, null)
+        assert.equal(audit[0].meta.deliveryCode, change.startsWith('owner-') ? 'COORDINATOR_OFFLINE'
+          : change === 'policy-unreadable' ? 'WRITE_DOMAIN_DENIED' : 'DELIVERY_UNCONFIRMED')
+        assert.ok(audit[0].rendered.includes('我的答复'))
+        assert.deepEqual(getTask(db, row.id), before)
+        const current = (await post({ endpoint: 'snapshot' })).tasks.find(task => task.id === row.id)
+        assert.equal(current.decision.phase, 'accepted')
+        assert.deepEqual(current.decision.capabilities, [])
+      }
+    } else {
+      assert.deepEqual(sends, [])
+      assert.equal(result.code, 'QUESTION_STALE')
+      assert.equal((await post(payload)).code, 'QUESTION_STALE')
+      assert.deepEqual(getTask(db, row.id), before)
+      assert.deepEqual(recentMessages(db, row.id), [])
+    }
+    assert.equal(asks, 1)
+  })
+}
+
+test('转问在途不触发代答，迟到的同世代转问不覆盖在途自答', async t => {
+  const db = await openLedger(tempDir())
+  t.after(() => db.close())
+  const owner = { id: 'owner' }
+  const task = createTask(db, { brief: sampleBrief(), coordinatorSession: owner.id })
+  transition(db, task.id, 'running', { sessionId: 'child', target: 'child' })
+  transition(db, task.id, 'waiting_user')
+  const row = setTaskQuestion(db, task.id, { question: 'A 或 B？', kind: 'question' })
+  const ask = Promise.withResolvers()
+  const receipt = Promise.withResolvers()
+  const sends = []
+  const delegates = []
+  const panel = createPanelActions({ db, config: {}, ownerAgent: () => owner,
+    askOwner: () => ask.promise, delegateOwner: task => delegates.push(task.id),
+    dispatcher: { send(_target, text) { sends.push(text); return receipt.promise } },
+  })
+  const run = (action, requestId, text) => panel.runDecision({ taskId: row.id, version: row.question_version,
+    action, requestId, text, actor: { kind: 'user' } })
+  const forwarding = run('forward', 'forward')
+  await panel.scanDecisions()
+  const delegated = await run('delegate', 'delegate')
+  const answer = run('answer', 'answer', 'A')
+  ask.resolve('B')
+  const late = await forwarding
+  receipt.resolve('inbox-receipt')
+  assert.equal((await answer).ok, true)
+  assert.equal(delegated.code, 'DELIVERY_UNCONFIRMED')
+  assert.deepEqual(delegates, [])
+  assert.equal(late.code, 'DELIVERY_UNCONFIRMED')
+  assert.deepEqual(sends, ['A'])
+  assert.equal(getTask(db, row.id).status, 'running')
 })
 
 test('snapshot 带 P1 字段：依赖/分组/写域/优先级', async () => {

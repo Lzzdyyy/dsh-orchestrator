@@ -38,6 +38,7 @@ import { applyReleasePlan } from './task/commit.js'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from './handoff.js'
 import { planRetry, retryTaskPayload, writeRetryBrief } from './task/actions.js'
+import { createDecisionRunner, requiresDecisionAction, sameDecisionGeneration } from './task/decisions.js'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
 const ACTIVE = statusSet('active')
@@ -121,7 +122,7 @@ const followupFailure = task => {
   }
 }
 
-export function createPanelActions({ db, dispatcher, queue, config, coordinatorStatus, logger, goalBridge, cleanupWorktree, teamBoard, bodySource, defaultCwd, artifactCwd }) {
+export function createPanelActions({ db, dispatcher, queue, config, coordinatorStatus, logger, goalBridge, cleanupWorktree, teamBoard, bodySource, defaultCwd, artifactCwd, ownerAgent, askOwner, delegateOwner }) {
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志不能影响 UI 动作 */ }
   }
@@ -161,6 +162,37 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     return defaultDir()
   }
   const current = () => typeof coordinatorStatus === 'function' ? coordinatorStatus() : { id: undefined, live: true }
+  const policy = () => config?.questionAnswerPolicy ?? 'partial'
+  let decisionRevision = 0
+  const canContinue = task => task.read_only && !task.plan_first && task.access !== 'full' && dispatcher.isReadOnly?.(task.target) === true
+  const autoPermit = revision => config?.autoReleaseAll === true && revision === decisionRevision
+  const releaseDelivery = (task, version, requestId, actor, permit) => {
+    const result = closeDelivered({ db, taskId: task.id, by: 'panel', releaseSession, logger,
+      completeGoal: closed => { void goalBridge?.complete?.(closed.id, closed.session_id) },
+      decision: { version, requestId, actor, permit },
+    })
+    return result.ok ? { ok: true, taskId: task.id, state: 'received', ...(result.already ? { already: true } : {}) }
+      : panelFailure(result.reason === 'stale' ? 'QUESTION_STALE' : result.reason === 'failed' ? 'DELIVERY_FAILED' : 'DECISION_MANUAL_ONLY')
+  }
+  const runDecision = createDecisionRunner({ db, ownerAgent, askOwner, delegateOwner, policy, canContinue, releaseDelivery, autoPermit, async sendAnswer(task, answer, signal, permit) {
+    const guard = decideFollowup({ db, task, mode: config?.sameDirGuard, fallbackTarget: defaultDir() })
+    if (guard.action === 'reject') throw Object.assign(new Error(guard.text), { code: WRITE_DOMAIN_DENIED })
+    const holdToken = `answer:${randomUUID()}`
+    const releaseHold = withWriteHold({
+      taskId: task.id, ownerToken: holdToken, targetDir: taskTargetDir(task),
+      writeScopes: task.write_scopes, checkoutPath: task.worktree_path,
+    }, () => releaseWriteHold(task.id, holdToken))
+    try {
+      if (!permit()) throw Object.assign(new Error('议题已变化'), { code: 'QUESTION_STALE' })
+      const send = dispatcher.send ?? dispatcher.sendReliable
+      const sent = await send.call(dispatcher, task.target, answer, signal, taskTargetDir(task) || undefined,
+        task.id, dispatchReadOnly(task), objectiveForMessage(task.goal, answer), task.access === 'full' ? 'full' : undefined,
+        { coordinatorSession: task.coordinator_session, permit })
+      return normalizeMessageId(sent)
+    } finally {
+      releaseHold()
+    }
+  } })
   // 正文读取器（P1）：细节接口按需冷读宿主会话日志；没装配时一律按摘要降级（不报错）。
   const readBody = task => resolveLastMessage(task.last_message, { body: bodySource, sessionId: task.session_id })
   // P2-4（D6）：官方 Team 板关联视图。读失败只让这一块消失，不能让抽屉 500。
@@ -500,6 +532,8 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     const content = typeof text === 'string' ? text.trim() : ''
     if (task === undefined) return panelFailure('TASK_NOT_FOUND', { taskId })
     if (content === '') return panelFailure('MESSAGE_EMPTY')
+    if (requiresDecisionAction(task)) return panelFailure('DECISION_ACTION_REQUIRED')
+    const permit = () => sameDecisionGeneration(getTask(db, task.id), task)
     // 与面板按钮同源（panel-gates.followupGate）：终态/等前置/待派发/失败/无会话一律拒绝。
     const denied = followupFailure(task)
     if (denied !== undefined) return denied
@@ -565,7 +599,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
       // P0-2（审计）：计划任务未批准时按只读投递（= 不注册可写根），否则批准前就会注册可写根。
       // planPhase：计划阶段把沙箱补成 workspace-write（$TMPDIR/scratch 可写），但仍不注册可写根。
       // coordinatorSession（0.36.0）：parent/默认 cwd 用任务自己的协调者；它没打开时给可读失败。
-      const sendArgs = [task.target, content, undefined, taskTargetDir(task) || undefined, task.id, dispatchReadOnly(task), objectiveForMessage(task.goal, content), task.access === 'full' ? 'full' : undefined, { planApproved, planPhase: planPhaseMode(task), attemptKey: `followup:${task.id}:${seq}`, coordinatorSession: task.coordinator_session }]
+      const sendArgs = [task.target, content, undefined, taskTargetDir(task) || undefined, task.id, dispatchReadOnly(task), objectiveForMessage(task.goal, content), task.access === 'full' ? 'full' : undefined, { planApproved, planPhase: planPhaseMode(task), attemptKey: `followup:${task.id}:${seq}`, coordinatorSession: task.coordinator_session, permit }]
       const sent = typeof dispatcher.sendReliable === 'function'
         ? await dispatcher.sendReliable(...sendArgs)
         : await dispatcher.send(...sendArgs)
@@ -588,6 +622,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
       setMessageDelivery(db, task.id, seq, 'failed', { error: reason })
       addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[投递失败] ${reason}` })
       const latest = getTask(db, task.id)
+      if (!sameDecisionGeneration(latest, task)) return panelFailure('QUESTION_STALE')
       // B1：与工具层 task_message 的失败分支同口径（src/tools/task-message.js:215-232）：
       // 不可达 → orphaned + 释放会话；waiting_user / delivered → 只记原因；能转 waiting_user → 转；
       // 其余 → failed + 释放会话。面板原来既没有 unreachable 分支也没有 failed 兜底。
@@ -618,6 +653,7 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     let plan
     try {
       setMessageDelivery(db, task.id, seq, 'delivered', { messageId: messageId ?? null })
+      if (!permit()) return { ok: true, taskId: task.id }
       touchTask(db, task.id)
       // 追问必达（与工具层 task_message 同口径）：面板「追加」投递成功 = 在等这条任务的下一条回报，
       // 下一份 progress 跳过通知水位立刻送达（t-99d4a98c）。
@@ -710,5 +746,28 @@ export function createPanelActions({ db, dispatcher, queue, config, coordinatorS
     return { ok: true, taskId: task.id, deleted: removed.deleted }
   }
 
-  return { detail: detailOf, detailBody, artifacts: artifactsOf, preview, stop, retry, message, close, delete: remove, short }
+  async function scanDecisions(signal) {
+    if (signal?.aborted) return
+    const pending = []
+    // 台账逐题去重；宿主问答未结束时，本轮其他题与后续扫描都能继续。
+    for (const task of listTasks(db, { active: true })) {
+      if (signal?.aborted) break
+      if (config?.autoReleaseAll === true && (task.status === 'delivered' || task.question_kind === 'continue_readonly')) {
+        pending.push(runDecision({ taskId: task.id, version: task.question_version, action: 'release', requestId: `auto:${decisionRevision}`,
+          actor: { kind: 'auto', revision: decisionRevision }, signal }))
+        continue
+      }
+      if (task.status !== 'waiting_user' || task.question_kind !== 'question' || task.plan_first) continue
+      const selected = policy()
+      const action = selected === 'forward_all' ? 'forward' : 'delegate'
+      const already = db.prepare(`SELECT 1 FROM decision_requests WHERE task_id = ? AND version = ? AND actor = 'policy'`).get(task.id, task.question_version)
+      if (already) continue
+      pending.push(runDecision({ taskId: task.id, version: task.question_version, action, requestId: 'policy',
+        actor: { kind: 'policy', policy: selected }, signal }))
+    }
+    await Promise.all(pending)
+  }
+
+  return { detail: detailOf, detailBody, artifacts: artifactsOf, preview, stop, retry, message, close, delete: remove, short, runDecision, scanDecisions, canContinue,
+    invalidateDecisionSettings: () => { decisionRevision += 1 } }
 }

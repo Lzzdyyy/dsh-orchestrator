@@ -14,9 +14,11 @@ import { statusesWith } from './status-facts.js'
 import { handoffSnapshot } from './handoff.js'
 // P2-4（D6）：官方 Team 板**只读**快照。服务缺失/未开启/读失败都只降级，绝不让快照 500。
 import { TEAM_BOARD_UNAVAILABLE } from './team-board.js'
+import { decisionOf } from './task/decisions.js'
 
 const ENDPOINTS = new Set(['snapshot', 'session-role'])
-const ACTIONS = new Set(['detail', 'artifacts', 'preview', 'stop', 'retry', 'message', 'close', 'delete'])
+const DECISION_ACTIONS = new Map([['question-answer', 'answer'], ['question-forward', 'forward'], ['question-delegate', 'delegate'], ['decision-release', 'release']])
+const ACTIONS = new Set(['detail', 'artifacts', 'preview', 'stop', 'retry', 'message', 'close', 'delete', ...DECISION_ACTIONS.keys()])
 // 工作台 v1（P11）：只读投影与窄写口。**注意这里刻意没有** task-create / plan-approve / message /
 // close-all / patch-task（设计稿 §5.3 的反例清单）：派发、计划批准、交付确认都必须走既有闸门。
 const WORKBENCH_READS = new Set(['groups', 'group', 'calendar', 'automations', 'stats'])
@@ -114,6 +116,15 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
       }
     }
     const tasks = [...activeTasks, ...listHistoryTasks(db, limit)]
+    const decisions = new Map(activeTasks.map(task => {
+      const decision = decisionOf(task, db)
+      if (decision?.kind === 'continue_readonly' && (task.delivery_pending || panel?.canContinue?.(task) !== true)) {
+        decision.capabilities = []
+        if (decision.phase === 'pending') decision.manualReason = '暂不能按原只读权限继续。'
+      }
+      return [task.id, decision]
+    }))
+    const questionDecisionCount = [...decisions.values()].filter(decision => decision?.kind === 'question').length
     // 0.36.0 多协调者：`mainSession.id` 仍是**主协调者**（面板「主会话在线/已失效」沿用它），
     // 另下发整份名单与每个成员的在线状态，供面板渲染「协调者 N」与「本会话退出」。
     const ids = Array.isArray(status.ids) ? status.ids : (status.id === undefined ? [] : [status.id])
@@ -134,6 +145,8 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
       },
       // 「待你决定」计数：等你确认/要授权/已交付待确认——三种都需要人（或协调者）拍板。
       inboxCount: tasks.filter(task => INBOX_STATUSES.has(task.status)).length,
+      questionDecisionCount,
+      releaseDecisionCount: [...decisions.values()].filter(Boolean).length - questionDecisionCount,
       // P2-4（D6）：官方 Team 板只读快照（`enabled !== true` 时面板**整区隐藏**，含服务缺失/Team 未开启；
       // `enabled:true` 且 `degraded` 有值表示「Team 开着但这次 listTasks 没读成」，面板显示只读提示而不是装作没有）。
       teamBoard: boardSnapshot(),
@@ -177,6 +190,7 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
           writeScopes: Array.isArray(task.write_scopes) ? task.write_scopes : [],
           priority: task.priority ?? 0,
           question: task.question ?? null,
+          decision: decisions.get(task.id) ?? null,
           options: Array.isArray(task.options) ? task.options : [],
           artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
           // delivered 两段式：交付时间 / 关闭原因（供面板显示「待确认」「协调者确认/超时」）。
@@ -444,6 +458,11 @@ export function createHostRoute({ db, coordinatorStatus, openMain, adoptSession,
         else if (endpoint === 'retry') result = await panel.retry(body?.taskId)
         else if (endpoint === 'close') result = await panel.close(body?.taskId)
         else if (endpoint === 'delete') result = await panel.delete(body?.taskId)
+        else if (DECISION_ACTIONS.has(endpoint)) result = typeof panel.runDecision === 'function'
+          ? await panel.runDecision({ taskId: body?.taskId, version: endpoint === 'decision-release' ? body?.decisionVersion : body?.questionVersion,
+            action: DECISION_ACTIONS.get(endpoint), requestId: body?.clientRequestId,
+            actor: { kind: 'user' }, text: body?.text, signal: request.signal })
+          : panelFailure('PANEL_ACTIONS_UNAVAILABLE')
         else if (endpoint === 'message') {
           const taskId = body?.taskId
           const requestId = typeof body?.clientRequestId === 'string'

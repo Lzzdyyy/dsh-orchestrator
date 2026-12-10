@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   last_event_at INTEGER NOT NULL, error TEXT, queued_at INTEGER, read_only INTEGER NOT NULL DEFAULT 0,
   retry_of TEXT, depends_json TEXT, group_id TEXT, write_scopes_json TEXT, priority INTEGER NOT NULL DEFAULT 0,
   question TEXT, question_options_json TEXT, progress_count INTEGER NOT NULL DEFAULT 0, stall_notified_at INTEGER,
+  question_version INTEGER NOT NULL DEFAULT 0, question_kind TEXT,
   report_expected_at INTEGER,
   goal_state_json TEXT, last_message_json TEXT, keep_alive_rounds INTEGER NOT NULL DEFAULT 0,
   goal_rounds INTEGER NOT NULL DEFAULT 0,
@@ -35,6 +36,13 @@ CREATE TABLE IF NOT EXISTS messages (
   task_id TEXT NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL,
   rendered TEXT NOT NULL, meta_json TEXT, at INTEGER NOT NULL, PRIMARY KEY (task_id, seq)
 );
+CREATE TABLE IF NOT EXISTS decision_requests (
+  task_id TEXT NOT NULL, version INTEGER NOT NULL, action TEXT NOT NULL, request_id TEXT NOT NULL,
+  actor TEXT NOT NULL, digest TEXT NOT NULL, phase TEXT NOT NULL, message_id TEXT,
+  PRIMARY KEY (task_id, version, action, request_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_decision_active ON decision_requests(task_id, version, action)
+  WHERE phase IN ('sending', 'unknown', 'received');
 CREATE TABLE IF NOT EXISTS notifications (
   task_id TEXT NOT NULL, level TEXT NOT NULL, status TEXT NOT NULL,
   created_at INTEGER NOT NULL, delivered_at INTEGER, merged_into INTEGER, reason TEXT
@@ -122,6 +130,8 @@ export async function openLedger(stateDir) {
     if (!taskColumns.includes('priority')) db.exec('ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 0')
     if (!taskColumns.includes('question')) db.exec('ALTER TABLE tasks ADD COLUMN question TEXT')
     if (!taskColumns.includes('question_options_json')) db.exec('ALTER TABLE tasks ADD COLUMN question_options_json TEXT')
+    if (!taskColumns.includes('question_version')) db.exec('ALTER TABLE tasks ADD COLUMN question_version INTEGER NOT NULL DEFAULT 0')
+    if (!taskColumns.includes('question_kind')) db.exec('ALTER TABLE tasks ADD COLUMN question_kind TEXT')
     if (!taskColumns.includes('progress_count')) db.exec('ALTER TABLE tasks ADD COLUMN progress_count INTEGER NOT NULL DEFAULT 0')
     if (!taskColumns.includes('stall_notified_at')) db.exec('ALTER TABLE tasks ADD COLUMN stall_notified_at INTEGER')
     // 追问必达（t-99d4a98c）：追问/续跑投递成功后置位、任何回报到达后清空。旧库/存量行 NULL = 没在等回报。

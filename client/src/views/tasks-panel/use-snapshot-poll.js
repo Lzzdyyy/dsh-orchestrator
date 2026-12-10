@@ -7,8 +7,9 @@
 import { useEffect } from 'react'
 import { POLL_BACKOFF_MS, POLL_MS } from '../../constants.js'
 
-export function useSnapshotPoll(load) {
+export function useSnapshotPoll(load, enabled = true) {
   useEffect(() => {
+    if (!enabled) return undefined
     const controller = new AbortController()
     let stopped = false
     let timer
@@ -19,5 +20,5 @@ export function useSnapshotPoll(load) {
     }
     void tick()
     return () => { stopped = true; controller.abort(); clearTimeout(timer) }
-  }, [load])
+  }, [load, enabled])
 }

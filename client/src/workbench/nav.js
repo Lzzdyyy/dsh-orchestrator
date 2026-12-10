@@ -1,9 +1,8 @@
 /**
- * 工作台一级导航：六个页签 + 收件箱 / 组 / 自动化计数。
+ * 工作台一级导航：五个页签 + 收件箱 / 组 / 自动化计数。
  */
 import { Icon } from '../ui.js'
 
-// ---- 一级导航（工作台内部六页；不新开 main 面板）----
 export function PageNav({ page, onPage, inboxCount, groupCount, automationCount }) {
   return (
     <nav className="orch-wb-nav" aria-label="工作台页面">

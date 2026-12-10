@@ -300,7 +300,7 @@ export function transition(db, id, to, patch = {}) {
   const sets = ['status = ?', 'updated_at = ?', 'last_event_at = ?', 'progress_count = 0', 'stall_notified_at = NULL']
   const values = [to, now, now]
   // delivered 超时计时从「本次交付」起算：追问后再交付会重写时间，不会被旧交付时间提前收掉。
-  if (to === 'delivered') { sets.push('delivered_at = ?'); values.push(now) }
+  if (to === 'delivered') { sets.push('delivered_at = ?', 'question_version = question_version + 1'); values.push(now) }
   const planNext = nextPlanStateOnTransition(task, to)
   if (planNext !== undefined) { sets.push('plan_state = ?'); values.push(planNext) }
   if (Object.hasOwn(patch, 'sessionId')) { sets.push('session_id = ?'); values.push(patch.sessionId) }
@@ -515,20 +515,22 @@ export function setTaskError(db, id, error) {
 }
 
 /** 子任务 blocked/needs_auth 时记录问题与选项；完成/继续后清空。 */
-export function setTaskQuestion(db, id, { question = null, options = [] } = {}) {
+export function setTaskQuestion(db, id, { question = null, options = [], kind = null } = {}) {
   const now = Date.now()
   const text = typeof question === 'string' && question.trim() !== '' ? question.trim().slice(0, 500) : null
   const list = Array.isArray(options)
     ? options.filter(item => typeof item === 'string' && item.trim() !== '').map(item => item.trim().slice(0, 120)).slice(0, 10)
     : []
-  db.prepare('UPDATE tasks SET question = ?, question_options_json = ?, updated_at = ?, last_event_at = ? WHERE id = ?')
-    .run(text, JSON.stringify(list), now, now, id)
+  db.prepare(`UPDATE tasks SET question = ?, question_options_json = ?, question_kind = ?,
+    question_version = question_version + 1, updated_at = ?, last_event_at = ? WHERE id = ?`)
+    .run(text, JSON.stringify(list), kind, now, now, id)
   return getTask(db, id)
 }
 
 export function clearTaskQuestion(db, id, { reread = true } = {}) {
   const now = Date.now()
-  db.prepare('UPDATE tasks SET question = NULL, question_options_json = NULL, updated_at = ?, last_event_at = ? WHERE id = ?')
+  db.prepare(`UPDATE tasks SET question = NULL, question_options_json = NULL, question_kind = NULL,
+    question_version = question_version + 1, updated_at = ?, last_event_at = ? WHERE id = ?`)
     .run(now, now, id)
   return reread ? getTask(db, id) : undefined
 }
@@ -607,6 +609,7 @@ export function deleteTask(db, id) {
   if (task === undefined) return undefined
   const messages = Number(db.prepare('DELETE FROM messages WHERE task_id = ?').run(id).changes)
   const notifications = Number(db.prepare('DELETE FROM notifications WHERE task_id = ?').run(id).changes)
+  db.prepare('DELETE FROM decision_requests WHERE task_id = ?').run(id)
   // 版本 B：引用置墓碑（retired_at）——**行保留**，token 永不复用，旧引用解析报「引用已失效」。
   // 计划文档文件同样不删（用户可能还要看），只是 `plan_path` 随行删除。
   retireTaskRef(db, id)

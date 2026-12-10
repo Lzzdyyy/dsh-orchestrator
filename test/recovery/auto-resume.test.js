@@ -11,7 +11,7 @@
 //   6. 不注入 autoResume（老装配）= 旧行为（settlement.test 的既有断言守着）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createTask, getTask, incrementResumeCount, openLedger, recentMessages, transition } from '../../src/ledger.js'
+import { createTask, getTask, incrementResumeCount, openLedger, recentMessages, setTaskQuestion, transition } from '../../src/ledger.js'
 import { createSettlementReporter } from '../../src/settlement.js'
 import { AUTO_RESUME_LIMIT, autoResumeGate, createAutoResumer } from '../../src/auto-resume.js'
 import { isWriteHeld } from '../../src/write/hold.js'
@@ -108,6 +108,25 @@ test('成功路径：stopReason=error → 冷恢复同一会话（仍 running）
   // 下游保持 waiting_dep：上游没有落 failed，链没有连坐。
   assert.equal(getTask(f.db, f.waiter.id).status, 'waiting_dep')
   f.db.close()
+})
+
+test('自动续跑迟到成功不改变新问题的等待状态', async t => {
+  let finish
+  const dispatcher = { sendReliable: () => new Promise(resolve => { finish = resolve }) }
+  const f = await setup({ dispatcher, downstream: false })
+  t.after(() => f.db.close())
+  f.autoResumer.autoResume({ task: f.task })
+  transition(f.db, f.task.id, 'waiting_user')
+  const current = setTaskQuestion(f.db, f.task.id, { question: '这个新决定是否继续？' })
+  finish({ messageId: 'late-inbox-id' })
+  await new Promise(resolve => setImmediate(resolve))
+  const latest = getTask(f.db, f.task.id)
+  assert.equal(latest.question, current.question)
+  assert.equal(latest.question_version, current.question_version)
+  assert.equal(latest.status, 'waiting_user')
+  assert.equal(latest.report_expected_at, null)
+  assert.equal(recentMessages(f.db, f.task.id, 10).find(row => row.kind === 'resume').meta.messageId, 'late-inbox-id')
+  assert.deepEqual(f.pushed, [])
 })
 
 test('预算用尽：再次 stopReason=error → waiting_user（不判 failed）+ 问题/选项，下游仍 waiting_dep', async () => {

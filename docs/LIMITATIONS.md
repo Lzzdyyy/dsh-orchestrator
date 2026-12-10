@@ -19,7 +19,7 @@
 - **默认不续跑**：`goalRounds` 默认 0 —— 派发后 `create` 立刻 `disarm`，与旧行为完全一致。要续跑必须按任务显式传 `task_create({ goalRounds: N })`（1–50）；配置面上的 `keepAlive*` 四键已删除（弃用警告 + 按默认运行）。
 - **续跑能力属于宿主，不属于插件**：插件只把平台 goal 建成 armed 并给 `maxGoalRounds`，之后由 `dsh-goal-round-driver` 在回合结束后续轮。旧宿主没有这个 driver（或裁剪 profile 没挂）时**不会续跑**，插件只记一条 `goal.degraded`，不注入消息、不模拟续跑。插件不再订阅 `agent/turn-stopping`，也就不会和别的插件抢 inbox。
 - **轮次预算不归插件管**：`tasks.keep_alive_rounds` 停写（列保留兼容旧库），进度看平台 goal 的 `roundsStarted` / `maxGoalRounds`。`maxGoalRounds` 是「最多续几轮」，**不是成本上限**：单轮工作量、工具调用次数都不受它约束，子会话仍可能继续花钱。
-- **计划模式不接受 `goalRounds`**：计划任务每轮结束都要停下来等人批准，自动续轮会绕过批准闸门；显式 `task_message({action:'approve'})` 批准后再用 `task_message` 续派实现。
+- **计划模式不接受 `goalRounds`**：自动续轮会绕过批准闸门；`task_message({action:'approve'})` 只记审批，不解除保护。宿主首轮保护无法验证时不启动计划任务；受保护续派会被拒绝。
 - **外部 re-arm 不实时压回**：`goalRounds=0` 的任务只在 spawn/续派/终态钩子上压 `disarmed`；别的组件（宿主 `/goal resume`）把同一子会话重新 arm 时，下一次钩子才处理，中间平台可能自动续轮。
 - **不是所有环境都有 goal**：`ctx.goals` 缺失、旧 profile 或方法被裁剪时静默降级——不创建、不 warn、不影响派发/续派/结算；台账与面板不显示 goal 状态。
 - **子会话写入限制**：goal 只能由宿主对本插件注册表里的 live agent 操作。冷恢复/重启后子 agent 未进注册表时 `attach`/`update` 最多等 3 秒，超时跳过；该轮不补建，下一次 `task_message` 成功后才可能补上。

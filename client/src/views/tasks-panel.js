@@ -15,7 +15,7 @@ import {
   saveGroup, setPlan, toggleAutomation,
 } from '../api.js'
 import { AUTOMATION_CREATE_PROMPT, STATUS_LABEL } from '../constants.js'
-import { coordinatorSummaryOf, panelJumpTargetOf } from '../logic.js'
+import { composerDecisions, coordinatorSummaryOf, panelJumpTargetOf } from '../logic.js'
 // 打开「刚创建出来的会话」的等待/重试（与开包会话同一条路；宿主 retain 只认已进会话目录的 id）。
 import { openSessionWhenReady } from '../open-session.js'
 import { labelOf } from './labels.js'
@@ -386,7 +386,7 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     setActionNotice(`右侧栏不可用（${why}）：到「产物」页可看行内预览，或先「复制路径」再本地打开`)
   }
 
-  const runPanel = async (endpoint, id, extra = {}) => {
+  const runPanel = async (endpoint, id, extra = {}, origin) => {
     const key = `${endpoint}:${id}`
     if (inFlight.current.has(key)) return
     inFlight.current.add(key)
@@ -395,10 +395,23 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     setActionNotice(null)
     setConfirm(null)
     try {
+      const scope = origin?.scope ?? panel.decisionScope
+      if (scope && (endpoint === 'close' || endpoint === 'decision-release')) {
+        const next = await readSnapshot()
+        setSnapshot(next)
+        const version = origin?.version ?? extra.decisionVersion
+        if (sessionIdNow() !== scope.sessionId || !composerDecisions(next, scope.sessionId).some(row =>
+          row.id === id && row.decision.kind === scope.kind && (version === undefined || row.decision.version === version)
+          && (endpoint !== 'decision-release' || row.decision.capabilities?.includes('release')))) {
+          setActionNotice('这条待办已变化，请重新查看。')
+          return
+        }
+      }
       const result = await panelAction(endpoint, id, extra)
       // 幂等命中：stop 已结束 / retry 已有活跃重派 / message 重复投递 / close 已完成，都按提示处理而不是报错。
       if (result && result.already === true) {
-        if (endpoint === 'message') setActionNotice('这条消息已发送过，未重复投递')
+        if (endpoint.startsWith('question-')) setActionNotice('已处理同一请求，未重复投递')
+        else if (endpoint === 'message') setActionNotice('这条消息已发送过，未重复投递')
         else if (endpoint === 'retry') {
           setActionNotice(`已有活跃重派任务（${labelOf(STATUS_LABEL, result.status, '处理中')}），未重复创建`)
         } else if (endpoint === 'close') {
@@ -424,6 +437,7 @@ export function TasksPanel({ openSession, openArtifactPreview, focus, notice, pr
     } catch (failure) {
       const code = failure && typeof failure.code === 'string' && failure.code !== '' ? `（${failure.code}）` : ''
       setActionError(`${endpoint} 失败${code}：${String((failure && failure.message) || failure)}`)
+      if (endpoint.startsWith('question-')) await load(undefined)
     } finally {
       inFlight.current.delete(key)
       setBusy(null)

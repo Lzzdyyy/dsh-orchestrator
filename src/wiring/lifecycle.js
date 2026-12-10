@@ -131,6 +131,16 @@ export function createLifecycle({
   const convergeResources = () => {
     const reports = convergeReleaseResources({
       tasks: listTasks(db),
+      allowedKinds(task) {
+        if (task.status !== 'done') return undefined
+        const receipt = db.prepare(`SELECT digest FROM decision_requests WHERE task_id = ? AND version = ?
+          AND action = 'release' AND phase = 'received'`).get(task.id, task.question_version)
+        if (!receipt) return undefined
+        try {
+          const kinds = JSON.parse(receipt.digest)
+          return Array.isArray(kinds) && kinds.includes('goal') ? ['goal'] : []
+        } catch { return [] }
+      },
       ports: {
         goal: op => {
           if (op.action === 'complete') completeGoal(op.task)

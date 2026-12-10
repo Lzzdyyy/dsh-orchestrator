@@ -103,9 +103,13 @@ const MAX_QUEUE = 10_000
 // 分钟数：只认正整数，1–1440（一天）；超界夹到边界，其余回落默认。
 const minutes = (value, fallback) => clampNumber(positive(value, undefined), 1, 1440, fallback)
 
+export const normalizeQuestionAnswerPolicy = value => value === 'forward_all' || value === 'take_over' ? value : 'partial'
+
 export function loadConfig(raw = {}, { onWarn, state } = {}) {
   warnDeprecatedKeys(raw, onWarn, (state ?? createConfigState()).warnedDeprecatedKeys)
   const config = { ...DEFAULTS }
+  config.questionAnswerPolicy = normalizeQuestionAnswerPolicy(raw?.questionAnswerPolicy)
+  config.autoReleaseAll = raw?.autoReleaseAll === true
   for (const key of Object.keys(DEFAULTS)) {
     config[key] = positive(raw?.[key], DEFAULTS[key])
   }
@@ -170,7 +174,8 @@ export function loadConfig(raw = {}, { onWarn, state } = {}) {
   // preferencesInject:false 让整段消失（默认开：出厂种子就是给协调者用的）。
   config.preferencesInject = raw?.preferencesInject !== false
   config.preferencesMaxChars = clampNumber(raw?.preferencesMaxChars, 200, 4000, DEFAULT_PREFERENCE_MAX_CHARS)
-  // 协调者 policy 渲染（C3）：两个键都只影响提示词渲染，不改变执行层行为。
+  // 协调者 policy 只影响提示词渲染，不改变执行层行为。
+  config.coordinatorDefaultDecompose = raw?.coordinatorDefaultDecompose !== false
   // 预算口径 2000–20000：低于 2000 连「硬规则 + 拍板流程」都放不下（这两段永不降级），
   // 高于 20000 没有实际意义（八段全量约 7.6k）。非法值回落默认，不让坏配置把 policy 渲染成空。
   config.policyMaxChars = clampNumber(raw?.policyMaxChars, POLICY_MAX_CHARS_MIN, POLICY_MAX_CHARS_MAX, POLICY_MAX_CHARS_DEFAULT)

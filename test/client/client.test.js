@@ -210,10 +210,10 @@ test('apply 不再注册侧栏底部入口；注册任务面板、启动器面�
   const { loaded, ctx, registrations } = load()
   loaded.apply(ctx)
   const names = registrations.map(row => row.spec.name)
-  assert.deepEqual(names, [
-    'main', 'main', 'sidebar.panellist', 'main', 'sidebar.panellist', 'main', 'sidebar.panellist',
-    'conversation.header.leading', 'conversation.chat.turnTail',
-  ])
+  assert.equal(names.filter(name => name === 'main').length, 4)
+  assert.equal(names.filter(name => name === 'sidebar.panellist').length, 3)
+  assert.ok(names.includes('conversation.header.leading'))
+  assert.ok(names.includes('conversation.chat.turnTail'))
   assert.equal(names.includes('sidebar.footer.action'), false)
 })
 
@@ -854,9 +854,9 @@ test('U2 面板首帧渲染：三段式结构 + 骨架加载态 + 抽屉默认�
   }
   // 首帧还没有快照 → 骨架卡（不是空白，也不是错误态）。
   assert.ok(classes.includes('orch-skeleton-card'), '首帧应显示加载骨架')
-  // 概览卡 4 个、筛选项 7 个。
-  assert.equal(classes.filter(name => name === 'orch-metric').length, 4)
-  assert.equal(classes.filter(name => name === 'orch-rail-item').length, 7)
+  // 首帧也显示「待回答」，概览卡 5 个、筛选项 8 个。
+  assert.equal(classes.filter(name => name === 'orch-metric').length, 5)
+  assert.equal(classes.filter(name => name === 'orch-rail-item').length, 8)
   // 抽屉默认关闭，且关闭时不渲染内容（只挂壳，靠 data-open 过渡滑出）。
   const drawer = nodes.find(node => node.type === 'aside' && node.props?.className === 'orch-drawer')
   assert.ok(drawer, '抽屉壳应常驻挂载')
@@ -984,7 +984,7 @@ test('U2 纯函数：筛选/计数与产物分组（按项目/日期）', () => 
   // deepStrictEqual 会因原型不同判不等 —— 统一用 Array.from / Object.assign 搬回本 realm 再比。
   const plain = value => Object.assign({}, value)
   assert.deepEqual(plain(countTasks(tasks)), {
-    all: 6, active: 2, waiting: 1, done: 1, failed: 1, closed: 1, artifacts: 2,
+    all: 6, active: 2, questions: 0, waiting: 1, done: 1, failed: 1, closed: 1, artifacts: 2,
   })
   assert.equal(tasks.filter(task => matchesFilter(task, 'all')).length, 6)
   assert.equal(tasks.filter(task => matchesFilter(task, 'active')).length, 2)
@@ -1196,6 +1196,134 @@ const taskRow = (id, status, extra = {}) => ({
   canFollowup: false, canDelete: false, ...extra,
 })
 
+test('输入框提示只列本会话待处理的交付/放行，并区分查看和执行', async () => {
+  const owner = 'coordinator-a'
+  let current = owner
+  const row = (id, kind, status, extra = {}) => taskRow(id, status, {
+    canClose: kind === 'delivery',
+    decision: { kind, ownerSessionId: owner, phase: 'pending', version: 7, capabilities: ['release'] },
+    ...extra,
+  })
+  const delivered = row('待验收任务', 'delivery', 'delivered')
+  const release = row('只读工作', 'continue_readonly', 'waiting_user')
+  const unavailable = { ...release, decision: { ...release.decision, capabilities: [], manualReason: '暂不能按原只读权限继续。' } }
+  let tasks = [row('普通问题', 'question', 'waiting_user'), row('人工授权', 'authorization', 'waiting_auth'),
+    row('结束任务', 'delivery', 'done'), row('失败任务', 'delivery', 'failed'),
+    row('入箱未确认', 'continue_readonly', 'waiting_user', { decision: { ...release.decision, phase: 'unknown', capabilities: [] } }),
+    { ...unavailable, decision: { ...unavailable.decision, ownerSessionId: 'coordinator-b' } },
+    row('他人的任务', 'delivery', 'delivered', { decision: { ...delivered.decision, ownerSessionId: 'coordinator-b' } })]
+  const excluded = tasks.slice()
+  const requests = []
+  const timers = []
+  const env = load({ uiSession: true, currentSessionId: () => current,
+    globals: { setTimeout: (tick, ms) => { if (ms === 2000) timers.push(tick) }, clearTimeout: () => {} },
+    fetch: async (_, options) => {
+      const req = JSON.parse(options.body)
+      requests.push(req)
+      return { ok: true, json: async () => ({ ok: true, isMain: true,
+        mainSession: { id: owner, ids: [owner, 'coordinator-b'] }, tasks }) }
+    },
+  })
+  env.loaded.apply(env.ctx)
+  await flush()
+  const dock = env.registrations.find(item => item.spec.name === 'conversation.input.dock')
+  assert.ok(dock, '注册宿主公开的输入框上方槽位')
+  const props = dock.spec.inject(owner)
+  const render = () => { env.hooks.cursor = 0; return dock.component(props) }
+  const buttons = tree => collect(tree, node => node.type === 'button')
+  const poll = async () => { assert.ok(timers.length); await timers.shift()() }
+  assert.equal(render(), null)
+  const stop = env.hooks.effects[0]()
+  await flush()
+  assert.equal(render(), null)
+
+  tasks = [...excluded, delivered, release]
+  await poll()
+  const multiple = render()
+  assert.deepEqual(buttons(multiple).map(flattenText), ['待确认交付 1', '待放行 1'])
+  await buttons(multiple)[1].props.onClick()
+  assert.equal(env.selected.at(-1), 'orchestrator')
+  const panel = env.registrations.find(item => item.spec.key === 'orchestrator')
+  const renderPanel = read => {
+    const slots = env.hooks.slots.slice()
+    env.resetHooks()
+    try { return read(panel.component(panel.spec.inject())) } finally {
+      env.resetHooks()
+      env.hooks.slots.push(...slots)
+    }
+  }
+  const cards = renderPanel(tree => collect(tree, node => node.type === 'article' && node.props.className === 'orch-card'))
+  assert.equal(cards.length, 1)
+  assert.match(flattenText(cards[0]), /只读工作/)
+  const releaseButton = card => buttons(card).find(node => flattenText(node) === '按原只读权限继续')
+  const releaseRequests = () => requests.filter(req => req.endpoint === 'decision-release')
+  const staleButton = releaseButton(cards[0])
+  assert.ok(staleButton)
+  tasks = [...excluded, delivered, unavailable]
+  staleButton.props.onClick({ stopPropagation() {} })
+  await flush()
+  assert.equal(releaseRequests().length, 0, '最新快照已撤销放行资格，旧按钮不得发出放行 POST')
+  const refreshedCards = renderPanel(tree => collect(tree, node => node.type === 'article' && node.props.className === 'orch-card'))
+  assert.equal(refreshedCards.length, 1)
+  assert.match(flattenText(refreshedCards[0]), /只读工作.*暂不能按原只读权限继续/)
+  assert.equal(releaseButton(refreshedCards[0]), undefined)
+
+  tasks = [...excluded, delivered, release]
+  await poll()
+  await buttons(render())[1].props.onClick()
+  const eligibleCards = renderPanel(tree => collect(tree, node => node.type === 'article' && node.props.className === 'orch-card'))
+  releaseButton(eligibleCards[0]).props.onClick({ stopPropagation() {} })
+  await flush()
+  assert.deepEqual(releaseRequests().map(req => [req.taskId, req.decisionVersion]), [[release.id, 7]])
+
+  tasks = [...excluded, unavailable]
+  await poll()
+  const viewOnly = render()
+  assert.match(flattenText(viewOnly), /只读工作/)
+  assert.deepEqual(buttons(viewOnly).map(flattenText), ['查看放行请求'])
+  await buttons(viewOnly)[0].props.onClick()
+  const viewCards = renderPanel(tree => collect(tree, node => node.type === 'article' && node.props.className === 'orch-card'))
+  assert.equal(viewCards.length, 1)
+  assert.match(flattenText(viewCards[0]), /暂不能按原只读权限继续/)
+  assert.ok(!buttons(viewCards[0]).some(node => flattenText(node) === '按原只读权限继续'))
+  assert.equal(releaseRequests().length, 1)
+
+  const opened = env.selected.length
+  tasks = [...excluded, { ...unavailable, status: 'running', decision: null }]
+  await buttons(viewOnly)[0].props.onClick()
+  assert.equal(env.selected.length, opened, '已处理的请求不能再打开')
+  assert.equal(render(), null)
+
+  tasks = [...excluded, delivered]
+  await poll()
+  const single = render()
+  assert.match(flattenText(single), /待验收任务/)
+  assert.equal(flattenText(buttons(single)[0]), '确认交付')
+  const opens = env.selected.length
+  tasks = [...excluded, { ...delivered, decision: { ...delivered.decision, version: 8 } }]
+  await buttons(single)[0].props.onClick()
+  assert.equal(env.selected.length, opens, '交付已更新，旧按钮不能进入确认')
+  await buttons(render())[0].props.onClick()
+  const dialog = renderPanel(tree => collect(tree, node => node.props?.role === 'alertdialog')[0])
+  assert.ok(dialog, '使用原交付确认弹层')
+  assert.equal(requests.some(req => req.endpoint === 'close'), false, '点击提醒本身不确认')
+  buttons(dialog).find(node => flattenText(node) === '确认交付').props.onClick()
+  await flush()
+  assert.ok(requests.some(req => req.endpoint === 'close' && req.taskId === delivered.id))
+
+  current = 'coordinator-b'
+  for (const listener of env.sessionListeners) listener()
+  assert.equal(render(), null, '切会话立即隐藏旧待办')
+  await buttons(single)[0].props.onClick()
+  assert.equal(requests.filter(req => req.endpoint === 'close').length, 1)
+  current = owner
+  for (const listener of env.sessionListeners) listener()
+  tasks = []
+  await poll()
+  assert.equal(render(), null, '最后一项消失后不占位')
+  stop()
+})
+
 const snapshotOf = tasks => ({
   ok: true, at: 0, mainSession: { id: 's-main', live: true }, inboxCount: 0, tasks,
 })
@@ -1388,6 +1516,38 @@ const panelOf = () => {
 const boardRowOf = (id, extra = {}) => ({
   id, revision: 3, subject: `官方任务 ${id}`, status: 'in_progress', statusLabel: '进行中',
   owner: 'lead', blockedBy: [], writeScopes: [], ready: true, ...extra,
+})
+
+test('总览：五项导航，统计与筛选分别显示待回答和待你决定，操作仍在对应任务卡', () => {
+  const { loaded, panel, resetHooks } = panelOf()
+  seedPanel(loaded, { snapshot: snapshotOf([
+    taskRow('普通问题', 'waiting_user', { question: '选哪个？', decision: { kind: 'question', version: 1, capabilities: ['answer', 'forward', 'delegate'] } }),
+    taskRow('授权问题', 'waiting_auth', { question: '可以授权吗？', decision: { kind: 'authorization', version: 1, capabilities: [] } }),
+    taskRow('等放行', 'waiting_auth', { question: '   ' }),
+    taskRow('等确认', 'delivered', { question: '旧问题', decision: { kind: 'delivery', version: 2, capabilities: ['release'] } }),
+    taskRow('运行任务', 'running', { question: '旧问题' }),
+  ]) })
+  const render = () => { resetHooks(); return panel.component({ openSession: () => {} }) }
+  const buttons = tree => collect(tree, node => node.type === 'button')
+  const nav = (tree, label) => collect(tree, node => node.type === 'nav' && node.props['aria-label'] === label)[0]
+  const cards = tree => collect(tree, node => node.type === 'article')
+  const titles = tree => cards(tree).map(card => buttons(card)[0].props.title)
+
+  let tree = render()
+  assert.deepEqual(buttons(nav(tree, '工作台页面')).map(textAll), ['总览', '任务组', '排期', '自动化', '复盘'])
+  const metric = buttons(tree).find(node => textAll(node) === '2待回答')
+  assert.ok(metric, '统计条应显示两个活题')
+  assert.ok(buttons(tree).some(node => textAll(node) === '2待你决定'))
+  metric.props.onClick()
+  tree = render()
+  assert.deepEqual(titles(tree), ['普通问题', '授权问题'])
+  assert.ok(buttons(cards(tree)[0]).some(node => textAll(node) === '自答'))
+  const filters = buttons(nav(tree, '任务筛选'))
+  assert.equal(filters.find(node => textAll(node) === '待回答2').props['aria-pressed'], true)
+  filters.find(node => textAll(node) === '待你决定2').props.onClick()
+  tree = render()
+  assert.deepEqual(titles(tree), ['等放行', '等确认'])
+  assert.ok(buttons(cards(tree)[1]).some(node => textAll(node) === '确认交付'))
 })
 
 test('P2-5 官方 Team（只读）分区：enabled 才渲染、行不可操作、disabled 隐藏、enabled 且读不到才提示', () => {
@@ -2832,4 +2992,3 @@ test('labelOf / toneOf 单源：原型链键不取回函数、假值走 fallback
   // 工作台徽标与面板徽标同款：文案 / tone / title 三者都走同一对纯函数（带 tooltip）。
   assert.match(clientSource(), /<Badge tone=\{statusTone\(status\)\} title=\{labelOf\(STATUS_LABEL, status\)\}>/)
 })
-

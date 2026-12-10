@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   openLedger, createTask, getTask, listTasks, transition, addMessage, addNotification,
-  setTaskAcceptance, setTaskArtifacts, setTaskLastMessage, deleteTask,
+  setTaskAcceptance, setTaskArtifacts, setTaskLastMessage, setTaskQuestion, deleteTask,
 } from '../../src/ledger.js'
 import { createPanelActions } from '../../src/panel-actions.js'
 import { resolveMessageBody } from '../../src/message-body.js'
@@ -68,6 +68,29 @@ function runningTask(db, title, extra = {}) {
   transition(db, task.id, 'running', { sessionId: `c-${task.id}`, target: `c-${task.id}` })
   return task
 }
+
+test('普通追加不能抢占待回答问题', async t => {
+  const { db, actions, calls } = await setup().init()
+  t.after(() => db.close())
+  const task = runningTask(db, '普通问题')
+  transition(db, task.id, 'waiting_user')
+  setTaskQuestion(db, task.id, { question: '保留这个问题？' })
+  const result = await actions.message(task.id, '继续')
+  assert.equal(result.code, 'DECISION_ACTION_REQUIRED')
+  assert.deepEqual(calls.send, [])
+  assert.equal(getTask(db, task.id).question, '保留这个问题？')
+})
+
+test('等待宿主授权时允许单条人工补充消息', async t => {
+  const { db, actions, calls } = await setup().init()
+  t.after(() => db.close())
+  const task = runningTask(db, '宿主授权')
+  transition(db, task.id, 'waiting_auth')
+  const message = '请先列出待授权事项，不要代批'
+  assert.equal((await actions.message(task.id, message)).ok, true)
+  assert.deepEqual(calls.send.map(call => call.message), [message])
+  assert.equal(getTask(db, task.id).status, 'running')
+})
 
 test('detail 返回 brief/消息/产物/依赖', async () => {
   const env = setup()

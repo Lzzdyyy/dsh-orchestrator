@@ -57,6 +57,7 @@
 - 前置未完成 → `waiting_dep`；`queue.pump` 前先晋升：全部 `done` → `pending` 入队；任一失败/取消/丢失/不存在 → 下游 `failed`（写明原因）；晋升是循环的，失败沿依赖链传播。**晋升前再判一次写域（C）**：目标目录还被活跃任务占着就**不迁移、不入队**，留在 `waiting_dep`（日志 `task.dep.deferred`），释放后下一次 pump 立即晋升——不判死、不连坐。
 - **写域被占 = 等，不判死（C）**：spawn 前 preflight 的写域拒绝（`WRITE_DOMAIN_DENIED`）不再标 `failed`，而是留在 `pending`（`task.spawn.write-deferred`）按 **12 次 × 30 秒**（常量 `WRITE_DEFER_MAX` / `WRITE_DEFER_DELAY_MS`，不加配置键）自动重试；**晋升（`waiting_dep → pending`）被挡也走同一份预算**（`task.dep.deferred-wait`，留 `waiting_dep`）。首次与到上限各推一条 `stalled` 通知（上限那条每周期只推一次），**到上限只通知、仍不判失败、不再自排轮询**，释放后任何一次 pump 都能派发。两个依赖已就绪的同写域 `waiting_dep` 会互相推迟（谁都不会有「占用方交付」），队列按判定给出的占用方 id 识别这种互推并推一条 `task.dep.deadlock` 通知（每组只一次）。非写域拒绝（内容/权限类）仍标 `failed`。
 - 前置任务摘要与产物不在派发时预渲染：子会话用 `task_detail` 按**当前**台账现读。
+- **拆单在调度之前**：`coordinatorDefaultDecompose`（默认 `true`）只在协调者 L1 的派发规则里加一句，`minimal` 或预算裁剪也保留它。[orch-decompose](../skills/orch-decompose/SKILL.md) 指导协调者在首次执行派单前划分交付物、验收和写域；`orch-parallel` / `orch-task-chain` 再指导这些任务怎么跑。关闭只移除默认指令，显式拆分、既有任务和 worker 策略不受影响；队列不解析需求，也不强制子任务数量。
 - **任务链规则进 L1（0.28.0；C2-3b 起只渲染判据一句）**：`renderTaskChainPolicy()`（`src/prompt-layers.js`，拼在推进循环之后、worktree/写域之前）把既有机制写成协调者每回合都读得到的判断口径——**L1 只渲染标题 + 一句判据**（`src/copy.js` 的 `TASK_CHAIN_CRITERIA`：「B 的输入是 A 的产物就在派 A 的同一回合建 `dependsOn`」），六条细则的完整展开（`TASK_CHAIN_LINES`：建链时机 / 晋升不占回合 / 前置失败传播 / 只认 `done` / 同检出串行 / `chain:'auto'` 自动放行）留在 `src/copy.js`，供 `task_create.dependsOn` 描述（`TASK_CHAIN_TOOL_DESC`）、`waiting_dep` 回执（`TASK_CHAIN_WAITING_NOTE`）与 `skills/orch-task-chain/SKILL.md` 逐字引用。**只改提示词与工具描述**：`deps.js`/`queue.js`/状态机/权限一行未动。
 - **并行策略进 L1（t-c8adaeb1；C2-3b 起只渲染判据一句）**：`renderParallelPolicy()`（`src/prompt-layers.js`，拼在任务链之后、worktree/写域之前）回答「没依赖时不要排队」——**L1 只渲染标题 + 一句判据**（`PARALLEL_CRITERIA`：互不依赖 / 无需复用同一子会话上下文 / 同写域会撞车三条同时满足 → 优先 `worktree:true` 隔离并行，不排 `dependsOn` 链），三条的完整口径与代价（合并由用户决定、检出要先装依赖、并发 commit 争 `.git` 锁）留在 `PARALLEL_LINES` 与 `skills/orch-parallel/SKILL.md`；与 worktree / 写域 / 任务链三段互相引用、不出现「默认先串行」。**C3 起 L1 整体受预算控制**：`policyMaxChars` 超限按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，`promptProfile` 分 `full`（八段）/ `minimal`（只留硬规则 + 拍板流程），**硬规则段与拍板流程段永不降级**。**只改提示词**：派发、队列、写域判定一行未动。
 - `group` 在 `task_create` 里**必填**（单条任务也要按需求语义命名）；`group_id` 只用于展示/过滤与 worktree 复用；`priority` 只影响队列顺序。
@@ -66,7 +67,7 @@
 
 | 参数 | 作用 |
 |---|---|
-| `gate: 'plan'` | 计划任务：**仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ plan-mode（软引导）**，流程顺序固定：①子会话只读探索 → ②`plan_save` 把计划落盘到 `reports/plans/<任务名>.md`（计划阶段唯一写入口；只有 `content`，插件原样落盘、不解析/不改写；文件名=任务名，安全化与同名 `-2` 见 `src/plan-doc.js`）→ ③`blocked` 只上报摘要 + **绝对路径** + question 里逐条列出的待拍板清单 → ④协调者**先**把摘要与绝对路径回给用户并 `present` 计划文档，**再**用 `ask_user_question` 请拍板（四选一「逐项确认 / 均按推荐 / 先看计划文档 / 放弃」）；选「逐项确认」按清单**一项一问**、答完先给决策汇总再做总批准核对（「均按推荐」必须用户明确点选）→ ⑤**计划批准必须由用户拍板、协调者不得自行批准**，批准动作只能是 `task_message({ action: 'approve' })`（切可写 + 落审计），再用 `task_message` 续派实现；普通 `message` 只记讨论/修订、不会批准。只接受 `sandbox: 'write'`；批准顺序与失败分支见「计划阶段（P8）」 |
+| `gate: 'plan'` | 计划任务：**仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ plan-mode（软引导）**，流程顺序固定：①子会话只读探索 → ②`plan_save` 把计划落盘到 `reports/plans/<任务名>.md`（计划阶段唯一写入口；只有 `content`，插件原样落盘、不解析/不改写；文件名=任务名，安全化与同名 `-2` 见 `src/plan-doc.js`）→ ③`blocked` 只上报摘要 + **绝对路径** + question 里逐条列出的待拍板清单 → ④协调者**先**把摘要与绝对路径回给用户并 `present` 计划文档，**再**用 `ask_user_question` 请拍板（四选一「逐项确认 / 均按推荐 / 先看计划文档 / 放弃」）；选「逐项确认」按清单**一项一问**、答完先给决策汇总再做总批准核对（「均按推荐」必须用户明确点选）→ ⑤**计划批准必须由用户拍板、协调者不得自行批准**，批准动作只能是 `task_message({ action: 'approve' })`（只落审计、不投递、不授写）；普通 `message` 不批准，受保护续派会被拒绝。只接受 `sandbox: 'write'`；批准顺序与失败分支见「计划阶段（P8）」 |
 | `sandbox: 'readonly'` | 只读任务：续派也**不会**转可写 |
 | `sandbox: 'full'` | 这一条任务跑在 `danger-full-access`：沙箱不限制写入、`bash`/`pwsh` 解封。不继承、不改部署默认；与 `gate: 'plan'` 互斥 |
 | `worktree` / `worktreeBase` / `worktreeBranch` / `worktreeMode` / `worktreeCleanup` | 在 `<repo>/.agents/worktrees/<taskId>` 独立检出里干活，产物在分支上、**合并由用户决定**；多活跃分支且没给基线时先返回候选让用户选 |
@@ -492,14 +493,14 @@
 ## 计划阶段（P8）
 `gate:'plan'` 的任务 = **仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ 平台 plan-mode 提示（软引导）**；不开 `gate:'plan'` 的任务行为一字不改。
 
-- **进入**：`queue.pump` 从台账透传 `plan_first` 给 `dispatcher.spawn`；派发时复用 `ensurePlanReady`（`workspace-write`，压首回合窗口），再用**子 agent 作用域**的 `agent.ctx.get('planMode')?.set(agent, true)` 置 plan mode；`planMode` 缺失只 warn（降级为只有只读沙箱）。批准前**不注册** target 可写根。
+- **进入**：`queue.pump` 从台账透传 `plan_first` 给 `dispatcher.spawn`；宿主首轮保护通道未经验证时拒绝启动。有通道时必须在投递前验证仓库不可写、装好子 agent 的退出守卫；`planMode` 提示服务缺失不解除硬保护。首轮保护失败不投递、不授写。
 - **计划落盘（`plan_save`）**：复用 `artifact_save` 的 `artifact-store` 宿主受限保存实现，写入 `artifact_store_dir/docs/<安全任务名>-<版本>.md`；`artifact_dir` 仅暂存/引用，不是真源。调用重放幂等、旧版本不覆盖，保存后更新 `plan_path`，批准使用最新计划。参数仍只有 `task_id`/`content`；正文按计划模式提示的 3–5 小节口径写，插件不解析小节或 `[verified]`（结构与证据是技能与复核约定）；其他任务正文原样落盘、不解析待拍板元数据。子会话只回报 **3–8 行摘要 + 文档绝对路径 + 待拍板清单**，待拍板问题由模型生成并经 `ask_user_question` 逐项提问。
 - **技能与提示词分工（阶段 2）**：机制分析协议在 `skills/plan-protocol`（worker 可见）：不变量表、入口矩阵、接缝 → 删除第二份判据的统一方案、证据分级（`verified`/`mechanism`/`static`/`ruled out`）；完整发现表、复现脚本与入口矩阵先存 `plan-evidence` 产物，final-plan 只压 3–5 小节；纯重构与修 bug 的 `checks` 模板也在技能里。批准侧契约在 `skills/approval-flow`：含 `[verified]` 缺陷或要改测试的计划，先派一条全新只读 `review` 任务独立复核（不复用计划/实现会话，避免自证），通过后再 `approve`。这三处正文不写内容断言（测试口径见 [AGENTS](../AGENTS.md)）；口径冲突以本节与计划模式提示为准。
 - **执行回流（阶段 3，提示词约束）**：计划批准后的实现阶段若验收失败或发现计划前提不成立，子会话用 `artifact_save` 存固定名 `plan-corrections`（原前提 / 实测命令与结果 / 判定 / 是否回滚），收尾用 `memory_note` 沉淀、下一轮计划先 `context` 召回。这里**不加执行层门禁**，也不改 `task_report`；协调者交付确认时按 `skills/approval-flow` 核对，缺记录就追问原会话。
-- **交付顺序（0.25.0）**：先回复计划摘要 + 计划文档**绝对路径**并 `present` 该文档 → 再 `ask_user_question`（四选一 **逐项确认 / 均按推荐 / 先看计划文档 / 放弃**；「均按推荐」必须用户明确点选）→ 用户选「先看计划文档」只展示正文/路径、不推进不催 → 选「逐项确认」按清单一项一问、答完先贴决策汇总（`renderDecisionSummary`）再做总批准核对 → 只有明确「批准」才续派实现。
-- **出口**：`plan_save` 落盘 → `task_report blocked` 上报摘要 + 路径 → 用户决定 → 协调者 `task_message` 续派，**不用** `exit_plan_mode`（子会话没有直接人类）。插件在子会话 **agent 作用域**拒绝 `exit_plan_mode`（插件根的 guard 是全局的，会误伤协调者）。
-- **批准闸门（人工 + 显式动作）**：**计划批准必须由用户拍板，协调者不得自行批准**（不得把用户沉默/含糊回应当成批准），且批准动作只能是 `task_message({ action: 'approve' })`——插件校验通过才切可写并落审计。普通 `task_message` 在计划任务上**不会批准**：`planning` 只记讨论、`waiting_user`/`revising` 转「修订中」，沙箱始终只读；用户答「调整」就把修改点原样转回同一个子会话（写明「只修订计划、不要开始实现」）并再 `blocked` 一次重新拍板。
-- **approve 前置与结果**：`plan_state='waiting_user'`（= 已收到 blocked 报告）+ `status='waiting_user'`（子会话空闲）+ `plan_path` 已落盘，三条缺一给可读拒绝（`PLAN_APPROVE_*`，不动沙箱、不写审计）；批准只校验前置与显式动作，不解析计划正文；成功 = 注册 target 可写根 + `planMode.set(agent,false)` + 释放 guard + `plan_state='approved'` + 审计 `accepted_kind='plan'`（模式在计划阶段已是 `workspace-write`，批准只补授权），**不投递消息、不改 status**（协调者紧接着 `task_message` 续派实现）。
+- **交付顺序（0.25.0）**：先回复计划摘要 + 计划文档**绝对路径**并 `present` 该文档 → 再 `ask_user_question`（四选一 **逐项确认 / 均按推荐 / 先看计划文档 / 放弃**；「均按推荐」必须用户明确点选）→ 用户选「先看计划文档」只展示正文/路径、不推进不催 → 选「逐项确认」按清单一项一问、答完先贴决策汇总（`renderDecisionSummary`）再做总批准核对。
+- **出口**：`plan_save` 落盘 → `task_report blocked` 上报摘要 + 路径 → 用户决定。插件在子会话 **agent 作用域**拒绝 `exit_plan_mode`，不影响协调者。
+- **批准闸门（人工 + 显式动作）**：**计划批准必须由用户拍板，协调者不得自行批准**；只走 `task_message({ action: 'approve' })`。用户答「调整」时，协调者用普通 `message` 转回原会话，只修订计划、不要开始实现；修订版落盘并再次报 `blocked` 后，须重新请用户拍板。普通 `message` 不批准计划，受保护任务的续派投递会以 `PLAN_PROTECTION_UNAVAILABLE` 拒绝。落地执行需宿主侧独立审批。
+- **approve 前置与结果**：`plan_state='waiting_user'`（已交回 blocked 报告）+ `status='waiting_user'`（子会话空闲）+ `plan_path` 已落盘；缺一则给可读拒绝（`PLAN_APPROVE_*`）。成功只记 `plan_state='approved'` 和审计 `accepted_kind='plan'`、清问题，不投递、不授写、不释放退出守卫。
 - **四态迁移**：
 
 | `plan_state` | 进入条件 | 可用动作 |
@@ -507,7 +508,7 @@
 | `planning` | 派发后只读探索（仓库不可写、临时目录可写） | `message`（只记讨论）/ `plan_save` / `task_report blocked` |
 | `waiting_user` | 子会话 `blocked` 交回计划 | **`approve`（唯一批准入口）** / `message`（转修订）/ `stop` |
 | `revising` | 用户在 `waiting_user` 上要求调整（收到 `message`） | `message`（继续修订）/ 再 `blocked` 回 `waiting_user` |
-| `approved` | 显式 `approve` 成功 | `message` 续派实现 / `stop` / `close` |
+| `approved` | 显式 `approve` 成功（仅记账） | `stop` / `close`；受保护续派不投递 |
 
 - **停止/终态与视图**：释放 guard；`planning`/`waiting_user`/`revising` 进 `planSettled` 状态（含 `delivered`）收口成 `rejected`，`approved` 保留；台账 `plan_first` + `plan_state`（六值：`none`/`planning`/`waiting_user`/`revising`/`approved`/`rejected`）+ `plan_path`，审批审计复用 `accepted_by`/`accepted_at` + `accepted_kind`（`plan` vs 交付确认的 `delivery`；历史以 `task.plan.approved` 日志为准）；面板「计划」小标覆盖批准前三态，**面板没有批准入口**（`plan-approve` 仍是反例清单，计划批准只走协调者），非计划任务不下发任何计划字样；`gate:'plan'` 与 `sandbox:'readonly'` 互斥。
 

@@ -10,6 +10,19 @@ import { SAME_DIR_GUARD_MODES } from '../../src/write/guard.js'
 import { WORKTREE_POLICIES } from '../../src/worktree/request.js'
 import { serverSource } from '../helpers.js'
 
+test('主动拆分复杂任务：缺省开启，关闭值通过宿主校验后仍为 false', () => {
+  const key = 'coordinatorDefaultDecompose'
+  assert.equal(loadConfig({})[key], true)
+  for (const [input, expected] of [[{}, true], [{ [key]: false }, false], [{ [key]: 'false' }, true]]) {
+    assert.equal(loadConfig(input)[key], expected)
+    const validated = Config['~standard'].validate(input)
+    assert.equal(validated.issues, undefined)
+    const persisted = unwrapVolatile(validated.value)
+    assert.equal(persisted[key], expected)
+    assert.equal(loadConfig(persisted)[key], expected)
+  }
+})
+
 // 宿主侧配置 schema：只守「对外契约」，不测内部实现细节。
 // 每条用例都对应一个真实会坏掉的东西；四个 P0 各自有反向验证（见报告）。
 

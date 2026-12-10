@@ -9,11 +9,12 @@ import { acceptanceFailureText, acceptancePassText, executionDirOf, normalizeChe
 import { collectArtifactStage } from '../artifact/stage.js'
 import { ensureArtifactDirectory } from '../artifact/store.js'
 import { normalizeFailureRecord } from '../failure-record.js'
-import { addMessage, setTaskAcceptance, setTaskArtifacts, setTaskLastFailure, touchTask, transition, setTaskQuestion, clearTaskQuestion, recordProgress, clearReportExpected, setPlanState, setTaskDeliveryPending } from '../ledger.js'
+import { addMessage, addNotification, setTaskAcceptance, setTaskArtifacts, setTaskLastFailure, touchTask, transition, setTaskQuestion, clearTaskQuestion, recordProgress, clearReportExpected, setPlanState, setTaskDeliveryPending } from '../ledger.js'
 import { compactMessage } from '../message-body.js'
 import { noticeIdentity } from '../notify.js'
 import { isPlanTask, planStateOf } from '../plan-mode.js'
 import { renderReportText } from '../session-body.js'
+import { decisionOf } from '../task/decisions.js'
 import { objectSchema, str, strList, wrap } from '../tool-kit.js'
 import { saveWorkspaceIndex } from '../workspace/scan.js'
 import { notifyWorktreeOf } from '../worktree/request.js'
@@ -84,12 +85,13 @@ export function createTaskReportTool(deps) {
     wrap('task_report', '子任务每轮结束必须调用：progress（有进展未完成）、done（完成；配置了 checks 的任务会先在任务目录自动执行验收，未通过则拒绝交付、任务保持进行中）、blocked（卡住等人决定）、needs_auth（需要授权）。协调者据此决定是否打扰用户。', objectSchema({
       task_id: str('任务编号，创建时给过'),
       status: { type: 'string', enum: REPORT_STATUS, description: 'progress / done / blocked / needs_auth' },
-      summary: str('一句话说明这轮做了什么'),
+      summary: str('一句话说明这轮做了什么；仅需协调者协助执行时，用 blocked + summary，不填 question/options'),
       workspace_index: str('只读工作区与仓库索引任务专用：完整扫描JSON，entries含id/path/status/sampledAt和repoRoot/branch/head/origin/commonDir；仅done且本人可持久化'),
       checkpoint: { type: 'boolean', description: '请求保存一次阶段快照（done 自动保存最终阶段）' },
       changedFiles: strList('补充改动文件清单，相对任务工作目录；非 Git 保存副本，Git 只记引用'),
-      question: str('blocked / needs_auth 时可选：要用户拍板的问题'),
+      question: str('blocked：真正要用户做的决定；普通问题与失败审计分两次回报。多题用「待拍板：」起头，逐行以「- 」加原问句。needs_auth：需正式授权的事项'),
       options: strList('blocked / needs_auth 时可选：给用户的选项，如 ["方案A", "方案B"]'),
+      releaseRequest: { type: 'string', enum: ['continue_readonly'], description: 'blocked 时可请求按原只读权限继续；不接受指令，不代授权。' },
       artifacts: {
         type: 'array',
         description: '可选：交付产物列表；path 可相对（按任务目录解析），label 是一句说明',
@@ -108,7 +110,7 @@ export function createTaskReportTool(deps) {
       failure: {
         type: 'object',
         description: '可选：遇到权限/沙箱/锁/环境失败时填写；至少给 tool/code/category/message/exit_code 之一，'
-          + '不要放 token、密钥或整段日志。summary 仍用一句话写后果。',
+          + '不要放 token、密钥或整段日志。若同轮还要问普通问题，先只传 task_id、status:progress、failure 记审计，再同轮用 blocked + question/options 正式回报。',
         additionalProperties: false,
         properties: {
           tool: { type: 'string', description: '失败的宿主工具名，如 pwsh / write / grep' },
@@ -132,13 +134,38 @@ export function createTaskReportTool(deps) {
         && String(reporterId) !== String(task.session_id)) {
         return `回报被拒绝：任务「${labelFor(task)}」属于子会话 ${task.target ?? task.session_id}，当前回报方不是它。`
       }
-      if (args.failure !== undefined && args.failure !== null) {
+      const hasFailure = args.failure !== undefined && args.failure !== null
+      const settled = task.status === 'delivered' || task.status === 'done'
+      const ordinaryBlocked = args.status === 'blocked' && args.releaseRequest === undefined && !isPlanTask(task)
+      const hasQuestion = typeof args.question === 'string' && args.question.trim() !== ''
+      const hasOptions = Array.isArray(args.options) && args.options.some(item => typeof item === 'string' && item.trim() !== '')
+      if (ordinaryBlocked && task.status === 'waiting_user' && task.question_kind === 'question') {
+        return '本次回报未记录：已有待回答的普通问题，原题和选项已保留。请等协调者处理后再回报。'
+      }
+      if (!settled && ordinaryBlocked && hasFailure && (hasQuestion || hasOptions)) {
+        return '本次回报未记录，任务状态未变。若确实需要用户决定，请在本轮先只传 task_id、status:"progress"、原 failure 记录失败，'
+          + '再传 status:"blocked"、summary 和原 question/options（不带 failure）。若只需协调者协助执行，请重报 blocked + summary + failure，不填 question/options。'
+      }
+      if (!settled && ordinaryBlocked && hasOptions && !hasQuestion) {
+        return '本次回报未记录：给出 options 时请同时填写真正要用户决定的 question。'
+      }
+      if (hasFailure) {
         const record = normalizeFailureRecord(args.failure)
         if (record === null) {
           return 'failure 结构不可用：至少提供 tool / code / category / message / exit_code 之一'
             + '（不要放整段日志或凭据）；本次回报未记录，任务状态未变。'
         }
+        // 只记失败快照，不算本轮回报，不消费待回报标记或触发通知。
+        const auditOnly = args.status === 'progress' && args.summary === undefined
+        if (auditOnly && Object.keys(args).some(key => !['task_id', 'status', 'failure'].includes(key))) {
+          return '本次回报未记录：单独记录失败时只传 task_id、status:"progress"、failure；请保留其他字段用于本轮正式回报。'
+        }
+        if (auditOnly && task.status !== 'running') return '本次回报未记录：仅进行中的任务可单独记录失败，原议题和审计未变。'
+        if (!auditOnly && args.status === 'progress' && decisionOf(task)?.kind === 'question') {
+          return '本次回报未记录：已有待回答的普通问题，原题、选项和失败审计已保留。请等协调者处理后再回报。'
+        }
         setTaskLastFailure(db, task.id, record)
+        if (auditOnly) return '仅记录了失败审计；尚未提交本轮回报。请在本轮继续用 blocked + question/options 提交真正的用户问题（不带 failure）。'
       }
       if (args.workspace_index !== undefined) {
         if (args.status !== 'done' || String(reporterId) !== String(task.session_id) || !reporterId) return '索引回报被拒：仅任务自己的子会话 done 可持久化。'
@@ -150,7 +177,6 @@ export function createTaskReportTool(deps) {
         return '索引任务必须用 workspace_index 回报完整JSON；尚未交付，请补充回报。'
       }
       // 两段式终态：重复 done 不重跑验收、不重复迁移（保持既有幂等）。
-      const settled = task.status === 'delivered' || task.status === 'done'
       if (args.status === 'done' && !settled && task.status !== 'running' && !WAITING_STATUS.has(task.status)) return '当前任务不能提交交付请求。'
       const deliveredNow = args.status === 'done' && !settled
       // P2-1 A1：交付前机器验收。命令只来自 brief 快照（协调者写入 task_create），
@@ -302,7 +328,14 @@ export function createTaskReportTool(deps) {
       else if (WAITING_STATUS.has(task.status)) next = transition(db, task.id, 'running', { error: null })
       else next = touchTask(db, task.id)
       if (args.status === 'blocked' || args.status === 'needs_auth') {
-        if (!settled) next = setTaskQuestion(db, task.id, { question, options })
+        if (!settled) {
+          const releaseRequested = args.status === 'blocked' && args.releaseRequest !== undefined
+          const canContinue = releaseRequested && args.releaseRequest === 'continue_readonly' && reporterId === task.session_id
+            && task.read_only && !isPlanTask(task) && task.access !== 'full' && dispatcher?.isReadOnly?.(task.target) === true
+          const kind = canContinue ? 'continue_readonly' : releaseRequested ? 'manual'
+            : ordinaryBlocked && question ? 'question' : null
+          next = setTaskQuestion(db, task.id, { question, options, kind })
+        }
       } else if (args.status === 'progress' || args.status === 'done') {
         next = clearTaskQuestion(db, task.id)
       }
@@ -326,7 +359,10 @@ export function createTaskReportTool(deps) {
         if (progressInfo !== undefined) next = progressInfo.task
       }
       const displayName = labelFor(next)
-      if (args.status !== 'done') {
+      const ordinaryQuestion = args.status === 'blocked' && ['question', 'continue_readonly'].includes(next.question_kind)
+      if (ordinaryQuestion) {
+        addNotification(db, { taskId: next.id, level: 'interrupt', status: 'skipped', deliveredAt: null, reason: '普通问题留在「待回答」' })
+      } else if (args.status !== 'done') {
         notifier.push({
           ...noticeIdentity(next, displayName),
           // 交付通知的 `task_message({action:'close', task_id: …})` 要填引用（不填裸编号）。

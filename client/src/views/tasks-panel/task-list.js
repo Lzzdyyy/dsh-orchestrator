@@ -3,8 +3,9 @@
  *
  * 状态读自面板 store；「开详情 / 右侧栏预览 / 面板动作 / 打开会话」由根组件按组件嵌套传进来。
  */
+import { newRequestId } from '../../api.js'
 import { GOAL_PHASE_LABEL, PLAN_STATE_LABEL, TONE_COLOR, WORKTREE_STATE_LABEL } from '../../constants.js'
-import { displayNameOf, shortPath, timeLabel } from '../../logic.js'
+import { composerDecisions, displayNameOf, shortPath, timeLabel } from '../../logic.js'
 import { Badge, Banner, Chip, EmptyState, Icon, SkeletonList } from '../../ui.js'
 import { BOARD_SECTION, BOARD_TONE, labelOf, toneOf } from '../labels.js'
 import { DotRow, PLAN_OPEN_BADGE, planOpen, statusBadge } from '../primitives.js'
@@ -72,6 +73,34 @@ const metaChips = (task, artifactCount, isExpanded) => [
       )
     : null,
 ].filter(node => node !== null && node !== undefined)
+
+const decisionControls = (task, runPanel) => {
+  const decision = task.decision
+  if (!decision) return null
+  const run = (action, text) => runPanel(`question-${action}`, task.id,
+    { questionVersion: decision.version, clientRequestId: newRequestId(), text })
+  const buttonClass = 'orch-btn orch-btn--sm'
+  return <>
+    {decision.ownerSessionId && <small className="orch-muted">所属协调者：{decision.ownerSessionId}</small>}
+    {(decision.phase === 'sending' || decision.phase === 'unknown') && <p>答复入箱结果尚未确认</p>}
+    {decision.manualReason && <p>{decision.manualReason}</p>}
+    {decision.capabilities?.includes('release') && (decision.kind !== 'delivery' || !task.canClose) && (
+      <button type="button" className={buttonClass} onClick={act(() => void runPanel('decision-release', task.id,
+        { decisionVersion: decision.version, clientRequestId: newRequestId() }))}>
+        {decision.kind === 'delivery' ? '确认交付' : '按原只读权限继续'}
+      </button>
+    )}
+    {decision.capabilities?.includes('answer') && <form onClick={act(() => {})} onSubmit={event => {
+      event.preventDefault()
+      void run('answer', new FormData(event.currentTarget).get('answer'))
+    }}>
+      <input name="answer" required aria-label="你的答复" />
+      <button type="submit" className={buttonClass}>自答</button>
+      <button type="button" className={buttonClass} onClick={() => void run('forward')}>转问</button>
+      <button type="button" className={buttonClass} onClick={() => void run('delegate')}>请协调者代答</button>
+    </form>}
+  </>
+}
 
 // view = 渲染这一张卡要用的状态与动作（ListView 现算现传，卡片自己不订阅 store）。
 const renderTask = (task, all, view) => {
@@ -155,14 +184,15 @@ const renderTask = (task, all, view) => {
             </div>
           )
         : null}
-      {task.question
+      {task.question?.trim()
         ? (
             <div className="orch-question">
               <Icon name="alert" size={13} />
               <span>{`需要你：${task.question}${Array.isArray(task.options) && task.options.length > 0 ? `（${task.options.join(' / ')}）` : ''}`}</span>
             </div>
           )
-        : null}
+          : null}
+      {decisionControls(task, view.runPanel)}
     </article>
   )
 }
@@ -204,10 +234,12 @@ export function BoardView() {
 
 // 列表区：骨架（首帧）→ 空态 → 任务卡。
 export function ListView({ actions }) {
-  const { snapshot, snapshotError, filter, query, expanded, detailTaskId } = usePanel()
+  const { snapshot, snapshotError, filter, query, expanded, detailTaskId, decisionScope } = usePanel()
   const { runPanel, open, openDetail, previewInSidebar } = actions
   const tasks = tasksOf(snapshot)
-  const visible = visibleTasksOf(tasks, filter, query)
+  const scoped = decisionScope ? composerDecisions(snapshot, decisionScope.sessionId).filter(row =>
+    row.decision.kind === decisionScope.kind && (!decisionScope.taskId || row.id === decisionScope.taskId)) : tasks
+  const visible = visibleTasksOf(scoped, filter, query)
   const view = { expanded, detailTaskId, runPanel, open, openDetail, previewInSidebar }
   if (snapshot === null) {
     if (snapshotError === null) return <SkeletonList rows={5} />

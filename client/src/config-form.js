@@ -24,7 +24,7 @@
  * 专家角色编辑不在这里：它已移到侧栏「专家角色」面板（client/src/expert-roles.js）。
  */
 import { useEffect, useMemo, useState } from 'react'
-import { FIELDS_BY_GROUP } from '../../src/config-fields.js'
+import { CONFIG_FIELDS, FIELDS_BY_GROUP } from '../../src/config-fields.js'
 import {
   buildOps, isDirty, parseInput, plainValues, overriddenKeys,
   COLLAPSED_BY_DEFAULT, CONFIG_ENTRY_ID, CONFIG_SLOT_KEY,
@@ -89,7 +89,7 @@ function Row({ field, draft, overridden, disabled, onChange }) {
           </button>
         ) : field.kind === 'enum' ? (
           <select {...common}>
-            {field.values.map(option => <option key={option} value={option}>{option}</option>)}
+            {field.values.map(option => <option key={option} value={option}>{field.valueLabels?.[option] ?? option}</option>)}
           </select>
         ) : field.multiline === true ? (
           <textarea {...common} rows={3} aria-description={field.description} />
@@ -118,6 +118,33 @@ function Row({ field, draft, overridden, disabled, onChange }) {
         : null}
     </div>
   )
+}
+
+const HOT_FIELDS = CONFIG_FIELDS.filter(field => field.hot)
+
+function DecisionSettings({ form }) {
+  const snapshot = useFormSnapshot(form)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(null)
+  if (snapshot.status !== 'ready' || typeof form?.mutate !== 'function') return <p>当前宿主不支持即时任务设置。</p>
+  const set = async (field, value) => {
+    setBusy(true)
+    setError(null)
+    try {
+      if (await form.mutate([{ op: 'set', path: [field.key], value }], snapshot.revision) !== true) {
+        setError('配置已变化或不可写，未覆盖最新值。请按当前值重试。')
+      }
+    } catch {
+      setError('设置未保存，请按当前值重试。')
+    } finally { setBusy(false) }
+  }
+  const values = plainValues(snapshot.value)
+  const overridden = overriddenKeys(snapshot.user)
+  return <div className="orch-cfg">
+    {HOT_FIELDS.map(field => <Row key={field.key} field={field} draft={values} overridden={overridden}
+      disabled={busy || snapshot.writable !== true || values[field.key] === undefined} onChange={set} />)}
+    {error && <p role="alert">{error}</p>}
+  </div>
 }
 
 /**
@@ -232,7 +259,7 @@ export function OrchestratorConfigCard(props) {
           ? null
           : (
               <div key="body" className="orch-cfg-group-body">
-                {group.fields.map(field => (
+                {group.fields.filter(field => !field.hot).map(field => (
                   <Row
                     key={field.key}
                     field={field}
@@ -279,6 +306,7 @@ export function OrchestratorConfigCard(props) {
       <p key="intro" className="orch-cfg-hint">
         保存在当前 profile 的 cordis.patch.yml；运行中的插件不热重载，需重载插件或重启 DSH 后生效（台账不受影响）。
       </p>
+      <DecisionSettings key="decisions" form={form} />
       {error === null ? null : <div key="error" className="orch-banner orch-banner--error" role="alert">{error}</div>}
       {notice === null ? null : <div key="notice" className="orch-banner orch-banner--info" role="status">{notice}</div>}
       {sections}

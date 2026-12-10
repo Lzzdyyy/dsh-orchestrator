@@ -90,8 +90,10 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
     task_status: { task_id: { type: 'string' }, include: { type: 'string' } },
     task_message: {
       task_id: { type: 'string' },
-      action: { type: 'string', enum: ['message', 'approve', 'resume', 'stop', 'retry', 'close'] },
+      action: { type: 'string', enum: ['message', 'approve', 'resume', 'stop', 'retry', 'close', 'answer', 'forward'] },
       message: { type: 'string' },
+      questionVersion: { type: 'integer' },
+      requestId: { type: 'string' },
     },
     task_detail: { task_id: { type: 'string' } },
     task_report: {
@@ -103,6 +105,7 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
       changedFiles: { type: 'array', items: 'string' },
       question: { type: 'string' },
       options: { type: 'array', items: 'string' },
+      releaseRequest: { type: 'string', enum: ['continue_readonly'] },
       artifacts: { type: 'array', items: 'object' },
       failure: { type: 'object' },
     },

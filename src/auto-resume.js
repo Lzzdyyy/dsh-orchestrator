@@ -27,6 +27,7 @@ import { decideRegrant } from './write/gate.js'
 import { releaseWriteHold, withWriteHold } from './write/hold.js'
 import { notifyWorktreeOf } from './worktree/request.js'
 import { noticeIdentity } from './notify.js'
+import { sameDecisionGeneration } from './task/decisions.js'
 
 /** 自动续跑预算：1 次（常量，不加配置键；用尽落 `waiting_user`，不判 failed）。 */
 export const AUTO_RESUME_LIMIT = 1
@@ -120,7 +121,7 @@ export function createAutoResumer({
       log('task.auto-resume.waiting-user-failed', { taskId: task.id, detail: { reason, error: failure?.message ?? String(failure) } })
       return { handled: true, action: 'waiting-user', reason, task: getTask(db, task.id) ?? task }
     }
-    try { next = setTaskQuestion(db, task.id, { question, options }) } catch { /* 问题写不进不影响状态与通知 */ }
+    try { next = setTaskQuestion(db, task.id, { question, options, kind: 'recovery' }) } catch { /* 问题写不进不影响状态与通知 */ }
     try {
       addMessage(db, task.id, {
         kind: 'settle',
@@ -142,6 +143,9 @@ export function createAutoResumer({
   const deliver = async ({ task, seq, body, trigger, situation, attempt, releaseHold }) => {
     // 投递挂死时不能一直占着写域（心跳会把 hold 续到天荒地老）：超时就 abort + 按失败结算。
     const abort = new AbortController()
+    const permit = () => {
+      try { return sameDecisionGeneration(getTask(db, task.id), task) } catch { return false }
+    }
     let timer
     try {
       const sending = dispatcher.sendReliable(
@@ -159,6 +163,7 @@ export function createAutoResumer({
           planPhase: planPhaseMode(task),
           attemptKey: `auto-resume:${task.id}:${seq}`,
           coordinatorSession: task.coordinator_session,
+          permit,
         },
       )
       const sent = await Promise.race([
@@ -174,6 +179,7 @@ export function createAutoResumer({
         }),
       ])
       setMessageDelivery(db, task.id, seq, 'delivered', { messageId: normalizeMessageId(sent) ?? null })
+      if (!permit()) return
       // 预算已在「发起续跑」时记过（resume_count +1）；投递成功只补 attempts 与「等回报」标记。
       incrementAttempts(db, task.id)
       markReportExpected(db, task.id)
@@ -196,6 +202,7 @@ export function createAutoResumer({
         sessionId: task.session_id,
         detail: { trigger, reason, code: error?.code ?? null },
       })
+      if (!permit()) return
       // 协调者会话还没打开（进程重启后的启动对账必然如此）：这条投递注定送不出去，
       // 不能因此吃掉唯一一次预算、也不能把任务落成 waiting_user —— 留 running，等协调者加载后的下一次对账再投。
       if (error?.code === 'COORDINATOR_OFFLINE') {

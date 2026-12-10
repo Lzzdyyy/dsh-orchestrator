@@ -87,6 +87,9 @@
 .orch-btn--danger-solid:hover { background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #ec1313) 18%, transparent); color: var(--dsw-alias-state-error-primary, #ec1313); }
 .orch-btn--sm { height: 22px; padding: 0 7px; font-size: 11px; }
 .orch-btn--lg { height: 30px; padding: 0 12px; }
+.orch-composer-decisions { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 2px 6px; border-radius: 8px; background: var(--dsw-alias-interactive-bg-hover, rgba(38, 49, 72, 0.06)); color: var(--dsw-alias-label-secondary, #55585f); font-size: 12px; }
+.orch-composer-decisions .orch-btn { flex: 0 0 auto; }
+.orch-composer-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 会话头「任务」入口：按面板顶栏 .orch-brand 的语言（品牌色方块 + 半粗文字）。
    不画外框，与同排的协调者预设标签、子智能体计数一致——那两个都是无描边、透明底、
    hover 只换交互底色的 chip。所以这里只覆盖尺寸/字重：描边与底色一律沿用 .orch-btn 的

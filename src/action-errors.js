@@ -15,6 +15,11 @@ const define = ({ http = 400, panel, tool }) => Object.freeze({ http, panel, too
 export const WRITE_DOMAIN_DENIED = 'WRITE_DOMAIN_DENIED'
 
 export const ACTION_ERRORS = Object.freeze({
+  PLAN_PROTECTION_UNAVAILABLE: define({
+    http: 409,
+    panel: () => '当前宿主不能安全地接纳受保护的计划任务，未发送。',
+    tool: () => '当前宿主不能安全地接纳受保护的计划任务，未发送。',
+  }),
   // 台账 / 任务
   // 版本 B《ID 出口网关》：错误文案**不回声入参**——面板 toast 与工具回执都是用户面出口，
   // 把入参里的 `t-xxxx` 拼回来等于自己泄漏（回显编号是 0.19.x 的老行为，这次一并去掉）。
@@ -308,6 +313,15 @@ export const ACTION_ERRORS = Object.freeze({
     panel: ({ sessionId }) => `创建这条任务的协调者会话（${sessionId ?? '未知'}）当前没打开：`
       + '请先在左侧会话列表打开它，或把任务重派给当前协调者。',
   }),
+  INVALID_DECISION: define({ http: 400, panel: () => '需要有效的议题版本、请求键及答复。' }),
+  QUESTION_STALE: define({ http: 409, panel: () => '议题已变化，请刷新后再操作。' }),
+  REQUEST_CONFLICT: define({ http: 409, panel: () => '该议题已有不匹配的请求。' }),
+  DECISION_MANUAL_ONLY: define({ http: 409, panel: () => '这条决定须单独人工处理。' }),
+  DECISION_ACTION_REQUIRED: define({ http: 409, panel: () => '任务正在等待决定，请使用对应的议题操作。' }),
+  DECISION_ACTOR_DENIED: define({ http: 403, panel: () => '只允许任务所属协调者处理这个问题。' }),
+  OWNER_OFFLINE: define({ http: 409, panel: () => '任务所属协调者不在线，议题仍保留。' }),
+  DELIVERY_UNCONFIRMED: define({ http: 503, panel: () => '无法确认消息是否入箱；保留议题，不会自动重发。' }),
+  DELIVERY_FAILED: define({ http: 503, panel: () => '消息未投递，议题仍保留。' }),
   UNKNOWN_ENDPOINT: define({ http: 400, panel: () => 'unknown-endpoint' }),
   // 非阻断警告：stop 已成功，但收子会话/队列/写权限释放失败（只在面板 warnings 里出现）
   STOP_DISPATCH_FAILED: define({ http: 200, panel: ({ reason }) => `停止子会话失败：${reason}` }),

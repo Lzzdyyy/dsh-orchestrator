@@ -23,11 +23,14 @@
 | `memoryLimit` | `3` | 注入记忆条数（1–10） |
 | `preferencesInject` | `true` | 是否把协调者偏好段（`settings.orchestrator_preferences`）注入 L1 提示词 |
 | `preferencesMaxChars` | `2400` | 偏好段字数上限（条数上限固定 24 条，不可配） |
+| `coordinatorDefaultDecompose` | `true` | 「主动拆分复杂任务」：只调整协调者提示词中的默认拆分策略。显式 `false` 后恢复按需判断，不影响用户明确要求拆分，也不改变原有并行、依赖或审批规则。缺省或非法值回落 `true` |
 | `policyMaxChars` | `8000` | 协调者 policy 字符预算（2000–20000）：超出按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，**硬规则段与拍板流程段永不丢**，每次丢段 warn 一次 |
 | `promptProfile` | `full` | policy 档位：`full` 八段全渲染 / `minimal` 只留硬规则 + 拍板流程（省预算、不可逆闸门不丢） |
 | `snapshotRetentionDays` | `7` | 台账快照保留天数（1–30） |
 | `memoryStateTtlDays` | `7` | 状态/快照类事实（版本、发布状态、workspace 快照…）的过期天数（0–365，**0 = 关闭**并清空已有过期时间）；过期后不进 brief 注入与默认检索，`context(includeInvalid:true)` 审计视图仍可见；启动时按当前值重算已有状态事实 |
 | `sameDirGuard` | `require` | 同写域并发防护：`require`（默认，拒绝）/ `warn`（只警告）/ `off`（关闭） |
+| `questionAnswerPolicy` | `partial` | 普通题：`forward_all` 逐题转问、`partial` 归属协调者能答则答、`take_over` 只安排归属协调者代答。看板与插件设置即时生效 |
+| `autoReleaseAll` | `false` | 自动确认低风险交付、按原只读权限继续。不代批计划、不代授权；关闭不撤回已发起的投递 |
 | `worktreePolicy` | `auto` | `required` / `auto` / `off`；渲染进协调者 policy，只兜底「要不要隔离」，不包办分支名（名字由 `task_create.worktreeBranch` 传） |
 | `worktreeRecentDays` | `7` | 「近期活跃分支」窗口（1–90） |
 | `contextPressureThreshold` | `0.4` | **插件自己的提醒阈值**（0.1–0.95）：主会话最近一次请求 prompt 占上下文窗口的比例达到它时，弹一张问题卡问「要不要换新协调者会话」。**与宿主 compaction-basic 的 thresholdRatio（0.8）无关**，改它不会改变宿主压缩行为、也不影响子会话；插件只提醒、不压缩、不自动切换 |
@@ -46,7 +49,7 @@
 | 要点 | 说明 |
 |---|---|
 | 保存位置 | **当前 profile** 的 `cordis.patch.yml`，不是插件目录 |
-| 生效方式 | **重载插件或重启 DSH 后生效**：保存只把值写进当前 profile 的 `cordis.patch.yml`，运行中的插件不热重载（判定与计时器仍按启动时那份配置；台账在 SQLite 不受影响） |
+| 生效方式 | `questionAnswerPolicy` 和 `autoReleaseAll` 即时生效；其他字段保存后在**重载插件或重启 DSH** 时生效（SQLite 台账不受影响） |
 | 优先级 | 表单写 profile 层；若 home patch 或命令行 overlay 覆盖同一字段，保存被**拒绝**并提示原因 |
 | 非法值 | 一律**回落默认**，不会让插件起不来（schema 用 `.loose()` 兜底，运行时再由 `loadConfig` 二次归一化） |
 | 可编辑范围 | 除 `coordinatorSession` 外全部可编辑（含 `contextPressureThreshold`）；**`coordinatorSession` 只读**（运维兜底通道，仅在运维场景手改 profile YAML） |

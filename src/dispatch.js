@@ -11,7 +11,9 @@
 //   plan-mode.js   计划模式控制（软引导）
 //   write-grant.js 可写根授权（唯一 chokepoint）
 import { randomUUID } from 'node:crypto'
-import { resolve as resolvePath } from 'node:path'
+import { relative, isAbsolute, resolve as resolvePath } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { createActivationTracker } from './dispatch/activation.js'
 import { createChildRegistry } from './dispatch/children.js'
 import { createParentResolver } from './dispatch/parent.js'
@@ -70,7 +72,10 @@ export function sameDirectory(left, right) {
   }
 }
 
-export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, workerStartPrompt = '', llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
+const planProtectionError = (reason = '宿主没有可验证的计划保护通道') => Object.assign(new Error(reason), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+const overlaps = (a, b) => [relative(a, b), relative(b, a)].some(rel => rel === '' || (!isAbsolute(rel) && !/^\.\.(?:[\\/]|$)/.test(rel)))
+
+export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, workerStartPrompt = '', llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf, verifiedPlanStartup, taskForSession }) {
   // slug 序号本实例私有（spawn 的默认 label 与对外 slug() 共用同一份计数）。
   const slugify = createSlugify()
   // 协调者解析（parent.js）与 worker 钉校验（worker.js）：判定都在子模块里，这里只装配。
@@ -95,6 +100,24 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     resolveChildSession, ensureModeReady, ensureReadOnlyReady, ensurePlanReady,
   } = createSandboxControl({ registry, agents, sessions, sandboxPolicy, onSessionCreated, sessionWaitMs, onWarn, onEvent })
   const planMode = createPlanModeControl({ childAgentOf, onWarn })
+  const reservations = new Map()
+  let creationListener = false
+  const protectPlan = (created, repository) => {
+    if (!created.session || created.session.id !== created.id || !planMode.installGuard(created.id, created)) return false
+    const policy = sandboxPolicyOf()
+    const getPolicy = () => policy?.resolve?.({ session: created.session })
+    const effective = getPolicy()
+    const repo = realpathSync(repository)
+    const roots = effective?.additionalWritableRoots ?? []
+    if (typeof effective?.workspaceRoot !== 'string' || !Array.isArray(roots)) return false
+    const intersects = [effective.workspaceRoot, ...roots, tmpdir(), ...(process.platform === 'win32' ? [] : ['/tmp'])]
+      .map(root => realpathSync(root)).some(root => overlaps(root, repo))
+    const mode = intersects ? 'read-only' : 'workspace-write'
+    ensureSandboxMode(created.id, mode, created.session)
+    if (getPolicy()?.mode !== mode) return false
+    planMode.apply(created.id, true, created)
+    return true
+  }
 
   /** 任务终态/停止：guard + 计划登记一起收口（不再在后续 agent/created 里重新进入计划模式）。 */
   const releasePlan = childId => {
@@ -143,6 +166,17 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
   if (typeof onAgentCreated === 'function') {
     try {
       onAgentCreated(created => {
+        const reservation = reservations.get(created?.id)
+        if (reservation) {
+          try {
+            reservation.ready = protectPlan(created, reservation.repository)
+          } catch { reservation.ready = false }
+          if (!reservation.ready) {
+            reservation.error = planProtectionError('首次计划激活未能验证实际沙箱或退出计划守卫')
+            reservation.abort.abort(reservation.error)
+          }
+          return undefined
+        }
         let approval = false
         try {
           if (created?.id === undefined) return undefined
@@ -152,17 +186,11 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
             // 被其它 listener 抛错中止的 activation、或冷恢复换了 Session 后，旧 disposer 不再生效。
             writeGrant.applyPendingGrant(created.id, created.session, { compensateOnFailure: false })
           }
-          const plan = planChildren.has(created.id)
+          // An existing plan session must not fall through to the ordinary mode injector.
+          if (planChildren.has(created.id) || taskForSession?.(created.id)?.plan_first) return undefined
           const mode = sandboxModeFor(created.id)
           if (mode === undefined) return undefined
           ensureSandboxMode(created.id, mode, created.session)
-          if (!plan) return undefined
-          planMode.installGuard(created.id, created)
-          const applied = planMode.apply(created.id, true, created)
-          safeEvent('subagent.plan-mode.entered', {
-            sessionId: created.id,
-            detail: { planMode: applied.outcome ?? null, reason: applied.ok === true ? null : (applied.reason ?? null) },
-          })
         } catch (error) {
           // 只记录：外抛会 reject announce → 投递不发生。
           if (approval) writeGrant.markApprovalSwitching(created.id, 'hook-error')
@@ -170,6 +198,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         }
         return undefined
       })
+      creationListener = true
     } catch (error) {
       onWarn(`dsh-orchestrator: 订阅 agent/created 失败：${errorText(error)}`)
     }
@@ -183,6 +212,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
       return slugify(title)
     },
     async spawn({ name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession, worker, canStart, agentPreset: presetOverride }) {
+      if (planFirst === true && (!creationListener || verifiedPlanStartup?.(provider) !== true)) throw planProtectionError()
       // 0.36.0：parent = 派这条任务的协调者（创建者）；它没打开 → 直接可读失败（不回落主协调者）。
       const parent = requireAgent(coordinatorSession)
       // agent 已创建但 session 还没挂上时，平台 startActivation 会在 parent.session 上取 .id 抛 TypeError；
@@ -208,6 +238,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
       if (readOnly !== true && planFirst !== true && !fullAccess) defaultChildren.add(childId)
       // 目标目录优先；没给就沿用父会话 cwd（保持旧行为）。
       const baseCwd = cwd ?? parent.session?.header?.cwd
+      const reservation = planFirst === true ? { abort: new AbortController(), repository: baseCwd } : undefined
       const activationPrompt = [{ type: 'text', text: workerStartPrompt + String(prompt ?? '') }]
       // 子会话显式用 worker 预设，绕开 composeFrom 继承协调者的 preset restrict（探针 §1）。
       // 角色预设通道（阶段 1）：per-call `agentPreset` 优先（queue 按任务角色给），没给才用 worker 预设。
@@ -218,7 +249,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         provider,
         label: label ?? name ?? slugify(String(prompt ?? '').slice(0, 20)),
         delivery: 'caller',
-        signal: signal ?? new AbortController().signal,
+        signal: reservation ? AbortSignal.any([reservation.abort.signal, ...(signal ? [signal] : [])]) : signal ?? new AbortController().signal,
         childId,
       }
       // DSH 0.2.2-rc.3（当前桌面）的 startActivation 是扁平 spec：spec.parent/spec.prompt/…
@@ -239,10 +270,13 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         if (denied !== undefined) throw denied
       }
       onEvent('subagent.spawn.requested', { taskId, detail: { childId, label: spec.label, provider } })
+      if (reservation) reservations.set(childId, reservation)
       try {
         try {
           activation = await subagents.startActivation(spec)
+          if (reservation && (!reservation.ready || activation.childId !== childId)) throw planProtectionError()
         } catch (error) {
+          if (reservation) throw reservation.error ?? error
           // agent-preset/*（角色预设没注册 / 预设 broken）必须原样上抛：包成 WORKER_START_FAILED 会吞掉真实原因，
           // 队列只看到「启动失败」，排障时无从下手。
           if (isAgentPresetError(error)) throw error
@@ -261,8 +295,9 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
         fullAccessChildren.delete(childId)
         planChildren.delete(childId)
         defaultChildren.delete(childId)
+        if (reservation) planMode.release(childId)
         throw error
-      }
+      } finally { reservations.delete(childId) }
       onEvent('subagent.spawn.accepted', {
         taskId,
         sessionId: activation.childId,
@@ -279,7 +314,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
       // P8：计划阶段走 workspace-write（$TMPDIR/scratch 可写），但 target 可写根**批准前不注册**（见下方
       // ensureWritableRoot 的条件）——仓库因此物理不可写。plan mode 与 guard 尽量在激活返回时就装上，
       // agent 还没进表时由 agent/created 那条路补（不阻塞派发）。
-      if (planFirst === true) {
+      if (planFirst === true && !reservation) {
         ensurePlanReady(activation.childId)
         planMode.installGuard(activation.childId)
         const applied = planMode.apply(activation.childId, true)
@@ -326,26 +361,25 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
     //     创建者没打开时给可读失败（不静默用主协调者顶替）。
     async send(target, message, signal, targetDir, taskId, readOnly, objective, access, options = {}) {
       const opts = options ?? {}
+      const facts = taskForSession?.(target)
+      if (planChildren.has(target) || facts?.plan_first || opts.planApproved === true || opts.planPhase === 'workspace-write') throw planProtectionError()
       const coordinatorSession = typeof opts.coordinatorSession === 'string' && opts.coordinatorSession !== ''
         ? opts.coordinatorSession
         : undefined
-      const parentFor = () => requireAgent(coordinatorSession)
+      const replayId = typeof opts.messageId === 'string' && opts.messageId !== '' ? opts.messageId
+        : typeof opts.attemptKey === 'string' && opts.attemptKey !== '' ? sentCache.get(opts.attemptKey) : undefined
+      // 新投递先查原协调者；回执重放保留原有的保护检查和会话回退。
+      const parent = replayId === undefined ? requireAgent(coordinatorSession) : undefined
       if (readOnly !== true) {
-        const protection = artifactProtectionJudge?.({ taskId, session: childSessionOf(target) ?? parentFor().session, target: targetDir, access })
+        const protection = artifactProtectionJudge?.({ taskId, session: childSessionOf(target) ?? (parent ?? requireAgent(coordinatorSession)).session, target: targetDir, access })
         if (protection?.ok === false) throw writeDomainError(protection.reason)
       }
       // 0) 幂等：已有一条「同一次投递」的记录 → 只按运行期事实补授予并返回原 messageId，绝不二次 sendMessage。
       //    只读/计划未批准的任务在这里**不授予**（P0-3）：否则重放一次就能绕过「批准前不切可写」。
-      if (typeof opts.messageId === 'string' && opts.messageId !== '') {
-        await replayGrant(target, { taskId, targetDir, readOnly, messageId: opts.messageId })
-        return opts.messageId
+      if (replayId !== undefined) {
+        if (facts?.id === taskId && facts.plan_first === false && !facts.read_only) await replayGrant(target, { taskId, targetDir, readOnly, messageId: replayId })
+        return replayId
       }
-      if (typeof opts.attemptKey === 'string' && opts.attemptKey !== '' && sentCache.has(opts.attemptKey)) {
-        const messageId = sentCache.get(opts.attemptKey)
-        await replayGrant(target, { taskId, targetDir, readOnly, messageId })
-        return messageId
-      }
-      const parent = parentFor()
       // 1) 投递前 preflight：写域判定被拒 → 消息**不外发**（投递之后注册失败只能 warn，无法回滚）。
       // 无 target 的任务按「父会话 cwd」归一：否则两条无 target 的任务会同时从同一个 cwd 写。
       if (readOnly !== true) {
@@ -376,6 +410,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
           onWarn(`dsh-orchestrator: 续派前关 plan mode 失败（不影响投递）：${errorText(error)}`)
         }
       }
+      if (opts.permit && !opts.permit()) throw Object.assign(new Error('议题已变化'), { code: 'QUESTION_STALE' })
       // 3) 只有 sendMessage 失败才算「未投递」。
       const raw = await subagents.sendMessage(parent, target, [{ type: 'text', text: message }], {
         signal: signal ?? new AbortController().signal,
@@ -456,7 +491,7 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
           if (delivered) throw error
           lastError = error
           // 写域被拒是「等别人收尾」的确定结果，重试 3 次只会把拒绝文案糊成「投递失败」。
-          if (error?.code === WRITE_DOMAIN_DENIED) throw error
+          if (options?.permit || error?.code === WRITE_DOMAIN_DENIED || error?.code === 'PLAN_PROTECTION_UNAVAILABLE') throw error
           if (attempt < retryDelaysMs.length) {
             onWarn(`续派第 ${attempt + 1} 次投递失败：${error?.message ?? error}`)
             await sleep(retryDelaysMs[attempt])
@@ -472,8 +507,14 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
      * 不投递、不重写审计；底层按当前 live Session 重新判写域 + 切 workspace-write + 注册可写根。
      * 返回 `planWriteInfo`：`{state:'granted'|'switching', reason, messageId, ...}`。
      */
-    retryPlanGrant(target, input = {}) {
-      return retryPlanGrant(target, input)
+    retryPlanGrant() {
+      return { state: 'switching', reason: 'PLAN_PROTECTION_UNAVAILABLE' }
+    },
+    isReadOnly(target) {
+      try {
+        const session = childSessionOf(target)
+        return session?.id === target && sandboxPolicyOf()?.resolve?.({ session })?.mode === 'read-only'
+      } catch { return false }
     },
     freezeWork(target) {
       const session = childSessionOf(target)
@@ -548,6 +589,6 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
 }
 
 // 派发后端只剩 subagent：`backend` 键已随 P1-A 删除（P0-1 已删 team 实现），这里不再有分派。
-export function createDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, workerStartPrompt, llm, retryDelaysMs, onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf }) {
-  return createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider, workerPreset, workerStartPrompt, llm, retryDelaysMs, onWarn, onEvent, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf })
+export function createDispatcher(options) {
+  return createSubagentDispatcher(options)
 }

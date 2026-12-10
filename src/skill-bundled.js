@@ -33,7 +33,7 @@ export const inject = ['skills']
  * （技能目录按名字排序，与这里无关）。
  */
 export const BUNDLED_SKILL_NAMES = Object.freeze([
-  'grill-me', 'orch-worktree', 'orch-task-chain', 'orch-parallel', 'dispatch-gates', 'approval-flow',
+  'grill-me', 'orch-decompose', 'orch-worktree', 'orch-task-chain', 'orch-parallel', 'dispatch-gates', 'approval-flow',
   'plan-protocol', 'karpathy-guidelines', 'refactor',
 ])
 

@@ -141,7 +141,7 @@ test('产物工厂形状：factory 返回 { inject, apply }，inject 覆盖三�
   const slots = registered.map(row => row.spec.name)
   assert.deepEqual(slots, [
     'main', 'main', 'sidebar.panellist', 'main', 'sidebar.panellist', 'main', 'sidebar.panellist',
-    'conversation.header.leading', 'conversation.chat.turnTail',
+    'conversation.header.leading', 'conversation.input.dock', 'conversation.chat.turnTail',
   ])
   assert.deepEqual(registered.filter(row => row.spec.name === 'main').map(row => row.spec.key).sort(),
     ['capability-packs', 'expert-roles', 'orchestrator', 'orchestrator-launcher'])

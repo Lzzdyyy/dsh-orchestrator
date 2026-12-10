@@ -51,7 +51,7 @@ export function applyReleasePlan(plan, ports = {}, { onError } = {}) {
  * @param {(error: Error, op: object) => void} [options.onError]
  * @returns {Array<{taskId:string, status:string, ops:Array}>} 实际收敛的任务
  */
-export function convergeReleaseResources({ tasks, ports = {}, onError } = {}) {
+export function convergeReleaseResources({ tasks, ports = {}, onError, allowedKinds } = {}) {
   const reports = []
   for (const task of Array.isArray(tasks) ? tasks : []) {
     if (task?.id === undefined || task?.id === null) continue
@@ -62,7 +62,9 @@ export function convergeReleaseResources({ tasks, ports = {}, onError } = {}) {
     const goalPending = task.goal_state !== null && task.goal_state !== undefined && held.goal === true
     const checkoutPending = held.checkout === true
     if (!goalPending && !checkoutPending) continue
+    const allowed = allowedKinds?.(task)
     const plan = planRelease(task, task.status)
+      .filter(op => allowed === undefined || allowed.includes(op.kind))
       .filter(op => (op.kind === 'goal' && goalPending) || (op.kind === 'checkout' && checkoutPending))
     if (plan.length === 0) continue
     reports.push({ taskId: task.id, status: task.status, ops: applyReleasePlan(plan, ports, { onError }) })

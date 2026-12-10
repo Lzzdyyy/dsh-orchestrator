@@ -5,7 +5,7 @@ import {
 } from '../../src/action-errors.js'
 import { serverSource } from '../helpers.js'
 
-const HTTP_STATUSES = new Set([200, 400, 404, 409, 500, 502])
+const HTTP_STATUSES = new Set([200, 400, 403, 404, 409, 500, 502, 503])
 
 test('错误码表：code 非空、HTTP 状态合法、至少有一个通道文案', () => {
   const codes = Object.keys(ACTION_ERRORS)

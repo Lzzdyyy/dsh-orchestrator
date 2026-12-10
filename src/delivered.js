@@ -14,7 +14,7 @@ import { listWaitingDependents } from './deps.js'
 // S10'：close（确认交付）是终态动作，允许强清该任务的写域占位（owner token 只用于在途投递的 finally）。
 import { isWriteHeld as defaultIsWriteHeld, releaseWriteHold as defaultReleaseWriteHold } from './write/hold.js'
 // 统一资源释放：确认交付是「delivered → done」，释放计划由 task/resources 的纯策略生成。
-import { planRelease, sessionIdOf } from './task/resources.js'
+import { heldResources, planRelease, sessionIdOf } from './task/resources.js'
 import { applyReleasePlan } from './task/commit.js'
 // P2-3 交接契约 v1：确认人/确认时间在这里落库，`task.handoff.confirmed` 也只在这里上报一次
 // （幂等关闭走已 done 的 early return，不会再写第二条事件）。
@@ -94,6 +94,7 @@ export function closeDelivered({
   cleanupWorktree = () => {},
   pump = () => {},
   logger,
+  decision,
 } = {}) {
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志失败不能回滚关闭 */ }
@@ -102,12 +103,28 @@ export function closeDelivered({
   const task = getTask(db, String(taskId ?? ''))
   if (task === undefined) return { ok: false, reason: 'not-found' }
   // 幂等：已经 done（并发确认、超时与手工确认撞车）按成功返回，不再迁移/不再写消息。
-  if (task.status === 'done') return { ok: true, task, already: true }
+  if (task.status === 'done') {
+    const previous = decision && db.prepare(`SELECT actor FROM decision_requests WHERE task_id = ? AND version = ? AND action = 'release' AND request_id = ? AND phase = 'received'`)
+      .get(task.id, decision.version, decision.requestId)
+    if (decision && previous?.actor !== decision.actor) return { ok: false, reason: 'stale', task }
+    return { ok: true, task, already: true }
+  }
   if (task.status !== 'delivered') return { ok: false, reason: 'not-delivered', task }
+  let releasePlan = planRelease(task, 'done')
+  if (decision) {
+    if (task.question_version !== decision.version || !decision.permit()) return { ok: false, reason: 'stale', task }
+    if (task.plan_first || task.access === 'full' || task.team_task_id || task.worktree_path || heldResources(task).checkout || task.delivery_pending || defaultIsWriteHeld(task.id)
+      || listTasks(db, { active: true }).some(row => row.status === 'pending' || row.status === 'waiting_dep')) {
+      return { ok: false, reason: 'manual', task }
+    }
+    releasePlan = releasePlan.filter(op => op.kind !== 'checkout')
+    db.exec('SAVEPOINT decision_close')
+  }
   let next
   try {
     next = transition(db, task.id, 'done', { closeReason: reason })
   } catch (error) {
+    if (decision) db.exec('ROLLBACK TO decision_close; RELEASE decision_close')
     // 读到 delivered 之后状态被另一次确认/停止改掉：以最新状态为准，不重复收口。
     const latest = getTask(db, task.id)
     if (latest?.status === 'done') return { ok: true, task: latest, already: true }
@@ -119,6 +136,10 @@ export function closeDelivered({
     // P0-4：accepted_kind 区分「交付确认」与「计划批准」，这里恒为 delivery。
     next = setTaskAccepted(db, task.id, { acceptedBy, kind: 'delivery' })
   } catch (error) {
+    if (decision) {
+      db.exec('ROLLBACK TO decision_close; RELEASE decision_close')
+      return { ok: false, reason: 'failed', task }
+    }
     log('task.handoff.accept-failed', { taskId: task.id, detail: { acceptedBy, error: error?.message ?? String(error) } })
   }
   try {
@@ -128,12 +149,27 @@ export function closeDelivered({
       meta: { closeReason: reason, status: next.status, acceptedBy },
     })
   } catch (error) {
+    if (decision) {
+      db.exec('ROLLBACK TO decision_close; RELEASE decision_close')
+      return { ok: false, reason: 'failed', task }
+    }
     log('task.delivered.message-failed', { taskId: task.id, detail: { error: error?.message ?? String(error) } })
+  }
+  if (decision) {
+    try {
+      db.prepare(`INSERT INTO decision_requests (task_id, version, action, request_id, actor, digest, phase)
+        VALUES (?, ?, 'release', ?, ?, ?, 'received')`).run(task.id, decision.version, decision.requestId, decision.actor,
+        JSON.stringify(releasePlan.map(op => op.kind)))
+      db.exec('RELEASE decision_close')
+    } catch {
+      db.exec('ROLLBACK TO decision_close; RELEASE decision_close')
+      return { ok: false, reason: 'failed', task }
+    }
   }
   const sessionId = sessionIdOf(next)
   // 终态收尾统一走释放计划（写占位 → 可写根 → goal complete → 检出清理）。
   // 顺序与旧实现一致，但每个资源各由策略决定，不再在这里手写四段 try/catch。
-  applyReleasePlan(planRelease(next, 'done'), {
+  applyReleasePlan(releasePlan.map(op => ({ ...op, task: next })), {
     // S10'：close（确认交付）是终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
     writeHold: op => releaseWriteHold(op.taskId),
     writeRoots: op => releaseSession(op.sessionId),
@@ -145,14 +181,14 @@ export function closeDelivered({
       detail: { kind: op.kind, error: error?.message ?? String(error) },
     }),
   })
-  try { pump() } catch { /* 队列补位失败不影响关闭 */ }
+  if (!decision) try { pump() } catch { /* 队列补位失败不影响关闭 */ }
   log('task.delivered.closed', { taskId: next.id, sessionId: sessionId ?? null, detail: { reason, acceptedBy } })
   // 交接契约 v1：确认事件只在这里发一次（already 分支已提前返回，重复确认不会重复发）。
   try { emitHandoffConfirmed(next) } catch { /* 事件失败是旁路，不影响已落库的 done */ }
   // P2-4（D6）：反写官方 Team 板（CAS，只对显式关联的任务；失败只 warn，不回滚本地 done）。
   // 把 `acceptedBy` 一并交出去：**超时自动完成不是人的确认**，sweeper 那条路只记 skip、不反写官方板。
   // 放在最后：本地状态已经落库，反写再怎么样都只是「官方板上多一次提醒」。
-  try { emitTeamBoardConfirm(next, { acceptedBy }) } catch { /* 反写是旁路，绝不能影响已落库的 done */ }
+  if (!decision) try { emitTeamBoardConfirm(next, { acceptedBy }) } catch { /* 反写是旁路，绝不能影响已落库的 done */ }
   return { ok: true, task: next, already: false }
 }
 

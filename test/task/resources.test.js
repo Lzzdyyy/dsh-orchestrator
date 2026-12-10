@@ -112,3 +112,11 @@ test('resourceAction：未知状态一律 keep，策略不猜', () => {
   assert.equal(resourceAction('checkout', 'delivered'), 'keep')
   assert.equal(resourceAction('goal', 'done'), 'complete')
 })
+
+test('重启只补交付确认已许可的收尾，不清未许可的检出', () => {
+  const calls = []
+  convergeReleaseResources({ tasks: [task({ status: 'done' })], allowedKinds: () => ['goal'], ports: {
+    goal: () => calls.push('goal'), checkout: () => calls.push('checkout'),
+  } })
+  assert.deepEqual(calls, ['goal'])
+})

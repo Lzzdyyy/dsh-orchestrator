@@ -54,7 +54,7 @@ import { runChecks } from '../acceptance.js'
 export function createToolDeps({
   db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd,
   sessionQuery, sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree,
-  taskOfAgent, capabilityPacks, llm, roles, persistRoles, roleGuard, runAcceptance = runChecks,
+  taskOfAgent, capabilityPacks, llm, roles, persistRoles, roleGuard, runDecision, runAcceptance = runChecks,
 } = {}) {
 
   const staleMinutes = config?.staleMinutes ?? 30
@@ -203,7 +203,7 @@ export function createToolDeps({
     // 原始注入（按需透传给工具；工具文件只解构自己要的键）。
     db, dispatcher, queue, notifier, config, logger, workspaces, defaultCwd, artifactCwd, sessionQuery,
     sessions, bodySource, workspaceChanges, goalBridge, teamBoard, stateDir, worktree, cleanupWorktree,
-    taskOfAgent, capabilityPacks, llm, roles, persistRoles, roleGuard, runAcceptance,
+    taskOfAgent, capabilityPacks, llm, roles, persistRoles, roleGuard, runDecision, runAcceptance,
     // 派生 helper（原 createTools 闭包里的同一份实现）。
     staleMinutes, coordinatorSession, worktreeService, log, labelFor, findTaskInput, sanitizeFacing,
     status, lessonStateDir, coordinatorIds, invalidHint, unbound, UNBOUND_HINT, MAIN_ONLY_HINT, requireMain,

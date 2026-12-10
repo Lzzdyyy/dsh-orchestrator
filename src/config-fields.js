@@ -51,6 +51,15 @@ export const FIELD_GROUPS = Object.freeze([
  * - `default`：与 `loadConfig` 的默认值**必须一致**（由单测守）。
  */
 export const CONFIG_FIELDS = Object.freeze([
+  Object.freeze({
+    key: 'questionAnswerPolicy', group: 'policy', kind: 'enum', default: 'partial', hot: true,
+    values: Object.freeze(['forward_all', 'partial', 'take_over']),
+    label: '普通问题策略', valueLabels: Object.freeze({ forward_all: '逐题转问', partial: '能答则答，否则转问', take_over: '仅由归属协调者代答' }),
+  }),
+  Object.freeze({
+    key: 'autoReleaseAll', group: 'policy', kind: 'boolean', default: false, hot: true,
+    label: '自动放行低风险事项', hint: '仅确认低风险交付及按原只读权限继续；不处理计划、授权或不可逆操作。关闭不撤回已发起的投递。',
+  }),
   // ── 派发与队列 ────────────────────────────────────────────────
   Object.freeze({
     key: 'spawnProvider', group: 'dispatch', kind: 'string', default: 'spawn',
@@ -158,10 +167,16 @@ export const CONFIG_FIELDS = Object.freeze([
     label: '偏好字数上限',
   }),
 
-  // ── 协调者 policy（C3：字符预算 + 两档 profile） ──────────────────
-  // 两个键都只影响**渲染**（index.js 的 renderCoordinatorPolicy），不改变任何执行层行为：
+  // ── 协调者 policy ──────────────────────────────────────────────
+  // 这些键只影响提示词，不改变执行层行为：
+  //   - coordinatorDefaultDecompose = 协调者对当前请求的默认拆分策略；
   //   - policyMaxChars = 预算上限，超了按固定降级顺序丢段（硬规则段与拍板流程段永不丢）；
   //   - promptProfile = 档位，full = 8 段全渲染，minimal = 只留硬规则 + 拍板流程（省预算）。
+  Object.freeze({
+    key: 'coordinatorDefaultDecompose', group: 'policy', kind: 'boolean', default: true,
+    label: '主动拆分复杂任务',
+    hint: '开启后，协调者会主动将复杂需求拆成子任务并派发。关闭后，由协调者模型根据对需求的理解，自行决定是否拆分、如何拆分。',
+  }),
   Object.freeze({
     key: 'policyMaxChars', group: 'policy', kind: 'number', min: 2000, max: 20000, integer: true, default: 8000,
     label: 'policy 字符预算',

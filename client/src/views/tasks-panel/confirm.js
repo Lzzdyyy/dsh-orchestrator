@@ -31,6 +31,7 @@ export function PanelConfirm({ actions }) {
       busy={busyNow}
       onConfirm={() => {
         if (kind === 'leave') void leaveCoordinator()
+        else if (confirm.scope) void runPanel(kind, taskId, {}, confirm)
         else void runPanel(kind, taskId)
       }}
       onCancel={() => setConfirm(null)}

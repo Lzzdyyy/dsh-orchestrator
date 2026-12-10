@@ -1,6 +1,6 @@
 // dsh-orchestrator：协调者会话 + 子任务。唯一写入是 $DSH_HOME/state/orchestrator。
 import { join } from 'node:path'
-import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './src/config.js'
+import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET, normalizeQuestionAnswerPolicy } from './src/config.js'
 // 角色库唯一读入口（Step 5）：L1 角色目录、W1 职责段都从这里取；配置串只在该模块解析一次。
 import { roleOfTask, rolesOf } from './src/roles.js'
 // 内置六角色（模板 + 可覆盖）：生效表 = 内置 + 自定义；落盘只存自定义与改动过的内置覆盖。
@@ -83,6 +83,9 @@ export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者：拆任
 - done 是交付请求、进入「待确认」（delivered）、**不是终态**：默认**保持待确认、不要主动 task_message({ action: 'close' })**；不要问「任务能不能关闭」；不确认就等超时自动完成。
 - 需要独立验证的改动，done 后可再派全新只读子任务复核（不复用原会话，避免自证）。复核发现的问题由独立会话统一修（不交回实现者或复核者），涉及面广时再拆。
 - 协调者 ≤4（首位主），不在协调者名单时回落主协调者；收到通知再行动，无事立即结束。`
+
+// 仅 L1：首次派执行单前的判据必须在 minimal 和低预算下仍可见，详细流程按需加载。
+const COORDINATOR_DECOMPOSE_RULE = `- **默认拆分**：复杂或多目标需求首次派执行单前，先用 skill({ name: 'orch-decompose' }) 列出可独立验收的结果。多项就同组分别建单，按依赖和写域安排；不可拆才说明原因并派一单。不得把原话整单转派。能直答就直答，用户指定范围与计划审批优先。`
 
 /**
  * P9：worktree 隔离的协调者指引（结构化配置渲染，**不解析自然语言**）。
@@ -175,7 +178,12 @@ export function renderCoordinatorPolicy(config = {}) {
   // 两者是一对判断（有依赖才建链，无依赖就并行），所以紧挨着，并排在隔离/写域判定之前
   // （同一检出不并发的规则要落在 worktree 段之前才读得到）。
   const segments = [
-    { id: 'hard', text: COORDINATOR_POLICY },
+    {
+      id: 'hard',
+      text: config.coordinatorDefaultDecompose === false
+        ? COORDINATOR_POLICY
+        : `${COORDINATOR_POLICY}\n${COORDINATOR_DECOMPOSE_RULE}`,
+    },
     { id: 'gates', text: renderInteractionPolicy() },
     { id: 'decision', text: renderDecisionPolicy() },
     { id: 'advance', text: renderAdvanceLoopPolicy() },
@@ -261,6 +269,10 @@ export async function apply(ctx, rawConfig = {}) {
   const currentRoles = () => completeRoleTable(parseRoles(rolesText()))
   // 已删除的配置键（P1-A 41 → 35）在加载时各 warn 一次：旧 profile 不用改也能跑，但用户能看见哪个键失效了。
   const config = loadConfig(flatConfig, { onWarn: warnings })
+  Object.defineProperty(config, 'questionAnswerPolicy', { enumerable: true, get: () =>
+    normalizeQuestionAnswerPolicy(unwrapVolatile({ questionAnswerPolicy: rawConfig?.questionAnswerPolicy }).questionAnswerPolicy) })
+  Object.defineProperty(config, 'autoReleaseAll', { enumerable: true, get: () =>
+    unwrapVolatile({ autoReleaseAll: rawConfig?.autoReleaseAll }).autoReleaseAll === true })
   // P0-2b：宿主耦合统一走访问层（10 类）。首片接线「日志路径 + 版本自检」，P2-4 接线 `agentTeams`
   // （官方 Team 板只读互通）；其余访问器已就绪、消费点分批迁移（剩余清单见 docs/compat.md）。这里不改变任何既有行为。
   const host = createHostCapabilities(ctx, { onWarn: warnings })
@@ -646,6 +658,7 @@ export async function apply(ctx, rawConfig = {}) {
     // 子会话预设（dispatch 里落到启动 spec 的 agentPreset）：默认 worker，调试时可指 orch-debug。
     workerPreset: config.workerPreset,
     workerStartPrompt: config.workerStartPrompt,
+    taskForSession: id => findTaskBySession(db, id),
     // 角色预设（阶段 1）：任务 brief 里的角色在本进程注册过 → 用角色预设；否则 undefined（worker 预设）。
     rolePresetOf: task => rolePresets.presetIdOf(task?.brief?.role?.id),
     onWarn: warnings,
@@ -788,12 +801,13 @@ export async function apply(ctx, rawConfig = {}) {
     ctx, currentRoles, resolveCoordinator, coordinatorAgentOf, resolvedCoordinatorIds, llmService,
     onRolesSaved: () => rolePresets.sync(effectiveRoles()),
   })
+  // 产物根 / 受控读根固定在插件工作区（不跟协调者 cwd 漂移）：协调者在用户仓库里时，
+  // 派任务的 artifacts 与 plan_save/artifact_save 的文档都还落这里，不往用户仓库写。
   const toolDisposers = createTools({
     db, dispatcher, queue, notifier, config, coordinatorStatus, logger,
+    runDecision: input => panel.runDecision(input),
     workspaces: () => service('workspaceRegistry'),
     defaultCwd: coordinatorCwd,
-    // 产物根 / 受控读根固定在插件工作区（不跟协调者 cwd 漂移）：协调者在用户仓库里时，
-    // 派任务的 artifacts 与 plan_save/artifact_save 的文档都还落这里，不往用户仓库写。
     artifactCwd: pluginWorkspaceDir,
     sessionQuery: () => service('sessionQuery'),
     sessions: () => service('sessions'),
@@ -842,6 +856,18 @@ export async function apply(ctx, rawConfig = {}) {
     packPanel, readRoles, writeRoles, readRolesCatalog,
     contextObserver, mainNav, mainSession, ensureDigestFor, onboarding, checkScheduleCapability,
   })
+  const decisionScan = new AbortController()
+  const scanDecisions = () => {
+    if (!decisionScan.signal.aborted) void panel.scanDecisions(decisionScan.signal).catch(error => warnings(`任务议题扫描失败：${error?.message ?? error}`))
+  }
+  const decisionTicker = setInterval(scanDecisions, 2000)
+  decisionTicker.unref?.()
+  const stopDecisionUpdates = ctx.on?.('settings/document-updated', ns => {
+    if (ns !== 'orchestrator') return
+    panel.invalidateDecisionSettings()
+    scanDecisions()
+  })
+  scanDecisions()
 
   // 宿主能力快照：装配完成后记一次，尽量反映真实可用面（服务仍可能晚加载，缺失如实记录、不猜）。
   // 面板诊断行与工具返回后续直接读 host.report()，不另存副本。
@@ -870,6 +896,9 @@ export async function apply(ctx, rawConfig = {}) {
   })
 
   ctx.effect?.(() => async () => {
+    decisionScan.abort()
+    clearInterval(decisionTicker)
+    stopDecisionUpdates?.()
     // 看门狗先停：定时器巡检会在 db.close() 之后继续读台账（卸载期不允许）。
     try { watchdog.stop() } catch { /* 看门狗清理失败不阻断卸载 */ }
     try { deliveredSweeper.stop() } catch { /* 超时巡检清理失败不阻断卸载 */ }

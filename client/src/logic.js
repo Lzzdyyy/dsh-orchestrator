@@ -105,11 +105,11 @@ export const panelJumpTargetOf = ({ source, current, coordinatorIds, tasks } = {
 
 // 三段式里的纯逻辑：计数 / 筛选 / 搜索 / 产物分组都提到组件外，便于单测直接断言。
 export const countTasks = tasks => {
-  const counts = { all: 0, active: 0, waiting: 0, done: 0, failed: 0, closed: 0, artifacts: 0 }
+  const counts = { all: 0, active: 0, questions: 0, waiting: 0, done: 0, failed: 0, closed: 0, artifacts: 0 }
   for (const task of asArray(tasks)) {
     if (task === null || typeof task !== 'object') continue
     counts.all += 1
-    for (const filter of ['active', 'waiting', 'done', 'failed', 'closed']) {
+    for (const filter of ['active', 'questions', 'waiting', 'done', 'failed', 'closed']) {
       if (matchesFilter(task, filter)) counts[filter] += 1
     }
     if (matchesFilter(task, 'artifacts')) counts.artifacts += 1
@@ -120,8 +120,12 @@ export const countTasks = tasks => {
 export const matchesFilter = (task, filter) => {
   const status = task?.status
   if (filter === 'active') return status === 'waiting_dep' || status === 'pending' || status === 'running'
-  // 「待你决定」含已交付待确认（delivered）：两者都需要人（或协调者）拍板，UI 不再多一个筛选项。
-  if (filter === 'waiting') return status === 'waiting_user' || status === 'waiting_auth' || status === 'delivered'
+  if (filter === 'questions' || filter === 'waiting') {
+    if (status !== 'waiting_user' && status !== 'waiting_auth') return filter === 'waiting' && status === 'delivered'
+    const kind = task.decision?.kind
+    const asking = kind === 'question' || ((!kind || kind === 'authorization') && textOf(task.question).trim() !== '')
+    return asking === (filter === 'questions')
+  }
   if (filter === 'done') return status === 'done'
   if (filter === 'failed') return status === 'failed'
   if (filter === 'closed') return status === 'cancelled' || status === 'orphaned'
@@ -134,6 +138,17 @@ export const matchesQuery = (task, query) => {
   if (needle === '') return true
   return [task?.title, task?.id, task?.targetDir, task?.groupId]
     .some(value => String(value ?? '').toLowerCase().includes(needle))
+}
+
+export const composerDecisions = (snapshot, sessionId) => {
+  const main = snapshot?.mainSession
+  if (!sessionId || !(main?.ids ?? [main?.id]).includes(sessionId)) return []
+  return asArray(snapshot.tasks).filter(task => {
+    const decision = task?.decision
+    if (decision?.ownerSessionId !== sessionId || decision.phase !== 'pending') return false
+    return (decision.kind === 'delivery' && task.status === 'delivered' && task.canClose === true && decision.capabilities?.includes('release'))
+      || (decision.kind === 'continue_readonly' && task.status === 'waiting_user' && !task.deliveryPending)
+  })
 }
 
 export const artifactDate = at => {

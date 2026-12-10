@@ -8,7 +8,7 @@ import { FILTERS, METRICS } from '../../constants.js'
 import { Banner, Icon } from '../../ui.js'
 import { act } from './controls.js'
 import { coordinatorsOf, countsOf, inboxCountOf, mainSessionOf, mainStateOf, tasksOf } from './selectors.js'
-import { setActionNotice, setConfirm, setCopyNotice, setFilter, setQuery, usePanel } from './store.js'
+import { setActionNotice, setConfirm, setCopyNotice, setFilter, setPage, setQuery, usePanel } from './store.js'
 
 // ---- 第一段：顶部命令栏 + 概览卡 ----
 export function Topbar({ actions }) {
@@ -22,7 +22,7 @@ export function Topbar({ actions }) {
   <header className="orch-topbar">
     <div className="orch-brand">
       <span className="orch-brand-mark"><Icon name="sparkle" size={14} /></span>
-      <span className="orch-title">{inboxCount > 0 ? `任务 · 待你决定 ${inboxCount}` : '任务'}</span>
+      <span className="orch-title">{inboxCount > 0 ? `任务 · 待处理 ${inboxCount}` : '任务'}</span>
       <span
         className="orch-status"
         data-live={mainSession.live === true ? 'true' : 'false'}
@@ -87,7 +87,7 @@ export function Metrics() {
         type="button"
         className="orch-metric"
         data-active={filter === value ? 'true' : 'false'}
-        data-tone={value === 'failed' ? 'bad' : value === 'done' ? 'good' : value === 'waiting' ? 'warn' : 'info'}
+        data-tone={value === 'failed' ? 'bad' : value === 'done' ? 'good' : value === 'waiting' || value === 'questions' ? 'warn' : 'info'}
         onClick={() => setFilter(value)}
       >
         <span className="orch-metric-value">{String(counts[value] || 0)}</span>
@@ -115,7 +115,7 @@ export function Rail() {
       >
         <Icon
           name={value === 'artifacts' ? 'folder'
-            : value === 'waiting' ? 'inbox'
+            : value === 'waiting' || value === 'questions' ? 'inbox'
               : value === 'failed' ? 'alert'
                 : value === 'done' ? 'check' : 'clock'}
           size={13}
@@ -135,14 +135,16 @@ export function Alerts({ actions }) {
   const { snapshot, snapshotError, actionError, actionNotice, copyNotice, openedMain } = usePanel()
   const { refresh } = actions
   const mainSession = mainSessionOf(snapshot)
-  const inboxCount = inboxCountOf(snapshot)
+  const { questions, waiting } = countsOf(tasksOf(snapshot))
+  const inboxFilter = questions > 0 ? 'questions' : 'waiting'
   const errors = [
     snapshotError === null ? null : `任务数据暂不可用：${snapshotError}`,
     actionError,
   ].filter(item => item !== null && item !== undefined)
   const notices = [
     actionNotice,
-    inboxCount > 0 ? `有 ${inboxCount} 个任务等你决定，切到「待你决定」查看。` : null,
+    questions > 0 ? `有 ${questions} 个待回答任务` : null,
+    waiting > 0 ? `有 ${waiting} 个待你决定的任务` : null,
     snapshot !== null && mainSession.id === null ? '还没有主会话：点右上角「打开主会话」。' : null,
   ].filter(item => item !== null && item !== undefined)
   const infos = [
@@ -157,8 +159,8 @@ export function Alerts({ actions }) {
     rows.push(
       <Banner
         key="notice" tone="notice" icon="inbox"
-        action={inboxCount > 0
-          ? <button type="button" className="orch-btn orch-btn--sm" onClick={() => setFilter('waiting')}>{'查看'}</button>
+         action={questions + waiting > 0
+           ? <button type="button" className="orch-btn orch-btn--sm" onClick={() => { setPage('overview'); setFilter(inboxFilter) }}>{'查看'}</button>
           : <button type="button" className="orch-btn orch-btn--sm" onClick={() => setActionNotice(null)}>{'知道了'}</button>}
       >{notices.join('；')}</Banner>,
     )

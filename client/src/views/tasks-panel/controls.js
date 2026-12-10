@@ -74,7 +74,10 @@ export const closeControl = task => {
       key="close" type="button" className="orch-btn orch-btn--sm"
       title="确认这条已交付任务完成（done，不可逆）"
       disabled={busy === `close:${task.id}`}
-      onClick={act(() => setConfirm({ kind: 'close', taskId: task.id }))}
+      onClick={act(() => {
+        const scope = panelStore.getState().decisionScope
+        setConfirm({ kind: 'close', taskId: task.id, ...(scope && { scope, version: task.decision?.version }) })
+      })}
     >
       <Icon name="check" />
       {'确认交付'}

@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import{ join } from 'node:path'
-import { openLedger, createTask, getTask, listTasks, recentMessages, transition, setTaskLastMessage, setTaskWorktree } from '../../src/ledger.js'
+import { openLedger, createTask, getTask, listTasks, recentMessages, transition, setTaskLastMessage, setTaskWorktree, markReportExpected } from '../../src/ledger.js'
 import { loadPreferences, renderPreferenceBlock } from '../../src/preferences.js'
 import { GLOBAL_PROJECT, searchMemories, projectKeyOf } from '../../src/memory.js'
 import { createTools } from '../../src/tools.js'
 import { createSettlementReporter } from '../../src/settlement.js'
 import { createNotifier } from '../../src/notify.js'
+import { createPanelActions } from '../../src/panel-actions.js'
 import { DELIVERED_HINT } from '../../src/copy.js'
 import { CLOSE_REASONS, closeDelivered } from '../../src/delivered.js'
 import { createQueue } from '../../src/queue.js'
@@ -1204,6 +1205,143 @@ test('task_report：done→待确认/blocked/needs_auth 迁移并通知，sender
   }
 })
 
+test('执行失败求助留给协调者处理，续派后真正的产品问题仍可代答', async t => {
+  const { db, notifier, tools, dispatcher } = await setup()
+  t.after(() => db.close())
+  const owner = { id: 's-1' }
+  const delegated = []
+  const panel = createPanelActions({ db, config: { questionAnswerPolicy: 'partial' }, dispatcher,
+    ownerAgent: () => owner, delegateOwner(task) { delegated.push(task.question) } })
+  await call(tools, 'task_create', sampleBrief({ title: '构建验收' }))
+  const [task] = listTasks(db)
+  const help = '请协调者在已有可用终端完成验证。'
+  await call(tools, 'task_report', { task_id: task.ref, status: 'blocked', summary: help,
+    failure: { tool: 'pwsh', code: 'EPERM', category: 'environment', action: 'report_only' } })
+  await panel.scanDecisions()
+  assert.deepEqual(delegated, [], '执行求助不进入普通问题策略')
+  assert.equal(notifier.pushed.at(-1)?.summary, help)
+  assert.equal(getTask(db, task.id).question, null)
+  assert.equal(getTask(db, task.id).status, 'waiting_user')
+
+  const resumed = await call(tools, 'task_message', { task_id: task.ref, message: '协调者已处理执行障碍，请继续核对验收。' })
+  assert.match(resumed, /已把消息追加/)
+  assert.equal(getTask(db, task.id).status, 'running')
+  assert.equal(getTask(db, task.id).question, null)
+
+  const question = '产品是否显示「权限」这一列？'
+  await call(tools, 'task_report', { task_id: task.ref, status: 'blocked', summary: '等产品决策', question })
+  await panel.scanDecisions()
+  assert.deepEqual(delegated, [question], '上一轮失败不影响本轮普通问题')
+})
+
+for (const policy of ['partial', 'take_over', 'forward_all']) {
+  test(`混合回报纠正后只生成一版原题 (${policy})`, async t => {
+    const { db, notifier, tools, dispatcher } = await setup()
+    t.after(() => db.close())
+    const owner = { id: 's-1' }
+    const notices = []
+    const panel = createPanelActions({ db, config: { questionAnswerPolicy: policy }, dispatcher,
+      ownerAgent: () => owner,
+      delegateOwner(task, _, _signal, { canForward }) { notices.push(['delegate', task.question, task.options, canForward]) },
+    })
+    await call(tools, 'task_create', sampleBrief({ title: '构建验收' }))
+    const [task] = listTasks(db)
+    const worker = { agent: { id: task.session_id } }
+    const report = args => call(tools, 'task_report', { task_id: task.ref, ...args }, worker)
+    const question = '构建无法验证：本次是否延后交付？'
+    const options = ['延后', '缩小本次交付范围']
+    const failure = { tool: 'pwsh', code: 'EPERM', category: 'environment' }
+    const blocked = { status: 'blocked', summary: '构建无法验证', question, options }
+    const ambiguous = { ...blocked, failure }
+    const before = markReportExpected(db, task.id)
+    const messages = recentMessages(db, task.id)
+    const calls = dispatcher.calls.slice()
+    assert.match(await report(ambiguous), /未记录.*progress.*failure.*blocked/s)
+    assert.deepEqual(getTask(db, task.id), before)
+    assert.match(await report({ status: 'progress', failure }), /仅记录.*失败.*尚未/s)
+    const audited = getTask(db, task.id)
+    for (const field of ['status', 'question_version', 'report_expected_at', 'last_event_at', 'progress_count']) {
+      assert.equal(audited[field], before[field], `仅记审计不能改变 ${field}`)
+    }
+    assert.equal(audited.last_failure.code, 'EPERM')
+    assert.match(await report({ ...blocked, question: '' }), /未记录.*options.*question/)
+    assert.deepEqual(getTask(db, task.id), audited)
+    assert.deepEqual(recentMessages(db, task.id), messages)
+    assert.deepEqual(notifier.pushed, [])
+    await panel.scanDecisions()
+    assert.deepEqual(notices, [])
+    assert.deepEqual(dispatcher.calls, calls)
+
+    assert.match(await report(blocked), /已记录.*blocked/)
+    const saved = getTask(db, task.id)
+    assert.equal(saved.status, 'waiting_user')
+    assert.equal(saved.report_expected_at, null)
+    assert.equal(saved.question_kind, 'question')
+    assert.equal(saved.question, question)
+    assert.deepEqual(saved.options, options)
+    assert.equal(saved.last_failure.code, 'EPERM')
+    // forward_all 的既有转问入口在通知之前就要计算摘要；这里只验其可处理的待答台账。
+    if (policy !== 'forward_all') await panel.scanDecisions()
+    assert.match(await report(blocked), /未记录.*待回答/)
+    assert.match(await report({ ...blocked, question: '不要覆盖原题', failure }), /未记录/)
+    assert.match(await report({ status: 'progress', failure: { ...failure, code: 'OTHER' } }), /未记录/)
+    assert.match(await report({ status: 'progress', failure, question: '不要覆盖原题' }), /未记录/)
+    assert.deepEqual(getTask(db, task.id), saved)
+    const pending = markReportExpected(db, task.id)
+    assert.ok(pending.report_expected_at > 0)
+    const pendingMessages = recentMessages(db, task.id)
+    const notifications = () => db.prepare('SELECT * FROM notifications WHERE task_id = ? ORDER BY rowid').all(task.id)
+    const pendingNotifications = notifications()
+    for (const extra of [{}, { changedFiles: ['result.txt'] }]) {
+      const reply = await report({ status: 'progress', summary: '重试失败', failure: { ...failure, code: 'OTHER' }, ...extra })
+      assert.equal(getTask(db, task.id).status, 'waiting_user', reply)
+      assert.match(reply, /未记录.*待回答/)
+      assert.deepEqual(getTask(db, task.id), pending)
+      assert.deepEqual(recentMessages(db, task.id), pendingMessages)
+      assert.deepEqual(notifications(), pendingNotifications)
+    }
+    if (policy !== 'forward_all') await panel.scanDecisions()
+    assert.deepEqual(getTask(db, task.id), pending)
+    assert.deepEqual(notifier.pushed, [])
+    assert.deepEqual(dispatcher.calls, calls)
+    if (policy !== 'forward_all') assert.deepEqual(notices, [['delegate', question, options, policy !== 'take_over']])
+  })
+
+  test(`执行求助与宿主授权请求不进入普通问答 (${policy})`, async t => {
+    const { db, notifier, tools, dispatcher } = await setup()
+    t.after(() => db.close())
+    const owner = { id: 's-1' }
+    const ordinary = []
+    const panel = createPanelActions({ db, config: { questionAnswerPolicy: policy }, dispatcher,
+      ownerAgent: () => owner, delegateOwner: () => ordinary.push('delegate'), askOwner: () => ordinary.push('forward') })
+    const help = '请协调者在已有可用终端完成验证。'
+    const failure = { tool: 'pwsh', code: 'EPERM', category: 'environment', action: 'request_approval' }
+    for (const [title, args, status] of [
+      ['执行求助', { status: 'blocked', summary: help }, 'waiting_user'],
+      ['执行失败求助', { status: 'blocked', summary: help, failure }, 'waiting_user'],
+      ['宿主授权', { status: 'needs_auth', summary: '缺少执行许可', question: '怎样办理正式审批？', failure }, 'waiting_auth'],
+    ]) {
+      await call(tools, 'task_create', sampleBrief({ title }))
+      const task = listTasks(db).find(row => row.title === title)
+      const calls = dispatcher.calls.slice()
+      assert.match(await call(tools, 'task_report', { task_id: task.ref, ...args }, { agent: { id: task.session_id } }), /已记录/)
+      await panel.scanDecisions()
+      const waiting = getTask(db, task.id)
+      assert.equal(waiting.status, status)
+      assert.equal(waiting.access, task.access)
+      assert.equal(waiting.question, args.question ?? null)
+      assert.equal(waiting.last_failure?.code, args.failure?.code)
+      assert.equal(notifier.pushed.at(-1)?.summary, args.summary)
+      const manual = await panel.runDecision({ taskId: task.id, version: waiting.question_version, action: 'delegate',
+        requestId: 'not-ordinary', actor: { kind: 'policy', policy } })
+      assert.equal(manual.code, 'DECISION_MANUAL_ONLY')
+      assert.deepEqual(getTask(db, task.id), waiting)
+      assert.deepEqual(dispatcher.calls, calls)
+      assert.deepEqual(ordinary, [])
+    }
+  })
+}
+
 // 发版验证 §6.1：子会话自然结束（不自调 task_report）时由 src/settlement.js 合成 delivered 通知，
 // 这条路径曾漏带 ref，交付确认提示渲染成 `task_id: ''`。两条路径必须同口径：都带 tk- 引用且渲染一致。
 test('交付通知两条路径一致：task_report 与结算都带任务引用（tk-），close 示例不是空串', async () => {
@@ -1319,13 +1457,15 @@ test('blocked → 续派 → 交付 → 确认闭环', async () => {
   db.close()
 })
 
-test('needs_auth → 续派 → 交付 → 确认闭环', async () => {
-  const { db, tools } = await setup()
+test('needs_auth → 人工追加 → 交付 → 确认闭环', async () => {
+  const { db, tools, dispatcher } = await setup()
   await call(tools, 'task_create', sampleBrief({ title: '甲' }))
   const task = listTasks(db)[0]
   await call(tools, 'task_report', { task_id: task.id, status: 'needs_auth', summary: '要授权' })
   assert.equal(getTask(db, task.id).status, 'waiting_auth')
-  await call(tools, 'task_message', { task_id: task.id, message: '授权已给' })
+  const resumed = await call(tools, 'task_message', { task_id: task.id, message: '请先列出待授权事项，不要代批' })
+  assert.match(resumed, /已把消息追加/)
+  assert.equal(dispatcher.calls.filter(call => call[0] === 'sendReliable').length, 1)
   assert.equal(getTask(db, task.id).status, 'running')
   await call(tools, 'task_report', { task_id: task.id, status: 'done', summary: '完成' })
   assert.equal(getTask(db, task.id).status, 'delivered')
@@ -2236,7 +2376,7 @@ test('task_message action:retry 保留依赖/分组/写域/优先级', async () 
 })
 
 test('task_list view:inbox 汇总待你决定，并带出 blocked 的问题/选项', async () => {
-  const { db, tools } = await setup()
+  const { db, tools, notifier } = await setup()
   await call(tools, 'task_create', sampleBrief({ title: '要拍板' }))
   const task = listTasks(db).find(item => item.title === '要拍板')
   await call(tools, 'task_report', {
@@ -2246,6 +2386,7 @@ test('task_list view:inbox 汇总待你决定，并带出 blocked 的问题/选�
   const saved = getTask(db, task.id)
   assert.equal(saved.question, '选哪个方案？')
   assert.deepEqual(saved.options, ['方案A', '方案B'])
+  assert.equal(notifier.pushed.some(item => item.status === 'blocked' && item.question === saved.question), false)
   const inbox = await call(tools, 'task_list', { view: 'inbox' })
   assert.match(inbox, /【待你决定】1/)
   assert.match(inbox, /选哪个方案/)

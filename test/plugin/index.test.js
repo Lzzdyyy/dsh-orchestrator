@@ -963,6 +963,29 @@ test('系统提示只渲染给已绑定协调者，绑定后下一步生效', wi
   assert.equal(worker.text({}), '')
 }))
 
+for (const [scenario, settings, enabled] of [
+  ['默认开启', {}, true],
+  ['显式关闭', { coordinatorDefaultDecompose: false }, false],
+  ['minimal 最低预算仍可显式开启', { coordinatorDefaultDecompose: true, promptProfile: 'minimal', policyMaxChars: 2000 }, true],
+]) {
+  test(`协调者默认拆解：${scenario}，工作者不受影响`, withHome(async () => {
+    const coordinator = makeAgent('s-1')
+    const { ctx, registered, promptContexts } = fakeCtx({ agent: coordinator })
+    await apply(ctx, { coordinatorSession: coordinator.id, ...settings })
+    const main = promptContexts.find(item => item.name === 'orchestrator:coordinator-policy')
+    const worker = promptContexts.find(item => item.name === 'orchestrator:worker-policy')
+    const taskCreate = registered.find(tool => tool.name === 'task_create')
+    await taskCreate.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
+    const child = { id: 'm-1' }
+    const mainPolicy = main.text({ agent: coordinator })
+    const workerPolicy = worker.text({ agent: child })
+    assert.equal(mainPolicy.includes('orch-decompose'), enabled)
+    assert.equal(main.text({ agent: child }), '')
+    assert.ok(workerPolicy, '已派发的子会话应拿到 W1')
+    assert.equal(workerPolicy.includes('orch-decompose'), false)
+  }))
+}
+
 // W1（t-4f7ce108）：按 tasks.session_id 注入任务子会话的 per-turn policy。
 test('任务子会话拿到 worker policy；协调者/无关会话/孙会话拿不到', withHome(async () => {
   const coordinator = makeAgent('s-1')
