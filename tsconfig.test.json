@@ -1,0 +1,32 @@
+{
+  // 测试类型检查：只检查已迁移的 `.ts` 测试（迁移中的 `.js` 测试不在 include 里，不参与检查）。
+  // 与根 tsconfig.json 同口径（NodeNext + Node 类型 + 可擦除语法），测试同样禁止 any 蒙混。
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+
+    // 刻意不开 noUncheckedIndexedAccess：生产配置（tsconfig.json / tsconfig.client.json）已开启并修到 0 错误；
+    // 测试里的下标访问绝大多数是夹具数组构造（1625 处），不是生产数据读路径，收益远小于改动风险。
+    // 新增测试仍按严格模式写；要跨这条线的用例应在夹具里显式收窄，而不是放宽生产配置。
+
+    // Node 22 原生运行 `.ts`（type stripping）：只允许可擦除语法，import 显式带 `.ts`。
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+
+    "noEmit": true,
+    "allowJs": false,
+    "skipLibCheck": true
+  },
+  "include": ["test/**/*.ts"],
+  "exclude": ["node_modules", "dist", "lib", "client", "scripts", "packs"]
+}

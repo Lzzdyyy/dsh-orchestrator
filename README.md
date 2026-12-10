@@ -3,7 +3,7 @@
 > **一句话定位**：给 DeepSeek Harness 加一位「协调者」——主会话只拆活、派子会话、看回报、交付产物；子会话在各自目录里把活干完，进度与结论落进持久台账，界面里有任务台。
 
 - npm：`@wjj865-code/dsh-orchestrator`（当前 `0.55.1`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
-- Node `>= 22.15`｜DSH 兼容基线 **`0.2.2-rc.2` – `rc.5`**：`package.json` 的 `engines.dsh` 声明 `>=0.2.2-rc.2 <0.3.0-0`（`0.3.0` 连预览一起拒；rc.1 及更早因 `startActivation` 形状不同不声明兼容），区间外宿主**拒装 / 启动时禁用**（要越界跑只能给 profile 的 `compatibility.json` 精确豁免，见 [docs/compat.md](docs/compat.md#11-越界到底发生什么硬闸门不是-warn)）；主要在 **DeepSeek Harness Desktop** 上开发与使用，Web 同构
+- Node `>= 22.18`｜DSH 兼容基线 **`0.2.2-rc.2` – `rc.5`**：`package.json` 的 `engines.dsh` 声明 `>=0.2.2-rc.2 <0.3.0-0`（`0.3.0` 连预览一起拒；rc.1 及更早因 `startActivation` 形状不同不声明兼容），区间外宿主**拒装 / 启动时禁用**（要越界跑只能给 profile 的 `compatibility.json` 精确豁免，见 [docs/compat.md](docs/compat.md#11-越界到底发生什么硬闸门不是-warn)）；主要在 **DeepSeek Harness Desktop** 上开发与使用，Web 同构
 - 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@0.55.1` → **彻底退出 DSH 再启动**
 
 **三分钟看懂**：装插件 → 打开「主会话」→ 用自然语言说需求 → 协调者拆成子任务派给子会话 → 子会话回报「已交付待确认」→ 你看面板与产物，确认或追问。

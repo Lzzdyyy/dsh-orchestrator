@@ -12,11 +12,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { openLedger, createTask, getTask } from '../src/ledger.js'
-import { renderBrief } from '../src/brief.js'
-import { createTools } from '../src/tools.js'
-import { createQueue } from '../src/queue.js'
-import { createSubagentDispatcher } from '../src/dispatch.js'
+import { openLedger, createTask, getTask } from '../src/ledger.ts'
+import { renderBrief } from '../src/brief.ts'
+import { createTools } from '../src/tools.ts'
+import { createQueue } from '../src/queue.ts'
+import { createSubagentDispatcher } from '../src/dispatch.ts'
 
 const line = (title) => console.log(`\n=== ${title} ===`)
 

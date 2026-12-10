@@ -17,10 +17,10 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 import { ROOT, isMainScript, readPackageJsonSync } from './lib.mjs'
-import { loadConfig } from '../src/config.js'
-import { createTools } from '../src/tools.js'
+import { loadConfig } from '../src/config.ts'
+import { createTools } from '../src/tools.ts'
 // P2-3 交接契约 v1：文档里的字段表 / 事件名必须与代码同源（防止「发布即契约」的字段漂移）。
-import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../src/handoff.js'
+import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../src/handoff.ts'
 
 /**
  * 文档总行数预算（P2-6 从 2,250 收到 1,800）。

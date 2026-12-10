@@ -45,7 +45,15 @@ jobs:
         shell: bash
         run: node scripts/check-docs.mjs
 
+      - name: Typecheck
+        # 类型门禁：server / client / test 三份 tsconfig 分别 tsc --noEmit。
+        # 测试由 Node 22 原生跑 .ts（类型不带运行时检查），类型错误只能在这里挡住。
+        shell: bash
+        run: pnpm run typecheck
+
       - name: Test
+        # pretest 链路：typecheck → vite build（dist/）→ build:server（lib/，发布产物）→
+        # check:client-size → check:docs，然后才是 node --test。
         shell: bash
         run: |
           set -o pipefail

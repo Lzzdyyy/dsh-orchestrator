@@ -1,0 +1,39 @@
+{
+  // 迁移期类型检查配置：`.ts` 严格检查，尚未迁移的 `.js` 只作为依赖参与类型推导（checkJs 暂关）。
+  // 全量迁移完成后由 tsconfig.build.json + 收尾故事把 allowJs/checkJs 收口。
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+
+    // 严格性：严格模式从第一天开，迁移中的文件按真实类型收口，禁止用 any 蒙混。
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    // 索引访问收口：数组/Record 下标结果视为可能 undefined，读路径的真实边界必须显式处理。
+    "noUncheckedIndexedAccess": true,
+
+    // Node 22 原生运行 `.ts`（type stripping）：只允许可擦除语法，import 显式带 `.ts`。
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "skipLibCheck": true
+  },
+  "include": [
+    "index.ts",
+    "preset-tools.ts",
+    "src/**/*.ts",
+    "src/**/*.js",
+    "index.js",
+    "preset-tools.js"
+  ],
+  "exclude": ["node_modules", "dist", "lib", "client", "test", "scripts", "packs"]
+}

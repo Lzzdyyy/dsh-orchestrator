@@ -1,0 +1,16 @@
+{
+  // 发布构建：全量迁移完成后启用（allowJs:false），把 `.ts` 编译成 `lib/**/*.js`。
+  // `rewriteRelativeImportExtensions` 把源码里的 `./x.ts` 说明符改写成 `./x.js`，
+  // 因此 npm 包消费方不需要 Node 的 type stripping。
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "allowJs": false,
+    "rewriteRelativeImportExtensions": true,
+    "outDir": "lib",
+    "rootDir": ".",
+    "sourceMap": true,
+    "declaration": false
+  },
+  "exclude": ["node_modules", "dist", "lib", "client", "test", "scripts", "packs"]
+}

@@ -16,12 +16,12 @@ import { DatabaseSync } from 'node:sqlite'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const src = (name) => import(new URL(`../../src/${name}`, import.meta.url))
-const ledger = await src('ledger.js')
-const { validateTargetDir, renderBrief } = await src('brief.js')
-const { createSubagentDispatcher } = await src('dispatch.js')
-const { createQueue } = await src('queue.js')
+const ledger = await src('ledger.ts')
+const { validateTargetDir, renderBrief } = await src('brief.ts')
+const { createSubagentDispatcher } = await src('dispatch.ts')
+const { createQueue } = await src('queue.ts')
 const { createTools } = await src('tools.js')
-const { createMainSession, PRESET_ID } = await src('main-session.js')
+const { createMainSession, PRESET_ID } = await src('main-session.ts')
 
 let failures = 0
 const check = (name, cond, detail = '') => {
@@ -287,13 +287,13 @@ console.log('\n== Task 5: 主会话生命周期 ==')
 // ================= Task 6/7: 装配与路由静态检查 =================
 console.log('\n== Task 6/7: 装配 ==')
 {
-  const indexSource = readFileSync(join(here, '..', '..', 'index.js'), 'utf8')
+  const indexSource = readFileSync(join(here, '..', '..', 'index.ts'), 'utf8')
   check('不再调用自动绑定', !/\bbindSettingOnce\s*\(/.test(indexSource) && !/\brebindSetting\s*\(/.test(indexSource))
   check('不再写旧的 coordinator_session_id 键', !/COORDINATOR_KEY/.test(indexSource), (indexSource.match(/COORDINATOR_KEY/g) ?? []).length + ' 处')
   check('装配 createMainSession', /createMainSession/.test(indexSource))
   check('open-main 交给 mainSession.open', /openMain\s*:\s*[^,\n]*mainSession\.open|openMain\s*:\s*\(\)\s*=>\s*mainSession\.open/.test(indexSource))
   check('工具层收 coordinatorStatus', /coordinatorStatus/.test(indexSource))
-  const routeSource = readFileSync(join(here, '..', '..', 'src', 'host-route.js'), 'utf8')
+  const routeSource = readFileSync(join(here, '..', '..', 'src', 'host-route.ts'), 'utf8')
   check('route 只 import 查询函数与 taskCard', [/listTasks/.test(routeSource), /listHistoryTasks/.test(routeSource), /taskCard/.test(routeSource)].every(Boolean))
   check('route 不直接写台账', !/\b(createTask|transition|setSetting|setMainSessionId)\s*\(/.test(routeSource))
 }
@@ -309,7 +309,7 @@ console.log('\n== Task 9: 预设/打包 ==')
   const pkg = JSON.parse(readFileSync(join(here, '..', '..', 'package.json'), 'utf8'))
   check("exports['./preset-tools'] 存在", pkg.exports?.['./preset-tools'] === './preset-tools.js', JSON.stringify(pkg.exports))
   check('files 含 preset-tools.js', Array.isArray(pkg.files) && pkg.files.includes('preset-tools.js'), JSON.stringify(pkg.files))
-  check('preset-tools.js 存在', (() => { try { readFileSync(join(here, '..', '..', 'preset-tools.js')); return true } catch { return false } })())
+  check('preset-tools.js 存在', (() => { try { readFileSync(join(here, '..', '..', 'preset-tools.ts')); return true } catch { return false } })())
 }
 
 console.log(failures === 0 ? '\nRESULT: PASS' : `\nRESULT: FAIL (${failures})`)

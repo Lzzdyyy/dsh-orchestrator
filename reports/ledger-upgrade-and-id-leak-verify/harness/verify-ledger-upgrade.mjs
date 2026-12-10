@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 
-import { deleteTask, getTask, openLedger } from '../../../src/ledger.js'
+import { deleteTask, getTask, openLedger } from '../../../src/ledger.ts'
 import { resolveTaskInput, taskRefOf, TASK_ID_RE, TASK_REF_RE } from '../../../src/task-ref.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))

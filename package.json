@@ -4,20 +4,19 @@
   "description": "给 DeepSeek Harness 加一位协调者：主会话拆活派子会话，进度与结论落进持久台账，带任务台、能力包、跨项目记忆与自动化。",
   "type": "module",
   "license": "MIT",
-  "main": "index.js",
+  "main": "./lib/index.js",
   "exports": {
-    ".": "./index.js",
+    ".": "./lib/index.js",
     "./client": "./dist/client.js",
-    "./preset-tools": "./preset-tools.js",
-    "./skill-bundled": "./src/skill-bundled.js",
+    "./preset-tools": "./lib/preset-tools.js",
+    "./skill-bundled": "./lib/src/skill-bundled.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
-    "index.js",
+    "lib/",
     "dist/",
     "packs/",
-    "preset-tools.js",
     "skills/",
     "src/",
     "scripts/",
@@ -35,7 +34,7 @@
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=22.15",
+    "node": ">=22.18",
     "dsh": ">=0.2.2-rc.2 <0.3.0-0"
   },
   "packageManager": "pnpm@11.22.0",
@@ -52,16 +51,18 @@
   },
   "scripts": {
     "build": "vite build --config vite.client.config.mjs",
-    "pretest": "pnpm run build && node scripts/check-client-size.mjs && pnpm run check:docs",
-    "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.js\"",
+    "build:server": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && tsc -p tsconfig.test.json",
+    "pretest": "pnpm run typecheck && pnpm run build && pnpm run build:server && node scripts/check-client-size.mjs && pnpm run check:docs",
+    "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
     "check:client": "node --check dist/client.js",
     "check:client-size": "node scripts/check-client-size.mjs",
     "check:version": "node scripts/check-version.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "mirror:sync": "node scripts/mirror-sync.mjs",
     "mirror:check": "node scripts/mirror-sync.mjs --check",
-    "prepack": "pnpm run build",
-    "prepublishOnly": "pnpm test && pnpm run check:client && pnpm run check:client-size && pnpm run check:version && pnpm run check:docs"
+    "prepack": "pnpm run build && pnpm run build:server",
+    "prepublishOnly": "pnpm run typecheck && pnpm test && pnpm run check:client && pnpm run check:client-size && pnpm run check:version && pnpm run check:docs"
   },
   "dsh": {
     "bundle": {
@@ -105,9 +106,17 @@
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "3.19.0",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
     "vite": "7.3.8",
     "zustand": "5.1.0"
+  },
+  "dependencies": {
+    "ts-pattern": "^5.9.2",
+    "zod": "^4.6.7"
   }
 }

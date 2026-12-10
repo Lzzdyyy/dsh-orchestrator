@@ -1,0 +1,30 @@
+{
+  // 客户端（浏览器侧）类型检查：`client/src/**` → vite 打成 `dist/client.js`。
+  // 与根 tsconfig.json 分开：服务端是 NodeNext + Node 类型，客户端是 Bundler + DOM + JSX。
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "types": ["node", "react", "react-dom"],
+
+    "strict": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "forceConsistentCasingInFileNames": true,
+    // 与根 tsconfig.json 同口径：索引结果按可能 undefined 处理。
+    "noUncheckedIndexedAccess": true,
+
+    // 源码由 vite 打包：允许显式 `.ts(x)` 说明符（含服务端共享模块），不需要 Node 的 type stripping。
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "erasableSyntaxOnly": true,
+
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["client/src/**/*.ts", "client/src/**/*.tsx"],
+  "exclude": ["node_modules", "dist", "lib", "test", "scripts", "packs", "src"]
+}

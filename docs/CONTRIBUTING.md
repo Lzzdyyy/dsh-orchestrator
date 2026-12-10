@@ -5,14 +5,14 @@
 
 ## 环境
 
-- Node `>= 22.15`（`package.json` 的 `engines`），包管理器是 **pnpm**（`packageManager` 固定版本，锁文件 `pnpm-lock.yaml` 入库）。
+- Node `>= 22.18`（`package.json` 的 `engines`；测试与本地 dev 依赖原生 type stripping），包管理器是 **pnpm**（`packageManager` 固定版本，锁文件 `pnpm-lock.yaml` 入库）。
 - 唯一 devDependency 是 `vite`（构建 `client/src/**` → `dist/client.js`）。
 - 仓库约定：`*.js` 一律 LF（`.gitattributes`）；`dist/` **不入库**（`.gitignore` 忽略，单个 500 KB sourcemap 会拖慢本地 diff），由 `pnpm run build` 现建、不手改，发布时 `prepack` 自动重建。
 
 ## 仓库结构
 
 ```text
-index.js             插件入口：apply()、协调者系统提示（COORDINATOR_POLICY / worktree 策略）、
+index.ts             插件入口：apply()、协调者系统提示（COORDINATOR_POLICY / worktree 策略）、
                      COORDINATOR_DENY、工具注册、派发/通知/队列/看门狗/结算的接线
 src/                 宿主侧逻辑（每个模块一个职责，见 docs/ARCHITECTURE.md）
   ledger.js          台账（SQLite）：任务/消息/通知/记忆/设置
@@ -27,7 +27,7 @@ src/                 宿主侧逻辑（每个模块一个职责，见 docs/ARCHI
   delivered.js       两段式终态：确认交付 + 超时 sweeper
   settlement.js      结算闭环（子会话结束 → 终态/交付）
   notify.js          通知分级、合并、产物交付口径（present）
-  memory.js          记忆分层（task-log / 事实层）
+  memory.ts          记忆分层（task-log / 事实层）
   plan-mode.js       计划模式状态与文案
   worktree.js        git worktree 隔离（宿主侧 git）
   host-route.js      /api/orchestrator（面板只读 + 动作）
@@ -35,9 +35,15 @@ client/src/**        面板/入口/抽屉/工作台（vite 构建成 dist/client
 scripts/             文档预算、客户端体积、版本口径、镜像同步
 tools/debug-preset/ orch-debug 预设生成器（维护者工具，不随 npm 包发货）
 cordis.patch.yml     随包预设：协调者 + worker
-test/                node:test，按模块分目录（test/<模块>/*.test.js，镜像 src/；helpers.js 在根）
+test/                node:test，按模块分目录（test/<模块>/*.test.ts，镜像 src/；helpers.ts 在根）
 docs/                ARCHITECTURE / LIMITATIONS / testing / compat / api-notes / probes
 ```
+
+## TypeScript 工作流
+
+- 源码、测试、入口全是 `.ts`/`.tsx`；`pnpm test` 由 Node 22.18+ 原生 type stripping 直接跑 `test/**/*.test.ts`，不经过转译。
+- 类型门禁是 `pnpm run typecheck`：服务端 `tsconfig.json`、客户端 `tsconfig.client.json`、测试 `tsconfig.test.json` 三份分别检查。
+- 发布产物由 `pnpm run build:server`（`tsconfig.build.json`）编译到 `lib/`；`package.json` 的 `main`/`exports` 指向 `lib/`，消费方用普通 Node 加载，不需要 type stripping。
 
 ## 本地开发
 

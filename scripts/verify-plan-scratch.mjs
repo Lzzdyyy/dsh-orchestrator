@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import { ROOT as REPO_ROOT, parseFlags } from './lib.mjs'
-import { createSubagentDispatcher } from '../src/dispatch.js'
+import { createSubagentDispatcher } from '../src/dispatch.ts'
 
 const ROOT = REPO_ROOT.replace(/[\\/]$/, '')
 // 只认 `--repo <path>`；其它参数一律忽略（脚本没有别的开关）。
@@ -162,7 +162,7 @@ line('C. dispatcher 桩（模式与授权正交）')
     async startActivation(spec) {
       const session = {
         id: spec.childId,
-        // 复刻宿主缺陷（dispatch.js:525-527）：子会话 header.cwd 恒为**父会话** cwd，spec.cwd 只写一条
+        // 复刻宿主缺陷（dispatch.ts:525-527）：子会话 header.cwd 恒为**父会话** cwd，spec.cwd 只写一条
         // working-directory 事件 —— 所以 target 永远不是 workspace root，批准后必须靠注册可写根。
         header: { cwd: COCKPIT },
         append(event, payload) { appends.push([spec.childId, event, payload]) },

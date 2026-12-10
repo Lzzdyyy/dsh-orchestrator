@@ -5,7 +5,7 @@
 // （比如 Windows 下的路径）就得改六遍，抄错一处就是发版时才炸。这里只收**行为已经稳定、且与原写法
 // 逐字等价**的那几行：各脚本的默认值、报错文案、退出码与导出名一律留在调用方，diff 只删重复。
 //
-// 不收业务逻辑：`workspace-index.mjs` 没有可复用片段（运行时被 src/task/create-receipt.js 调），
+// 不收业务逻辑：`workspace-index.mjs` 没有可复用片段（运行时被 src/task/create-receipt.ts 调），
 // 保持原样不动。
 import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'

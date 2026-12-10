@@ -64,7 +64,7 @@ const load = spec => import(pathToFileURL(join(OUT, 'node_modules', ...spec.spli
 const { Context, Service } = await load('@deepseek-ai/cordis')
 const { ToolsService, defineTool } = await load('@deepseek-ai/dsh-tools')
 const { createScope } = await load('@deepseek-ai/dsh-scope')
-const presetTools = await import(new URL('../../preset-tools.js', import.meta.url).href)
+const presetTools = await import(new URL('../../preset-tools.ts', import.meta.url).href)
 
 class SystemPrompt extends Service {
   constructor(ctx) { super(ctx, 'systemPrompt') }

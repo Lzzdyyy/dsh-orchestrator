@@ -25,16 +25,10 @@ const PLATFORM_MODULES = ['react', 'react/jsx-runtime', 'react-dom']
 // 默认开 esbuild minify；sourcemap 保留，线上排查按 map 还原。
 // 需要读可读产物时：`CLIENT_MINIFY=0 pnpm run build`（只影响本次构建，不入库）。
 export default defineConfig({
-  // S0（JSX 迁移）：源码继续用 `.js` 后缀，靠 esbuild 的 loader 覆盖把 `.js` 按 JSX 解析。
-  // - vite 默认 esbuild 插件 include 只含 jsx/tsx，且 exclude 默认排除 `.js`，两个都要显式改；
-  // - 自动运行时 + `jsxImportSource: 'react'`：JSX 编译成对 `react/jsx-runtime` 的调用（同样是平台
-  //   模块表里的条目），组件文件不需要再 import `h`，`<>` 片段也直接可用。
-  // - include 覆盖 `client/src/**`（含 views/ 与 workbench/ 子目录）：组件按模块拆文件后，
-  //   子目录里的 `.js` 同样含 JSX，必须一起走 esbuild 的 jsx loader。
+  // TS 迁移后源码是 .ts / .tsx：vite 默认的 esbuild 插件已覆盖这两类扩展名（`.ts` → ts loader、
+  // `.tsx` → tsx loader），服务端共享的 `src/**/*.ts` 同样在默认 include 内。这里只保留 JSX 自动
+  // 运行时设置：JSX 编译成对 `react/jsx-runtime` 的调用（平台模块表条目），组件不需要 import h。
   esbuild: {
-    include: /[\\/]client[\\/]src[\\/].+\.js$/,
-    exclude: [],
-    loader: 'jsx',
     jsx: 'automatic',
     jsxImportSource: 'react',
   },
@@ -46,7 +40,7 @@ export default defineConfig({
     // 平台是 Chromium（Electron / Web GUI），按 ES2022 输出即可；不降到更老语法，避免产物变形。
     target: 'es2022',
     lib: {
-      entry: 'client/src/index.js',
+      entry: 'client/src/index.ts',
       formats: ['cjs'],
       fileName: () => 'client.js',
     },

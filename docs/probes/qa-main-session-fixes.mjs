@@ -20,9 +20,9 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..', '..')
 const src = (name) => import(new URL(`../../src/${name}`, import.meta.url))
-const ledger = await src('ledger.js')
-const { createSubagentDispatcher } = await src('dispatch.js')
-const { createMainSession } = await src('main-session.js')
+const ledger = await src('ledger.ts')
+const { createSubagentDispatcher } = await src('dispatch.ts')
+const { createMainSession } = await src('main-session.ts')
 
 let failures = 0
 const check = (name, cond, detail = '') => {
@@ -167,12 +167,12 @@ console.log('\n== 3. open-main 并发互斥 ==')
 // ============ 4. index 惰性取服务 + client pending ============
 console.log('\n== 4. 惰性取服务 / 防双击 ==')
 {
-  const indexSource = readFileSync(join(root, 'index.js'), 'utf8')
+  const indexSource = readFileSync(join(root, 'index.ts'), 'utf8')
   check('index 以 getter 传 sessionController', /sessionController:\s*(\(\)\s*=>|function|\w+\s*=>)/.test(indexSource),
     (indexSource.match(/sessionController:[^\n]*/) ?? ['无'])[0].trim())
   check('index 以 getter 传 workspaces', /workspaces:\s*(\(\)\s*=>|function|\w+\s*=>)/.test(indexSource),
     (indexSource.match(/workspaces:[^\n]*/) ?? ['无'])[0].trim())
-  const mainSource = readFileSync(join(root, 'src', 'main-session.js'), 'utf8')
+  const mainSource = readFileSync(join(root, 'src', 'main-session.ts'), 'utf8')
   check('main-session 能解析 getter 形式的服务', /typeof\s+sessionController\s*===\s*'function'|typeof\s+workspaces\s*===\s*'function'|resolveMaybe|defer/i.test(mainSource))
 
   // 动态验 getter：apply 时服务还没到、open 时才取到，也要能建
