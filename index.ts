@@ -28,7 +28,7 @@ import { createTools } from './src/tools.ts'
 import { legacyToolHint } from './src/tool-migrations.ts'
 import { createContextObserver, probeCompaction } from './src/main-context.ts'
 import { createMainNav, coordinatorToNavInput, planCoordinatorNav } from './src/main-nav.ts'
-import type { CoordinatorStatus } from './src/host-route.ts'
+import type { CoordinatorStatus } from './src/coordinator-set.ts'
 // 2026-11-23：子会话工具失败监听（只观察 tools/result，不改结果、不拦子会话自我纠错）。
 import { createChildToolFailureWatcher } from './src/child-tool-failure.ts'
 import { createGoalBridge } from './src/goal.ts'

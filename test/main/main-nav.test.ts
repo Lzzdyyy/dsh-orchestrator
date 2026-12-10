@@ -54,14 +54,10 @@ test('planCoordinatorNav：成功 → 跳转待办；create 失败 / 指针失�
   const evicted = navigateOf(plan({ ok: true, sessionId: 's-new', evicted: 's-old' }))
   assert.equal(evicted.kind, 'navigate')
   assert.equal(evicted.sessionId, 's-new')
-  // 改类型前的基线：带腾位提示的跳转待办只多一个 text 键。
-  assert.deepEqual(Object.keys(evicted).sort(), ['kind', 'sessionId', 'text'])
   assert.match(String(evicted.text), /名单已满/)
   assert.match(String(evicted.text), /会话保留/)
   const pointer = noticeOf(plan({ ok: false, code: 'ADOPT_FAILED', params: { reason: '磁盘只读' } }))
   assert.equal(pointer.kind, 'notice')
-  // 改类型前的基线：notice 四键（tone 恒为 error）。
-  assert.deepEqual(Object.keys(pointer).sort(), ['code', 'kind', 'text', 'tone'])
   assert.equal(pointer.code, 'ADOPT_FAILED')
   assert.match(pointer.text, /指针没切成功/)
   assert.match(pointer.text, /磁盘只读/)

@@ -50,7 +50,7 @@ import { taskLabel } from '../task/label.ts'
 import { TASK_REF_UNKNOWN, resolveTaskInput, taskRefOf } from '../task/ref.ts'
 import { createUserFacingSanitizer } from '../user-facing.ts'
 import { inferWorkspaceTarget } from '../workspace-match.ts'
-import { createWorktreeService } from '../worktree.ts'
+import { createWorktreeService, type RepoFacts } from '../worktree.ts'
 import { runChecks } from '../acceptance.ts'
 import type { ConfigShape } from '../config.ts'
 import type { Dispatcher } from '../dispatch.ts'
@@ -59,8 +59,7 @@ import type { RolePersistOutcome, RoleWriteGuard } from '../role-service.ts'
 import type { ToolExecContext } from '../tool-kit.ts'
 import type { TaskCheck } from '../task/create-args.ts'
 import type { PackService } from '../pack/service.ts'
-import { coordinatorIdsOf } from '../host-route.ts'
-import type { CoordinatorStatus } from '../host-route.ts'
+import { coordinatorIdsOf, type CoordinatorStatus } from '../coordinator-set.ts'
 
 /** 日志字段包（事件自定，消费方自行收窄）。 */
 export type LogFields = Record<string, unknown>
@@ -196,12 +195,8 @@ export interface AcceptanceResult {
 
 export type AcceptanceRunner = (input: { checks: TaskCheck[], cwd: string | undefined }) => Promise<AcceptanceResult>
 
-/** 宿主侧 git 能力（worktree 服务；普通任务一次都不会调用）。 */
-export interface WorktreeFacts {
-  isRepo?: boolean
-  repoRoot?: string
-  [key: string]: unknown
-}
+/** 宿主侧 git 能力（worktree 服务；普通任务一次都不会调用）。类型与 worktree/service.ts 的探测结果同一份。 */
+export type WorktreeFacts = RepoFacts
 
 export interface WorktreeService {
   probeRepo: (dir: string | undefined) => Promise<WorktreeFacts>

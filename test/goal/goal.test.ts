@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState } from '../../src/ledger.ts'
 import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
@@ -249,21 +248,6 @@ test('P2-2 update：goalRounds>0 保留 armed 并同步 maxGoalRounds；goalRoun
   assert.deepEqual(plain.goals.calls.map(call => call[0]), ['get', 'disarm'])
   assert.equal(disarmed.activation, 'disarmed')
   plain.db.close()
-})
-
-test('P2-2 静态：src/ 与 index.js 不再引用自建续跑器（模块 / 注入器 / turn-stopping 订阅）', () => {
-  const root = new URL('../../', import.meta.url)
-  // 工具层拆到 src/tools/** 后仍属同一扫描面（递归）。
-  const files = readdirSync(new URL('src/', root), { recursive: true }).map(String)
-    .filter(name => name.endsWith('.js') || name.endsWith('.ts')).map(name => `src/${name.replace(/\\/g, '/')}`)
-  files.push('index.ts')
-  assert.equal(files.includes('src/keepalive.js'), false, 'src/keepalive.js 应已删除')
-  for (const file of files) {
-    const text = readFileSync(new URL(file, root), 'utf8')
-    for (const pattern of [/agent\/turn-stopping/, /createKeepAlive/, /keepAliveSkipReason/, /keepAliveText/, /hasPendingInput/, /GOAL_DONE_PHASES/]) {
-      assert.doesNotMatch(text, pattern, `${file} 仍引用 ${pattern}（自建续跑器应已收敛到宿主 goal）`)
-    }
-  }
 })
 
 test('attach：目标已存在时只 edit（文本变化）+ 保持 disarmed，不重复 create', async () => {

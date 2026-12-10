@@ -21,7 +21,7 @@ import {
   envCommand, envSummary, executeSetx, hydrateDeclaredEnv, type EnvCommand, type EnvSummaryItem, type SetxResult,
 } from './env.ts'
 import { isObject, text } from '../util.ts'
-import { checkPackHealth, healthLine, healthView, type PackHealth, type PackHealthView } from './health.ts'
+import { checkPackHealth, healthLine, type PackHealth } from './health.ts'
 import {
   MEASURED_INSTALL, type InstallOutcome, type InstallPlan, type InstallRecord, type InstallStatus, type MeasuredInstall, type PackInstaller, type RenderSmoke,
 } from './install.ts'
@@ -159,7 +159,7 @@ export interface PackView {
   skills: PackSkill[]
   cli: CliStatusView[]
   env: EnvSummaryItem[]
-  health: PackHealthView
+  health: PackHealth
   healthLine: string
   dir: string
   deletable: boolean
@@ -226,7 +226,7 @@ export interface PackWriteSuccess {
   mode: 'runtime' | 'static'
   warning?: string
   staticYaml?: string
-  health: PackHealthView
+  health: PackHealth
   healthLine: string
   files: string[]
   previousTrash?: string
@@ -249,14 +249,14 @@ export interface PackDeleteResult {
 }
 
 /** install 结果（安装结果 + 回填后的健康）。 */
-export type PackInstallResult = (InstallOutcome & { health: PackHealthView; healthLine: string }) | PackFailure
+export type PackInstallResult = (InstallOutcome & { health: PackHealth; healthLine: string }) | PackFailure
 
 /** uninstall 结果。 */
 export interface PackUninstallResult {
   ok: true
   id: string
   cliId: string | undefined
-  health: PackHealthView
+  health: PackHealth
   healthLine: string
 }
 
@@ -264,7 +264,7 @@ export interface PackUninstallResult {
 export interface PackHealthResult {
   ok: true
   id: string
-  health: PackHealthView
+  health: PackHealth
   healthLine: string
 }
 
@@ -449,7 +449,7 @@ export function createPackService({
       now,
     })
     if (persist === true && entry.kind === 'factory') {
-      try { store.writeHealth(entry.id, healthView(health)) } catch { /* 状态写失败不影响展示 */ }
+      try { store.writeHealth(entry.id, health) } catch { /* 状态写失败不影响展示 */ }
     }
     return health
   }
@@ -483,7 +483,7 @@ export function createPackService({
       skills: manifest.skills,
       cli: installStatus,
       env: envSummary(manifest, env, { persistedEnv }),
-      health: healthView(health),
+      health,
       healthLine: healthLine(health),
       dir: entry.packRoot,
       deletable: entry.kind === 'factory',
@@ -590,7 +590,7 @@ export function createPackService({
       presetId: definition.id,
       mode: registered.mode,
       ...(registered.ok === true ? {} : { warning: registered.error, staticYaml: presets.staticFallback(definition) }),
-      health: healthView(health),
+      health,
       healthLine: healthLine(health),
       files: Object.keys(files).sort(),
       ...(written.replaced === true ? { previousTrash: written.previousTrash } : {}),
@@ -680,7 +680,7 @@ export function createPackService({
     const code = result.ok === true ? ('code' in result ? result.code : null) : result.code
     const reused = result.ok === true && 'reused' in result
     log('pack.install.result', { detail: { id, cliId, ok: result.ok, code, reused } })
-    return { ...result, health: healthView(health), healthLine: healthLine(health) }
+    return { ...result, health, healthLine: healthLine(health) }
   }
 
   const uninstall = (id: string, cliId: string | undefined): PackUninstallResult | PackFailure => {
@@ -693,7 +693,7 @@ export function createPackService({
     const result = installer.uninstall(id)
     if (result.ok !== true) return { ok: false, code: 'UNINSTALL_FAILED', error: result.error as string }
     const health = healthOf(entry)
-    return { ok: true, id, cliId, health: healthView(health), healthLine: healthLine(health) }
+    return { ok: true, id, cliId, health, healthLine: healthLine(health) }
   }
 
   const health = (id: string): PackHealthResult | PackFailure => {
@@ -703,7 +703,7 @@ export function createPackService({
     if (entry === undefined) return { ok: false, code: 'PACK_NOT_FOUND', error: `没有能力包 ${JSON.stringify(id)}` }
     if (!hasManifest(entry)) return { ok: false, code: 'PACK_BROKEN', error: entry.error ?? '包不可读' }
     const result = healthOf(entry)
-    return { ok: true, id, health: healthView(result), healthLine: healthLine(result) }
+    return { ok: true, id, health: result, healthLine: healthLine(result) }
   }
 
   // ── 开包会话 ────────────────────────────────────────────────

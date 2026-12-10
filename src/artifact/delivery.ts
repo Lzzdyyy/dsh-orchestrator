@@ -49,7 +49,8 @@ export function createArtifactDelivery({ db, settlement, sessionOf, workspaceCha
             key: `final:${task.attempts ?? 0}`, interrupted: input.stopReason !== 'completed' || pending?.frozen === false,
           })
         } catch (error) {
-          const code = errorCodeOf(error) ?? 'save-failed'
+          const rawCode = errorCodeOf(error)
+          const code = typeof rawCode === 'string' ? rawCode : 'save-failed'
           setTaskArtifactStage(db, task.id, { mode: 'unknown', complete: false, reason: code })
           log('task.artifacts.failed', { taskId: task.id, detail: { code } })
         }

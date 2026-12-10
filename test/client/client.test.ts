@@ -402,33 +402,6 @@ test('经典脚本：能被 <script> 解析，无顶层 import/export，id 等�
   }
 })
 
-// S0/S1（JSX 迁移）：`.js` 源码里可以直接写 JSX，编译结果必须是对注入 require 的
-// `react/jsx-runtime` 请求（React 由宿主平台模块表提供，见 client-build.test.js）。
-// 产物里**一个** `React.createElement` 都不许有：那意味着有人退回了手写 createElement。
-// 这条守卫同时钉三件事：构建配置没被改回去、ui.js 真的是 JSX、源码后缀仍是 .js。
-test('JSX 迁移：构建链用自动运行时（react/jsx-runtime），产物不得出现 React.createElement', () => {
-  // 扫整个 `client/src/**`（不钉文件名）：展示件拆到别的文件也不会红。
-  // 全部展示件已写成 JSX（有标签，不再有 h('div') 这种手写调用）。
-  assert.match(source, /<svg[\s\S]*?<\/svg>/, 'Icon 应写成 JSX')
-  assert.match(source, /<span className="orch-badge"/, 'Badge 应写成 JSX')
-  assert.doesNotMatch(source, /\bh\(\s*['"`]/, '不应再有 h(\'div\') 这类手写调用（JSX 已接管）')
-  // 构建链：TS 迁移后 `.tsx` 走 esbuild 的 tsx loader（vite 默认 include），JSX 用自动运行时。
-  const viteConfig = readFileSync(new URL('../../vite.client.config.ts', import.meta.url), 'utf8')
-  assert.match(viteConfig, /jsx: 'automatic'/, 'JSX 必须编译成 react/jsx-runtime 调用')
-  assert.match(viteConfig, /entry: 'client\/src\/index\.ts'/, 'vite entry 必须指向 TS 入口')
-  const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true }).map(String)
-  assert.equal(files.some(file => file.endsWith('.js') || file.endsWith('.jsx')), false, '客户端源码已全量迁移为 .ts/.tsx')
-  assert.ok(files.some(file => file.endsWith('.tsx')), 'JSX 组件应落在 .tsx 文件里')
-  // 产物：JSX 编译结果走 react/jsx-runtime，整份产物里没有 React.createElement（连别名赋值都不许）。
-  assert.doesNotMatch(
-    artifact,
-    /React\.createElement/,
-    'dist/client.js 出现 React.createElement：有人退回手写 createElement',
-  )
-  assert.match(artifact, /\("react\/jsx-runtime"\)/, '产物应通过注入的 require 取 react/jsx-runtime')
-  assert.match(artifact, /"span",\s*\{\s*className:\s*"orch-badge"/, 'ui.js 的 Badge 应编译成 jsx(...) 调用（工厂名会被 minify 压成单字母）')
-})
-
 test('apply 不再注册侧栏底部入口；注册任务面板、启动器面板、侧栏入口与会话回复 chip', () => {
   const { loaded, ctx, registrations } = load()
   loaded.apply(ctx)

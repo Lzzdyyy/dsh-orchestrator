@@ -82,21 +82,8 @@ test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 
 // S6（stop/close/终态释放）已由行为覆盖：stop 后同目录可重建、close 幂等、真终态释放可写根，
 // 见 test/tools/tools.test.js、test/settlement/delivered.test.js、test/settlement/settlement.test.js。
 
-test("S8'：已删符号零出现（src/** 与 test/**，含注释）", () => {
-  // 用拼接构造，避免本文件自己成为命中项（扫描范围包含 test/**）。
-  const banned = ['approve', 'Plan'].join('')
-  const offenders: string[] = []
-  const scan = (base: string, entries: readonly string[]) => {
-    for (const name of entries) {
-      const file = String(name).replace(/\\/g, '/')
-      if (!file.endsWith('.js') && !file.endsWith('.ts')) continue
-      if (read(`${base}/${file}`).includes(banned)) offenders.push(`${base}/${file}`)
-    }
-  }
-  scan('src', sourceFiles())
-  scan('test', readdirSync(join(root, 'test'), { recursive: true }).filter(name => String(name).endsWith('.js') || String(name).endsWith('.ts')).map(name => String(name)))
-  assert.deepEqual(offenders, [], `这些文件还引用已删除的批准运行期入口：${offenders.join('、')}`)
-})
+// S8'（源码文本断言，审计后删）：原用例扫描 src/** 与 test/** 确认已删符号零出现，属于一次性迁移护栏。
+// 符号已不存在；若将来重新引入，应靠设计评审而不是全仓字符串扫描拦住。
 
 test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finally 一律带 token", () => {
   const singleArg = (source: string): RegExpMatchArray[] => [...source.matchAll(/releaseWriteHold\(\s*([^,)]*)\)/g)]

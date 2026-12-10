@@ -17,6 +17,31 @@
 /** 名单上限：常量。为什么不进配置面：配置面每加一键要同步 CONFIG 文档/参考表/门禁，收益不足。 */
 export const MAX_COORDINATORS = 4
 
+/** 协调者名单里的一个成员（面板「协调者 N」/「本会话退出」用；`live:null` = 这份装配没给成员状态）。 */
+export interface CoordinatorStatusMember {
+  id: string
+  primary: boolean
+  live: boolean | null
+}
+
+/**
+ * 协调者状态投影（**唯一声明**：`index.ts#coordinatorStatus` 生产，工具/面板/宿主路由共用）。
+ * `live` = 主协调者是否在线（面板「主会话在线/已失效」用它）；`anyLive` = 名单里**任一**在线
+ * （副协调者在跑也算可用，`task_*` 的失效提示用它）；`ids` 是名单本身——离线也要能读到。
+ * 字段保持可选以兼容旧装配；只有单值 `id` 时统一由 `coordinatorIdsOf` 归一，消费点不要再写兜底。
+ */
+export interface CoordinatorStatus {
+  live: boolean
+  id?: string
+  ids?: string[]
+  anyLive?: boolean
+  coordinators?: CoordinatorStatusMember[]
+}
+
+/** 协调者名单（唯一归一入口：`ids` 优先，老装配只有单值 `id` 时退化成单元素名单）。 */
+export const coordinatorIdsOf = (status: CoordinatorStatus): string[] =>
+  status.ids ?? (status.id === undefined ? [] : [status.id])
+
 /** 「加入名单」的结果（三种可区分结果 + 满员标志）。 */
 export interface CoordinatorAddOutcome {
   ids: string[]

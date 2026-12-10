@@ -22,7 +22,7 @@ import {
   markReportExpected as markReportExpectedUnchecked,
   clearReportExpected as clearReportExpectedUnchecked,
 } from '../../src/ledger.ts'
-import type { LastMessage, Task, TaskArtifact, TaskCreateOptions, TransitionEvent, TransitionPatch } from '../../src/ledger.ts'
+import type { ArtifactStageWrite, LastMessage, Task, TaskArtifact, TaskCreateOptions, TransitionEvent, TransitionPatch } from '../../src/ledger.ts'
 import type { TaskStatus } from '../../src/status-facts.ts'
 import { tempDir, sampleBrief, markDone } from '../helpers.ts'
 
@@ -37,7 +37,8 @@ const setTaskLastMessage = (db: DatabaseSync, id: string, record: LastMessage | 
 const setTaskLastFailure = (db: DatabaseSync, id: string, failure: unknown): Task => setTaskLastFailureUnchecked(db, id, failure)!
 const setTaskAcceptance = (db: DatabaseSync, id: string, record: unknown): Task => setTaskAcceptanceUnchecked(db, id, record)!
 const setTaskDeliveryPending = (db: DatabaseSync, id: string, record: unknown): Task => setTaskDeliveryPendingUnchecked(db, id, record)!
-const setTaskArtifactStage = (db: DatabaseSync, id: string, record: unknown): Task => setTaskArtifactStageUnchecked(db, id, record)!
+// 读路径要按 unknown 容错：测试故意写合法写入口拿不到的形状，这里显式绕过写侧类型。
+const setTaskArtifactStage = (db: DatabaseSync, id: string, record: unknown): Task => setTaskArtifactStageUnchecked(db, id, record as ArtifactStageWrite)!
 const markReportExpected = (db: DatabaseSync, id: string, now?: number): Task => markReportExpectedUnchecked(db, id, now)!
 const clearReportExpected = (db: DatabaseSync, id: string, options?: { reread?: boolean }): Task => clearReportExpectedUnchecked(db, id, options)!
 

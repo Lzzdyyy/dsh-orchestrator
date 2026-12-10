@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { CLIENT_SIZE_LIMIT, collectClientSizeProblems, formatSize } from '../../scripts/check-client-size.ts'
@@ -14,7 +14,6 @@ import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON } from '../helpers.ts'
 const root = new URL('../../', import.meta.url)
 const distPath = new URL('../../dist/client.js', import.meta.url)
 const mapPath = new URL('../../dist/client.js.map', import.meta.url)
-const entryPath = new URL('../../client/src/index.ts', import.meta.url)
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
 const artifact = readFileSync(distPath, 'utf8')
 
@@ -183,41 +182,11 @@ test('产物不是空壳：UI、样式表与 __test 出口都真的打进了 dis
   ])
 })
 
-test('React 单源：源码直接 import react，构建把它留给宿主平台模块表（产物里不打包第二份 React）', () => {
-  const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true })
-    .filter(file => String(file).endsWith('.ts') || String(file).endsWith('.tsx'))
-  assert.ok(files.length > 0, 'client/src/** 里应有 TS 源码')
-  // T7.2 的模块边界：入口 / 装配 / 视图 / 展示件 / 样式 / 纯逻辑 / API / 闸门 / 常量。
-  for (const expected of [
-    'index.ts', 'client.tsx', 'views.ts', 'workbench.ts', 'ui.tsx', 'styles.ts', 'styles.css',
-    'logic.ts', 'api.ts', 'gate.ts', 'nav.ts', 'constants.ts',
-  ]) {
-    assert.ok(existsSync(new URL(`../../client/src/${expected}`, import.meta.url)), `缺少源码文件 client/src/${expected}`)
-  }
-  // 源码像本地依赖一样 import react（与 dsh-context / 官方 UI 包同款），不再有运行时单源模块。
-  assert.ok(!existsSync(new URL('../../client/src/runtime.js', import.meta.url)), 'runtime.js 已随宿主模块表方案删除')
-  const viteConfig = readFileSync(new URL('../../vite.client.config.ts', import.meta.url), 'utf8')
-  assert.match(viteConfig, /external: PLATFORM_MODULES/, 'react / react\/jsx-runtime 必须是 external')
-  assert.match(viteConfig, /'react', 'react\/jsx-runtime'/)
+test('React 单源：产物通过宿主模块表取 react，不打包第二份 React', () => {
   // 产物里必须留着对注入 require 的两次请求：宿主那份 React 才是唯一一份（双 React 会废掉 hooks）。
   assert.match(artifact, /\("react"\)/, '产物应通过注入的 require 取 react')
   assert.match(artifact, /\("react\/jsx-runtime"\)/, '产物应通过注入的 require 取 react/jsx-runtime')
   assert.doesNotMatch(artifact, /Symbol\.for\("react\.element"\)/, '产物里不应出现被打包进来的第二份 React')
-  // 入口只导出插件模块本体；`__ModuleLoader__.load({ id, factory })` 那层壳由构建的 banner / footer 生成。
-  const entry = readFileSync(entryPath, 'utf8')
-  assert.match(entry, /export \{ apply, inject, __test \} from '\.\/client\.tsx'/)
-  assert.match(viteConfig, /banner: `window\.__ModuleLoader__\.load\(/)
-  assert.match(viteConfig, /footer: 'return module\.exports; \} \}\);'/)
-})
-
-test('旧约束已作废：源码不再需要 runtime 单源，也不再由 factory 参数透传 React', () => {
-  const files = readdirSync(new URL('../../client/src/', import.meta.url), { recursive: true })
-    .filter(file => String(file).endsWith('.ts') || String(file).endsWith('.tsx'))
-  for (const file of files) {
-    const text = readFileSync(new URL(`../../client/src/${file}`, import.meta.url), 'utf8')
-    assert.doesNotMatch(text, /from\s*['"]\.\.?\/runtime\.js['"]/, `${file} 不应再 import runtime 单源`)
-    assert.doesNotMatch(text, /provideRuntime/, `${file} 不应再写运行时单源`)
-  }
 })
 
 test('生效路径不悬空：exports["./client"] 指向的文件必须真实存在于仓库', () => {

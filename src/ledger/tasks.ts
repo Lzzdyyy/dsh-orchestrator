@@ -84,6 +84,16 @@ export interface ArtifactStage {
 }
 
 /**
+ * 阶段快照的写入形状（落盘列 `ArtifactStage` 不动）：
+ * - 完整快照：`artifact/stage.ts` 的 `StageSnapshot`（带 `mode`/`complete`，不写 `reason`）；
+ * - 收集失败占位：`artifact/delivery.ts` 的 `{ mode:'unknown', complete:false, reason }`。
+ * `reason?: undefined` 只用于把占位挡在第二支，防止 `{mode:'files', complete:false, reason}` 这类非法组合编译通过。
+ */
+export type ArtifactStageWrite =
+  | { mode: unknown; complete: unknown; reason?: undefined }
+  | { mode: 'unknown'; complete: false; reason: string }
+
+/**
  * 台账行：tasks 表的原始列（snake_case，SQLite 取值）。
  *
  * 与 `Task` 的差别只在归一：布尔列这里是 0/1，JSON 列这里是字符串，有限取值列是原始文本。
@@ -706,7 +716,7 @@ export function setTaskDeliveryPending(
   return reread ? getTask(db, id) : undefined
 }
 
-export function setTaskArtifactStage(db: DatabaseSync, id: string, record: unknown): Task | undefined {
+export function setTaskArtifactStage(db: DatabaseSync, id: string, record: ArtifactStageWrite): Task | undefined {
   db.prepare('UPDATE tasks SET artifact_stage_json = ? WHERE id = ?').run(JSON.stringify(record), id)
   return getTask(db, id)
 }

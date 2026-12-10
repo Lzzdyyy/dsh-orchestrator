@@ -391,7 +391,7 @@ export function createTaskMessageTool(deps: ToolDeps): ToolDefinition {
       if (gate.code === 'PLAN_APPROVE_NOT_WAITING') {
         return toolFailure(gate.code, { label: labelFor(task), detail: approveWaitingDetail(task, gate.planState) })
       }
-      return toolFailure(gate.code as string, { label: labelFor(task) })
+      return toolFailure(gate.code, { label: labelFor(task) })
     }
     if (task.target === null || task.target === undefined) return toolFailure('MESSAGE_NO_SESSION', { label: labelFor(task) })
     if (gate.already === true) {

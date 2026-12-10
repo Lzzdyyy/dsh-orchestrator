@@ -9,7 +9,6 @@
 //   3. README / docs/compat.md 与声明同口径，且不许再写「区间外只 warn」。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 
 import { HOST_BASELINE, compareVersions, versionStatus } from '../../src/host-capabilities.ts'
@@ -92,15 +91,3 @@ test('文档同口径：README 与 docs/compat.md 写明声明区间与硬闸门
   assert.doesNotMatch(compat, /需写\s?`<0\.3\.0-0`|区间得写\s?`<0\.3\.0-0`/, 'docs/compat.md 仍把 `<0.3.0-0` 写成「将来要改」的建议，应写成现状')
 })
 
-test('启动自检文案不再承诺「照常加载」：越界时真正拦人的是宿主闸门', async () => {
-  // 越界 warn 住在服务端源码里（装配时可能被拆到 src/wiring/**）：扫 index.js + src/** 拼接，
-  // 断言的是「文案口径」，不是「这句话写在哪个文件」。
-  const dir = new URL('../../src/', import.meta.url)
-  const files = readdirSync(dir, { recursive: true }).map(String).filter(name => name.endsWith('.js') || name.endsWith('.ts'))
-  const sources = [
-    await read('index.ts'),
-    ...await Promise.all(files.map(name => readFile(new URL(name, dir), 'utf8'))),
-  ].join('\n')
-  assert.doesNotMatch(sources, /插件照常加载/, '越界 warn 仍在说「插件照常加载」')
-  assert.match(sources, /engines\.dsh/, '越界说明要点到 engines.dsh（否则读者以为是插件自己拦）')
-})

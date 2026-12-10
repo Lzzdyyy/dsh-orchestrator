@@ -570,7 +570,7 @@ test('worktree 隔离任务放行：新任务隔离、或旧任务已在检出�
   // 新任务要隔离（worktree 决定权在协调者；这里只验证防护不误拦）。
   const service = {
     async probeRepo() {
-      return { isRepo: true, repoRoot: '/repo', defaultBranch: 'main', head: 'abc', n: 1, recentBranches: [{ name: 'main' }], suggestedBase: 'main', needsBranchChoice: false }
+      return { isRepo: true as const, repoRoot: '/repo', defaultBranch: 'main', head: 'abc', n: 1, recentBranches: [{ name: 'main', committerdate: 0, subject: '' }], suggestedBase: 'main', needsBranchChoice: false }
     },
     async refExists() { return true },
     async branchExists() { return false },
@@ -608,7 +608,7 @@ test('worktree 隔离任务放行：新任务隔离、或旧任务已在检出�
 test('回归：worktree:true + waiting_dep（worktree_state=requested）的隔离任务不阻塞同目录普通任务', async () => {
   const service = {
     async probeRepo() {
-      return { isRepo: true, repoRoot: '/repo', defaultBranch: 'main', head: 'abc', n: 1, recentBranches: [{ name: 'main' }], suggestedBase: 'main', needsBranchChoice: false }
+      return { isRepo: true as const, repoRoot: '/repo', defaultBranch: 'main', head: 'abc', n: 1, recentBranches: [{ name: 'main', committerdate: 0, subject: '' }], suggestedBase: 'main', needsBranchChoice: false }
     },
     async refExists() { return true },
     async branchExists() { return false },

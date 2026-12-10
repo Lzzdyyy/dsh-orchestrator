@@ -5,7 +5,7 @@ import { join, sep } from 'node:path'
 import type { SQLInputValue } from 'node:sqlite'
 import { apply, inject, name, COORDINATOR_DENY } from '../../index.ts'
 import { openLedger, listTasks } from '../../src/ledger.ts'
-import { pluginSource, tempDir, waitUntil } from '../helpers.ts'
+import { tempDir, waitUntil } from '../helpers.ts'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -2165,12 +2165,6 @@ test('派发失败给主会话发一条带原因的通知（无 sender 也能投
   assert.match(s1.injected[0].content[0].text, /失败/)
   assert.match(s1.injected[0].content[0].text, /spawn boom/)
 }))
-
-test('index 装配主会话预设守护（selectPreset/guardPreset）', () => {
-  const source = pluginSource()
-  assert.match(source, /selectPreset:/)
-  assert.match(source, /guardPreset/)
-})
 
 /** D1 透传用夹具：记下每个 startActivation 的入参，activation 永不结算（只为读 spec）。 */
 function recordingSubagents(spawned: Array<{ childId: string; agentPreset?: string; provider?: string }>) {

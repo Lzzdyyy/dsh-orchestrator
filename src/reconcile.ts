@@ -255,10 +255,10 @@ export function reconcileSummary(tasks: unknown, {
   ].join('\n')
 }
 
-/** 汇总投递的结果（`delivered` 决定是否清空待发队列；未送达只给四种可枚举原因）。 */
+/** 汇总投递的结果（`delivered` 决定是否清空待发队列；未送达的原因为通知层原文）。 */
 export type ReconcileFlushResult =
   | { delivered: true }
-  | { delivered: false; reason: 'empty' | 'no-notifier' | 'send-failed' | null }
+  | { delivered: false; reason: string | null }
 
 export interface ReconcileNotifier {
   summary?: (items: Array<Record<string, unknown>>, text: string | null) => unknown
@@ -360,8 +360,8 @@ export function createStartupReconciler({
     const record = recordOf(outcome)
     const reason = record?.reason ?? (record?.skipped === true ? 'skipped' : (record?.delivered === false ? null : 'unknown'))
     log('task.reconcile.summary-pending', { count: pending.length, reason })
-    // 通知层的原因可能是任意文本（含 skipped 的说明）：对外只收成「这次没送达」。
-    return { delivered: false, reason: typeof reason === 'string' ? 'send-failed' : null }
+    // 通知层的原因可能是任意文本（含 skipped 的说明）：原样带出，便于诊断。
+    return { delivered: false, reason: typeof reason === 'string' ? reason : null }
   }
 
   const flushSummary = (): Promise<ReconcileFlushResult> => {

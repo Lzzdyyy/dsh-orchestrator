@@ -401,10 +401,6 @@ test('adopt-session：回传 ids/primary/added（多协调者加入语义）；�
   const response = await handler(request({ endpoint: 'adopt-session', sessionId: ' s-side ' }))
   assert.equal(response.status, 200)
   const body = await jsonOf(response)
-  // 改类型前的基线：adopt wire 的 key 集合（U11 收窄成员后必须逐字不变）。
-  assert.deepEqual(Object.keys(body).sort(), [
-    'added', 'evicted', 'ids', 'ok', 'previous', 'primary', 'promoted', 'sessionId', 'unchanged',
-  ])
   assert.deepEqual(body, {
     ok: true,
     sessionId: 's-side',
@@ -482,8 +478,6 @@ test('drop-coordinator：删名单成功回 ids/primary；空 sessionId / 不在
   const ok = await handler(request({ endpoint: 'drop-coordinator', sessionId: 's-a' }))
   assert.equal(ok.status, 200)
   const dropped = await jsonOf(ok)
-  // 改类型前的基线：drop wire 的 key 集合（U11 收窄成员后必须逐字不变）。
-  assert.deepEqual(Object.keys(dropped).sort(), ['ids', 'ok', 'primary', 'primaryChanged', 'sessionId'])
   assert.deepEqual(dropped, { ok: true, sessionId: 's-a', ids: ['s-b'], primary: 's-b', primaryChanged: true })
 
   const blank = await handler(request({ endpoint: 'drop-coordinator', sessionId: '  ' }))

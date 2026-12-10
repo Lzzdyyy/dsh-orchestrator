@@ -24,7 +24,7 @@ import { sanitizeUserFacing } from '../../src/user-facing.ts'
 import { taskRefOf } from '../../src/task/ref.ts'
 import { taskLabel, taskLabelWithRef } from '../../src/task/label.ts'
 import type { LabelTask } from '../../src/task/label.ts'
-import { clientSource, endReportedTurn, sampleBrief, serverSource, tempDir, asConfig, asDispatcher } from '../helpers.ts'
+import { endReportedTurn, sampleBrief, tempDir, asConfig, asDispatcher } from '../helpers.ts'
 
 /** 裸编号形态（`t-` + 至少 4 位小写字母/数字）：用户面出现即判定泄漏。
  *  白名单只放「真实文件路径」：`artifacts/t-…`、`artifact-store/t-…` 是产物目录/真源目录的**路径段**
@@ -289,15 +289,6 @@ test('出口：面板快照带 ref（抽屉/工作台显示引用，id 只作动
   assert.doesNotMatch(taskLabelWithRef(task), BARE_ID)
   assert.equal(taskLabelWithRef(task), `面板（${task.ref}）`)
   assert.equal(task.ref, taskRefOf(db, task.id))
-  // 快照字段：ref 存在、id 仍在（动作键）；客户端渲染只用 ref（见 client/src/{views,workbench,logic}.js）。
-  // 断言扫整个服务端 / 客户端源码（不钉文件名）：快照投影与渲染被拆到别的文件也不会红。
-  const source = serverSource()
-  assert.match(source, /ref: task\.ref \?\? null/)
-  const views = clientSource()
-  assert.match(views, /\['引用', task\.ref \|\| '（未生成）'\]/)
-  assert.doesNotMatch(views, /\['编号', task\.id\]/)
-  assert.doesNotMatch(views, /编号 \$\{task\.id\}/)
-  assert.doesNotMatch(views, /任务 \$\{task\.id\}/)
   db.close()
 })
 

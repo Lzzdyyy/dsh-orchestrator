@@ -12,6 +12,7 @@ import { createQueue } from '../../src/queue.ts'
 import { asConfig, asDispatcher, sampleBrief, tempDir } from '../helpers.ts'
 import type { ConfigShape } from '../../src/config.ts'
 import type { ToolDefinition } from '../../src/tool-kit.ts'
+import type { RepoFacts } from '../../src/worktree.ts'
 
 function fakeDispatcher() {
   let counter = 0
@@ -27,11 +28,11 @@ function fakeDispatcher() {
 /** 只实现 task_create 会碰到的四个方法（建树/探测/基线/重名）。 */
 function fakeWorktree(facts: { isRepo?: boolean; repoRoot?: string } = {}) {
   return {
-    async probeRepo() {
-      if (facts.isRepo === false) return { isRepo: false, reason: 'NOT_A_REPO', message: '不是仓库' }
+    async probeRepo(): Promise<RepoFacts> {
+      if (facts.isRepo === false) return { isRepo: false, code: 'NOT_A_REPO', message: '不是仓库' }
       return {
-        isRepo: true, repoRoot: facts.repoRoot, defaultBranch: 'main', head: 'abc1234',
-        n: 1, recentBranches: [{ name: 'main' }], suggestedBase: 'main',
+        isRepo: true, repoRoot: facts.repoRoot ?? '/repo', defaultBranch: 'main', head: 'abc1234',
+        n: 1, recentBranches: [{ name: 'main', committerdate: 0, subject: '' }], suggestedBase: 'main',
       }
     },
     async refExists() { return true },

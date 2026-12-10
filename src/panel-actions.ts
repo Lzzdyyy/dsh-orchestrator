@@ -19,8 +19,7 @@ import { ensureArtifactDirectory } from './artifact/store.ts'
 import { canTransition, statusLabel } from './state.ts'
 import { panelFailure } from './action-errors.ts'
 import type { PanelFailure } from './action-errors.ts'
-import { coordinatorIdsOf } from './host-route.ts'
-import type { CoordinatorStatus } from './host-route.ts'
+import { coordinatorIdsOf, type CoordinatorStatus } from './coordinator-set.ts'
 // P0-2/P0-3：面板「追加」与 task_message 同口径——判定走 write/gate 门面（共用同一份判定 + 内存占位），
 // 面板重派（retry）同样必须在建任务前判写域（以前这里完全绕过）。
 import { decideFollowup } from './write/gate.ts'
@@ -227,7 +226,7 @@ export function createPanelActions({
     } catch { /* 取不到就走下面的回落 */ }
     return defaultDir()
   }
-  const current = (): CoordinatorStatus => typeof coordinatorStatus === 'function' ? coordinatorStatus() : { live: false, ids: [] }
+  const current = (): CoordinatorStatus => typeof coordinatorStatus === 'function' ? coordinatorStatus() : { live: true }
   // 正文读取器（P1）：细节接口按需冷读宿主会话日志；没装配时一律按摘要降级（不报错）。
   const readBody = (task: Task) => resolveLastMessage(task.last_message, { body: bodySource, sessionId: task.session_id ?? undefined })
   // P2-4（D6）：官方 Team 板关联视图。读失败只让这一块消失，不能让抽屉 500。

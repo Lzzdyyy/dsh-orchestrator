@@ -9,7 +9,7 @@ import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.
 import type { TaskStatus } from '../../src/status-facts.ts'
 import { createPanelActions } from '../../src/panel-actions.ts'
 import type { PanelActions, PanelConfig, PanelDispatcher } from '../../src/panel-actions.ts'
-import type { CoordinatorStatus } from '../../src/host-route.ts'
+import type { CoordinatorStatus } from '../../src/coordinator-set.ts'
 import type { QueueHandle } from '../../src/queue.ts'
 import { resolveMessageBody } from '../../src/message-body.ts'
 import { __resetHolds, isWriteHeld } from '../../src/write/hold.ts'

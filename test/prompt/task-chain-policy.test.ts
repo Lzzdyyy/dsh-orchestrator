@@ -23,7 +23,7 @@ import { createTools } from '../../src/tools.ts'
 import { loadConfig } from '../../src/config.ts'
 import { renderBrief } from '../../src/brief.ts'
 import { renderTaskDetail } from '../../src/task/detail.ts'
-import { sampleBrief, serverSource, tempDir } from '../helpers.ts'
+import { sampleBrief, tempDir } from '../helpers.ts'
 
 const policy = () => renderCoordinatorPolicy({})
 const chainSection = () => renderTaskChainPolicy()
@@ -124,9 +124,6 @@ test('waiting_dep 创建回执写明「自动晋升、不占回合」', () => {
   assert.match(TASK_CHAIN_WAITING_NOTE, /不占回合/)
   assert.match(TASK_CHAIN_WAITING_NOTE, /不用轮询/)
   assert.equal(TASK_CHAIN_WAITING_NOTE.includes(TASK_CHAIN_LINES.notBlocking), false, '回执只留一句结论，不搬展开版')
-  // 静态断言：回执真的用上了这句（不是只在 copy.ts 里躺着）。
-  // 扫整个 `src/**`（serverSource）而不是钉某个文件名：回执装配在哪个模块里都能成立。
-  assert.match(serverSource(), /TASK_CHAIN_WAITING_NOTE/)
 })
 
 test('机制与文案一致：delivered 不算 done、done 后自动晋升、失败向下游传播', async () => {

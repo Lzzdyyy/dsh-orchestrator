@@ -9,6 +9,7 @@ import { taskCard } from './card.ts'
 import { panelFailure, panelHttpStatus } from './action-errors.ts'
 import { createRequestDedupe } from './request-dedupe.ts'
 import { isCoordinator } from './session-role.ts'
+import { coordinatorIdsOf, type CoordinatorStatus } from './coordinator-set.ts'
 import { ACTIVE_STATUSES, canClose, canDelete, canFollowup, canSetPlan } from './panel-gates.ts'
 import { statusesWith } from './status-facts.ts'
 // P2-3 交接契约 v1：snapshot 只下发精简版（谁/何时确认 + 验收是否通过），完整证据在 detail 端点。
@@ -38,27 +39,6 @@ const PACK_WRITES = new Set(['pack-open', 'pack-install', 'pack-uninstall', 'pac
 // 写入只能经 `roles-save` → `src/roles.js#saveRoles`（与 role_manage 同一入口），页面不直写配置。
 const ROLES_READS = new Set(['roles-snapshot', 'roles-catalog'])
 const ROLES_WRITES = new Set(['roles-save'])
-
-/** 协调者名单里的一个成员（面板「协调者 N」/「本会话退出」用；`live:null` = 这份装配没给成员状态）。 */
-export interface CoordinatorStatusMember {
-  id: string
-  primary: boolean
-  live: boolean | null
-}
-
-/**
- * 协调者状态投影（**唯一声明**：`index.ts#coordinatorStatus` 生产，工具/面板/宿主路由共用）。
- * 判别 `live` = 主协调者是否在线（面板「主会话在线/已失效」用它）；`anyLive` = 名单里**任一**在线
- * （副协调者在跑也算可用，`task_*` 的失效提示用它）。`ids` 是名单本身——离线也要能读到；老装配只给
- * 单值 `id` 时由 `coordinatorIdsOf` 归一（唯一的兜底处，不要在各消费点重写）。
- */
-export type CoordinatorStatus =
-  | { live: true; id?: string; ids?: string[]; anyLive?: boolean; coordinators?: CoordinatorStatusMember[] }
-  | { live: false; id?: string; ids?: string[]; anyLive?: boolean; coordinators?: CoordinatorStatusMember[] }
-
-/** 协调者名单（唯一归一入口：`ids` 优先，老装配只有单值 `id` 时退化成单元素名单）。 */
-export const coordinatorIdsOf = (status: CoordinatorStatus): string[] =>
-  status.ids ?? (status.id === undefined ? [] : [status.id])
 
 /** 上下文观测快照（0.25.0 只读诊断缓存）。 */
 export interface HostRouteContextSnapshot {

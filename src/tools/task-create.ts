@@ -18,19 +18,14 @@ import type { ToolDefinition } from '../tool-kit.ts'
 import type { Task, WorktreeSnapshot } from '../ledger.ts'
 import { INDEX_TITLE, registeredWorkspaces } from '../workspace/scan.ts'
 import { inferWorkspaceTarget } from '../workspace-match.ts'
-import { branchChoiceText, decideWorktreeFacts, decideWorktreeIntent, reusableCheckoutCandidates, parseWorktreeRequest, worktreeNoteLines } from '../worktree/request.ts'
+import { branchChoiceText, decideWorktreeFacts, decideWorktreeIntent, reusableCheckoutCandidates, parseWorktreeRequest, worktreeNoteLines, type ParseWorktreeRequestResult } from '../worktree/request.ts'
 import type { WorktreeFactsResult, WorktreeIntentResult } from '../worktree/request.ts'
-import { checkoutPathFor, type RepoFacts } from '../worktree.ts'
+import { checkoutPathFor } from '../worktree.ts'
 import { decideCreate } from '../write/gate.ts'
 import { ISOLATED_WORKTREE_STATES, checkoutRejection, occupiesCheckout, serializedIdsOf } from '../write/guard.ts'
 import type { ToolDeps } from './deps.ts'
 import type { LinkTeamTaskResult } from '../task/create-args.ts'
 import { labelOf } from './shared.ts'
-
-/** `parseWorktreeRequest` 的结果（参数面在 JS 模块，这里只声明工具侧读到的形状）。 */
-type ParsedWorktree =
-  | { ok: false; error: string }
-  | { ok: true; request: { worktree?: boolean; worktreeBase?: string; worktreeBranch?: string; mode: string; cleanup: string; implicit: boolean } }
 
 /** `decideWorktreeIntent` 的结果（真源 worktree/request.ts：四种 action 各带自己的字段）。 */
 type WorktreeIntent = WorktreeIntentResult
@@ -51,21 +46,6 @@ interface WorktreeCandidateQuery {
   tasks: Task[]
   groupId: string | null
   dependsOn: string[]
-}
-
-interface WorktreeIntentInput {
-  request: ParsedWorktree extends { ok: true; request: infer R } ? R : never
-  policy: string
-  readOnly: boolean
-  planFirst: boolean
-  existingCheckout?: ExistingCheckout
-}
-
-interface WorktreeFactsInput {
-  intent: WorktreeIntent
-  facts: RepoFacts
-  baseExists?: boolean
-  recentDays: number
 }
 
 /** `buildLessonBlock` 的入参（JS 模块同样的键缺失问题）。 */
@@ -201,7 +181,7 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
       }
       // P9：worktree 结构化请求（零自然语言解析）。步骤里只碰结构化字段 + 插件给的仓库事实：
       // 「要不要建」由协调者已经判断过；这里只做互斥校验、复用查找、降级、多分支询问与落库。
-      const parsedWorktree = parseWorktreeRequest(args) as ParsedWorktree
+      const parsedWorktree: ParseWorktreeRequestResult = parseWorktreeRequest(args)
       if (parsedWorktree.ok === false) {
         log('task.create.rejected', { agentId, detail: { reason: 'worktree-args', message: parsedWorktree.error, callId } })
         return `${parsedWorktree.error}。`
@@ -253,7 +233,7 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
         readOnly,
         planFirst,
         existingCheckout,
-      } as WorktreeIntentInput)
+      })
       if (wtIntent.action === 'reject') {
         log('task.create.rejected', { agentId, detail: { reason: wtIntent.code, message: wtIntent.error, callId } })
         return `${wtIntent.error}`
@@ -292,7 +272,7 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
           facts,
           baseExists,
           recentDays: config?.worktreeRecentDays ?? 7,
-        } as WorktreeFactsInput)
+        })
         // #10 多分支：**不落库**、不占并发位，把候选交回协调者去 ask_user_question。
         if (decision.action === 'ask') {
           log('task.create.worktree.needs-branch', {
@@ -308,7 +288,7 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
         if (decision.action === 'degrade') worktreeHint = decision.hint
         worktreeRecord = decision.action === 'degrade'
           ? { state: 'degraded', source: decision.source }
-          : { state: 'requested', source: decision.source, repoRoot: facts.repoRoot, base: decision.base, mode: 'new' }
+          : { state: 'requested', source: decision.source, repoRoot: facts.isRepo === true ? facts.repoRoot : null, base: decision.base, mode: 'new' }
       }
       // 只读索引任务由模型经正常 task_create 创建；名单来自注册服务，worker 不增加服务权限。
       let workspaceIndexEntries: unknown

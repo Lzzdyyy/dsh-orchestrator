@@ -14,7 +14,7 @@ import { createCapabilityPackTool, renderInstallCard } from '../../src/pack/tool
 import type { PackToolOptions } from '../../src/pack/tool.ts'
 import { validateManifest } from '../../src/pack/manifest.ts'
 import type { ManifestResult, PackManifest } from '../../src/pack/manifest.ts'
-import type { HealthCheckView, PackHealthView } from '../../src/pack/health.ts'
+import type { HealthCheck, PackHealth } from '../../src/pack/health.ts'
 import type { hydrateDeclaredEnv } from '../../src/pack/env.ts'
 import { buildPresetDefinition, type PresetDefinition } from '../../src/pack/preset-template.ts'
 import { skillFiles, validManifest } from './pack-fixtures.ts'
@@ -45,7 +45,7 @@ const packViewOf = (packs: Array<PackView | PackBrokenEntry>, id: string): PackV
   return entry
 }
 
-const checkOf = (health: PackHealthView, kind: string): HealthCheckView => {
+const checkOf = (health: PackHealth, kind: string): HealthCheck => {
   const check = health.checks.find(item => item.kind === kind)
   if (check === undefined) throw new Error(`健康检查缺少 ${kind}`)
   return check
