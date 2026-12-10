@@ -265,8 +265,8 @@
 .orch-artifact-dot { margin-top: 6px; }
 .orch-artifact-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .orch-artifact-titleline { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.orch-artifact-name { font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f1f1f); }
-.orch-artifact-dir { font-family: var(--ds-font-family-code, 'SF Mono', Consolas, monospace); font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
+.orch-artifact-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary, #1f1f1f); }
+.orch-artifact-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ds-font-family-code, 'SF Mono', Consolas, monospace); font-size: 10.5px; line-height: 16px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
 .orch-artifact-subline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; font-size: 11px; line-height: 16px; }
 .orch-artifact-label { min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-secondary, #4a4f57); }
 .orch-artifact-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex-wrap: wrap; padding-top: 1px; }
@@ -321,8 +321,8 @@
 .orch-taskchip:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d6bfe)); outline-offset: 1px; }
 .orch-taskchip-mark { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 12px; flex: 0 0 auto; }
 /* 长标题：先按码点截断（chipVisibleTitle），再由 CSS 按像素补省略号；宽度不撑破动作行。 */
-.orch-card-title, .orch-drawer-title, .orch-board-subject, .orch-artifact-name, .orch-artifact-dir,
-.orch-taskchip-title, .orch-composer-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-taskchip-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-card-title, .orch-drawer-title, .orch-board-subject, .orch-composer-task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 「+N」：同一行里最弱的一枚，点击打开任务面板。 */
 .orch-taskchip--more { color: var(--dsw-alias-label-tertiary, #8a8f99); font-variant-numeric: tabular-nums; }
 /* 运行中：圆环自转（留了缺口才看得出在转）。 */
