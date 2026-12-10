@@ -43,6 +43,7 @@ export const FIELD_GROUPS = Object.freeze([
  * 字段规格表。
  *
  * - `kind`：`number` / `boolean` / `string` / `enum`，决定 schema 与控件类型；
+ * - `multiline`：字符串字段用多行文本框编辑；`description`：可展开的控件描述；
  * - `min` / `max` / `integer`：数字字段的合法区间（与 `loadConfig` 的夹取口径一致）；
  * - `pattern`：字符串字段的正则（仅用于提示，非法值仍由 loadConfig 回落）；
  * - `readonly`：true = 只在页面上展示生效值，不给编辑（当前只有 `coordinatorSession` 标它：
@@ -54,6 +55,10 @@ export const CONFIG_FIELDS = Object.freeze([
   Object.freeze({
     key: 'spawnProvider', group: 'dispatch', kind: 'string', default: 'spawn',
     label: '子会话 provider', hint: '本地 fresh 子会话的 provider 名',
+  }),
+  Object.freeze({
+    key: 'workerStartPrompt', group: 'dispatch', kind: 'string', default: '', multiline: true,
+    label: '任务子会话首条消息前缀', description: '无法触发插件指令',
   }),
   Object.freeze({
     key: 'workerPreset', group: 'dispatch', kind: 'string', default: 'dsh-orchestrator-worker',

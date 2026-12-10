@@ -91,6 +91,8 @@ function Row({ field, draft, overridden, disabled, onChange }) {
           <select {...common}>
             {field.values.map(option => <option key={option} value={option}>{option}</option>)}
           </select>
+        ) : field.multiline === true ? (
+          <textarea {...common} rows={3} aria-description={field.description} />
         ) : (
           <input
             {...common}
@@ -99,6 +101,12 @@ function Row({ field, draft, overridden, disabled, onChange }) {
           />
         )}
       </div>
+      {field.description === undefined ? null : (
+        <details className="orch-cfg-hint">
+          <summary>限制</summary>
+          {field.description}
+        </details>
+      )}
       {field.hint === undefined ? null : <div className="orch-cfg-hint">{field.hint}</div>}
       {outOfRange
         ? <div className="orch-cfg-hint orch-cfg-hint--warn">

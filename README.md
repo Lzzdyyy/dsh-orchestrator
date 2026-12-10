@@ -138,7 +138,7 @@ task_create({
 | 生效方式 | **重载插件或重启 DSH 后生效**：运行中的插件不热重载，判定与计时器仍按启动时那份配置（台账在 SQLite，不受影响） |
 | 非法值 | 一律回落默认，不会让插件起不来 |
 
-常改的几项（完整 28 个键、默认值与区间见 [docs/CONFIG.md](docs/CONFIG.md)）：
+常改的几项（完整 29 个键、默认值与区间见 [docs/CONFIG.md](docs/CONFIG.md)）：
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
@@ -150,6 +150,7 @@ task_create({
 | `digestAt` | `''` | 每日日报 `HH:MM`；空 = 关闭 |
 | `contextPressureThreshold` | `0.4` | 主会话上下文压力到该比例时提醒换会话（只提醒，不压缩） |
 | `workerPreset` | `dsh-orchestrator-worker` | 子会话预设；调试可切 `orch-debug`（见 [tools/debug-preset/README.md](tools/debug-preset/README.md)，不随包发货） |
+| `workerStartPrompt` | `''` | 将文本原样前置到新任务子会话的首条任务消息；仅作提示词，无法触发插件指令，留空不注入 |
 | `capabilityPacks` | `true` | 能力包总开关：关掉后不注册内置包、工具返回停用、面板隐藏入口 |
 
 老 profile 里留着已删除的键不影响加载，启动时各给一条弃用警告、按默认值运行；逐键迁移见 [docs/CONFIG.md](docs/CONFIG.md#已删除的键) 与 [CHANGELOG](CHANGELOG.md)。

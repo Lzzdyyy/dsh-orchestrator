@@ -13,7 +13,7 @@ import { Config } from '../../src/config-schema.js'
 const artifact = readFileSync(new URL('../../dist/client.js', import.meta.url), 'utf8')
 
 /** 最小 React 垫片 + 可控 ConfigForm，跑产物里的卡片组件。 */
-const renderCard = snapshot => {
+const renderCard = (snapshot, mutate = async () => true) => {
   const registrations = []
   const hooks = { cursor: 0, slots: [] }
   // 产物里的 `require` 是宿主注入的平台模块表查找：react / react/jsx-runtime 都是 external。
@@ -38,7 +38,7 @@ const renderCard = snapshot => {
   }
   const jsxRuntimeShim = { Fragment: props => childrenOf(props), jsx: elementOf, jsxs: elementOf }
   const requireFn = spec => (spec === 'react/jsx-runtime' ? jsxRuntimeShim : reactShim)
-  const form = { getSnapshot: () => snapshot, subscribe: () => () => {}, mutate: async () => true }
+  const form = { getSnapshot: () => snapshot, subscribe: () => () => {}, mutate }
   const ctx = {
     slots: { inject: (_n, f) => { f(); return () => {} }, register: (s, c) => { registrations.push({ s, c }); return () => {} } },
     layout: { selectPanel: () => {} }, uiWorkspace: { openSession: () => {} },
@@ -198,6 +198,27 @@ const saveThenRender = async snapshot => {
   await save.props.onClick()
   return textOf(render())
 }
+
+test('设置页保存多行首条消息前缀时保留尾随空格', async () => {
+  const snapshot = { status: 'ready', value: { workerStartPrompt: '' }, user: {}, revision: 1, writable: true }
+  const saved = []
+  const { reg, hooks } = renderCard(snapshot, async (ops, revision) => {
+    saved.push({ ops, revision })
+    return true
+  })
+  const fields = () => { hooks.cursor = 0; return collectNodes(expandTree(reg.c({ view: 'page' }))) }
+  const input = fields().find(node => node.type === 'textarea' && node.props['aria-label'] === FIELD_BY_KEY.workerStartPrompt.label)
+  const prefix = '首行\n另一行 '
+  assert.ok(input && !input.props.disabled)
+  assert.equal(input.props['aria-description'], '无法触发插件指令')
+  const disclosure = fields().find(node => node.type === 'details' && textOf(node).includes('无法触发插件指令'))
+  assert.ok(disclosure && collectNodes(disclosure).some(node => node.type === 'summary' && textOf(node) === '限制'))
+  input.props.onChange({ target: { value: prefix } })
+  const save = fields().find(node => node.type === 'button' && textOf(node) === '保存')
+  assert.ok(save && !save.props.disabled)
+  await save.props.onClick()
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), [{ ops: [{ op: 'set', path: ['workerStartPrompt'], value: prefix }], revision: 1 }])
+})
 
 test('保存回执：写明「重载插件或重启 DSH 后生效」，不再承诺保存后立刻生效', async () => {
   // 0.23.0 冒烟 §6.1：保存只落 profile，运行中的插件不重新 apply。回执若写「已生效」，用户会以为轮换已经关掉。

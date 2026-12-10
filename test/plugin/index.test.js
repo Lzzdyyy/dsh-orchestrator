@@ -588,6 +588,33 @@ test('主会话 live 时 task_create 正常派发，只给主会话装白名单'
   assert.equal(s2.restrictions.length, 0)
 }))
 
+test('会话开头注入提示词只出现在新任务子会话的第一条消息', withHome(async () => {
+  const coordinator = makeAgent('s-1')
+  const prefix = '$stop-that-shit change -- '
+  let firstMessage
+  let followUp
+  const { ctx, registered } = fakeCtx({ agent: coordinator, subagents: {
+    async startActivation({ prompt, childId }) {
+      firstMessage = prompt
+      return { childId, messageId: 'first', result: new Promise(() => {}), dispose: async () => {} }
+    },
+    async sendMessage(_sender, _target, content) { followUp = content; return 'next' },
+    async listChildren() { return [] },
+  } })
+  await apply(ctx, { coordinatorSession: coordinator.id, workerStartPrompt: prefix })
+  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const goal = '检查并修复空数据文案'
+  const created = await byName.task_create.execute({
+    title: '空数据文案', goal, acceptance: ['修复完成'], role: 'inherit', group: '测试',
+  }, { agent: coordinator })
+  const ref = created.match(/（(tk-[0-9a-z]{6})）/)[1]
+  assert.ok(firstMessage[0].text.startsWith(`${prefix}【任务引用】${ref}`))
+  assert.ok(!firstMessage[0].text.includes(goal))
+
+  await byName.task_message.execute({ task_id: ref, message: '追加一条说明' }, { agent: coordinator })
+  assert.deepEqual(followUp, [{ type: 'text', text: '追加一条说明' }])
+}))
+
 test('非主会话（子会话）调用 task_create 被拒，不建任务', withHome(async () => {
   const sub = makeAgent('sub-1')
   const { ctx, registered } = fakeCtx({ agent: sub })

@@ -113,6 +113,9 @@ export function loadConfig(raw = {}, { onWarn, state } = {}) {
   // workerPreset 透传给子会话启动（dispatch 的 agentPreset 通道）；只认合法 preset id。
   const workerPreset = nonEmpty(raw?.workerPreset, DEFAULT_WORKER_PRESET)
   config.workerPreset = PRESET_ID.test(workerPreset) ? workerPreset : DEFAULT_WORKER_PRESET
+  // 只用 trim 判空，不移除用户为前缀分隔保留的空格或换行。
+  const workerStartPrompt = raw?.workerStartPrompt
+  config.workerStartPrompt = typeof workerStartPrompt === 'string' && workerStartPrompt.trim() !== '' ? workerStartPrompt : ''
   // 专家角色库（R6）：存 JSON 字符串（不做列表 UI），解析归 parseRoles；坏配置不阻载——按「没有角色」运行。
   config.roles = typeof raw?.roles === 'string' ? raw.roles.trim() : ''
   // 非字符串（YAML 列表 / 数字 / 对象）不是可解析的表示：明确 warn 一次，不静默归空。
