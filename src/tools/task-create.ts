@@ -19,7 +19,8 @@ import type { Task, WorktreeSnapshot } from '../ledger.ts'
 import { INDEX_TITLE, registeredWorkspaces } from '../workspace/scan.ts'
 import { inferWorkspaceTarget } from '../workspace-match.ts'
 import { branchChoiceText, decideWorktreeFacts, decideWorktreeIntent, reusableCheckoutCandidates, parseWorktreeRequest, worktreeNoteLines } from '../worktree/request.ts'
-import { checkoutPathFor } from '../worktree.ts'
+import type { WorktreeFactsResult, WorktreeIntentResult } from '../worktree/request.ts'
+import { checkoutPathFor, type RepoFacts } from '../worktree.ts'
 import { decideCreate } from '../write/gate.ts'
 import { ISOLATED_WORKTREE_STATES, checkoutRejection, occupiesCheckout, serializedIdsOf } from '../write/guard.ts'
 import type { ToolDeps } from './deps.ts'
@@ -31,34 +32,11 @@ type ParsedWorktree =
   | { ok: false; error: string }
   | { ok: true; request: { worktree?: boolean; worktreeBase?: string; worktreeBranch?: string; mode: string; cleanup: string; implicit: boolean } }
 
-/** `decideWorktreeIntent` 的结果（四种 action 各带自己的字段）。 */
-interface WorktreeIntent {
-  action: 'none' | 'reuse' | 'reject' | 'resolve'
-  source: string
-  hint?: string
-  code?: string
-  error?: string
-  path?: string
-  branch?: string
-  repoRoot?: string | null
-  base?: string
-  mode?: string
-  reuseTaskId?: string | null
-}
+/** `decideWorktreeIntent` 的结果（真源 worktree/request.ts：四种 action 各带自己的字段）。 */
+type WorktreeIntent = WorktreeIntentResult
 
-/** `decideWorktreeFacts` 的结果（degrade / ask / reject / create）。 */
-interface WorktreeDecision {
-  action: 'degrade' | 'ask' | 'reject' | 'create'
-  source: string
-  code?: string
-  hint?: string
-  error?: string
-  n?: number
-  candidates?: string[]
-  defaultBranch?: string
-  base?: string
-  branch?: string
-}
+/** `decideWorktreeFacts` 的结果（真源 worktree/request.ts：degrade / ask / reject / create）。 */
+type WorktreeDecision = WorktreeFactsResult
 
 /** 可复用的已有检出快照。 */
 interface ExistingCheckout {
@@ -85,7 +63,7 @@ interface WorktreeIntentInput {
 
 interface WorktreeFactsInput {
   intent: WorktreeIntent
-  facts: { isRepo?: boolean; repoRoot?: string }
+  facts: RepoFacts
   baseExists?: boolean
   recentDays: number
 }
@@ -269,13 +247,13 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
           }
         }
       }
-      const wtIntent = decideWorktreeIntent({
+      const wtIntent: WorktreeIntent = decideWorktreeIntent({
         request: wtRequest,
         policy: config?.worktreePolicy ?? 'auto',
         readOnly,
         planFirst,
         existingCheckout,
-      } as WorktreeIntentInput) as WorktreeIntent
+      } as WorktreeIntentInput)
       if (wtIntent.action === 'reject') {
         log('task.create.rejected', { agentId, detail: { reason: wtIntent.code, message: wtIntent.error, callId } })
         return `${wtIntent.error}`
@@ -309,12 +287,12 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
             return `worktreeBranch 已存在：${wtIntent.branch}（插件不自动改名：换名或改用 worktreeMode:"continue" 复用）。`
           }
         }
-        const decision = decideWorktreeFacts({
+        const decision: WorktreeDecision = decideWorktreeFacts({
           intent: wtIntent,
           facts,
           baseExists,
           recentDays: config?.worktreeRecentDays ?? 7,
-        } as WorktreeFactsInput) as WorktreeDecision
+        } as WorktreeFactsInput)
         // #10 多分支：**不落库**、不占并发位，把候选交回协调者去 ask_user_question。
         if (decision.action === 'ask') {
           log('task.create.worktree.needs-branch', {
@@ -327,7 +305,7 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
           log('task.create.rejected', { agentId, detail: { reason: decision.code, message: decision.error, callId } })
           return `${decision.error}。`
         }
-        worktreeHint = decision.hint ?? worktreeHint
+        if (decision.action === 'degrade') worktreeHint = decision.hint
         worktreeRecord = decision.action === 'degrade'
           ? { state: 'degraded', source: decision.source }
           : { state: 'requested', source: decision.source, repoRoot: facts.repoRoot, base: decision.base, mode: 'new' }

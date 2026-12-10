@@ -54,20 +54,22 @@ export interface GitFailure {
   [key: string]: unknown
 }
 
-/** 仓库事实（probeRepo 的结果；isRepo=false 时只有 isRepo/reason/message）。 */
-export interface RepoFacts {
-  isRepo: boolean
-  reason?: unknown
-  message?: string
-  repoRoot?: string
-  head?: string | null
-  defaultBranch?: string
-  n?: number
-  recentBranches?: Array<{ name: string; committerdate: number; subject: string }>
-  suggestedBase?: string | undefined
-  needsBranchChoice?: boolean
-  [key: string]: unknown
-}
+/**
+ * 仓库事实（probeRepo 的结果）：不是仓库时只带分类码与文案；
+ * 是仓库时探测到的字段全部必填，读方不必再猜 undefined。
+ */
+export type RepoFacts =
+  | { isRepo: false; code: string; message: string }
+  | {
+    isRepo: true
+    repoRoot: string
+    head: string | null
+    defaultBranch: string
+    n: number
+    recentBranches: Array<{ name: string; committerdate: number; subject: string }>
+    suggestedBase?: string | undefined
+    needsBranchChoice?: boolean
+  }
 
 /** 建检出结果。 */
 export type CreateResult = GitFailure | { ok: true; path: string; branch: string; base: string; baseCommit: string | null }
@@ -355,18 +357,18 @@ export function createWorktreeService({
 
   /**
    * 仓库事实（只在 worktree:true / worktreeMode:'continue' 时探测；普通任务一次 git 都不调）。
-   * isRepo=false 时只有 {isRepo, reason, message}
+   * isRepo=false 时只有 {isRepo, code, message}
    */
   const probeRepo = async (dir: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<RepoFacts> => {
     const start = trim(dir)
-    if (start === '') return { isRepo: false, reason: 'NOT_A_REPO', message: '没有可探测的目标目录' }
+    if (start === '') return { isRepo: false, code: 'NOT_A_REPO', message: '没有可探测的目标目录' }
     const top = await run(['rev-parse', '--show-toplevel'], { cwd: start, signal })
     if (!top.ok) {
       const classified = classifyGitFailure(top)
-      return { isRepo: false, reason: classified.code, message: classified.message }
+      return { isRepo: false, code: classified.code, message: classified.message }
     }
     const repoRoot = trim(top.stdout)
-    if (repoRoot === '') return { isRepo: false, reason: 'NOT_A_REPO', message: failureText('NOT_A_REPO') }
+    if (repoRoot === '') return { isRepo: false, code: 'NOT_A_REPO', message: failureText('NOT_A_REPO') }
     const head = await run(['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, signal })
     const defaultBranch = await resolveDefaultBranch(repoRoot, signal)
     const recent = await recentBranches(repoRoot, { signal })
