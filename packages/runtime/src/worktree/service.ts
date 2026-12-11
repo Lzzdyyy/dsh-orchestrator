@@ -7,7 +7,7 @@
 //
 // 全部 git 调用走 execFile（参数数组、不经 shell），失败按 7 类落 `code`，让协调者能读懂原因。
 import { execFile } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { setTaskWorktree } from '../ledger.ts'
@@ -231,9 +231,18 @@ export function runGit(args: string[], { cwd, signal, timeout = GIT_TIMEOUT_MS }
   })
 }
 
+/** git 文本 → 失败分类（顺序即优先级：先判分支再判路径，否则 BRANCH_EXISTS 会被误报成 PATH_EXISTS）。 */
+const TEXT_FAILURES: ReadonlyArray<{ test: RegExp, code: string, message?: string }> = [
+  { test: /not a git repository/i, code: 'NOT_A_REPO' },
+  { test: /a branch named .* already exists|branch named .* already exists/i, code: 'BRANCH_EXISTS', message: '分支已存在（不静默改名：换名或改用 worktreeMode="continue" 复用）' },
+  { test: /is already checked out at/i, code: 'FAILED', message: '基线分支已在别的工作树检出（应以 -b 新分支为基线）' },
+  { test: /already exists and is not an empty directory|already exists/i, code: 'PATH_EXISTS' },
+  { test: /invalid reference|unknown revision|not a valid object name|ambiguous argument|Needed a single revision|bad revision/i, code: 'BASE_NOT_FOUND' },
+  { test: /invalid branch name|not a valid branch name|not a valid ref name/i, code: 'BRANCH_INVALID' },
+]
+
 /**
- * 把一次 git 失败映射成 7 类里的一个。顺序重要：分支已存在 / 路径已存在都以 ``already exists``
- * 出现，先判分支再判路径，否则 BRANCH_EXISTS 会被误报成 PATH_EXISTS。
+ * 把一次 git 失败映射成 7 类里的一个。
  */
 export function classifyGitFailure(result: GitRunResult | undefined): GitFailure {
   if (result?.spawnError === 'ENOENT') return failure('GIT_MISSING', '宿主没装 git（或不在 PATH）')
@@ -242,18 +251,8 @@ export function classifyGitFailure(result: GitRunResult | undefined): GitFailure
   }
   if (result?.killed === true) return failure('FAILED', `git 超时（${GIT_TIMEOUT_MS}ms）`)
   const text = `${result?.stderr ?? ''}\n${result?.stdout ?? ''}`
-  if (/not a git repository/i.test(text)) return failure('NOT_A_REPO')
-  if (/a branch named .* already exists|branch named .* already exists/i.test(text)) {
-    return failure('BRANCH_EXISTS', '分支已存在（不静默改名：换名或改用 worktreeMode="continue" 复用）')
-  }
-  if (/is already checked out at/i.test(text)) {
-    return failure('FAILED', '基线分支已在别的工作树检出（应以 -b 新分支为基线）')
-  }
-  if (/already exists and is not an empty directory|already exists/i.test(text)) return failure('PATH_EXISTS')
-  if (/invalid reference|unknown revision|not a valid object name|ambiguous argument|Needed a single revision|bad revision/i.test(text)) {
-    return failure('BASE_NOT_FOUND')
-  }
-  if (/invalid branch name|not a valid branch name|not a valid ref name/i.test(text)) return failure('BRANCH_INVALID')
+  const hit = TEXT_FAILURES.find(rule => rule.test.test(text))
+  if (hit !== undefined) return failure(hit.code, hit.message)
   const detail = trim(result?.stderr) || trim(result?.stdout)
   return failure('FAILED', detail === '' ? failureText('FAILED') : detail.slice(0, 300))
 }
@@ -294,14 +293,6 @@ export function targetInCheckout(checkout: unknown, offset: unknown): string {
   if (base === '') return ''
   const tail = trim(offset)
   return tail === '' ? base : join(base, tail)
-}
-
-const exists = (path: string): boolean => {
-  try {
-    return statSync(path) !== undefined
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -417,7 +408,7 @@ export function createWorktreeService({
     if (root === '') return failure('NOT_A_REPO', '缺少源仓库根')
     if (checkout === '') return failure('FAILED', '缺少检出目录')
     if (name === '') return failure('BRANCH_INVALID', '缺少分支名')
-    if (exists(checkout)) return failure('PATH_EXISTS', `检出目录已存在：${checkout}`)
+    if (existsSync(checkout)) return failure('PATH_EXISTS', `检出目录已存在：${checkout}`)
     const nameCheck = await checkBranchName(root, name)
     if (!nameCheck.ok) {
       return nameCheck.code === 'BRANCH_INVALID' ? { ...nameCheck, message: `分支名不合法：${name}` } : nameCheck
@@ -467,7 +458,7 @@ export function createWorktreeService({
     const name = trim(branch)
     if (root === '') return removeFailure(failure('NOT_A_REPO', '缺少源仓库根（台账 repo_root 为空）'))
     if (checkout === '') return { outcome: 'skipped', reason: 'no-checkout' }
-    if (exists(checkout)) {
+    if (existsSync(checkout)) {
       const dirty = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored'], { cwd: checkout, signal })
       if (!dirty.ok || dirty.stdout.trim() !== '') return removeFailure(failure('UNARCHIVED', '检出存在未归档内容或无法核验，已保留检出'))
     }
@@ -481,7 +472,7 @@ export function createWorktreeService({
     if (!removed.ok) {
       const classified = classifyGitFailure(removed)
       // 目录本来就不在了：按已清理处理（幂等），不把它当失败。
-      if (!exists(checkout)) return { outcome: 'present', checkout: true, branch: false, alreadyGone: true }
+      if (!existsSync(checkout)) return { outcome: 'present', checkout: true, branch: false, alreadyGone: true }
       return removeFailure(classified)
     }
     if (mode !== 'full' || name === '') return { outcome: 'removed', checkout: true, branch: false, unmerged: 0 }
@@ -593,28 +584,18 @@ export function retryWorktreeOf(task: WorktreeRetryRow | null | undefined): Retr
   const checkout = trim(task?.worktree_path)
   const root = trim(task?.repo_root)
   if (checkout === '' && root === '') return null
-  if (checkout !== '' && task?.worktree_state !== 'cleaned' && exists(checkout)) {
-    return {
-      path: checkout,
-      branch: task?.worktree_branch ?? null,
-      repoRoot: root === '' ? null : root,
-      base: task?.worktree_base ?? null,
-      mode: 'new',
-      source: task?.worktree_source ?? 'task',
-      state: 'reused',
-    }
-  }
-  return {
-    path: null,
-    // 沿用台账原分支名重建：名字由协调者按 <type>/<slug> 取过，重派不再由插件另起一个名字
-    // （分支还在时派发期会 BRANCH_EXISTS，换名或改 worktreeMode:'continue' 由协调者决定）。
+  // 分支名沿用台账原值：名字由协调者按 <type>/<slug> 取过，重派不再由插件另起一个名字
+  // （分支还在时派发期会 BRANCH_EXISTS，换名或改 worktreeMode:'continue' 由协调者决定）。
+  const carried = {
     branch: task?.worktree_branch ?? null,
     repoRoot: root === '' ? null : root,
     base: task?.worktree_base ?? null,
-    mode: 'new',
+    mode: 'new' as const,
     source: task?.worktree_source ?? 'task',
-    state: 'requested',
   }
+  return checkout !== '' && task?.worktree_state !== 'cleaned' && existsSync(checkout)
+    ? { ...carried, path: checkout, state: 'reused' }
+    : { ...carried, path: null, state: 'requested' }
 }
 
 /** 台账回退态：`requested`/`reused` 已在上面的派发分支处理，这里只可能是其余六态；未知按 `none`。 */
