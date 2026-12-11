@@ -51,10 +51,7 @@ const AUTO_RESUME_DELIVERY_TIMEOUT_MS = 120_000
 
 /** 触发来源的中文标签（审计与通知都要能看出「谁触发的」）。 */
 const TRIGGER_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  dispatcher: '结算（派发侧）',
-  lifecycle: '结算（平台生命周期）',
-  'startup-recovery': '启动恢复',
-  reconcile: '重启对账',
+  dispatcher: '结算（派发侧）', lifecycle: '结算（平台生命周期）', 'startup-recovery': '启动恢复', reconcile: '重启对账',
 })
 
 /** 「这一轮为什么结束」的默认表述（重启对账那条会传自己的口径，不冒充 stopReason=error）。 */
@@ -76,54 +73,29 @@ export type AutoResumeOutcome =
 /** 自动续跑器用到的派发层接口（与 `Dispatcher.sendReliable` 同源；判定保证 target 非空）。 */
 export type AutoResumeDispatcher = Pick<Dispatcher, 'sendReliable'>
 
-export interface AutoResumerNotifier {
-  push?: (item: Record<string, unknown>) => unknown
-}
+export interface AutoResumerNotifier { push?: (item: Record<string, unknown>) => unknown }
 
-export interface AutoResumerLogger {
-  log?: (event: string, fields?: Record<string, unknown>) => unknown
-}
+export interface AutoResumerLogger { log?: (event: string, fields?: Record<string, unknown>) => unknown }
 
 export interface CreateAutoResumerOptions {
-  db: DatabaseSync
-  dispatcher: AutoResumeDispatcher
-  config?: { sameDirGuard?: unknown }
-  logger?: AutoResumerLogger
-  notifier?: AutoResumerNotifier
-  labelFor?: (task: unknown) => string
-  deliveryTimeoutMs?: number
+  db: DatabaseSync; dispatcher: AutoResumeDispatcher; config?: { sameDirGuard?: unknown }
+  logger?: AutoResumerLogger; notifier?: AutoResumerNotifier; labelFor?: (task: unknown) => string; deliveryTimeoutMs?: number
 }
 
 /** 一次续跑事件的载荷（结算 / 重启对账两个来源共用；边界校验交给 schema）。 */
 const ResumeInputSchema = z.object({
   task: z.custom<Task>(value => typeof value === 'object' && value !== null).nullish(),
-  stopReason: z.unknown().optional(),
-  trigger: z.string().optional().catch(undefined),
-  situation: z.string().optional().catch(undefined),
+  stopReason: z.unknown().optional(), trigger: z.string().optional().catch(undefined), situation: z.string().optional().catch(undefined),
 })
 
 export type AutoResumeInput = z.infer<typeof ResumeInputSchema>
 
-export interface AutoResumer {
-  autoResume: (input?: AutoResumeInput) => AutoResumeOutcome
-}
+export interface AutoResumer { autoResume: (input?: AutoResumeInput) => AutoResumeOutcome }
 
-export interface LandWaitingUserInput {
-  task: Task
-  reason: string
-  trigger: string
-  situation: string
-  from?: string
-}
+export interface LandWaitingUserInput { task: Task; reason: string; trigger: string; situation: string; from?: string }
 
 interface DeliverInput {
-  task: Task
-  seq: number
-  body: string
-  trigger: string
-  situation: string
-  attempt: unknown
-  releaseHold: () => void
+  task: Task; seq: number; body: string; trigger: string; situation: string; attempt: unknown; releaseHold: () => void
 }
 
 /**

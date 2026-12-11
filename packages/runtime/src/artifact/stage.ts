@@ -44,18 +44,11 @@ export interface StageSnapshot {
 
 /** `collectArtifactStage` 的入参（可选参数缺省由 schema 给）。 */
 const stageOptionsSchema = z.object({
-  db: z.custom<DatabaseSync>(),
-  task: z.custom<Task>(),
-  cwd: z.string(),
-  mainDir: z.string().nullish(),
-  session: z.unknown().optional(),
-  workspaceChanges: z.unknown().optional(),
-  changedFiles: z.array(z.unknown()).default([]),
-  artifacts: z.array(z.unknown()).default([]),
-  key: z.unknown().optional(),
-  eventSeq: z.unknown().optional(),
-  artifactsOmitted: z.number().finite().catch(0).default(0),
-  interrupted: z.boolean().catch(false).default(false),
+  db: z.custom<DatabaseSync>(), task: z.custom<Task>(), cwd: z.string(), mainDir: z.string().nullish(),
+  session: z.unknown().optional(), workspaceChanges: z.unknown().optional(),
+  changedFiles: z.array(z.unknown()).default([]), artifacts: z.array(z.unknown()).default([]),
+  key: z.unknown().optional(), eventSeq: z.unknown().optional(),
+  artifactsOmitted: z.number().finite().catch(0).default(0), interrupted: z.boolean().catch(false).default(false),
   run: z.custom<GitRunner>().default(() => runGit),
 })
 export type CollectArtifactStageOptions = z.input<typeof stageOptionsSchema>

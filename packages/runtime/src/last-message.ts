@@ -24,37 +24,22 @@ export const PREVIEW_CHARS = 1200
 
 /** 台账 `last_message_json` 的读取形状（新行只有借条；旧行可能还带 text/path）。 */
 const lastMessageSchema = z.looseObject({
-  text: z.string().optional().catch(undefined),
-  path: z.string().min(1).optional().catch(undefined),
-  summary: z.string().optional().catch(undefined),
+  text: z.string().optional().catch(undefined), path: z.string().min(1).optional().catch(undefined), summary: z.string().optional().catch(undefined),
 })
 export type LastMessageRecord = z.input<typeof lastMessageSchema>
 
 /** `captureLastMessage` 的产物：正文住在宿主会话日志里，台账只留这张借条。 */
 const capturedSchema = z.looseObject({
-  at: z.number(),
-  stopReason: z.string().nullable(),
-  source: z.string(),
-  bytes: z.number(),
-  chars: z.number(),
-  digest: z.string(),
-  summary: z.string(),
-  stored: z.literal('host'),
-  path: z.string().optional(),
+  at: z.number(), stopReason: z.string().nullable(), source: z.string(), bytes: z.number(), chars: z.number(),
+  digest: z.string(), summary: z.string(), stored: z.literal('host'), path: z.string().optional(),
 })
 export type CapturedLastMessage = z.infer<typeof capturedSchema>
 
 /** 解析后的正文（读侧统一形状）。 */
-export interface ResolvedLastMessage {
-  text: string
-  source: 'inline' | 'file' | 'host' | 'summary'
-  unavailable?: string
-}
+export interface ResolvedLastMessage { text: string; source: 'inline' | 'file' | 'host' | 'summary'; unavailable?: string }
 
 /** 正文冷读端口（`createBodySource` 的子集）。 */
-export interface LastMessageBodyPort {
-  lastAssistant?: (sessionId: string) => Promise<string | undefined>
-}
+export interface LastMessageBodyPort { lastAssistant?: (sessionId: string) => Promise<string | undefined> }
 
 /** ContentBlock[] / 裸文本 → 完整可读文本（不截断；多个 text 块用换行分隔）。 */
 export const messageText = contentText
@@ -72,10 +57,7 @@ export function formatBytes(bytes: unknown): string {
 
 /** `captureLastMessage` 的入参（可选参数缺省由 schema 的 default 给）。 */
 const captureOptionsSchema = z.looseObject({
-  text: z.unknown().optional(),
-  stopReason: z.string().nullish().default(null),
-  source: z.string().default('unknown'),
-  now: z.custom<() => number>().default(() => Date.now),
+  text: z.unknown().optional(), stopReason: z.string().nullish().default(null), source: z.string().default('unknown'), now: z.custom<() => number>().default(() => Date.now),
 })
 
 /**

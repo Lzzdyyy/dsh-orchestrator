@@ -49,11 +49,7 @@ function routeCodeOf(policy: PolicyRead, parent: ParentRoute, worker: WorkerPin)
 }
 
 /** 单行的可派发判定结果。 */
-const DispatchableSchema = z.object({
-  dispatchable: z.boolean(),
-  note: z.string().optional(),
-  reason: z.string().optional(),
-})
+const DispatchableSchema = z.object({ dispatchable: z.boolean(), note: z.string().optional(), reason: z.string().optional() })
 export type DispatchableState = z.infer<typeof DispatchableSchema>
 
 /** 可派发判定：没钉路由 = 走协调者默认 worker（可派）；钉了路由要看本会话白名单。 */
@@ -84,24 +80,17 @@ function allowedRoutesOf(policy: PolicyRead, parent: ParentRoute): RoutePair[] {
 
 /** 投影行（zod 真源）：角色六键 + 本会话可派状态 + 内置元数据（worker 缺省显式投影成 null）。 */
 const RoleViewRoleSchema = z.object({
-  ...ROLE_ROW_FIELDS,
-  worker: WorkerPinSchema.nullable(),
-  dispatchable: z.boolean(),
-  note: z.string().optional(),
-  reason: z.string().optional(),
-  builtin: z.boolean(),
-  overridden: z.boolean(),
-  effortPreference: z.array(z.string()),
+  ...ROLE_ROW_FIELDS, worker: WorkerPinSchema.nullable(), dispatchable: z.boolean(),
+  note: z.string().optional(), reason: z.string().optional(),
+  builtin: z.boolean(), overridden: z.boolean(), effortPreference: z.array(z.string()),
 })
 export type RoleViewRole = z.infer<typeof RoleViewRoleSchema>
 
 /** 读投影（zod 真源：revision + 行 + 策略 + 可派路由）。 */
 const PolicyKindSchema = z.enum(['present', 'none', 'invalid', 'unreadable'])
 const RoleViewSchema = z.object({
-  revision: z.string(),
-  roles: z.array(RoleViewRoleSchema),
-  policy: z.object({ kind: PolicyKindSchema }),
-  allowedRoutes: z.array(RoutePairSchema),
+  revision: z.string(), roles: z.array(RoleViewRoleSchema),
+  policy: z.object({ kind: PolicyKindSchema }), allowedRoutes: z.array(RoutePairSchema),
 })
 export type RoleView = z.infer<typeof RoleViewSchema>
 
@@ -126,19 +115,11 @@ function roleViewOf(roles: readonly RoleRow[], agent: CoordinatorAgentLike | und
 }
 
 /** `role_manage` 的 list / `roles-snapshot` 的返回。 */
-const RoleListResultSchema = RoleViewSchema.extend({
-  ok: z.literal(true),
-  count: z.number(),
-  writable: z.boolean(),
-  reloadRequired: z.boolean(),
-})
+const RoleListResultSchema = RoleViewSchema.extend({ ok: z.literal(true), count: z.number(), writable: z.boolean(), reloadRequired: z.boolean() })
 export type RoleListResult = z.infer<typeof RoleListResultSchema>
 
 /** `listRoles` 的可注入依赖。 */
-export interface ListRolesOptions {
-  guard?: RoleWriteGuard
-  writable?: boolean
-}
+export interface ListRolesOptions { guard?: RoleWriteGuard; writable?: boolean }
 
 /**
  * `role_manage` 的 list / `roles-snapshot`：读投影 + 计数 + 可写/待重载状态。
@@ -250,9 +231,7 @@ async function catalogProblemOf(llm: LlmCatalogLike | undefined, worker: WorkerP
 
 /** 路由下拉目录里的一条模型。 */
 const RoleCatalogModelSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  reasoning: z.object({ efforts: z.array(z.object({ id: z.string(), name: z.string() })) }),
+  id: z.string(), name: z.string(), reasoning: z.object({ efforts: z.array(z.object({ id: z.string(), name: z.string() })) }),
 })
 export type RoleCatalogModel = z.infer<typeof RoleCatalogModelSchema>
 
@@ -318,12 +297,7 @@ export async function roleCatalog(llm: LlmCatalogLike | undefined, signal?: Abor
 }
 
 /** `resolveRoleWorker` 的可注入依赖。 */
-export interface ResolveRoleWorkerOptions {
-  role?: unknown
-  agent?: CoordinatorAgentLike
-  llm?: LlmCatalogLike
-  signal?: AbortSignal
-}
+export interface ResolveRoleWorkerOptions { role?: unknown; agent?: CoordinatorAgentLike; llm?: LlmCatalogLike; signal?: AbortSignal }
 
 /** 角色项里本函数读的两个字段（`worker` 故意不校验：显式给了就原样透传，形状判据留给派发期）。 */
 const RoleRefSchema = z.looseObject({ id: z.unknown().optional(), worker: z.unknown().optional() })
@@ -387,28 +361,18 @@ const RELOAD_REQUIRED_MESSAGE = '角色表已写入配置但本进程尚未生�
 
 /** 整表校验里的一条问题（zod 真源；带 index/field，UI 才能内联到对应输入框下）。 */
 const RoleProblemSchema = z.object({
-  index: z.number().optional(),
-  field: z.string(),
-  code: z.string(),
-  message: z.string(),
-  efforts: z.array(z.string()).optional(),
+  index: z.number().optional(), field: z.string(), code: z.string(), message: z.string(), efforts: z.array(z.string()).optional(),
 })
 export type RoleProblem = z.infer<typeof RoleProblemSchema>
 
 /** 整表校验结果：要么给出合法角色表，要么给出问题清单。 */
 const RoleTableValidationSchema = z.object({
-  roles: z.array(RoleRowSchema).optional(),
-  problems: z.array(RoleProblemSchema).optional(),
-  code: z.string().optional(),
+  roles: z.array(RoleRowSchema).optional(), problems: z.array(RoleProblemSchema).optional(), code: z.string().optional(),
 })
 export type RoleTableValidation = z.infer<typeof RoleTableValidationSchema>
 
 /** `validateRoleTable` 的入参。 */
-export interface ValidateRoleTableOptions {
-  nextRoles?: unknown
-  llm?: LlmCatalogLike
-  signal?: AbortSignal
-}
+export interface ValidateRoleTableOptions { nextRoles?: unknown; llm?: LlmCatalogLike; signal?: AbortSignal }
 
 const ROLE_KEYS_TEXT = 'id/name/responsibility/worker/sandbox/gate'
 
@@ -512,20 +476,14 @@ export interface SaveRoleTableOptions {
 
 /** `saveRoleTable` 的成功返回（zod 真源）。 */
 const SaveRoleTableSuccessSchema = RoleViewSchema.extend({
-  ok: z.literal(true),
-  applied: z.enum(['immediate', 'reload-required']),
-  reloadRequired: z.boolean(),
-  note: z.string(),
-  count: z.number(),
+  ok: z.literal(true), applied: z.enum(['immediate', 'reload-required']),
+  reloadRequired: z.boolean(), note: z.string(), count: z.number(),
 })
 export type SaveRoleTableSuccess = z.infer<typeof SaveRoleTableSuccessSchema>
 
 /** `saveRoleTable` 的失败返回（zod 真源）。 */
 const SaveRoleTableFailureSchema = z.object({
-  ok: z.literal(false),
-  code: z.string(),
-  error: z.string(),
-  problems: z.array(RoleProblemSchema).optional(),
+  ok: z.literal(false), code: z.string(), error: z.string(), problems: z.array(RoleProblemSchema).optional(),
 })
 export type SaveRoleTableFailure = z.infer<typeof SaveRoleTableFailureSchema>
 const failedOf = (value: unknown): SaveRoleTableFailure => SaveRoleTableFailureSchema.parse(value)

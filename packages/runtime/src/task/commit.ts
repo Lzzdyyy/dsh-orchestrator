@@ -44,11 +44,8 @@ export function applyReleasePlan(
 
 /** 结算 / 确认交付 / 孤儿收口注入的端口（按资源种类；goal 的 complete / clear 分两个函数给）。 */
 export interface ReleasePortOptions<T extends ResourceTask = ResourceTask> {
-  releaseSession?: (id: string | null) => unknown
-  completeGoal?: (task: T, status: string) => unknown
-  clearGoal?: (task: T, status: string) => unknown
-  releaseWriteHold?: (taskId: string | null) => unknown
-  cleanupWorktree?: (task: T) => unknown
+  releaseSession?: (id: string | null) => unknown; completeGoal?: (task: T, status: string) => unknown
+  clearGoal?: (task: T, status: string) => unknown; releaseWriteHold?: (taskId: string | null) => unknown; cleanupWorktree?: (task: T) => unknown
 }
 
 /** 把端口选项装成 `applyReleasePlan` 的端口表：没给的种类不进表（= 明确跳过，不猜、不抛）。 */

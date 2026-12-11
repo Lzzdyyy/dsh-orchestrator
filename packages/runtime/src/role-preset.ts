@@ -27,26 +27,15 @@ export const rolePresetId = (roleId: string): string => `dsh-orchestrator-role-$
 
 /** 预设里的一行插件（zod 真源：本模块写出过的字段）。 */
 const PresetPluginSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  config: z.unknown().optional(),
-  group: z.boolean().optional(),
-  isolate: z.object({
-    planMode: z.boolean().optional(),
-    compaction: z.boolean().optional(),
-    toolResultPruner: z.boolean().optional(),
-  }).optional(),
+  id: z.string(), name: z.string(), config: z.unknown().optional(), group: z.boolean().optional(),
+  isolate: z.object({ planMode: z.boolean().optional(), compaction: z.boolean().optional(), toolResultPruner: z.boolean().optional() }).optional(),
   disabled: z.boolean().optional(),
 })
 export type PresetPlugin = z.infer<typeof PresetPluginSchema>
 
 /** 角色预设定义（zod 真源：`agentPresets.register()` 入参里本模块用到的字段）。 */
 const RolePresetDefinitionSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  description: z.string(),
-  order: z.number(),
-  plugins: z.array(PresetPluginSchema),
+  id: z.string(), name: z.string(), description: z.string(), order: z.number(), plugins: z.array(PresetPluginSchema),
 })
 export type RolePresetDefinition = z.infer<typeof RolePresetDefinitionSchema>
 
@@ -83,11 +72,7 @@ const WORKER_KEEP_TOOLS: readonly string[] = Object.freeze(['context', 'task_det
 const WORKER_SKILLS: readonly string[] = Object.freeze(['karpathy-guidelines', 'plan-protocol', 'refactor'])
 
 /** 角色行里预设需要的三列（zod 真源；非字符串与首尾空白由 schema 收窄）。 */
-const RolePresetSourceSchema = z.object({
-  id: z.string().trim().min(1),
-  name: z.string().trim().min(1),
-  responsibility: z.string().trim().min(1),
-})
+const RolePresetSourceSchema = z.object({ id: z.string().trim().min(1), name: z.string().trim().min(1), responsibility: z.string().trim().min(1) })
 
 /** 职责禁插值花括号：persona prefix 是严格插值模板，`{{…}}` 会让渲染失败，保存/注册前就拒。 */
 const BraceFreeSchema = z.string().refine(value => !value.includes('{{') && !value.includes('}}'), {
@@ -180,30 +165,22 @@ export interface RolePresetHost {
 const RolePresetHostSchema = z.custom<RolePresetHost>(value => typeof recordOf(value)?.register === 'function')
 
 /** 注册结果（zod 真源；`ok:true` 只代表宿主接收了注册请求，不代表预设挂载成功）。 */
-const PresetRegisterOutcomeSchema = z.object({
-  ok: z.boolean(),
-  id: z.string(),
-  error: z.string().optional(),
-})
+const PresetRegisterOutcomeSchema = z.object({ ok: z.boolean(), id: z.string(), error: z.string().optional() })
 export type PresetRegisterOutcome = z.infer<typeof PresetRegisterOutcomeSchema>
 const outcomeOf = (value: unknown): PresetRegisterOutcome => PresetRegisterOutcomeSchema.parse(value)
 
 /** 角色预设注册器（函数端口）。 */
 export interface RolePresetRegistry {
-  register(role: unknown): Promise<PresetRegisterOutcome>
-  unregister(id: string): Promise<boolean>
-  sync(roles: unknown): Promise<void>
-  unregisterAll(): Promise<void>
-  presetIdOf(roleId: unknown): string | undefined
-  isRegistered(id: string): boolean
+  register(role: unknown): Promise<PresetRegisterOutcome>; unregister(id: string): Promise<boolean>
+  sync(roles: unknown): Promise<void>; unregisterAll(): Promise<void>
+  presetIdOf(roleId: unknown): string | undefined; isRegistered(id: string): boolean
 }
 
 /** `createRolePresetRegistry` 的可注入依赖。 */
 export interface RolePresetRegistryOptions {
   /** 惰性取宿主服务（`ctx.get('agentPresets')` 口径） */
   agentPresets?: () => RolePresetHost | undefined | null
-  onWarn?: (message: string) => void
-  log?: (event: string, fields?: { detail?: Record<string, unknown> }) => void
+  onWarn?: (message: string) => void; log?: (event: string, fields?: { detail?: Record<string, unknown> }) => void
 }
 
 /** 角色 id 归一：sync 允许首尾空白（trim 后为空视为无 id）。 */

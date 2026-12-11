@@ -31,21 +31,13 @@ export type DeliverableKind = z.infer<typeof deliverableSchema>
 export interface ArtifactOwner { taskId?: string, ref?: string, label?: string }
 
 /** 已登记产物索引。 */
-export interface RegisteredArtifacts {
-  files: Set<string>
-  dirs: string[]
-  owners: Map<string, ArtifactOwner>
-  missing: Set<string>
-}
+export interface RegisteredArtifacts { files: Set<string>; dirs: string[]; owners: Map<string, ArtifactOwner>; missing: Set<string> }
 
 /** 命中登记表的结果（目录命中时带 `viaDir`）。 */
 export interface RegisteredMatch extends ArtifactOwner { viaDir?: string }
 
 /** 台账行里的一条登记产物（`tasks.artifacts_json` 边界）：只有绝对路径可登记，其余字段原样带出。 */
-const artifactSchema = z.looseObject({
-  path: z.string().trim().min(1).refine(isAbsolute).catch(''),
-  label: z.unknown().optional(),
-})
+const artifactSchema = z.looseObject({ path: z.string().trim().min(1).refine(isAbsolute).catch(''), label: z.unknown().optional() })
 
 /** 包含性判定：`path` 等于 `root` 或在 `root` 之下（两边都应是真实路径）。 */
 export function isInside(root: string, path: string): boolean {

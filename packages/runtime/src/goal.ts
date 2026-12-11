@@ -31,27 +31,15 @@ const ThunkSchema = z.custom<() => unknown>(value => typeof value === 'function'
 const GoalMethodSchema = z.custom<(agent: unknown, ...args: unknown[]) => unknown>(value => typeof value === 'function')
 /** 平台 goal 视图（zod 真源；字段按 unknown 收窄，平台对象允许缺字段）。 */
 const GoalViewSchema = z.looseObject({
-  id: z.unknown().optional(),
-  revision: z.unknown().optional(),
-  objective: z.unknown().optional(),
-  phase: z.unknown().optional(),
-  activation: z.unknown().optional(),
-  roundsStarted: z.unknown().optional(),
-  maxGoalRounds: z.unknown().optional(),
-  updatedAt: z.unknown().optional(),
+  id: z.unknown().optional(), revision: z.unknown().optional(), objective: z.unknown().optional(), phase: z.unknown().optional(),
+  activation: z.unknown().optional(), roundsStarted: z.unknown().optional(), maxGoalRounds: z.unknown().optional(), updatedAt: z.unknown().optional(),
 })
 export type GoalView = z.infer<typeof GoalViewSchema>
 
 /** 台账镜像（zod 真源；面板/台账读这些字段，其余原样保留）。 */
 const GoalMirrorSchema = z.looseObject({
-  id: z.unknown(),
-  revision: z.unknown(),
-  objective: z.unknown(),
-  phase: z.unknown(),
-  activation: z.unknown(),
-  roundsStarted: z.unknown(),
-  maxGoalRounds: z.unknown(),
-  updatedAt: z.unknown(),
+  id: z.unknown(), revision: z.unknown(), objective: z.unknown(), phase: z.unknown(),
+  activation: z.unknown(), roundsStarted: z.unknown(), maxGoalRounds: z.unknown(), updatedAt: z.unknown(),
 })
 export type GoalMirror = z.infer<typeof GoalMirrorSchema>
 
@@ -65,21 +53,15 @@ export type AgentLike = z.infer<typeof AgentLikeSchema>
 
 /** goal 事件载荷（zod 真源）。 */
 const GoalEventSchema = z.object({
-  taskId: z.string().nullable().optional(),
-  sessionId: z.unknown().optional(),
-  detail: z.record(z.string(), z.unknown()),
+  taskId: z.string().nullable().optional(), sessionId: z.unknown().optional(), detail: z.record(z.string(), z.unknown()),
 })
 
 /** `createGoalBridge` 的装配参数。 */
 export interface GoalBridgeOptions {
-  db?: DatabaseSync
-  goals?: unknown
-  agents?: unknown
+  db?: DatabaseSync; goals?: unknown; agents?: unknown
   onAgentCreated?: (listener: (agent: unknown) => void) => unknown
-  onWarn?: (message: string) => void
-  onEvent?: (event: string, payload: Record<string, unknown>) => void
-  waitMs?: number
-  now?: () => number
+  onWarn?: (message: string) => void; onEvent?: (event: string, payload: Record<string, unknown>) => void
+  waitMs?: number; now?: () => number
 }
 
 /** 轮次预算的取值域：只认 0–50 的整数（越界/小数/非数一律 undefined）。 */
@@ -126,8 +108,7 @@ export function goalStateOf(view: unknown, extra: Record<string, unknown> = {}):
 
 /** goal 桥对外的能力面（装配层与工具层按此调用）。 */
 export interface GoalBridge {
-  available: () => boolean
-  missing: () => string[]
+  available: () => boolean; missing: () => string[]
   resolveAgent: (sessionId: string) => Promise<unknown>
   objectiveForMessage: typeof objectiveForMessage
   attach: (taskId: string, sessionId: string, objective: unknown) => Promise<GoalMirror | null | undefined>

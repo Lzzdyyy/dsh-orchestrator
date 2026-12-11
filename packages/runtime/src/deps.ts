@@ -43,9 +43,7 @@ export type DependencyDecision = 'fail-missing' | 'fail-failed' | 'wait' | 'defe
 
 /** `promoteDependents` 的端口（入队 / 日志 / 晋升前写域判定）。 */
 export interface PromoteDependentsOptions {
-  enqueue?: (id: string) => unknown
-  log?: (event: string, fields?: Record<string, unknown>) => void
-  canPromote?: (task: Task) => boolean
+  enqueue?: (id: string) => unknown; log?: (event: string, fields?: Record<string, unknown>) => void; canPromote?: (task: Task) => boolean
 }
 
 /** `promoteDependents` 的返回值：本轮晋升 / 失败 / 被写域推迟的任务 id。 */

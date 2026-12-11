@@ -12,10 +12,7 @@ export const DIGEST_SPEC_KEY = 'digest_schedule_spec'
 const DIGEST_PROMPT = '请调用 task_list({ view: \'inbox\' }) 和 task_list({ active: false })，汇总当前任务：今日完成、待确认、在跑、待你决定、失败与产物，用简洁中文发给我。'
 
 /** 日报配置里用到的两列（外部配置对象在边界按 schema 收窄）。 */
-const digestConfigSchema = z.object({
-  digestAt: z.string().min(1).optional().catch(undefined),
-  digestTimeZone: z.string().min(1).optional().catch(undefined),
-})
+const digestConfigSchema = z.object({ digestAt: z.string().min(1).optional().catch(undefined), digestTimeZone: z.string().min(1).optional().catch(undefined) })
 export type DigestConfig = z.input<typeof digestConfigSchema>
 
 /** 平台 schedule 服务的最小形状：方法缺失按「没有该能力」处理（调用点仍有 try/catch）。 */
@@ -36,11 +33,8 @@ export type DigestLog = (event: string, fields?: Record<string, unknown>) => voi
 
 /** `ensureDigest` 的入参（可选参数缺省由 schema 给）。 */
 const ensureDigestSchema = z.object({
-  schedule: digestScheduleSchema.nullish(),
-  db: z.custom<DatabaseSync>(),
-  mainSessionId: z.unknown().optional(),
-  config: z.unknown().optional(),
-  log: z.custom<DigestLog>().default(() => () => {}),
+  schedule: digestScheduleSchema.nullish(), db: z.custom<DatabaseSync>(), mainSessionId: z.unknown().optional(),
+  config: z.unknown().optional(), log: z.custom<DigestLog>().default(() => () => {}),
 })
 
 /** 日报 schedule 的判据串：主会话 + 时间 + 时区（三者任一变化都要重建）。 */

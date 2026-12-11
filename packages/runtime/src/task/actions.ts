@@ -25,28 +25,15 @@ const RETRYABLE = new Set(statusesWith('retryable'))
 
 /** 通过全部判定后的重派计划。 */
 export interface RetryReady {
-  ok: true
-  depends: { ok: true; ids: string[] }
-  depState: ReturnType<typeof dependencyState>
-  retryWorktree: RetryWorktree | null
-  retryTarget: string | null | undefined
-  note?: string
-  mode: string
+  ok: true; depends: { ok: true; ids: string[] }; depState: ReturnType<typeof dependencyState>
+  retryWorktree: RetryWorktree | null; retryTarget: string | null | undefined; note?: string; mode: string
 }
 
 /** 幂等命中：同一失败任务已有活跃重派。 */
-export interface RetryExisting {
-  ok: true
-  existing: Task
-}
+export interface RetryExisting { ok: true; existing: Task }
 
 /** 拒绝（code/fields 供调用方记日志与拼文案）。 */
-export interface RetryRejection {
-  ok: false
-  code: string
-  fields: Record<string, unknown>
-  log?: Record<string, unknown>
-}
+export interface RetryRejection { ok: false; code: string; fields: Record<string, unknown>; log?: Record<string, unknown> }
 
 export type RetryPlan = RetryReady | RetryExisting | RetryRejection
 

@@ -45,15 +45,10 @@ export const UNAPPROVED_PLAN_STATES: readonly PlanState[] = Object.freeze(['plan
 
 /** 外部任务对象（台账行/测试夹具）在边界按 schema 收窄：坏值/旧行按「没有」或 none 处理。 */
 const taskViewSchema = z.looseObject({
-  plan_first: z.unknown().optional(),
-  plan_state: planStateSchema.catch('none').default('none'),
-  read_only: z.unknown().optional(),
-  status: z.unknown().optional(),
-  plan_path: z.string().optional().catch(undefined),
+  plan_first: z.unknown().optional(), plan_state: planStateSchema.catch('none').default('none'),
+  read_only: z.unknown().optional(), status: z.unknown().optional(), plan_path: z.string().optional().catch(undefined),
   brief: z.looseObject({ planFirst: z.unknown().optional() }).optional().catch(undefined),
-  id: z.unknown().optional(),
-  target: z.unknown().optional(),
-  session_id: z.unknown().optional(),
+  id: z.unknown().optional(), target: z.unknown().optional(), session_id: z.unknown().optional(),
 })
 type TaskView = z.infer<typeof taskViewSchema>
 const taskViewOf = (task: unknown): TaskView => taskViewSchema.safeParse(task).data ?? taskViewSchema.parse({})
@@ -137,11 +132,9 @@ export function planApproveGate(task: unknown): PlanApproveGateResult {
 
 /** `recordApproval` 的入参（可选参数缺省由 schema 给）。 */
 const recordApprovalSchema = z.object({
-  db: z.custom<DatabaseSync>(),
-  task: z.unknown().optional(),
+  db: z.custom<DatabaseSync>(), task: z.unknown().optional(),
   log: z.custom<(event: string, fields?: Record<string, unknown>) => void>().default(() => () => {}),
-  acceptedBy: z.string().default('coordinator'),
-  now: z.number().finite().catch(() => Date.now()).default(Date.now),
+  acceptedBy: z.string().default('coordinator'), now: z.number().finite().catch(() => Date.now()).default(Date.now),
 })
 export type RecordApprovalOptions = z.input<typeof recordApprovalSchema>
 

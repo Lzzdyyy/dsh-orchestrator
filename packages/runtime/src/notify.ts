@@ -29,12 +29,7 @@ const LevelSchema = z.enum(['coalesce', 'notify', 'interrupt', 'silent'])
 export type NotifyLevel = z.infer<typeof LevelSchema>
 
 /** 通知条目里 worktree 段的只读面。 */
-const WorktreeSchema = z.looseObject({
-  state: z.unknown().optional(),
-  branch: z.unknown().optional(),
-  path: z.unknown().optional(),
-  error: z.unknown().optional(),
-})
+const WorktreeSchema = z.looseObject({ state: z.unknown().optional(), branch: z.unknown().optional(), path: z.unknown().optional(), error: z.unknown().optional() })
 export type NotifyWorktree = z.infer<typeof WorktreeSchema>
 
 /**
@@ -44,22 +39,13 @@ export type NotifyWorktree = z.infer<typeof WorktreeSchema>
  * `taskId` / `status` / `sender` 有明确类型，脏值归一成「没给」而不是整条丢掉。
  */
 const NotifyItemSchema = z.looseObject({
-  taskId: z.string().optional().catch(undefined),
-  title: z.unknown().optional(),
-  displayName: z.unknown().optional(),
-  ref: z.unknown().optional(),
-  readOnly: z.unknown().optional(),
-  access: z.unknown().optional(),
-  status: z.string().optional().catch(undefined),
-  summary: z.unknown().optional(),
-  question: z.unknown().optional(),
-  options: z.unknown().optional(),
-  artifacts: z.unknown().optional(),
-  artifactsTruncated: z.unknown().optional(),
+  taskId: z.string().optional().catch(undefined), title: z.unknown().optional(), displayName: z.unknown().optional(),
+  ref: z.unknown().optional(), readOnly: z.unknown().optional(), access: z.unknown().optional(),
+  status: z.string().optional().catch(undefined), summary: z.unknown().optional(), question: z.unknown().optional(),
+  options: z.unknown().optional(), artifacts: z.unknown().optional(), artifactsTruncated: z.unknown().optional(),
   worktree: WorktreeSchema.nullable().optional().catch(undefined),
   sender: z.object({ id: z.union([z.string(), z.number()]).optional() }).optional(),
-  system: z.unknown().optional(),
-  answeredFollowup: z.unknown().optional(),
+  system: z.unknown().optional(), answeredFollowup: z.unknown().optional(),
 })
 export type NotifyItem = z.infer<typeof NotifyItemSchema>
 
@@ -69,20 +55,14 @@ export type DeliverableFile = z.infer<typeof DeliverableFileSchema>
 
 /** 通知记录的落库形状（zod 真源；wiring 适配到 ledger.addNotification）。 */
 const NotifyRecordEntrySchema = z.object({
-  taskId: z.string().optional(),
-  level: LevelSchema,
-  status: z.string(),
-  deliveredAt: z.number().nullable(),
-  mergedInto: z.unknown(),
-  reason: z.string().nullable(),
+  taskId: z.string().optional(), level: LevelSchema, status: z.string(),
+  deliveredAt: z.number().nullable(), mergedInto: z.unknown(), reason: z.string().nullable(),
 })
 export type NotifyRecordEntry = z.infer<typeof NotifyRecordEntrySchema>
 
 /** 通知事件载荷（审计口径：detail 里至少带档位，具体原因由调用点补）。 */
 const NotifyEventSchema = z.object({
-  taskId: z.string().optional(),
-  sessionId: z.union([z.string(), z.number()]).optional(),
-  detail: z.record(z.string(), z.unknown()),
+  taskId: z.string().optional(), sessionId: z.union([z.string(), z.number()]).optional(), detail: z.record(z.string(), z.unknown()),
 })
 
 /** `createNotifier` 的装配参数。 */
@@ -90,19 +70,14 @@ export interface CreateNotifierOptions {
   /** 投递出口（index.js 直接 steer 协调者；测试可注入异步通道）。返回值按 unknown 收窄。 */
   send: (text: string, items: NotifyItem[], target: string | undefined) => unknown
   record?: (entry: NotifyRecordEntry) => unknown
-  mergeWindowMs?: number
-  progressWatermarkMs?: number
-  targetOf?: (item: NotifyItem) => unknown
-  onWarn?: (message: string) => void
-  onEvent?: (event: string, fields: Record<string, unknown>) => void
+  mergeWindowMs?: number; progressWatermarkMs?: number; targetOf?: (item: NotifyItem) => unknown
+  onWarn?: (message: string) => void; onEvent?: (event: string, fields: Record<string, unknown>) => void
 }
 
 /** 通知器对外句柄（队列 / 结算 / 对账 / 看门狗共用）。 */
 export interface NotifierHandle {
-  push: (item: NotifyItem) => void
-  summary: (items: NotifyItem[], text: string | null, target?: string) => unknown
-  drain: () => Promise<void>
-  flushNow: () => unknown
+  push: (item: NotifyItem) => void; summary: (items: NotifyItem[], text: string | null, target?: string) => unknown
+  drain: () => Promise<void>; flushNow: () => unknown
 }
 
 const LEVEL: Readonly<Record<string, NotifyLevel>> = {

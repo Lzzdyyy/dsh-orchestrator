@@ -16,10 +16,7 @@ type BodyKind = z.infer<typeof bodyKindSchema>
 
 /** 正文为空时 `rendered` 的兜底占位（列是 NOT NULL，也不能是空串：面板会显示成空白行）。 */
 const EMPTY_RENDERED: Readonly<Record<BodyKind, string>> = {
-  brief: '（简报正文见子会话）',
-  followup: '（追加消息正文见子会话）',
-  resume: '（续跑指令正文见子会话）',
-  report: '（回报正文见子会话）',
+  brief: '（简报正文见子会话）', followup: '（追加消息正文见子会话）', resume: '（续跑指令正文见子会话）', report: '（回报正文见子会话）',
 }
 
 /** 正文类消息的「借条」：正文真源在宿主会话日志里。 */
@@ -75,11 +72,7 @@ export interface BodyReaders {
 }
 
 /** 一行消息解析出的完整正文。 */
-export interface ResolvedMessageBody {
-  text: string
-  source: 'inline' | 'derived' | 'host' | 'summary'
-  unavailable?: string
-}
+export interface ResolvedMessageBody { text: string; source: 'inline' | 'derived' | 'host' | 'summary'; unavailable?: string }
 
 /**
  * 一行台账消息 → 完整正文（读侧唯一入口）：自带正文的旧行原样给，新行按 digest 去宿主日志找。
