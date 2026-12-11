@@ -129,7 +129,7 @@ const envItem = z.looseObject({
 const healthItem = z.object({
   id: trimmed.regex(SKILL_NAME, 'health 的 id 不合法'),
   kind: z.enum(['files', 'command', 'env'], 'kind 只能是 files / command / env'),
-  spec: z.record(z.string(), z.unknown()),
+  spec: z.record(z.string(), z.unknown()).default({}),
   soft: z.preprocess(value => value !== false, z.boolean()),
 })
 
