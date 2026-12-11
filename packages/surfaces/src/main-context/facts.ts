@@ -1,6 +1,6 @@
 // 观测事实（全部**只读**，失败一律降级为「未知」而不抛）：压力 / 日志体积 / 压缩次数 / 压缩能力探测。
 import { stat } from 'node:fs/promises'
-import { errorMessage } from '../../../kernel/src/util.ts'
+import { errorMessage, parseJsonValue } from '../../../kernel/src/util.ts'
 
 /** 错误转可读文本（**不带 code 前缀**：这里的 degraded / warn 文案按原样给用户看）。 */
 export const errorText = (error: unknown): string => errorMessage(error)
@@ -20,12 +20,8 @@ export const pct = (value: unknown): number | null =>
 /** settings 里的 JSON 串解析成对象；坏值 / 非对象一律 null（按「没写过」处理）。 */
 export const parseObject = (value: unknown): Record<string, unknown> | null => {
   if (typeof value !== 'string' || value.trim() === '') return null
-  try {
-    const parsed: unknown = JSON.parse(value)
-    return parsed !== null && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
-  } catch {
-    return null
-  }
+  const parsed = parseJsonValue(value)
+  return parsed !== null && parsed !== undefined && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
 }
 
 const MIB = 1024 * 1024

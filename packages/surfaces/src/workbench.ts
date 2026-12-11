@@ -41,10 +41,10 @@ export const WORKBENCH_LIMITS = Object.freeze({
   reviewArtifacts: 8,
   graphExternalDeps: 60,
 })
-export const AUTOMATION_TITLE_MAX = 120
-export const AUTOMATION_PROMPT_MAX = 2000
-export const DAY_MS = 24 * 60 * 60 * 1000
-export const PLAN_WINDOW_MS = 366 * DAY_MS * 2
+const AUTOMATION_TITLE_MAX = 120
+const AUTOMATION_PROMPT_MAX = 2000
+const DAY_MS = 24 * 60 * 60 * 1000
+const PLAN_WINDOW_MS = 366 * DAY_MS * 2
 
 /** 台账 `active` 能力对应的状态（组卡用它算「进行中」，再减掉待确认）。 */
 const ACTIVE_FOR_GROUP = statusesWith('active')
@@ -407,7 +407,7 @@ export function reviewStats({
  * 关系图（未发布）的只读辅助数据：本组任务依赖里**不在本组**的 id，解析成一层组外前置节点。
  * 只展开一层（组外前置自己的 depends_on 不再展开）；条数硬上限见 `graphExternalDeps`。
  */
-export const graphOf = (db: DatabaseSync, tasks: readonly Task[]) => {
+const graphOf = (db: DatabaseSync, tasks: readonly Task[]) => {
   const rows = tasks.slice(0, WORKBENCH_LIMITS.groupTasks)
   const memberIds = new Set(rows.map(task => task.id))
   const external = new Map<string, {
@@ -549,10 +549,8 @@ const expectedOf = (row: Automation): { expectedUpdatedAt?: string } =>
 
 // ── 只读投影工厂 ─────────────────────────────────────────────────────────────
 
-function readProjections(ctx: WorkbenchContext) {
-  const {
-    db, now, allTasks, groupExists, cachedFireAt, isAvailable, hostView, automationRow, mainIdOf, coordinatorList,
-  } = ctx
+function readGroupList(ctx: WorkbenchContext) {
+  const { db, now, allTasks } = ctx
   return {
     /** 只读：组清单 + 每组滚动统计。 */
     groups() {
@@ -583,7 +581,12 @@ function readProjections(ctx: WorkbenchContext) {
         },
       }
     },
+  }
+}
 
+function readGroupDetail(ctx: WorkbenchContext) {
+  const { db, now, allTasks, groupExists } = ctx
+  return {
     /** 只读：单组详情（任务行取精简字段，完整卡片仍以 snapshot 为准，避免两份投影漂移）。 */
     group(groupId: unknown) {
       const id = text(groupId)
@@ -645,7 +648,12 @@ function readProjections(ctx: WorkbenchContext) {
         canArchive: rollup.canArchive,
       }
     },
+  }
+}
 
+function readProjections(ctx: WorkbenchContext) {
+  const { db, now, allTasks, cachedFireAt, isAvailable, hostView, automationRow, mainIdOf, coordinatorList } = ctx
+  return {
     /** 只读：排期窗口（超过 62 天自动收窄，读端点不做错误路径）。 */
     calendar({ from, to }: { from?: unknown; to?: unknown } = {}) {
       const at = now()
@@ -719,17 +727,8 @@ function readProjections(ctx: WorkbenchContext) {
 
 // ── 窄写口工厂 ───────────────────────────────────────────────────────────────
 
-function writeActions(ctx: WorkbenchContext) {
-  const { db, now, log, groupExists, scheduleService, targetIdOf, isAvailable, automationRow } = ctx
-
-  /** toggle/delete 共用的前置：宿主可用 + 用户 confirm + 镜像行存在。 */
-  const automationPre = (body: ActionBody): { denied: PanelFailure } | { row: Automation } => {
-    const row = getAutomation(db, body.id)
-    const denied = gateFailureOf(automationGate({ available: isAvailable(), confirmed: body.confirm === true, exists: row !== undefined }), body.id)
-    if (denied !== undefined) return { denied }
-    return row === undefined ? { denied: panelFailure('AUTOMATION_NOT_FOUND', { id: body.id }) } : { row }
-  }
-
+function groupWrites(ctx: WorkbenchContext) {
+  const { db, now, log, groupExists } = ctx
   return {
     /** 写：组元数据 upsert（改名 / 目标 / 颜色）。组键不可变。 */
     async saveGroup(body: ActionBody = {}) {
@@ -777,7 +776,12 @@ function writeActions(ctx: WorkbenchContext) {
       log('ui.group.archived', { detail: { groupId: id, archived } })
       return { ok: true, group: saved }
     },
+  }
+}
 
+function planWrite(ctx: WorkbenchContext) {
+  const { db, now, log } = ctx
+  return {
     /** 写：L1 排期日（只写 planned_at；不动状态、不入队、不创建自动化）。 */
     async setPlan(body: ActionBody = {}) {
       const taskId = text(body.taskId)
@@ -807,7 +811,12 @@ function writeActions(ctx: WorkbenchContext) {
       log('ui.plan.set', { detail: { taskId: task.id, plannedAt } })
       return { ok: true, taskId: task.id, plannedAt: saved?.planned_at ?? null }
     },
+  }
+}
 
+function saveAutomationWrite(ctx: WorkbenchContext) {
+  const { db, now, log, groupExists, scheduleService, targetIdOf, isAvailable, automationRow } = ctx
+  return {
     /** 写：创建/编辑自动化（宿主 schedule + 镜像 + 授权审计）。 */
     async saveAutomation(body: ActionBody = {}) {
       const available = isAvailable()
@@ -894,7 +903,21 @@ function writeActions(ctx: WorkbenchContext) {
         return panelFailure('AUTOMATION_FAILED', { reason: errorReason(error) })
       }
     },
+  }
+}
 
+function automationWrites(ctx: WorkbenchContext) {
+  const { db, now, log, scheduleService, isAvailable, automationRow } = ctx
+
+  /** toggle/delete 共用的前置：宿主可用 + 用户 confirm + 镜像行存在。 */
+  const automationPre = (body: ActionBody): { denied: PanelFailure } | { row: Automation } => {
+    const row = getAutomation(db, body.id)
+    const denied = gateFailureOf(automationGate({ available: isAvailable(), confirmed: body.confirm === true, exists: row !== undefined }), body.id)
+    if (denied !== undefined) return { denied }
+    return row === undefined ? { denied: panelFailure('AUTOMATION_NOT_FOUND', { id: body.id }) } : { row }
+  }
+
+  return {
     /** 写：暂停 / 恢复（改宿主 active，再同步镜像）。 */
     async toggleAutomation(body: ActionBody = {}) {
       const pre = automationPre(body)
@@ -1058,5 +1081,13 @@ export function createWorkbench({
     db, now, log, allTasks, groupExists, cachedFireAt, scheduleService, mainIdOf, coordinatorList,
     isCoordinatorSession, targetIdOf, isAvailable, hostView, automationRow,
   }
-  return { ...readProjections(ctx), ...writeActions(ctx) }
+  return {
+    ...readGroupList(ctx),
+    ...readGroupDetail(ctx),
+    ...readProjections(ctx),
+    ...groupWrites(ctx),
+    ...planWrite(ctx),
+    ...saveAutomationWrite(ctx),
+    ...automationWrites(ctx),
+  }
 }
