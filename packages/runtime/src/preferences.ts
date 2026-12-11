@@ -15,12 +15,16 @@
 //
 // 结构性保证：偏好**不是权限通道**。它只是提示词文本，落库在 settings，不进 config、
 // 不改 dispatch、不碰 sandboxPolicy；内置种子里不放任何「放宽安全边界」的条目（维护约束）。
+//
+// 形状真源：条目、种子、迁移回执、查重结果都是 zod schema（`PreferenceEntrySchema` 等），
+// 归一化 = 一次逐条 parse（坏条目由 schema 丢弃，缺省字段由 `.catch` 补，不再逐字段手写判断）。
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { assessDuplicate, exactDuplicateKey, overlapOfTokenSets, topicTokens } from '../../kernel/src/fact-text.ts'
 import { getSetting, setSetting } from './ledger.ts'
 import { FACT_CORRECTION_MARKER, GLOBAL_PROJECT, MEMORY_LIVE_SQL, projectKeyOf } from './memory.ts'
-import { parseJsonValue, recordOf, text } from '../../kernel/src/util.ts'
+import { parseJsonValue, recordOf } from '../../kernel/src/util.ts'
 
 /** settings 键（单键 JSON，与 workspace_repo_index 同一种存法）。 */
 export const PREFERENCES_KEY = 'orchestrator_preferences'
@@ -35,51 +39,60 @@ export const DEFAULT_MAX_ITEMS = 24
 export const MAX_RULE_CHARS = 120
 
 /** 偏好分类（未知值回落 `general`）。 */
-export type PreferenceCategory = 'delegation' | 'workflow' | 'review' | 'collab' | 'style' | 'general'
+const CategorySchema = z.enum(['delegation', 'workflow', 'review', 'collab', 'style', 'general'])
+export type PreferenceCategory = z.infer<typeof CategorySchema>
 /** 偏好来源（未知值回落 `user`）。 */
-export type PreferenceSource = 'preset' | 'user' | 'learned'
+const SourceSchema = z.enum(['preset', 'user', 'learned'])
+export type PreferenceSource = z.infer<typeof SourceSchema>
 /** 适用对象（未知值回落 `coordinator`）。 */
-export type PreferenceAppliesTo = 'coordinator' | 'worker' | 'both'
+const AppliesToSchema = z.enum(['coordinator', 'worker', 'both'])
+export type PreferenceAppliesTo = z.infer<typeof AppliesToSchema>
 
-/** 归一化后的偏好条目（`normalizePreferences` 的产物）。 */
-export interface PreferenceEntry {
-  id: string
-  category: PreferenceCategory
-  rule: string
-  scope: string
-  appliesTo: PreferenceAppliesTo
-  priority: number
-  enabled: boolean
-  source: PreferenceSource
-  addedAt: number
-  expiresAt: number | null
-  disabledAt: number | null
-}
+const CATEGORY_LABEL = Object.freeze({
+  delegation: '派发', workflow: '流程', review: '评审', collab: '协作', style: '风格', general: '通用',
+} satisfies Record<PreferenceCategory, string>)
+
+/** 偏好 id：小写字母/数字/连字符，最长 40（出厂种子与用户条目共用；唯一允许的 id 正则字面量）。 */
+const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
+
+/** 规则：非空字符串（按 `text` 口径首尾去空白），写入侧一次截断、渲染侧不再二次切半句。 */
+const RuleSchema = z.string().trim().min(1)
+  .transform(rule => (rule.length > MAX_RULE_CHARS ? `${rule.slice(0, MAX_RULE_CHARS - 1)}…` : rule))
+
+/** 时间戳字段：正数取整；缺省/0/负数/坏值一律 null（B 方案：新字段不丢整条）。 */
+const TimestampField = z.number().positive().transform(value => Math.round(value)).nullable().catch(null)
+
+/** 归一化后的偏好条目（zod 真源；缺省字段由 `.catch` 补齐）。 */
+const PreferenceEntrySchema = z.object({
+  id: z.string().trim().regex(ID_PATTERN),
+  category: CategorySchema.catch('general'),
+  rule: RuleSchema,
+  scope: z.string().trim().catch('').transform(value => (value === '' ? 'global' : value)),
+  appliesTo: AppliesToSchema.catch('coordinator'),
+  priority: z.number().transform(value => Math.min(1000, Math.max(0, Math.round(value)))).catch(50),
+  enabled: z.boolean().catch(true),
+  source: SourceSchema.catch('user'),
+  addedAt: z.number().catch(0),
+  expiresAt: TimestampField,
+  disabledAt: TimestampField,
+})
+export type PreferenceEntry = z.infer<typeof PreferenceEntrySchema>
 
 /** 出厂种子（只写必要字段；scope/appliesTo/enabled 由归一化补默认值）。 */
-export interface PresetPreference {
-  id: string
-  category: PreferenceCategory
-  priority: number
-  source: 'preset'
-  rule: string
-}
+const PresetPreferenceSchema = z.object({
+  id: z.string().regex(ID_PATTERN),
+  category: CategorySchema,
+  priority: z.number(),
+  source: z.literal('preset'),
+  rule: z.string(),
+})
+export type PresetPreference = z.infer<typeof PresetPreferenceSchema>
 
 /** 渲染预算（字数/条数上限）。 */
 export interface PreferenceBudgetOptions {
   maxItems?: number
   maxChars?: number
 }
-
-const PREFERENCE_CATEGORIES = Object.freeze(['delegation', 'workflow', 'review', 'collab', 'style', 'general'] as const)
-const APPLIES_TO_VALUES = Object.freeze(['coordinator', 'worker', 'both'] as const)
-const SOURCE_VALUES = Object.freeze(['preset', 'user', 'learned'] as const)
-
-const CATEGORY_LABEL = Object.freeze({
-  delegation: '派发', workflow: '流程', review: '评审', collab: '协作', style: '风格', general: '通用',
-}) satisfies Record<PreferenceCategory, string>
-
-const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,39}$/
 
 /**
  * 出厂种子：**随版本分发**的通用偏好。
@@ -117,16 +130,8 @@ export const PRESET_PREFERENCES: readonly PresetPreference[] = Object.freeze(
   PRESET_PREFERENCE_DATA.map(item => Object.freeze(item)),
 )
 
-/** 有限数字判定并保留原值（`Number.isFinite` 不窄化 unknown）。 */
-const finiteOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
-
-/** 枚举取值判定（三个取值域共用；非字符串一律不命中）。 */
-const isOneOf = <T extends string>(values: readonly T[]) => (value: unknown): value is T => (
-  typeof value === 'string' && values.some(item => item === value)
-)
-const isPreferenceCategory = isOneOf(PREFERENCE_CATEGORIES)
-const isAppliesTo = isOneOf(APPLIES_TO_VALUES)
-const isSource = isOneOf(SOURCE_VALUES)
+/** 按`ID_PATTERN` 的字符串取值归一（缺省/非字符串 = ''，与 `text` 同口径去首尾空白）。 */
+const IdField = z.string().trim().catch('')
 
 /**
  * 归一化偏好条目：坏数据一律**丢弃单条**，不炸整体（与 config 归一化同一种取向）。
@@ -137,40 +142,13 @@ const isSource = isOneOf(SOURCE_VALUES)
 export function normalizePreferences(input: unknown): PreferenceEntry[] {
   const byIndex = new Map<string, number>()
   const entries: PreferenceEntry[] = []
-  for (const raw of Array.isArray(input) ? input : []) {
-    const record = recordOf(raw)
-    if (record === undefined) continue
-    const id = text(record.id)
-    if (!ID_PATTERN.test(id)) continue
-    const rule = text(record.rule)
-    if (rule === '') continue
-    const category = isPreferenceCategory(record.category) ? record.category : 'general'
-    const scope = text(record.scope) === '' ? 'global' : text(record.scope)
-    const appliesTo = isAppliesTo(record.appliesTo) ? record.appliesTo : 'coordinator'
-    const rawPriority = finiteOf(record.priority)
-    const priority = rawPriority === undefined ? 50 : Math.min(1000, Math.max(0, Math.round(rawPriority)))
-    const source = isSource(record.source) ? record.source : 'user'
-    const addedAt = finiteOf(record.addedAt) ?? 0
-    const rawExpiresAt = finiteOf(record.expiresAt)
-    const rawDisabledAt = finiteOf(record.disabledAt)
-    const entry: PreferenceEntry = {
-      id,
-      category,
-      rule: rule.length > MAX_RULE_CHARS ? `${rule.slice(0, MAX_RULE_CHARS - 1)}…` : rule,
-      scope,
-      appliesTo,
-      priority,
-      enabled: record.enabled !== false,
-      source,
-      addedAt,
-      // B 方案（评估 §三）：两个时间戳只做「有就解析、没有就 null」，解析失败回落缺省、
-      // 绝不因为新字段丢掉整条。`enabled` 仍是唯一的注入开关（过期逻辑不在本批）。
-      expiresAt: rawExpiresAt !== undefined && rawExpiresAt > 0 ? Math.round(rawExpiresAt) : null,
-      disabledAt: rawDisabledAt !== undefined && rawDisabledAt > 0 ? Math.round(rawDisabledAt) : null,
-    }
-    const existing = byIndex.get(id)
+  for (const item of z.array(z.unknown()).catch([]).parse(input)) {
+    const parsed = PreferenceEntrySchema.safeParse(item)
+    if (!parsed.success) continue
+    const entry = parsed.data
+    const existing = byIndex.get(entry.id)
     if (existing === undefined) {
-      byIndex.set(id, entries.length)
+      byIndex.set(entry.id, entries.length)
       entries.push(entry)
     } else {
       entries[existing] = entry
@@ -180,11 +158,11 @@ export function normalizePreferences(input: unknown): PreferenceEntry[] {
 }
 
 /** PREFERENCES_KEY 的 JSON：顶层数组或 `{ items: [] }`；坏 JSON / 其它形状都当没有（提示词不能崩）。 */
+const StoredPreferencesSchema = z.looseObject({ items: z.array(z.unknown()).optional() })
 const parsePreferencesJson = (raw: string): unknown[] => {
   const parsed = parseJsonValue(raw)
-  if (Array.isArray(parsed)) return parsed
-  const items = recordOf(parsed)?.items
-  return Array.isArray(items) ? items : []
+  const direct = z.array(z.unknown()).safeParse(parsed)
+  return direct.success ? direct.data : (StoredPreferencesSchema.catch({}).parse(parsed).items ?? [])
 }
 
 /** 读偏好：settings 里的用户条目**整体覆盖**同 id 的内置条目（不是字段级合并）。 */
@@ -206,34 +184,41 @@ export function savePreferences(db: DatabaseSync, items: unknown): PreferenceEnt
 
 /** upsert 单条（同 id 覆盖）；返回写入后的全量。 */
 export function upsertPreference(db: DatabaseSync, item: unknown): PreferenceEntry[] {
-  const current = loadPreferences(db).filter(entry => entry.id !== text(recordOf(item)?.id))
+  const current = loadPreferences(db).filter(entry => entry.id !== IdField.parse(recordOf(item)?.id))
   return savePreferences(db, [...current, item])
 }
 
-/** `setPreferenceEnabled` 的回执。 */
-export type SetPreferenceEnabledResult =
-  | { ok: false, reason: 'not_found', items: PreferenceEntry[] }
-  | { ok: true, items: PreferenceEntry[] }
+/** `setPreferenceEnabled` 的回执（zod 真源）。 */
+const SetPreferenceEnabledResultSchema = z.union([
+  z.object({ ok: z.literal(false), reason: z.literal('not_found'), items: z.array(PreferenceEntrySchema) }),
+  z.object({ ok: z.literal(true), items: z.array(PreferenceEntrySchema) }),
+])
+export type SetPreferenceEnabledResult = z.infer<typeof SetPreferenceEnabledResultSchema>
 
 /** 开关单条内置偏好（用户条目也可以，语义一致）；停用/恢复同时维护 `disabledAt`（只做审计，不参与注入判定）。 */
 export function setPreferenceEnabled(db: DatabaseSync, id: unknown, enabled: unknown): SetPreferenceEnabledResult {
-  const target = text(id)
+  const target = IdField.parse(id)
   const current = loadPreferences(db)
   const found = current.find(entry => entry.id === target)
-  if (found === undefined) return { ok: false, reason: 'not_found', items: current }
-  const on = enabled === true
-  return {
+  if (found === undefined) return SetPreferenceEnabledResultSchema.parse({ ok: false, reason: 'not_found', items: current })
+  const on = z.boolean().catch(false).parse(enabled)
+  return SetPreferenceEnabledResultSchema.parse({
     ok: true,
     items: savePreferences(db, current.map(entry => (entry.id === target
       ? { ...entry, enabled: on, disabledAt: on ? null : Date.now() }
       : entry))),
-  }
+  })
 }
 
 /** 可注入的条目：全局 + 启用 + 适用于协调者（项目级偏好属于项目约定，按任务 target 匹配后随 task_detail 注入）。 */
 const injectableOf = (items: readonly PreferenceEntry[]): PreferenceEntry[] => items.filter(entry => entry.enabled !== false
-  && text(entry.scope) === 'global'
+  && entry.scope === 'global'
   && (entry.appliesTo === 'coordinator' || entry.appliesTo === 'both'))
+
+/** 预算（条数/字数）：非数回落默认，其余取整并至少 1（与旧口径 `Math.max(1, Math.floor(...))` 同）。 */
+const budgetOf = (value: unknown, fallback: number): number => (
+  z.number().transform(item => Math.max(1, Math.floor(item))).catch(fallback).parse(value)
+)
 
 /**
  * 渲染偏好段（L1 第 4 段）。空则返回 `''`（整段消失，不留空标题）。
@@ -252,8 +237,8 @@ export function renderPreferenceBlock(
   const candidates = injectableOf(normalizePreferences(items))
     .sort((left, right) => right.priority - left.priority || right.addedAt - left.addedAt)
   if (candidates.length === 0) return ''
-  const itemCap = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : DEFAULT_MAX_ITEMS))
-  const charCap = Math.max(1, Math.floor(Number.isFinite(maxChars) ? maxChars : DEFAULT_MAX_CHARS))
+  const itemCap = budgetOf(maxItems, DEFAULT_MAX_ITEMS)
+  const charCap = budgetOf(maxChars, DEFAULT_MAX_CHARS)
   const head = [
     '## 偏好（预制 + 用户保存，优先级低于上面的硬规则）',
     '',
@@ -295,13 +280,21 @@ const codePoints = (value: unknown): number => [...String(value ?? '')].length
 /** 去重键：多个目录键 / 历史重复行可能给出同一条文字，按文字归一后只留先到的那条。 */
 const ruleKeyOf = (rule: unknown): string => String(rule ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
-/** 派发时的一条项目偏好快照。 */
-export interface TaskPreferenceItem {
-  source: 'project'
-  rule: string
-  priority: number
-  addedAt: number
-}
+/** 派发时的一条项目偏好快照（zod 真源）。 */
+const TaskPreferenceItemSchema = z.object({
+  source: z.literal('project'),
+  rule: z.string(),
+  priority: z.number(),
+  addedAt: z.number(),
+})
+export type TaskPreferenceItem = z.infer<typeof TaskPreferenceItemSchema>
+
+/** 一条 memories 行（项目偏好 / 旧全局偏好共用：只读 id / text / created_at）。 */
+const MemoryRowSchema = z.looseObject({
+  id: z.union([z.string(), z.number()]).transform(String).catch(''),
+  text: z.string().trim().catch(''),
+  created_at: z.coerce.number().catch(0),
+})
 
 /**
  * 派发时的偏好候选：**只有项目偏好**（memories 里这些目录的 live `preference` 行）。
@@ -313,7 +306,7 @@ export interface TaskPreferenceItem {
  */
 export function loadTaskPreferences(db: DatabaseSync, projectDirs: unknown = [], now = Date.now()): TaskPreferenceItem[] {
   const keys = [...new Set((Array.isArray(projectDirs) ? projectDirs : [projectDirs])
-    .map(value => text(value))
+    .map(value => z.string().trim().catch('').parse(value))
     .filter(value => value !== '')
     .map(value => projectKeyOf(value)))]
   const items: TaskPreferenceItem[] = []
@@ -329,15 +322,10 @@ export function loadTaskPreferences(db: DatabaseSync, projectDirs: unknown = [],
       const rows = db.prepare(`SELECT text, created_at FROM memories
         WHERE project_key IN (${keys.map(() => '?').join(', ')}) AND kind = 'preference' AND ${MEMORY_LIVE_SQL}
         ORDER BY created_at DESC, rowid DESC`).all(...keys, now)
-      for (const row of rows) {
-        const record = recordOf(row)
-        if (record === undefined) continue
-        push({
-          source: 'project',
-          rule: text(record.text),
-          priority: PROJECT_PREFERENCE_PRIORITY,
-          addedAt: Number(record.created_at) || 0,
-        })
+      for (const row of z.array(z.unknown()).catch([]).parse(rows)) {
+        const parsed = MemoryRowSchema.safeParse(row)
+        if (!parsed.success) continue
+        push({ source: 'project', rule: parsed.data.text, priority: PROJECT_PREFERENCE_PRIORITY, addedAt: parsed.data.created_at })
       }
     } catch { /* 台账暂时不可用：少一段偏好，不影响详情其它字段 */ }
   }
@@ -357,14 +345,13 @@ export function renderTaskPreferenceBlock(
   items: unknown,
   { maxItems = WORKER_MAX_ITEMS, maxChars = WORKER_MAX_CHARS }: PreferenceBudgetOptions = {},
 ): string {
-  const candidates = (Array.isArray(items) ? items : [])
-    .map(item => recordOf(item))
-    .filter((record): record is Record<string, unknown> => record !== undefined && text(record.rule) !== '')
-    .sort((left, right) => Number(right.priority ?? 0) - Number(left.priority ?? 0)
-      || Number(right.addedAt ?? 0) - Number(left.addedAt ?? 0))
+  const candidates = z.array(z.unknown()).catch([]).parse(items).flatMap(value => {
+    const parsed = z.looseObject({ rule: z.string().trim().min(1), priority: z.number().catch(0), addedAt: z.number().catch(0) }).safeParse(value)
+    return parsed.success ? [parsed.data] : []
+  }).sort((left, right) => right.priority - left.priority || right.addedAt - left.addedAt)
   if (candidates.length === 0) return ''
-  const itemCap = Math.max(1, Math.floor(Number.isFinite(maxItems) ? maxItems : WORKER_MAX_ITEMS))
-  const charCap = Math.max(1, Math.floor(Number.isFinite(maxChars) ? maxChars : WORKER_MAX_CHARS))
+  const itemCap = budgetOf(maxItems, WORKER_MAX_ITEMS)
+  const charCap = budgetOf(maxChars, WORKER_MAX_CHARS)
   // 首行自带「整条注入」与「需要完整/最新偏好可用 context 读取项目记忆」两句：段在提示就在，不另起提示行。
   const head = `【项目偏好】派发时快照（最多 ${itemCap} 条 / ${charCap} 码点，按 priority 高优先、同级新近优先）`
     + '：单条整条注入、不截断；需要完整/最新偏好可用 context({ mode: \'project\' }) 读取项目记忆。'
@@ -377,7 +364,7 @@ export function renderTaskPreferenceBlock(
   for (const entry of candidates) {
     if (kept.length >= itemCap) break
     // 快照只含项目偏好（全局偏好只进 L1），标签固定写「项目」。
-    const line = `- [项目] ${text(entry.rule)}`
+    const line = `- [项目] ${entry.rule}`
     // 第一条也不破预算：单条自己就超过预算时整条跳过（宁可不注入，也不截半句）。
     if (chars + 1 + codePoints(line) > charCap) break
     kept.push(line)
@@ -437,11 +424,12 @@ const sharedTokenCount = (left: unknown, right: unknown): number => (
 // 钩子只挂在 `memory_note` 的**唯一写入点**（`src/tools.ts` 的全局偏好分支），不进读路径：
 // 存量重复不能因为一次读就静默消失（与 `renderPreferenceBlock` 的 omitted 提示同一取向）。
 
-/** `findSimilarPreference` 的判定结果（只判定，动作由调用方决定）。 */
-export interface PreferenceDuplicateMatch {
-  level: 'exact' | 'near' | null
-  match: unknown
-}
+/** `findSimilarPreference` 的判定结果（zod 真源；只判定，动作由调用方决定）。 */
+const PreferenceDuplicateMatchSchema = z.object({
+  level: z.enum(['exact', 'near']).nullable(),
+  match: z.unknown(),
+})
+export type PreferenceDuplicateMatch = z.infer<typeof PreferenceDuplicateMatchSchema>
 
 /**
  * 写入查重（②）：L0 归一化全等 / L1 高相似（Jaccard ≥ 0.90 且数字 token 全等）。
@@ -454,12 +442,12 @@ export interface PreferenceDuplicateMatch {
  * @param rule 待写入的规则
  */
 export function findSimilarPreference(items: unknown, rule: unknown): PreferenceDuplicateMatch {
-  const candidate = text(rule)
-  if (candidate === '') return { level: null, match: null }
-  return assessDuplicate(candidate, Array.isArray(items) ? items : [], {
-    getText: (entry: { rule?: unknown } | null | undefined) => text(entry?.rule),
+  const candidate = z.string().trim().catch('').parse(rule)
+  if (candidate === '') return PreferenceDuplicateMatchSchema.parse({ level: null, match: null })
+  return PreferenceDuplicateMatchSchema.parse(assessDuplicate(candidate, z.array(z.unknown()).catch([]).parse(items), {
+    getText: (entry: unknown) => z.string().trim().catch('').parse(recordOf(entry)?.rule),
     exactKeyOf: exactDuplicateKey,
-  })
+  }))
 }
 
 /**
@@ -471,10 +459,10 @@ export function findSimilarPreference(items: unknown, rule: unknown): Preference
  * @returns 疑似被改写/推翻的条目
  */
 export function findCorrectionTarget(items: unknown, rule: unknown): unknown {
-  const candidate = text(rule)
+  const candidate = z.string().trim().catch('').parse(rule)
   if (candidate === '') return null
   if (!CORRECTION_MARKER.test(candidate) && !FACT_CORRECTION_MARKER.test(candidate)) return null
-  const list = Array.isArray(items) ? items : []
+  const list = z.array(z.unknown()).catch([]).parse(items)
   const index = bestCorrectionTarget(list, candidate)
   return index >= 0 ? list[index] : null
 }
@@ -500,22 +488,24 @@ export interface MigrateLegacyPreferencesOptions {
   now?: number
 }
 
-/** `migrateLegacyPreferences` 的回执。 */
-export interface MigrateLegacyPreferencesResult {
-  migrated: number
-  skipped: boolean
-  reason?: string
-  rules?: string[]
-  deletedMemories?: number
-  superseded?: string[]
-}
+/** `migrateLegacyPreferences` 的回执（zod 真源）。 */
+const MigrateResultSchema = z.object({
+  migrated: z.number(),
+  skipped: z.boolean(),
+  reason: z.string().optional(),
+  rules: z.array(z.string()).optional(),
+  deletedMemories: z.number().optional(),
+  superseded: z.array(z.string()).optional(),
+})
+export type MigrateLegacyPreferencesResult = z.infer<typeof MigrateResultSchema>
 
-/** 迁移中的旧偏好候选（memories 的 global preference 行）。 */
-interface LegacyPreferenceCandidate {
-  id: string
-  rule: string
-  createdAt: number
-}
+/** 迁移中的旧偏好候选（memories 的 global preference 行；zod 真源，`text` 列即规则文本）。 */
+const LegacyCandidateSchema = z.object({
+  id: z.union([z.string(), z.number()]).transform(String).catch(''),
+  text: z.string().trim().min(1),
+  created_at: z.number().catch(0),
+}).transform(row => ({ id: row.id, rule: row.text, createdAt: row.created_at }))
+type LegacyPreferenceCandidate = z.infer<typeof LegacyCandidateSchema>
 
 /**
  * 把 memories 里的 global preference 一次性迁进 settings（幂等：`settings.orchestrator_preferences_migrated`）。
@@ -525,14 +515,15 @@ export function migrateLegacyPreferences({
   log = () => {},
   now = Date.now(),
 }: MigrateLegacyPreferencesOptions = {}): MigrateLegacyPreferencesResult {
-  if (db === undefined) return { migrated: 0, skipped: true, reason: 'settings-unavailable' }
+  const resultOf = (value: unknown): MigrateLegacyPreferencesResult => MigrateResultSchema.parse(value)
+  if (db === undefined) return resultOf({ migrated: 0, skipped: true, reason: 'settings-unavailable' })
   let marker = ''
   try {
-    marker = text(getSetting(db, PREFERENCES_MIGRATED_KEY))
+    marker = IdField.parse(getSetting(db, PREFERENCES_MIGRATED_KEY))
   } catch {
-    return { migrated: 0, skipped: true, reason: 'settings-unavailable' }
+    return resultOf({ migrated: 0, skipped: true, reason: 'settings-unavailable' })
   }
-  if (marker !== '') return { migrated: 0, skipped: true, reason: 'already-migrated' }
+  if (marker !== '') return resultOf({ migrated: 0, skipped: true, reason: 'already-migrated' })
   let rows: unknown[] = []
   try {
     rows = db.prepare("SELECT id, text, created_at FROM memories WHERE project_key = ? AND kind = 'preference' ORDER BY created_at ASC, rowid ASC")
@@ -540,16 +531,10 @@ export function migrateLegacyPreferences({
   } catch {
     rows = []
   }
-  const candidates: LegacyPreferenceCandidate[] = rows
-    .map(row => {
-      const record = recordOf(row)
-      return {
-        id: String(record?.id ?? ''),
-        rule: text(record?.text),
-        createdAt: Number(record?.created_at) || 0,
-      }
-    })
-    .filter(item => item.rule !== '')
+  const candidates: LegacyPreferenceCandidate[] = z.array(z.unknown()).catch([]).parse(rows).flatMap(row => {
+    const parsed = LegacyCandidateSchema.safeParse(row)
+    return parsed.success ? [parsed.data] : []
+  })
   const stamp = new Date(now).toISOString()
   const finish = (result: MigrateLegacyPreferencesResult): MigrateLegacyPreferencesResult => {
     try { setSetting(db, PREFERENCES_MIGRATED_KEY, stamp) } catch { /* 标记写不进去就下次再跑（迁移是幂等的） */ }
@@ -557,7 +542,7 @@ export function migrateLegacyPreferences({
   }
   // 没有旧数据就**什么都不写**（连标记也不写）：加载插件不该为了「扫了一遍」去动 settings。
   // 没有旧行时再跑一次也只是同一条 SELECT，代价可忽略。
-  if (candidates.length === 0) return { migrated: 0, skipped: false, reason: 'no-legacy', rules: [] }
+  if (candidates.length === 0) return resultOf({ migrated: 0, skipped: false, reason: 'no-legacy', rules: [] })
 
   // 1) 去重 + 更正合并：同一文本只留最新一条；带更正标记的替换掉它指向的旧条目。
   const kept: LegacyPreferenceCandidate[] = []
@@ -599,7 +584,7 @@ export function migrateLegacyPreferences({
     } catch { /* 单条写失败：不写标记，下次重试 */ }
   }
   if (migrated !== kept.length) {
-    return { migrated, skipped: false, reason: 'partial', rules: keptRules }
+    return resultOf({ migrated, skipped: false, reason: 'partial', rules: keptRules })
   }
 
   // 3) 搬走后的旧行从 memories 删掉（含被更正掉的旧版）：settings 是唯一事实源，不留两份真相。
@@ -617,11 +602,11 @@ export function migrateLegacyPreferences({
       superseded: supersededRules,
     },
   })
-  return finish({
+  return finish(resultOf({
     migrated,
     skipped: false,
     rules: keptRules,
     deletedMemories,
     superseded: supersededRules,
-  })
+  }))
 }

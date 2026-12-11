@@ -10,6 +10,10 @@
 // 产物 → 交付（P6）：通知里只列「present 能接住」的绝对路径，并明确要求协调者在自己回合里交付。
 // 判据与平台一致（reports/t0.1-probes.md §3.3 + D6/D7）：present 用 lstat 判 type，目录 / 符号链接 /
 // 不存在一律被拒；平台单次硬上限 8，本插件按「1-4 个最关键的、最多 4 个」收敛成产品上限。
+//
+// 结构：通知条目、落库记录、事件载荷三处边界都由 zod schema 派生类型（`NotifyItemSchema` 等）；其余是
+// 纯渲染函数 + 薄壳（`createNotifier`：合并窗口、同任务水位、尾沿补投、投递与审计）。
+import { z } from 'zod'
 import { deliverableOf as artifactKindOf } from './artifact/location.ts'
 import type { DeliverableKind } from './artifact/location.ts'
 // P1-C 文案单源：交付指令与 task_detail / 文档 / 协调者 policy 共用 src/copy.ts 的句子。
@@ -20,56 +24,66 @@ import { asArray, errorMessage } from '../../kernel/src/util.ts'
 
 export { DELIVERED_HINT }
 
-/** 通知档位（LEVEL 表的值域；未登记的状态回落 `silent`）。 */
-export type NotifyLevel = 'coalesce' | 'notify' | 'interrupt' | 'silent'
+/** 通知档位（zod 真源；未登记的状态回落 `silent`）。 */
+const LevelSchema = z.enum(['coalesce', 'notify', 'interrupt', 'silent'])
+export type NotifyLevel = z.infer<typeof LevelSchema>
 
 /** 通知条目里 worktree 段的只读面。 */
-export interface NotifyWorktree {
-  state?: unknown
-  branch?: unknown
-  path?: unknown
-  error?: unknown
-}
+const WorktreeSchema = z.looseObject({
+  state: z.unknown().optional(),
+  branch: z.unknown().optional(),
+  path: z.unknown().optional(),
+  error: z.unknown().optional(),
+})
+export type NotifyWorktree = z.infer<typeof WorktreeSchema>
 
 /**
- * 通知条目的最小结构面（推送点自己拼；渲染层按字段有无决定文案）。
+ * 通知条目的最小结构面（zod 真源；推送点自己拼，渲染层按字段有无决定文案）。
  *
- * 字段保持 `unknown`：有的推送点给台账行，有的给工具入参，语义由渲染层逐个收窄。
+ * 差异字段保持 `unknown`：有的推送点给台账行，有的给工具入参，语义由渲染层逐个收窄；
+ * `taskId` / `status` / `sender` 有明确类型，脏值归一成「没给」而不是整条丢掉。
  */
-export interface NotifyItem {
-  taskId?: string
-  title?: unknown
-  displayName?: unknown
-  ref?: unknown
-  readOnly?: unknown
-  access?: unknown
-  status?: string
-  summary?: unknown
-  question?: unknown
-  options?: unknown
-  artifacts?: unknown
-  artifactsTruncated?: unknown
-  worktree?: NotifyWorktree | null
-  sender?: { id?: string | number }
-  system?: unknown
-  answeredFollowup?: unknown
-}
+const NotifyItemSchema = z.looseObject({
+  taskId: z.string().optional().catch(undefined),
+  title: z.unknown().optional(),
+  displayName: z.unknown().optional(),
+  ref: z.unknown().optional(),
+  readOnly: z.unknown().optional(),
+  access: z.unknown().optional(),
+  status: z.string().optional().catch(undefined),
+  summary: z.unknown().optional(),
+  question: z.unknown().optional(),
+  options: z.unknown().optional(),
+  artifacts: z.unknown().optional(),
+  artifactsTruncated: z.unknown().optional(),
+  worktree: WorktreeSchema.nullable().optional().catch(undefined),
+  sender: z.object({ id: z.union([z.string(), z.number()]).optional() }).optional(),
+  system: z.unknown().optional(),
+  answeredFollowup: z.unknown().optional(),
+})
+export type NotifyItem = z.infer<typeof NotifyItemSchema>
 
 /** 可交付产物的渲染行。 */
-export interface DeliverableFile {
-  path: string
-  label: string
-}
+const DeliverableFileSchema = z.object({ path: z.string(), label: z.string() })
+export type DeliverableFile = z.infer<typeof DeliverableFileSchema>
 
-/** 通知记录的落库形状（wiring 适配到 ledger.addNotification）。 */
-export interface NotifyRecordEntry {
-  taskId: unknown
-  level: NotifyLevel
-  status: string
-  deliveredAt: number | null
-  mergedInto: unknown
-  reason: string | null
-}
+/** 通知记录的落库形状（zod 真源；wiring 适配到 ledger.addNotification）。 */
+const NotifyRecordEntrySchema = z.object({
+  taskId: z.string().optional(),
+  level: LevelSchema,
+  status: z.string(),
+  deliveredAt: z.number().nullable(),
+  mergedInto: z.unknown(),
+  reason: z.string().nullable(),
+})
+export type NotifyRecordEntry = z.infer<typeof NotifyRecordEntrySchema>
+
+/** 通知事件载荷（审计口径：detail 里至少带档位，具体原因由调用点补）。 */
+const NotifyEventSchema = z.object({
+  taskId: z.string().optional(),
+  sessionId: z.union([z.string(), z.number()]).optional(),
+  detail: z.record(z.string(), z.unknown()),
+})
 
 /** `createNotifier` 的装配参数。 */
 export interface CreateNotifierOptions {
@@ -107,21 +121,23 @@ export function levelOf(status: unknown): NotifyLevel {
 }
 
 /** `noticeIdentity` 只读的任务行字段（台账 Task 结构上满足）。 */
-export interface NoticeTask {
-  id?: unknown
-  title?: unknown
-  read_only?: unknown
-  access?: unknown
-}
+const NoticeTaskSchema = z.looseObject({
+  id: z.unknown().optional(),
+  title: z.unknown().optional(),
+  read_only: z.unknown().optional(),
+  access: z.unknown().optional(),
+})
+export type NoticeTask = z.infer<typeof NoticeTaskSchema>
 
-/** 通知条目的公共身份段。 */
-export interface NoticeIdentity {
-  taskId: unknown
-  title: unknown
-  displayName: unknown
-  readOnly: boolean
-  access: 'full' | null
-}
+/** 通知条目的公共身份段（zod 真源）。 */
+const NoticeIdentitySchema = z.object({
+  taskId: z.string().optional(),
+  title: z.unknown(),
+  displayName: z.unknown(),
+  readOnly: z.boolean(),
+  access: z.literal('full').nullable(),
+})
+export type NoticeIdentity = z.infer<typeof NoticeIdentitySchema>
 
 /**
  * 通知条目的公共身份段（各推送点逐字一致）：编号 / 名称 / 只读 / 完整访问。
@@ -130,14 +146,14 @@ export interface NoticeIdentity {
  * 渲染层按「有没有这个键」决定要不要追加引用、产物与交付提示，所以这里**不能**替调用点补键。
  */
 export const noticeIdentity = (task: unknown, displayName: unknown): NoticeIdentity => {
-  const row = task !== null && typeof task === 'object' ? task as NoticeTask : {}
-  return {
-    taskId: row.id,
+  const row = NoticeTaskSchema.catch({}).parse(task)
+  return NoticeIdentitySchema.parse({
+    taskId: z.string().optional().catch(undefined).parse(row.id),
     title: row.title,
     displayName,
     readOnly: row.read_only === true,
     access: row.access === 'full' ? 'full' : null,
-  }
+  })
 }
 
 /** present 单次调用的产品上限（平台硬上限 8：reports/t0.1-probes.md D6）。 */
@@ -153,9 +169,9 @@ const NOTIFY_MERGE_WINDOW_MS = 5000
  * 环境变量旁路的毫秒窗口：生产恒为 `fallback`；测试用它**只调窗口、不改语义**。
  * 通知合并窗口、progress 水位、工具失败去重窗口共用这一条口径。
  */
+const EnvMsSchema = z.coerce.number().min(0).transform(value => Math.floor(value))
 export function envMsOf(value: string | undefined, fallback: number): number {
-  const raw = Number(value)
-  return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : fallback
+  return EnvMsSchema.catch(fallback).parse(value)
 }
 
 /**
@@ -208,36 +224,34 @@ const SKIP_LABEL: Readonly<Record<string, string>> = {
 // 否则「能不能交付」和「能不能读」会各写一份类型表（审计 §2.5 指出的三套口径）。
 const classifyPath = artifactKindOf
 
-/** 投递结果的 reason：契约是 `string | null`（只做类型收窄，不改变运行时值）。 */
-const reasonOf = (value: unknown): string | null => value as string | null
+/** 投递结果的 reason：契约是 `string | null`（脏值归一成 null）。 */
+const ReasonField = z.string().nullable().catch(null)
 
 /** 可 then 的值（异步投递通道）。 */
 const isThenable = (value: unknown): value is Promise<unknown> =>
   value !== null && typeof value === 'object' && typeof (value as { then?: unknown }).then === 'function'
 
 /** send 返回 `{skipped:true, reason}` 时的收窄。 */
-const skippedOf = (value: unknown): { skipped: true; reason: unknown } | null => {
-  if (value === null || typeof value !== 'object') return null
-  const record = value as { skipped?: unknown; reason?: unknown }
-  return record.skipped === true ? { skipped: true, reason: record.reason } : null
-}
+const SkippedSchema = z.looseObject({ skipped: z.literal(true), reason: z.unknown().optional() })
 
-/** 投递结果里的 `delivered` 判定。 */
-const deliveredOf = (outcome: unknown): boolean =>
-  outcome !== null && typeof outcome === 'object' && (outcome as { delivered?: unknown }).delivered === true
+/** 投递结果的 `delivered` 判定。 */
+const DeliveredSchema = z.looseObject({ delivered: z.literal(true) })
+const deliveredOf = (outcome: unknown): boolean => DeliveredSchema.safeParse(outcome).success
 
 /**
  * 把 item.artifacts 拆成「可交付的普通文件」与「跳过原因计数」。
  * 按路径去重（同一文件被显式回报和自动收集各报一次时只列一条）。
  */
+const ArtifactEntrySchema = z.looseObject({ path: z.unknown().optional(), label: z.unknown().optional() })
 const deliverableOf = (item: NotifyItem): { files: DeliverableFile[]; skipped: Map<DeliverableKind, number> } => {
-  const artifacts = asArray(item.artifacts)
+  const artifacts = asArray(item.artifacts).flatMap(value => {
+    const parsed = ArtifactEntrySchema.safeParse(value)
+    return parsed.success ? [parsed.data] : []
+  })
   const files: DeliverableFile[] = []
   const seen = new Set<string>()
   const skipped = new Map<DeliverableKind, number>()
-  for (const entry of artifacts) {
-    if (entry === null || entry === undefined || typeof entry !== 'object') continue
-    const record = entry as { path?: unknown; label?: unknown }
+  for (const record of artifacts) {
     const path = typeof record.path === 'string' ? record.path.trim() : ''
     const kind = classifyPath(path)
     if (kind !== 'file') {
@@ -283,9 +297,7 @@ export function artifactLines(item: NotifyItem, { hint = true, counts = false }:
   if (artifacts.length === 0) return []
   const { files, skipped } = deliverableOf(item)
   const shown = files.slice(0, PRESENT_MAX_FILES)
-  const truncated = typeof item.artifactsTruncated === 'number' && Number.isFinite(item.artifactsTruncated)
-    ? Math.max(0, Math.trunc(item.artifactsTruncated))
-    : 0
+  const truncated = z.number().min(0).transform(value => Math.trunc(value)).catch(0).parse(item.artifactsTruncated)
   // 折叠数 = 超上限的候选 + 台账层截断（artifactsTruncated 是根本没进 item.artifacts 的条数）。
   const hidden = files.length - shown.length + truncated
   const lines: string[] = []
@@ -480,24 +492,24 @@ export function createNotifier({
 
   const emit = (event: string, item: NotifyItem, detail: Record<string, unknown> = {}): void => {
     try {
-      onEvent(event, {
+      onEvent(event, NotifyEventSchema.parse({
         taskId: item.taskId,
         sessionId: item.sender?.id,
         detail: { level: levelOf(item.status), ...detail },
-      })
+      }))
     } catch { /* 日志事件不能打断通知 */ }
   }
 
   const recordOne = (item: NotifyItem, status: string, mergedInto: unknown = null, reason: string | null = null): unknown => {
     try {
-      return record({
+      return record(NotifyRecordEntrySchema.parse({
         taskId: item.taskId,
         level: levelOf(item.status),
         status,
         deliveredAt: status === 'delivered' ? Date.now() : null,
         mergedInto,
         reason,
-      })
+      }))
     } catch (error) {
       onWarn(`通知记录失败：${errorMessage(error)}`)
       return undefined
@@ -540,9 +552,9 @@ export function createNotifier({
     // send 的返回值（同步 / 异步同一口径）：false 与 `{skipped, reason}` 算未送达，其余算已送达。
     const settle = (value: unknown): { delivered: boolean; reason?: string | null } => {
       if (value === false) { recordSkipped(items); return { delivered: false, reason: null } }
-      const skipped = skippedOf(value)
-      if (skipped === null) { recordDelivered(items); return { delivered: true } }
-      const reason = reasonOf(skipped.reason ?? null)
+      const skipped = SkippedSchema.safeParse(value)
+      if (!skipped.success) { recordDelivered(items); return { delivered: true } }
+      const reason = ReasonField.parse(skipped.data.reason)
       recordSkipped(items, reason)
       return { delivered: false, reason }
     }
@@ -710,8 +722,16 @@ export function createNotifier({
     return aggregate(outcomes)
   }
 
+  /** 入口归一：形状非法（非对象）的条目直接丢——它连 status 都没有，按 silent 处理与旧版一致。 */
+  const itemOf = (value: unknown): NotifyItem | null => {
+    const parsed = NotifyItemSchema.safeParse(value)
+    return parsed.success ? parsed.data : null
+  }
+
   return {
-    push(item: NotifyItem): void {
+    push(value: NotifyItem): void {
+      const item = itemOf(value)
+      if (item === null) return
       const level = levelOf(item.status)
       if (level === 'silent') return
       if (level === 'interrupt') {
@@ -731,7 +751,10 @@ export function createNotifier({
      * 返回 { delivered, reason }（异步通道返回 Promise）；调用方据此决定是否保留待发。
      */
     summary(items: NotifyItem[], text: string | null, target?: string): unknown {
-      const list = (Array.isArray(items) ? items : []).filter(item => item !== null && typeof item === 'object')
+      const list = asArray(items).flatMap(value => {
+        const item = itemOf(value)
+        return item === null ? [] : [item]
+      })
       const body = typeof text === 'string' ? text : ''
       if (list.length === 0 || body.trim() === '') return { delivered: false, reason: 'empty' }
       return deliver(body, list, target)
