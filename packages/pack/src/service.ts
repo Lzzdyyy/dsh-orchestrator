@@ -14,7 +14,6 @@
 
 import { join } from 'node:path'
 import { injectNotification } from '../../kernel/src/inject.ts'
-import { assertNever } from '../../kernel/src/result.ts'
 import { buildPackFromDraft, renderDryRun } from './generate.ts'
 import { buildPresetDefinition, type PresetDefinition } from './preset-template.ts'
 import { capabilityPacksUsable, type PackUsableResult } from './platform.ts'
@@ -33,10 +32,8 @@ import type { PackEnvDecl, PackManifest, PackSkill } from './manifest.ts'
 import type { RegistryEntry } from './registry.ts'
 import type { PackStore } from './store.ts'
 
-/** 环境映射。 */
 type EnvMap = Record<string, string | undefined>
 
-/** 宿主 sessionController 的窄口。 */
 export interface SessionControllerLike {
   create?: (input: { cwd?: string; workspaceId?: string; agentPreset?: string }) => unknown
 }
@@ -47,12 +44,10 @@ export interface AgentLike {
   steer?: (input: { text: string }) => unknown
 }
 
-/** 宿主 workspaceRegistry 的窄口。 */
 export interface WorkspaceRegistryLike {
   resolveByPath?: (path: string) => unknown
 }
 
-/** 服务依赖。 */
 export interface PackServiceOptions {
   store: PackStore
   presets: PresetRegistry
@@ -77,42 +72,17 @@ export interface PackServiceOptions {
 
 /** 一条包条目（内置或用户包；`broken:true` 表示 manifest 缺失、包不可用）。 */
 export type PackEntry =
-  | {
-      kind: 'builtin'
-      id: string
-      packRoot: string
-      broken?: false
-      manifest: PackManifest
-      /** 装配层建好的预设定义与注册方式：内置包专用（保留它们避免按协调者 cwd 重建）。 */
-      definition?: PresetDefinition
-      mode?: string
-    }
-  | {
-      kind: 'factory'
-      id: string
-      packRoot: string
-      broken?: false
-      manifest: PackManifest
-      registryEntry?: RegistryEntry
-    }
+  | { kind: 'builtin'; id: string; packRoot: string; broken?: false; manifest: PackManifest; definition?: PresetDefinition; mode?: string }
+  | { kind: 'factory'; id: string; packRoot: string; broken?: false; manifest: PackManifest; registryEntry?: RegistryEntry }
   | { kind: 'builtin'; id: string; packRoot: string; broken: true; error: string }
   | { kind: 'factory'; id: string; packRoot: string; broken: true; error: string; registryEntry?: RegistryEntry }
 
-type PackEntryWithManifest = Extract<PackEntry, { broken?: false }>
+export type PackEntryWithManifest = Extract<PackEntry, { broken?: false }>
 
 const hasManifest = (entry: PackEntry): entry is PackEntryWithManifest => entry.broken !== true
 
-/** CLI 状态的载荷（与 InstallStatus 同构；状态里的 version 只用于 outdated 比较）。 */
-type CliStatusPayload =
-  | { status: 'installed'; record: InstallRecord }
-  | { status: 'not-installed' }
-  | { status: 'outdated'; installedVersion: string | undefined }
-  | { status: 'broken'; reason: string }
-  | { status: 'failed'; tail: string; at: number | null }
-  | { status: 'unknown'; error?: string }
-
-/** 一条 CLI 的列表投影（`version` 恒取清单锁定版本；面板 JSON 键集合逐字固定）。 */
-export type CliStatusView = CliStatusPayload & {
+/** 一条 CLI 的列表投影：安装状态 + 清单锁定版本（`version` 恒取清单，JSON 键集逐字固定）。 */
+export type CliStatusView = InstallStatus & {
   id: string
   package: string
   version: string
@@ -121,28 +91,6 @@ export type CliStatusView = CliStatusPayload & {
   plan?: InstallPlan
 }
 
-/** InstallStatus → 列表投影的状态载荷（各状态只带自己的字段）。 */
-const installStatusView = (status: InstallStatus): CliStatusPayload => {
-  switch (status.status) {
-    case 'installed':
-      return { status: 'installed', record: status.record }
-    case 'not-installed':
-      return { status: 'not-installed' }
-    case 'outdated':
-      return { status: 'outdated', installedVersion: status.installedVersion }
-    case 'broken':
-      return { status: 'broken', reason: status.reason }
-    case 'failed':
-      return { status: 'failed', tail: status.tail, at: status.at }
-    case 'unknown':
-      return status.error === undefined ? { status: 'unknown' } : { status: 'unknown', error: status.error }
-    default:
-      // 新增安装状态必须先想清楚列表投影，而不是静默返回 undefined。
-      return assertNever(status)
-  }
-}
-
-/** 包的列表投影。 */
 export interface PackView {
   id: string
   kind: 'builtin' | 'factory'
@@ -173,7 +121,6 @@ export interface PackBrokenEntry {
   error?: string
 }
 
-/** 通用失败结果。 */
 export interface PackFailure {
   ok: false
   code?: string
@@ -182,12 +129,10 @@ export interface PackFailure {
   staticYaml?: string
 }
 
-/** list 结果。 */
 export type PackListResult =
   | { ok: true; usable: true; packs: Array<PackView | PackBrokenEntry> }
   | { ok: false; code: string; error: string; usable: false; packs: [] }
 
-/** describe 结果。 */
 export interface DescribeOk {
   ok: true
   pack: PackView
@@ -206,13 +151,7 @@ export interface PackPlan {
   env: PackEnvDecl[]
 }
 
-export interface PackDryRunSuccess {
-  ok: true
-  dryRun: true
-  id: string
-  plan: PackPlan
-  duplicate?: boolean
-}
+export interface PackDryRunSuccess { ok: true; dryRun: true; id: string; plan: PackPlan; duplicate?: boolean }
 
 export interface PackWriteSuccess {
   ok: true
@@ -232,7 +171,6 @@ export interface PackWriteSuccess {
 /** 写包结果：dry-run 计划 / 已写入 / 失败（三支互斥）。 */
 export type PackWriteResult = PackDryRunSuccess | PackWriteSuccess | PackFailure
 
-/** 删除结果。 */
 export interface PackDeleteResult {
   ok: true
   id: string
@@ -247,24 +185,9 @@ export interface PackDeleteResult {
 /** install 结果（安装结果 + 回填后的健康）。 */
 export type PackInstallResult = (InstallOutcome & { health: PackHealth; healthLine: string }) | PackFailure
 
-/** uninstall 结果。 */
-export interface PackUninstallResult {
-  ok: true
-  id: string
-  cliId: string | undefined
-  health: PackHealth
-  healthLine: string
-}
+export interface PackUninstallResult { ok: true; id: string; cliId: string | undefined; health: PackHealth; healthLine: string }
+export interface PackHealthResult { ok: true; id: string; health: PackHealth; healthLine: string }
 
-/** health 结果。 */
-export interface PackHealthResult {
-  ok: true
-  id: string
-  health: PackHealth
-  healthLine: string
-}
-
-/** open 结果。 */
 export interface PackOpenResult {
   ok: true
   sessionId: string
@@ -275,30 +198,11 @@ export interface PackOpenResult {
   opening?: string
 }
 
-/** export-static 结果。 */
-export interface PackExportStaticResult {
-  ok: true
-  id: string
-  presetId: string
-  yaml: string
-  hint: string
-}
-
-/** env-list 结果。 */
-export interface PackEnvListResult {
-  ok: true
-  id: string
-  env: EnvSummaryItem[]
-  platform: NodeJS.Platform
-}
-
-/** env-copy 结果。 */
+export interface PackExportStaticResult { ok: true; id: string; presetId: string; yaml: string; hint: string }
+export interface PackEnvListResult { ok: true; id: string; env: EnvSummaryItem[]; platform: NodeJS.Platform }
 export type PackEnvCopyResult = ({ ok: true; id: string; ref: string } & EnvCommand) | PackFailure
-
-/** env-set 结果。 */
 export type PackEnvSetResult = (SetxResult & { id: string; ref: string; restartRequired: boolean }) | PackFailure
 
-/** 服务公开接口。 */
 export interface PackService {
   usable: () => PackUsableResult
   list: (options?: { persist?: boolean }) => PackListResult
@@ -328,13 +232,6 @@ const stableStringify = (value: unknown): string => {
   return JSON.stringify(value ?? null)
 }
 
-/**
- * 造能力包服务。
- * @param options.store - createPackStore()
- * @param options.presets - createPresetRegistry()
- * @param options.installer - createInstaller()
- * @param options.config - loadConfig()
- */
 export function createPackService({
   store,
   presets,
@@ -361,7 +258,6 @@ export function createPackService({
   const stateDir = store.paths.root.replace(/[\\/]capability-packs$/, '')
 
   const usable = (): PackUsableResult => capabilityPacksUsable(config, hostInfo)
-
   const requireUsable = (): PackFailure | undefined => {
     const check = usable()
     return check.ok === true ? undefined : { ok: false, code: check.code, error: check.message }
@@ -383,51 +279,40 @@ export function createPackService({
   }
 
   // ── 包目录/条目 ──────────────────────────────────────────────
-  const builtinEntries = (): PackEntry[] => {
-    const out: PackEntry[] = []
-    for (const item of builtin) {
-      const manifest = item?.manifest
-      if (manifest === undefined) continue
-      out.push({
-        kind: 'builtin',
-        id: item.id ?? manifest.id,
-        packRoot: item.packRoot,
-        manifest,
-        definition: item.definition,
-        mode: item.mode ?? 'runtime',
-      })
-    }
-    return out
-  }
+  const builtinEntries = (): PackEntry[] => builtin.flatMap(item => item?.manifest === undefined ? [] : [{
+    kind: 'builtin' as const,
+    id: item.id ?? item.manifest.id,
+    packRoot: item.packRoot,
+    manifest: item.manifest,
+    definition: item.definition,
+    mode: item.mode ?? 'runtime',
+  }])
 
   const userEntries = (): PackEntry[] => {
     const { registry } = store.readRegistry()
     return store.listLocalPacks().map(item => {
       const registryEntry = registry.packages[item.id]
-      if ('manifest' in item) return { kind: 'factory', id: item.id, packRoot: item.dir, manifest: item.manifest, registryEntry }
-      return { kind: 'factory', id: item.id, packRoot: item.dir, broken: true, error: item.error, registryEntry }
+      if ('manifest' in item) return { kind: 'factory' as const, id: item.id, packRoot: item.dir, manifest: item.manifest, registryEntry }
+      return { kind: 'factory' as const, id: item.id, packRoot: item.dir, broken: true as const, error: item.error, registryEntry }
     })
   }
 
   const findEntry = (id: string): PackEntry | undefined => {
     const value = text(id)
-    if (value === '') return undefined
-    return [...builtinEntries(), ...userEntries()].find(item => item.id === value)
+    return value === '' ? undefined : [...builtinEntries(), ...userEntries()].find(item => item.id === value)
   }
 
   /** 按 id 取条目；找不到时回 PACK_NOT_FOUND（文案是外部契约）。 */
   const lookup = (id: string): PackEntry | PackFailure => {
     const entry = findEntry(id)
-    if (entry === undefined) return { ok: false, code: 'PACK_NOT_FOUND', error: `没有能力包 ${JSON.stringify(id)}` }
-    return entry
+    return entry ?? { ok: false, code: 'PACK_NOT_FOUND', error: `没有能力包 ${JSON.stringify(id)}` }
   }
 
-  /** 找到 + manifest 可读；`brokenMessage` 按站点参数化（“包不可读”与“包的 pack.json 不可读”都是契约）。 */
+  /** 找到 + manifest 可读；`brokenMessage` 按站点参数化（两条文案都是契约）。 */
   const requirePack = (id: string, brokenMessage = '包不可读'): PackEntryWithManifest | PackFailure => {
     const entry = lookup(id)
     if ('ok' in entry) return entry
-    if (!hasManifest(entry)) return { ok: false, code: 'PACK_BROKEN', error: entry.error ?? brokenMessage }
-    return entry
+    return hasManifest(entry) ? entry : { ok: false, code: 'PACK_BROKEN', error: entry.error ?? brokenMessage }
   }
 
   /** 可用性闸门 + 找到 + manifest 可读。 */
@@ -442,42 +327,31 @@ export function createPackService({
     workspaceDir: workspaceDir() ?? '',
   })
 
-  const definitionOf = (entry: PackEntryWithManifest): PresetDefinition => {
-    const saved = entry.kind === 'builtin' ? entry.definition : undefined
-    if (saved !== undefined) return saved
-    return definitionFor(entry.manifest, entry.packRoot)
-  }
+  const definitionOf = (entry: PackEntryWithManifest): PresetDefinition =>
+    (entry.kind === 'builtin' ? entry.definition : undefined) ?? definitionFor(entry.manifest, entry.packRoot)
 
   const healthOf = (entry: PackEntryWithManifest, { persist = true }: { persist?: boolean } = {}): PackHealth => {
-    const health = checkPackHealth({
-      manifest: entry.manifest,
-      packRoot: entry.packRoot,
-      id: entry.id,
-      installer,
-      env,
-      persistedEnv,
-      now,
-    })
+    const health = checkPackHealth({ manifest: entry.manifest, packRoot: entry.packRoot, id: entry.id, installer, env, persistedEnv, now })
     if (persist === true && entry.kind === 'factory') {
       try { store.writeHealth(entry.id, health) } catch { /* 状态写失败不影响展示 */ }
     }
     return health
   }
 
-  const viewOf = (entry: PackEntryWithManifest, { detailed: _detailed = false, persist = true }: { detailed?: boolean; persist?: boolean } = {}): PackView => {
+  const viewOf = (entry: PackEntryWithManifest, { persist = true }: { detailed?: boolean; persist?: boolean } = {}): PackView => {
     const manifest = entry.manifest
     const presetId = manifest.preset.id
-    const installStatus: CliStatusView[] = manifest.cli.map(cli => {
-      const status: InstallStatus = installer === undefined ? { status: 'unknown' } : installer.statusOf(manifest, cli.id)
+    const cli: CliStatusView[] = manifest.cli.map(item => {
+      const status: InstallStatus = installer === undefined ? { status: 'unknown' } : installer.statusOf(manifest, item.id)
       return {
-        id: cli.id,
-        package: cli.install.package,
-        version: cli.install.version,
-        purpose: cli.purpose,
-        license: cli.install.license,
-        ...installStatusView(status),
+        ...status,
+        id: item.id,
+        package: item.install.package,
+        version: item.install.version,
+        purpose: item.purpose,
+        license: item.install.license,
         // 确认卡与面板同源：列表面板点「安装」时直接用它渲染，不必再请求一次。
-        ...(installer === undefined ? {} : { plan: installer.plan(manifest, cli.id) }),
+        ...(installer === undefined ? {} : { plan: installer.plan(manifest, item.id) }),
       }
     })
     const health = healthOf(entry, { persist })
@@ -491,7 +365,7 @@ export function createPackService({
       presetId,
       presetRegistered: presets.isRegistered(presetId),
       skills: manifest.skills,
-      cli: installStatus,
+      cli,
       env: envSummary(manifest, env, { persistedEnv }),
       health,
       healthLine: healthLine(health),
@@ -518,11 +392,10 @@ export function createPackService({
   const describe = (id: string): DescribeOk | PackFailure => {
     const entry = usablePack(id, '包的 pack.json 不可读')
     if ('ok' in entry) return entry
-    const view = viewOf(entry, { detailed: true })
     const definition = definitionOf(entry)
     return {
       ok: true,
-      pack: view,
+      pack: viewOf(entry, { detailed: true }),
       manifest: entry.manifest,
       preset: {
         id: definition.id,
@@ -551,8 +424,7 @@ export function createPackService({
     return await idempotentRun(clientRequestId, { action: 'create', draft, dryRun, confirm }, async () => {
       const built = buildPackFromDraft(draft, { now })
       if (built.ok !== true) return { ok: false, code: 'DRAFT_INVALID', error: built.errors.join('；'), errors: built.errors } as const
-      const existing = store.readManifest(built.manifest.id)
-      if (existing.ok === true) {
+      if (store.readManifest(built.manifest.id).ok === true) {
         return { ok: false, code: 'PACK_EXISTS', error: `能力包 ${built.manifest.id} 已存在；要改内容请用 action:'update'` } as const
       }
       return await writeOrPlan(built, { id: built.manifest.id, dryRun, confirm, action: 'create' })
@@ -603,10 +475,9 @@ export function createPackService({
     confirm: boolean
     action: string
     previous?: RegistryEntry
-  }): Promise<PackWriteResult> => {
-    if (dryRun === true || confirm !== true) return { ok: true, dryRun: true, id, plan: planOf(built) }
-    return await writeAndRegister({ manifest: built.manifest, files: built.files, action, previous })
-  }
+  }): Promise<PackWriteResult> => (dryRun === true || confirm !== true)
+    ? { ok: true, dryRun: true, id, plan: planOf(built) }
+    : await writeAndRegister({ manifest: built.manifest, files: built.files, action, previous })
 
   const update = async (id: string, draft: unknown, { dryRun = false, confirm = false, clientRequestId }: { dryRun?: boolean; confirm?: boolean; clientRequestId?: string } = {}): Promise<PackWriteResult> => {
     const denied = requireUsable()
@@ -615,8 +486,7 @@ export function createPackService({
     if ('ok' in entry) return entry
     if (entry.kind !== 'factory') return { ok: false, code: 'BUILTIN_READONLY', error: '内置包只读，随插件版本升级；不能在这里改' }
     return await idempotentRun(clientRequestId, { action: 'update', id, draft, dryRun, confirm }, async () => {
-      const merged = Object.assign({}, draft, { id, publisher: 'factory' })
-      const built = buildPackFromDraft(merged, { now })
+      const built = buildPackFromDraft(Object.assign({}, draft, { id, publisher: 'factory' }), { now })
       if (built.ok !== true) return { ok: false, code: 'DRAFT_INVALID', error: built.errors.join('；'), errors: built.errors } as const
       return await writeOrPlan(built, { id, dryRun, confirm, action: 'update', previous: entry.registryEntry })
     })
@@ -660,19 +530,17 @@ export function createPackService({
     if ('ok' in entry) return entry
     if (installer === undefined) return { ok: false, code: 'INSTALLER_UNAVAILABLE', error: '安装器不可用（宿主侧未装配）' }
     // 装后 render 冒烟：包内 references/smoke.md（文颜包有；其它包没有就跳过）。
-    const smokeFile = join(entry.packRoot, 'references', 'smoke.md')
     const result = await installer.install({
       manifest: entry.manifest,
       cliId,
       confirm,
       expectedPlanHash,
-      smokeFile,
+      smokeFile: join(entry.packRoot, 'references', 'smoke.md'),
       renderSmoke: renderSmokeCli as RenderSmoke,
     })
     const health = healthOf(entry)
     const code = result.ok === true ? ('code' in result ? result.code : null) : result.code
-    const reused = result.ok === true && 'reused' in result
-    log('pack.install.result', { detail: { id, cliId, ok: result.ok, code, reused } })
+    log('pack.install.result', { detail: { id, cliId, ok: result.ok, code, reused: result.ok === true && 'reused' in result } })
     return { ...result, health, healthLine: healthLine(health) }
   }
 
@@ -754,8 +622,7 @@ export function createPackService({
     const entry = usablePack(id)
     if ('ok' in entry) return entry
     const definition = definitionOf(entry)
-    const registered = presets.isRegistered(definition.id)
-    if (!registered) {
+    if (!presets.isRegistered(definition.id)) {
       return {
         ok: false,
         code: 'PRESET_NOT_REGISTERED',
@@ -828,8 +695,7 @@ export function createPackService({
   // ── 环境变量 ────────────────────────────────────────────────
   const envList = (id: string): PackEnvListResult | PackFailure => {
     const entry = requirePack(id)
-    if ('ok' in entry) return entry
-    return { ok: true, id, env: envSummary(entry.manifest, env, { persistedEnv }), platform: process.platform }
+    return 'ok' in entry ? entry : { ok: true, id, env: envSummary(entry.manifest, env, { persistedEnv }), platform: process.platform }
   }
 
   const envCopy = (id: string, ref: string): PackEnvCopyResult => {
@@ -855,21 +721,7 @@ export function createPackService({
   }
 
   return {
-    usable,
-    list,
-    describe,
-    create,
-    update,
-    delete: remove,
-    install,
-    uninstall,
-    health,
-    open,
-    exportStatic,
-    envList,
-    envCopy,
-    envSet,
-    findEntry,
-    viewOf,
+    usable, list, describe, create, update, delete: remove, install, uninstall, health, open,
+    exportStatic, envList, envCopy, envSet, findEntry, viewOf,
   }
 }
