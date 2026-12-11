@@ -19,36 +19,19 @@ import { join } from 'node:path'
 import { isObject, parseJsonValue } from './util.ts'
 
 /** 宿主版本解析结果（只做比较用的最小解析）。 */
-export interface ParsedVersion {
-  major: number
-  minor: number
-  patch: number
-  prerelease: string[]
-}
+export interface ParsedVersion { major: number; minor: number; patch: number; prerelease: string[] }
 
 /** 版本相对基线的位置：inside（基线内）/ below / above / unknown（探测不到或不可解析）。 */
 export type VersionStatus = 'unknown' | 'below' | 'above' | 'inside'
 
 /** 宿主版本探测回执。 */
-export interface HostVersionInfo {
-  version: string | undefined
-  source: string
-  status: VersionStatus
-  baseline: string
-}
+export interface HostVersionInfo { version: string | undefined; source: string; status: VersionStatus; baseline: string }
 
 /** `readHostVersion` 的探测结果（来源仅用于诊断）。 */
-export interface HostVersionProbe {
-  version: string | undefined
-  source: string
-}
+export interface HostVersionProbe { version: string | undefined; source: string }
 
 /** 一条宿主耦合点的诊断行。 */
-export interface HostCouplingReport {
-  id: string
-  label: string
-  available: boolean
-}
+export interface HostCouplingReport { id: string; label: string; available: boolean }
 
 /** `host.report()` 的整体诊断。 */
 export interface HostCapabilitiesReport {
@@ -63,34 +46,22 @@ export interface HostCapabilitiesReport {
 export interface HostCapabilities {
   service: (name: string) => unknown
   warnOnce: (key: string, message: string) => boolean
-  agents: () => unknown
-  subagents: () => unknown
-  sessionController: () => unknown
-  sessions: () => unknown
-  agentPresets: () => unknown
-  settings: () => unknown
-  workspaceRegistry: () => unknown
-  tokenMeter: () => unknown
-  sessionQuery: () => unknown
-  connection: () => unknown
-  sandboxPolicy: () => unknown
-  planMode: () => unknown
-  goals: () => unknown
-  agentTeams: () => unknown
-  schedule: () => unknown
-  sessionPersistence: () => unknown
+  agents: () => unknown; subagents: () => unknown
+  sessionController: () => unknown; sessions: () => unknown
+  agentPresets: () => unknown; settings: () => unknown
+  workspaceRegistry: () => unknown; tokenMeter: () => unknown
+  sessionQuery: () => unknown; connection: () => unknown
+  sandboxPolicy: () => unknown; planMode: () => unknown
+  goals: () => unknown; agentTeams: () => unknown
+  schedule: () => unknown; sessionPersistence: () => unknown
   workspaceChanges: () => unknown
   slots: () => string[]
-  stateDir: () => string
-  logDir: () => string
-  version: () => HostVersionInfo
-  report: () => HostCapabilitiesReport
+  stateDir: () => string; logDir: () => string
+  version: () => HostVersionInfo; report: () => HostCapabilitiesReport
 }
 
 /** 插件根上下文的只读面（cordis；缺 get 按「不可用」处理）。 */
-export interface HostCapabilitiesContext {
-  get?: (name: string) => unknown
-}
+export interface HostCapabilitiesContext { get?: (name: string) => unknown }
 
 /** `createHostCapabilities` 的可注入依赖（测试用 env/argv/home/readText）。 */
 export interface HostCapabilitiesOptions {
@@ -102,11 +73,7 @@ export interface HostCapabilitiesOptions {
 }
 
 /** 一条耦合点的探测定义。 */
-interface CouplingProbe {
-  id: string
-  label: string
-  probe: (host: HostCapabilities) => boolean
-}
+interface CouplingProbe { id: string; label: string; probe: (host: HostCapabilities) => boolean }
 
 /**
  * 声明的宿主兼容基线（含预发布）：README 首屏定位行与 docs/compat.md 同口径。
@@ -142,12 +109,7 @@ export function parseVersion(value: unknown): ParsedVersion | undefined {
   if (typeof value !== 'string') return undefined
   const match = SEMVER.exec(value.trim())
   if (match === null) return undefined
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4] === undefined ? [] : match[4].split('.'),
-  }
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] === undefined ? [] : match[4].split('.') }
 }
 
 /** semver 优先级比较（0.2.2-rc.3 < 0.2.2-rc.5 < 0.2.2 < 0.3.0）；任一不可解析返回 undefined。 */
@@ -312,29 +274,14 @@ export function createHostCapabilities(
   const host: HostCapabilities = {
     service,
     warnOnce,
-    agents: () => service('agents'),
-    subagents: () => service('subagents'),
-    sessionController: () => service('sessionController'),
-    sessions: () => service('sessions'),
-    agentPresets: () => service('agentPresets'),
-    settings: () => service('settings'),
-    workspaceRegistry: () => service('workspaceRegistry'),
-    tokenMeter: () => service('tokenMeter'),
-    sessionQuery: () => service('sessionQuery'),
-    connection: () => service('connection'),
-    sandboxPolicy: () => service('sandboxPolicy'),
-    planMode: () => service('planMode'),
-    goals: () => service('goals'),
-    // P2-4（D6）：官方 Team 任务板（rc.5 的 @deepseek-ai/dsh-agent-team 注册为 agentTeams）。
-    // **只走 `service()`**：`agentTeams` 不在 index.js 的 inject 里，cordis 的 get trap 对未 inject 的
-    // 服务**属性**读取必抛 `cannot get property "agentTeams" without inject`（真机探针证过：
-    // `ctx.get('settings')` 有对象、`ctx.settings` 同样抛）。以前写成 `ctx?.agentTeams ?? service(...)`，
-    // 于是 `??` 右边永远走不到、每次 snapshot 都拿一条 cordis 内部报错，官方板在任何宿主都不渲染。
-    // `service()` 自带 try/catch：服务不存在与 ctx.get 抛错都按「当前不可用」返回 undefined；
-    // 消费方（src/team-board.js）据此给友好降级（没装 Agent Teams / Team 未开启）。
-    agentTeams: () => service('agentTeams'),
-    schedule: () => service('schedule'),
-    sessionPersistence: () => service('sessionPersistence'),
+    agents: () => service('agents'), subagents: () => service('subagents'),
+    sessionController: () => service('sessionController'), sessions: () => service('sessions'),
+    agentPresets: () => service('agentPresets'), settings: () => service('settings'),
+    workspaceRegistry: () => service('workspaceRegistry'), tokenMeter: () => service('tokenMeter'),
+    sessionQuery: () => service('sessionQuery'), connection: () => service('connection'),
+    sandboxPolicy: () => service('sandboxPolicy'), planMode: () => service('planMode'),
+    goals: () => service('goals'), agentTeams: () => service('agentTeams'),
+    schedule: () => service('schedule'), sessionPersistence: () => service('sessionPersistence'),
     workspaceChanges: () => service('workspaceChanges'),
     slots: () => [...PANEL_SLOTS],
     stateDir: () => once('stateDir', () => stateDirFrom({ env, home })),

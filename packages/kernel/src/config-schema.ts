@@ -73,18 +73,13 @@ interface SchemaNode {
 }
 
 interface SchemaFactory {
-  boolean(): SchemaNode
-  number(): SchemaNode
-  string(): SchemaNode
+  boolean(): SchemaNode; number(): SchemaNode; string(): SchemaNode
   union(values: readonly unknown[]): SchemaNode
   object(dict: Record<string, SchemaNode>): SchemaNode
 }
 
 /** 单次解析失败的证据（供日志/告警取证）。 */
-export interface SchemaAttempt {
-  anchor: string
-  reason: string
-}
+export interface SchemaAttempt { anchor: string; reason: string }
 
 /** schemastery 同步加载结果（`z` 为空 = 降级，source 说明走到哪条路）。 */
 export interface SchemasteryLoadResult {
