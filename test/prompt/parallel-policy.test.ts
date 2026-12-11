@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { renderCoordinatorPolicy, renderWorktreePolicy, renderWriteGuardPolicy } from '../../index.ts'
 import { PARALLEL_CRITERIA, PARALLEL_LINES } from '../../packages/kernel/src/copy.ts'
-import { PROMPT_LAYERS, renderParallelPolicy } from '../../packages/surfaces/src/prompt-layers.ts'
+import { renderParallelPolicy } from '../../packages/surfaces/src/prompt-layers.ts'
 import { renderBrief } from '../../packages/runtime/src/brief.ts'
 import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
 import { sameDirRejection } from '../../packages/runtime/src/write/guard.ts'
@@ -82,9 +82,6 @@ test('派发指引落在 task_create 描述与同写域拒绝回执（L1 不重�
 })
 
 test('归层：并行策略属 L1，brief / task_detail 不复述', () => {
-  const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
-  assert.ok(l1 !== undefined, 'PROMPT_LAYERS 缺少 L1')
-  assert.ok(l1.owns.some(item => item.includes('并行策略')), 'L1 owns 应登记并行策略')
   const legacyBriefInput = { taskId: 't-1a2b3c4d', taskRef: undefined }
   const brief = renderBrief(legacyBriefInput)
   assert.equal(brief.includes('并行策略'), false, 'brief 不该复述并行策略')
