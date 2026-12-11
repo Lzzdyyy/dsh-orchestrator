@@ -3,7 +3,12 @@
 // 插件只做 create / edit / complete / clear（+ 只读 get 做镜像与降级）。`task_create.goalRounds`（默认 0）
 // >0 时 create 带 `maxGoalRounds` 并保持 armed，由宿主 dsh-goal-round-driver 续轮；=0 时 create 后立刻 disarm
 // （与 P2-2 之前完全一致）。轮次真源是平台 goal，台账只存只读镜像；能力缺失时所有钩子静默 no-op。
+//
+// 形状真源：平台 goal 视图与台账镜像用 zod schema（`GoalViewSchema` / `GoalMirrorSchema`），字段一律按
+// unknown 收窄（平台对象允许缺字段）；轮次预算、事件载荷同样由 schema 归一。函数端口（goal 服务 / agent
+// 注册表）用 `z.custom` 只判「对象且方法确实是函数」，保持原引用（方法可能依赖 this）。
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { getTask, setTaskGoalState } from './ledger.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { messageFieldOf, recordOf } from '../../kernel/src/util.ts'
@@ -19,36 +24,51 @@ const noop = () => {}
 const MAX_OBJECTIVE_CHARS = 2000
 
 /** goal 服务的最小形状：方法按名字动态取（能力缺失时静默降级）。 */
-export interface GoalService {
-  [name: string]: unknown
-}
+export type GoalService = Record<string, unknown>
 
-/** 台账镜像的形状（面板/台账读这些字段）。 */
-export interface GoalMirror {
-  id: unknown
-  revision: unknown
-  objective: unknown
-  phase: unknown
-  activation: unknown
-  roundsStarted: unknown
-  maxGoalRounds: unknown
-  updatedAt: unknown
-  [key: string]: unknown
-}
+const ServiceSchema = z.custom<GoalService>(value => value !== null && typeof value === 'object')
+const ThunkSchema = z.custom<() => unknown>(value => typeof value === 'function')
+const GoalMethodSchema = z.custom<(agent: unknown, ...args: unknown[]) => unknown>(value => typeof value === 'function')
+/** 平台 goal 视图（zod 真源；字段按 unknown 收窄，平台对象允许缺字段）。 */
+const GoalViewSchema = z.looseObject({
+  id: z.unknown().optional(),
+  revision: z.unknown().optional(),
+  objective: z.unknown().optional(),
+  phase: z.unknown().optional(),
+  activation: z.unknown().optional(),
+  roundsStarted: z.unknown().optional(),
+  maxGoalRounds: z.unknown().optional(),
+  updatedAt: z.unknown().optional(),
+})
+export type GoalView = z.infer<typeof GoalViewSchema>
 
-/** 平台 goal 视图（只读镜像；字段按 unknown 收窄，平台对象允许缺字段）。 */
-export type GoalView = Partial<GoalMirror>
+/** 台账镜像（zod 真源；面板/台账读这些字段，其余原样保留）。 */
+const GoalMirrorSchema = z.looseObject({
+  id: z.unknown(),
+  revision: z.unknown(),
+  objective: z.unknown(),
+  phase: z.unknown(),
+  activation: z.unknown(),
+  roundsStarted: z.unknown(),
+  maxGoalRounds: z.unknown(),
+  updatedAt: z.unknown(),
+})
+export type GoalMirror = z.infer<typeof GoalMirrorSchema>
 
 /** 一条 goal 引用的最小形状（edit/complete/clear 的入参）。 */
-export type GoalRef = Pick<GoalMirror, 'id' | 'revision'>
-
-/** 动态取到的方法（服务本身保证调用方已确认能力齐全）。 */
-type GoalMethod = (agent: unknown, ...args: unknown[]) => unknown
+const GoalRefSchema = z.object({ id: z.unknown().optional(), revision: z.unknown().optional() })
+export type GoalRef = z.infer<typeof GoalRefSchema>
 
 /** 一个已登记的 live agent（只读 `id`）。 */
-export interface AgentLike {
-  id?: unknown
-}
+const AgentLikeSchema = z.looseObject({ id: z.unknown().optional() })
+export type AgentLike = z.infer<typeof AgentLikeSchema>
+
+/** goal 事件载荷（zod 真源）。 */
+const GoalEventSchema = z.object({
+  taskId: z.string().nullable().optional(),
+  sessionId: z.unknown().optional(),
+  detail: z.record(z.string(), z.unknown()),
+})
 
 /** `createGoalBridge` 的装配参数。 */
 export interface GoalBridgeOptions {
@@ -62,16 +82,19 @@ export interface GoalBridgeOptions {
   now?: () => number
 }
 
+/** 轮次预算的取值域：只认 0–50 的整数（越界/小数/非数一律 undefined）。 */
+const GoalRoundsSchema = z.number().int().min(0).max(GOAL_ROUNDS_MAX)
+
 /** 归一化轮次预算：缺省 → 0；只认 0–50 的整数；其余返回 undefined，由调用方明确报错（不静默降级成 0）。 */
 export function normalizeGoalRounds(value: unknown): number | undefined {
   if (value === undefined || value === null) return GOAL_ROUNDS_DEFAULT
-  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) return undefined
-  return value >= 0 && value <= GOAL_ROUNDS_MAX ? value : undefined
+  const parsed = GoalRoundsSchema.safeParse(value)
+  return parsed.success ? parsed.data : undefined
 }
 
 /** 列出一个 goals 服务缺哪些方法；服务本身缺失时返回全部。 */
 export function missingGoalMethods(goals: unknown): string[] {
-  const source: Record<string, unknown> = goals !== null && typeof goals === 'object' ? goals as Record<string, unknown> : {}
+  const source = z.record(z.string(), z.unknown()).catch({}).parse(goals)
   return GOAL_CAPABILITY_METHODS.filter(name => typeof source[name] !== 'function')
 }
 
@@ -87,8 +110,8 @@ export function objectiveForMessage(base: unknown, message: unknown, max = MAX_O
 /** 只保留面板/台账需要的字段，避免把平台对象或大段内部结构写进 SQLite。 */
 export function goalStateOf(view: unknown, extra: Record<string, unknown> = {}): GoalMirror | null {
   if (view === undefined || view === null) return null
-  const current = recordOf(view) ?? {}
-  return {
+  const current = GoalViewSchema.catch({}).parse(view)
+  return GoalMirrorSchema.parse({
     id: current.id ?? null,
     revision: current.revision ?? null,
     objective: current.objective ?? '',
@@ -98,13 +121,9 @@ export function goalStateOf(view: unknown, extra: Record<string, unknown> = {}):
     maxGoalRounds: current.maxGoalRounds ?? null,
     updatedAt: current.updatedAt ?? null,
     ...extra,
-  }
+  })
 }
 
-/**
- * 子会话 goal 桥：attach（派发后）/ update（续派后）/ complete / clear / stateOf（只读镜像）。
- * 所有平台调用都吞错并只 warn 一次同类错误；能力缺失时完全静默。
- */
 /** goal 桥对外的能力面（装配层与工具层按此调用）。 */
 export interface GoalBridge {
   available: () => boolean
@@ -118,33 +137,40 @@ export interface GoalBridge {
   stateOf: (taskId: string | null | undefined, sessionId: unknown) => Record<string, unknown> | GoalMirror | null
 }
 
+/**
+ * 子会话 goal 桥：attach（派发后）/ update（续派后）/ complete / clear / stateOf（只读镜像）。
+ * 所有平台调用都吞错并只 warn 一次同类错误；能力缺失时完全静默。
+ */
 export function createGoalBridge({
   db, goals, agents, onAgentCreated, onWarn = noop, onEvent = noop, waitMs = 3000, now = Date.now,
 }: GoalBridgeOptions = {}): GoalBridge {
   const warned = new Set<string>()
   const waiters = new Map<string, Set<(agent: unknown) => void>>()
+  // 服务按名字动态取方法（能力缺失由 available 判定）；保留宿主给的同一个对象，方法可能依赖 this。
   const service = (): GoalService | undefined => {
     try {
-      const resolved = typeof goals === 'function' ? (goals as () => unknown)() : goals
-      return resolved !== null && typeof resolved === 'object' ? resolved as GoalService : undefined
+      const read = ThunkSchema.safeParse(goals)
+      const parsed = ServiceSchema.safeParse(read.success ? read.data() : goals)
+      return parsed.success ? parsed.data : undefined
     } catch {
       return undefined
     }
   }
   const available = (): boolean => missingGoalMethods(service()).length === 0
-  const method = (name: string): GoalMethod => {
+  const method = (name: string): ((agent: unknown, ...args: unknown[]) => unknown) => {
     const current = service()
-    const fn = current?.[name]
-    if (typeof fn !== 'function') return () => undefined
-    return (fn as GoalMethod).bind(current)
+    const fn = GoalMethodSchema.safeParse(current?.[name])
+    return fn.success ? fn.data.bind(current) : () => undefined
   }
   const agentOf = (sessionId: unknown): unknown => {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     try {
-      const registry = typeof agents === 'function' ? (agents as () => unknown)() : agents
-      if (registry === null || typeof registry !== 'object') return undefined
-      const get = (registry as { get?: unknown }).get
-      return typeof get === 'function' ? (get as (id: string) => unknown).call(registry, sessionId) : undefined
+      const read = ThunkSchema.safeParse(agents)
+      const registry = ServiceSchema.safeParse(read.success ? read.data() : agents)
+      if (!registry.success) return undefined
+      // 注册表可能是类实例（get 在原型上）：call 回原对象，别让 this 变成副本。
+      const get = GoalMethodSchema.safeParse(recordOf(registry.data)?.get)
+      return get.success ? get.data.call(registry.data, sessionId) : undefined
     } catch {
       return undefined
     }
@@ -183,8 +209,9 @@ export function createGoalBridge({
   if (typeof onAgentCreated === 'function') {
     try {
       onAgentCreated(agent => {
-        const id = agent !== null && typeof agent === 'object' ? (agent as AgentLike).id : undefined
-        if (typeof id !== 'string') return
+        const parsed = AgentLikeSchema.safeParse(agent)
+        if (!parsed.success || typeof parsed.data.id !== 'string') return
+        const id = parsed.data.id
         const pending = waiters.get(id)
         if (pending === undefined) return
         waiters.delete(id)
@@ -195,7 +222,7 @@ export function createGoalBridge({
 
   const refOf = (view: unknown): GoalRef => {
     const current = recordOf(view) ?? {}
-    return { id: current.id, revision: current.revision }
+    return GoalRefSchema.parse({ id: current.id, revision: current.revision })
   }
   const mirror = (taskId: string | null | undefined, state: unknown): void => {
     if (db === undefined || taskId === undefined || taskId === null) return
@@ -207,7 +234,7 @@ export function createGoalBridge({
     return state
   }
   const emit = (event: string, taskId: string | null | undefined, sessionId: unknown, detail: Record<string, unknown> = {}): void => {
-    try { onEvent(event, { taskId, sessionId, detail }) } catch { /* 审计事件失败不能外溢 */ }
+    try { onEvent(event, GoalEventSchema.parse({ taskId, sessionId, detail })) } catch { /* 审计事件失败不能外溢 */ }
   }
   const previousState = (taskId: string | null | undefined): Record<string, unknown> | null => {
     if (db === undefined || taskId === undefined || taskId === null) return null

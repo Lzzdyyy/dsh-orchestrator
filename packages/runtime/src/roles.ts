@@ -8,7 +8,7 @@
 // 纪律：所有语义逐字保持——尤其是 `resolveWorkerOf` 的 `!== undefined` 判定（显式 `worker:null` 是
 // 「给了但形状不对」，要交给派发期报 INVALID_WORKER，不能当成「没传」静默回落到角色默认路由）。
 import { parseRoles } from '../../kernel/src/role-facts.ts'
-import type { RoleRow } from './builtin-roles.ts'
+import { parseRows, type RoleRow } from './builtin-roles.ts'
 import { messageOf, recordOf } from '../../kernel/src/util.ts'
 
 // 只缓存最近一次配置串：config.roles 变了（字符串不同）就重新解析。
@@ -18,26 +18,23 @@ let cachedRoles: RoleRow[] = []
 /** 当前生效的角色表（`config.roles` 的解析结果）。没配 = 空数组。 */
 export function rolesOf(config: unknown): RoleRow[] {
   const value = recordOf(config)?.roles
-  // 已解析数组（index.js 传入的运行时视图）：直接给，不缓存——保存后调用方给的就是新数组。
-  if (Array.isArray(value)) return value as RoleRow[]
-  const text = value
-  if (text === cachedText) return cachedRoles
-  cachedRoles = parseRoles(text)
-  cachedText = typeof text === 'string' ? text : undefined
+  // 已解析数组（index.js 传入的运行时视图）：按角色行 schema 收窄后直接给，不缓存——保存后调用方给的就是新数组。
+  if (Array.isArray(value)) return parseRows(value)
+  if (value === cachedText) return cachedRoles
+  cachedRoles = parseRoles(value)
+  cachedText = typeof value === 'string' ? value : undefined
   return cachedRoles
 }
 
 /** 按 id 查角色；没有这个角色（或没配角色）返回 undefined。 */
 export function findRole(config: unknown, id: unknown): RoleRow | undefined {
   const wanted = typeof id === 'string' ? id.trim() : ''
-  if (wanted === '') return undefined
-  return rolesOf(config).find(role => role.id === wanted)
+  return wanted === '' ? undefined : rolesOf(config).find(role => role.id === wanted)
 }
 
 /** 任务 brief 里的角色快照（W1 职责段用）：配置后来改删不影响存量任务。 */
 export function roleOfTask(task: unknown): { name?: unknown; responsibility?: unknown; id?: unknown } | undefined {
-  const role = recordOf(recordOf(task)?.brief)?.role
-  return recordOf(role)
+  return recordOf(recordOf(recordOf(task)?.brief)?.role)
 }
 
 /** 派发期的默认路由：显式 worker 永远优先，没给（undefined）才用角色的默认路由。 */
@@ -50,22 +47,12 @@ export function resolveWorkerOf(task: unknown): unknown {
 }
 
 /**
- * 角色表的序列化（`config.roles` 的字符串表示）：形状与 `parseRoles` 的读入口径对齐，
- * 只写 id/name/responsibility/worker/sandbox/gate 六个键，多余字段不落盘。
+ * 角色表的序列化（`config.roles` 的字符串表示）：与 `parseRoles` 的读入口径对齐，
+ * 只写 id/name/responsibility/worker/sandbox/gate 六个键（形状真源是 `RoleRowSchema`），多余字段不落盘。
  */
 function serializeRoles(roles: unknown): string {
-  if (!Array.isArray(roles) || roles.length === 0) return ''
-  return JSON.stringify(roles.map(role => {
-    const record = recordOf(role) ?? {}
-    return {
-      id: record.id,
-      name: record.name,
-      responsibility: record.responsibility,
-      ...(record.worker === undefined ? {} : { worker: record.worker }),
-      ...(record.sandbox === undefined ? {} : { sandbox: record.sandbox }),
-      ...(record.gate === undefined ? {} : { gate: record.gate }),
-    }
-  }))
+  const table = parseRows(roles)
+  return table.length === 0 ? '' : JSON.stringify(table)
 }
 
 /** 宿主 `configEditor` 的最小结构化类型（本模块只用到 `edit`）。 */

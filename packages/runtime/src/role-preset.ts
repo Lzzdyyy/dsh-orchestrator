@@ -12,6 +12,10 @@
 //      明写「调用方不得在 Host row 自己的激活里跑」。
 //   3. 撤回只能用 `register()` 返回的 disposer：宿主没有 `unregister(id)` 方法（`src/pack/preset-registry.js`
 //      的 `hostIds()` / `unregister(id)` 因此不能复用，这里是新的窄封装）。
+//
+// 形状真源：宿主预设定义 / 插件行 / 注册回执都是 zod schema；角色行与宿主服务的边界由 schema 收窄，
+// 错误码只在薄映射里给出（`ROLE_PRESET_INCOMPLETE` / `ROLE_RESPONSIBILITY_TEMPLATE`，与旧口径一致）。
+import { z } from 'zod'
 import { EXIT_PLAN_MODE_DENIAL, PLAN_PHASE_LINES } from '../../kernel/src/copy.ts'
 import { messageOf, recordOf } from '../../kernel/src/util.ts'
 
@@ -21,24 +25,30 @@ export const ROLE_PRESET_ORDER = 82
 /** 角色预设 id = 固定前缀 + 角色 id（前缀避让静态预设与能力包预设，撞名会被宿主判 Duplicate）。 */
 export const rolePresetId = (roleId: string): string => `dsh-orchestrator-role-${roleId}`
 
-/** 角色预设定义（`agentPresets.register()` 的入参形状里本模块用到的字段）。 */
-export interface RolePresetDefinition {
-  id: string
-  name: string
-  description: string
-  order: number
-  plugins: PresetPlugin[]
-}
+/** 预设里的一行插件（zod 真源：本模块写出过的字段）。 */
+const PresetPluginSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  config: z.unknown().optional(),
+  group: z.boolean().optional(),
+  isolate: z.object({
+    planMode: z.boolean().optional(),
+    compaction: z.boolean().optional(),
+    toolResultPruner: z.boolean().optional(),
+  }).optional(),
+  disabled: z.boolean().optional(),
+})
+export type PresetPlugin = z.infer<typeof PresetPluginSchema>
 
-/** 预设里的一行插件（只声明本模块写出过的字段）。 */
-export interface PresetPlugin {
-  id: string
-  name: string
-  config?: unknown
-  group?: boolean
-  isolate?: { planMode?: boolean, compaction?: boolean, toolResultPruner?: boolean }
-  disabled?: boolean
-}
+/** 角色预设定义（zod 真源：`agentPresets.register()` 入参里本模块用到的字段）。 */
+const RolePresetDefinitionSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string(),
+  order: z.number(),
+  plugins: z.array(PresetPluginSchema),
+})
+export type RolePresetDefinition = z.infer<typeof RolePresetDefinitionSchema>
 
 /** worker 预设的 persona 身份句（`cordis.patch.yml` worker 预设逐字）。 */
 const WORKER_IDENTITY = '你是 dsh-orchestrator 的任务执行者，在目标目录里按目标与验收完成最小必要的改动，并用 task_report 回报。'
@@ -72,6 +82,20 @@ const WORKER_KEEP_TOOLS: readonly string[] = Object.freeze(['context', 'task_det
 /** worker 预设只挂「通用编码行为」这一组随包技能（编排指引是协调者专属）。 */
 const WORKER_SKILLS: readonly string[] = Object.freeze(['karpathy-guidelines', 'plan-protocol', 'refactor'])
 
+/** 角色行里预设需要的三列（zod 真源；非字符串与首尾空白由 schema 收窄）。 */
+const RolePresetSourceSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  responsibility: z.string().trim().min(1),
+})
+
+/** 职责禁插值花括号：persona prefix 是严格插值模板，`{{…}}` 会让渲染失败，保存/注册前就拒。 */
+const BraceFreeSchema = z.string().refine(value => !value.includes('{{') && !value.includes('}}'), {
+  error: '职责含 {{ 或 }}：persona prefix 是严格插值模板，请去掉花括号',
+})
+
+const presetError = (message: string, code: string): Error => Object.assign(new Error(message), { code })
+
 /**
  * 生成角色预设定义（`agentPresets.register()` 的入参形状）。
  *
@@ -83,19 +107,13 @@ export function buildRolePresetDefinition(
   role: unknown,
   { platform = process.platform }: { platform?: string } = {},
 ): RolePresetDefinition {
-  const record = role !== null && typeof role === 'object' ? role as Record<string, unknown> : undefined
-  const id = typeof record?.id === 'string' ? record.id.trim() : ''
-  const name = typeof record?.name === 'string' ? record.name.trim() : ''
-  const responsibility = typeof record?.responsibility === 'string' ? record.responsibility.trim() : ''
-  if (id === '' || name === '' || responsibility === '') {
-    throw Object.assign(new Error('角色预设需要非空的 id / name / responsibility'), { code: 'ROLE_PRESET_INCOMPLETE' })
-  }
-  // persona prefix 是模板、`{{…}}` 严格插值：职责里带花括号会让渲染失败，保存/注册前就拒。
-  if (responsibility.includes('{{') || responsibility.includes('}}')) {
-    throw Object.assign(new Error(`角色「${id}」的职责含 {{ 或 }}：persona prefix 是严格插值模板，请去掉花括号`), { code: 'ROLE_RESPONSIBILITY_TEMPLATE' })
-  }
+  const parsed = RolePresetSourceSchema.safeParse(role)
+  if (!parsed.success) throw presetError('角色预设需要非空的 id / name / responsibility', 'ROLE_PRESET_INCOMPLETE')
+  const { id, name, responsibility } = parsed.data
+  const braces = BraceFreeSchema.safeParse(responsibility)
+  if (!braces.success) throw presetError(`角色「${id}」的${String(braces.error.issues[0]?.message ?? '职责非法')}`, 'ROLE_RESPONSIBILITY_TEMPLATE')
   const windows = platform === 'win32'
-  return {
+  return RolePresetDefinitionSchema.parse({
     id: rolePresetId(id),
     name,
     description: responsibility,
@@ -151,22 +169,26 @@ export function buildRolePresetDefinition(
       { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
       { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
     ],
-  }
+  })
 }
 
-/** 宿主 agentPresets 服务：本模块只用到 `register()`。 */
+/** 宿主 agentPresets 服务（函数端口，本模块只用到 `register()`）。 */
 export interface RolePresetHost {
   register(definition: RolePresetDefinition): Promise<unknown> | unknown
 }
 
-/** 注册结果（`ok:true` 只代表宿主接收了注册请求，不代表预设挂载成功）。 */
-export interface PresetRegisterOutcome {
-  ok: boolean
-  id: string
-  error?: string
-}
+const RolePresetHostSchema = z.custom<RolePresetHost>(value => typeof recordOf(value)?.register === 'function')
 
-/** 角色预设注册器。 */
+/** 注册结果（zod 真源；`ok:true` 只代表宿主接收了注册请求，不代表预设挂载成功）。 */
+const PresetRegisterOutcomeSchema = z.object({
+  ok: z.boolean(),
+  id: z.string(),
+  error: z.string().optional(),
+})
+export type PresetRegisterOutcome = z.infer<typeof PresetRegisterOutcomeSchema>
+const outcomeOf = (value: unknown): PresetRegisterOutcome => PresetRegisterOutcomeSchema.parse(value)
+
+/** 角色预设注册器（函数端口）。 */
 export interface RolePresetRegistry {
   register(role: unknown): Promise<PresetRegisterOutcome>
   unregister(id: string): Promise<boolean>
@@ -184,6 +206,9 @@ export interface RolePresetRegistryOptions {
   log?: (event: string, fields?: { detail?: Record<string, unknown> }) => void
 }
 
+/** 角色 id 归一：sync 允许首尾空白（trim 后为空视为无 id）。 */
+const roleIdField = z.string().trim().catch('')
+
 /**
  * 角色预设的窄注册封装：注册（替换语义）/ 撤回（本进程自己的 disposer）/ 按角色 id 取预设 id。
  *
@@ -200,7 +225,8 @@ export function createRolePresetRegistry({
 
   const service = (): RolePresetHost | undefined => {
     try {
-      return agentPresets() ?? undefined
+      const parsed = RolePresetHostSchema.safeParse(agentPresets())
+      return parsed.success ? parsed.data : undefined
     } catch {
       return undefined
     }
@@ -232,9 +258,9 @@ export function createRolePresetRegistry({
     const definition = buildRolePresetDefinition(role)
     const id = definition.id
     const host = service()
-    if (host == null || typeof host.register !== 'function') {
+    if (host === undefined) {
       log('role.preset.unavailable', { detail: { id } })
-      return { ok: false, id, error: '宿主未提供 agentPresets 服务（运行时预设不可用）' }
+      return outcomeOf({ ok: false, id, error: '宿主未提供 agentPresets 服务（运行时预设不可用）' })
     }
     if (disposers.has(id)) await unregister(id)
     try {
@@ -242,12 +268,12 @@ export function createRolePresetRegistry({
       if (typeof dispose !== 'function') throw new Error('agentPresets.register() 未返回 unregister 函数')
       disposers.set(id, () => dispose())
       log('role.preset.register', { detail: { id } })
-      return { ok: true, id }
+      return outcomeOf({ ok: true, id })
     } catch (error) {
       const reason = messageOf(error)
       log('role.preset.register-failed', { detail: { id, error: reason } })
       onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${String(reason)}`)
-      return { ok: false, id, error: String(reason) }
+      return outcomeOf({ ok: false, id, error: String(reason) })
     }
   }
 
@@ -263,9 +289,8 @@ export function createRolePresetRegistry({
    */
   const sync = async (roles: unknown): Promise<void> => {
     const wanted = new Map<string, unknown>()
-    for (const role of Array.isArray(roles) ? roles : []) {
-      const rawId = recordOf(role)?.id
-      const id = typeof rawId === 'string' ? rawId.trim() : ''
+    for (const role of z.array(z.unknown()).catch([]).parse(roles)) {
+      const id = roleIdField.parse(recordOf(role)?.id)
       if (id !== '') wanted.set(rolePresetId(id), role)
     }
     for (const id of [...disposers.keys()]) {
@@ -297,9 +322,10 @@ export function createRolePresetRegistry({
     },
     /** 本进程已注册的角色 → 预设 id；没注册返回 undefined（派发期回落 worker 预设）。 */
     presetIdOf: (roleId: unknown) => {
-      if (typeof roleId !== 'string' || roleId === '') return undefined
-      const id = rolePresetId(roleId)
-      return disposers.has(id) ? id : undefined
+      const id = z.string().min(1).catch('').parse(roleId)
+      if (id === '') return undefined
+      const presetId = rolePresetId(id)
+      return disposers.has(presetId) ? presetId : undefined
     },
     isRegistered: id => disposers.has(id),
   }
