@@ -7,18 +7,7 @@ import type { TaskStatus } from '../../../kernel/src/status-facts.ts'
 // 版本 B《ID 出口网关》：引用 token 的生成（本模块只单向依赖它，它不 import 本模块）。
 import { ensureTaskRef } from '../../../kernel/src/task/ref.ts'
 import { ensureArtifactDirectory } from '../artifact/store.ts'
-import { getTask, type BriefSnapshot, type Task } from './tasks.ts'
-
-/** 隔离请求/结果快照（path/branch/repoRoot/base/mode/source/state）。 */
-export interface WorktreeSnapshot {
-  path?: string | null
-  branch?: string | null
-  repoRoot?: string | null
-  base?: string | null
-  mode?: string | null
-  source?: string | null
-  state?: string | null
-}
+import { getTask, type BriefSnapshot, type Task, type WorktreeSnapshot } from './tasks.ts'
 
 /** 可选关联官方 Team 板任务（revision = 创建时读到的 CAS 基线）。 */
 export interface TeamTaskInput {
@@ -73,10 +62,9 @@ export function createTask(db: DatabaseSync, {
 }: TaskCreateOptions = {} as TaskCreateOptions): Task | undefined {
   const now = Date.now()
   const id = `t-${randomUUID().slice(0, 8)}`
-  const plan = planFirst === true
   const initialPlanState = typeof planState === 'string' && planState !== ''
     ? planState
-    : (plan ? 'planning' : 'none')
+    : (planFirst ? 'planning' : 'none')
   const wt: WorktreeSnapshot = worktree !== null && typeof worktree === 'object' ? worktree : {}
   const team = teamTask !== null && teamTask !== undefined && typeof teamTask === 'object' && typeof teamTask.id === 'string' && teamTask.id !== ''
     ? {
@@ -98,11 +86,11 @@ export function createTask(db: DatabaseSync, {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         id, String(brief.title), String(brief.goal), JSON.stringify(brief), status,
-        String(coordinatorSession ?? ''), targetDir ?? null, readOnly === true ? 1 : 0, retryOf ?? null,
+        String(coordinatorSession ?? ''), targetDir ?? null, readOnly ? 1 : 0, retryOf ?? null,
         JSON.stringify(Array.isArray(dependsOn) ? dependsOn : []), groupId ?? null,
         JSON.stringify(Array.isArray(writeScopes) ? writeScopes : []),
         Number.isFinite(priority) ? Math.trunc(priority) : 0,
-        plan ? 1 : 0, initialPlanState, access === 'full' ? 'full' : null,
+        planFirst ? 1 : 0, initialPlanState, access ?? null,
         wt.path ?? null, wt.branch ?? null, wt.repoRoot ?? null, wt.base ?? null,
         wt.mode ?? null, wt.source ?? null, wt.state ?? null,
         Number.isFinite(goalRounds) && goalRounds > 0 ? Math.trunc(goalRounds) : 0,

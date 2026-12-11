@@ -9,7 +9,7 @@ import { normalizeFailureRecord, parseFailureRecord } from '../failure-record.ts
 // 版本 B《ID 出口网关》：引用 token 的生成/回填/墓碑（本模块只单向依赖它，它不 import 本模块）。
 import { ensureTaskRef, retireTaskRef } from '../../../kernel/src/task/ref.ts'
 // 台账 JSON 列统一走可读回落：坏 JSON / null 一律 undefined，读取路径不抛错。
-import { parseJsonValue } from '../../../kernel/src/util.ts'
+import { parseJsonValue, pathOf } from '../../../kernel/src/util.ts'
 import {
   finiteNumber, flagOf, nonEmptyText, nullableNumber, nullableText, numberOf, textOf,
 } from '../../../kernel/src/row.ts'
@@ -196,14 +196,12 @@ export interface Task extends Omit<TaskRow, 'read_only' | 'plan_first' | 'plan_s
 /** 状态列由状态机写入；旧库/手改值仍原样保留（只做类型收窄，不做运行时归一）。 */
 const statusOf = (value: SQLOutputValue | undefined): TaskStatus => value as TaskStatus
 
-const planStateOf = (value: SQLOutputValue | undefined): PlanState =>
-  (typeof value === 'string' && value !== '' ? value : 'none') as PlanState
+const defaulted = <T extends string>(fallback: T) => (value: SQLOutputValue | undefined): T =>
+  (typeof value === 'string' && value !== '' ? value : fallback) as T
 
-const worktreeStateOf = (value: SQLOutputValue | undefined): WorktreeState =>
-  (typeof value === 'string' && value !== '' ? value : 'none') as WorktreeState
-
-const worktreeSourceOf = (value: SQLOutputValue | undefined): WorktreeSource =>
-  (typeof value === 'string' && value !== '' ? value : 'default') as WorktreeSource
+const planStateOf = defaulted<PlanState>('none')
+const worktreeStateOf = defaulted<WorktreeState>('none')
+const worktreeSourceOf = defaulted<WorktreeSource>('default')
 
 // ── JSON 列的形状（zod 真源） ────────────────────────────────────────────────
 //
@@ -364,10 +362,9 @@ export function findTaskBySession(
   { status }: { status?: string } = {},
 ): Task | undefined {
   if (sessionId === null || sessionId === undefined || sessionId === '') return undefined
-  const row = status === undefined
-    ? db.prepare(`${TASK_SELECT} WHERE t.session_id = ? ORDER BY t.updated_at DESC, t.rowid DESC LIMIT 1`).get(String(sessionId))
-    : db.prepare(`${TASK_SELECT} WHERE t.session_id = ? AND t.status = ? ORDER BY t.updated_at DESC, t.rowid DESC LIMIT 1`).get(String(sessionId), status)
-  return taskOf(row)
+  const where = status === undefined ? '' : ' AND t.status = ?'
+  const args = status === undefined ? [String(sessionId)] : [String(sessionId), status]
+  return taskOf(db.prepare(`${TASK_SELECT} WHERE t.session_id = ?${where} ORDER BY t.updated_at DESC, t.rowid DESC LIMIT 1`).get(...args))
 }
 
 // 活跃状态写进 SQL 时由常量生成，不再手抄字面量（0.19.x 这里有两处硬编码，新增状态必漏）。
@@ -608,23 +605,21 @@ function transitionImpl(db: DatabaseSync, id: string, to: TaskStatus, patch: Tra
   if (task === undefined) throw new Error(`任务不存在：${id}`)
   nextStatus(task.status, to)
   const now = Date.now()
-  const sets = ['status = ?', 'updated_at = ?', 'last_event_at = ?', 'progress_count = 0', 'stall_notified_at = NULL']
-  const values: SQLInputValue[] = [to, now, now]
+  const set = ['status = ?', 'progress_count = 0', 'stall_notified_at = NULL']
+  const values: SQLInputValue[] = [to]
   // delivered 超时计时从「本次交付」起算：追问后再交付会重写时间，不会被旧交付时间提前收掉。
-  if (to === 'delivered') { sets.push('delivered_at = ?'); values.push(now) }
+  if (to === 'delivered') { set.push('delivered_at = ?'); values.push(now) }
   const planNext = nextPlanStateOnTransition(task, to)
-  if (planNext !== undefined) { sets.push('plan_state = ?'); values.push(planNext) }
-  if (Object.hasOwn(patch, 'sessionId')) { sets.push('session_id = ?'); values.push(patch.sessionId ?? null) }
-  if (Object.hasOwn(patch, 'target')) { sets.push('target = ?'); values.push(patch.target ?? null) }
-  if (Object.hasOwn(patch, 'error')) { sets.push('error = ?'); values.push(patch.error ?? null) }
-  if (Object.hasOwn(patch, 'closeReason')) { sets.push('close_reason = ?'); values.push(patch.closeReason ?? null) }
+  if (planNext !== undefined) { set.push('plan_state = ?'); values.push(planNext) }
+  if (Object.hasOwn(patch, 'sessionId')) { set.push('session_id = ?'); values.push(patch.sessionId ?? null) }
+  if (Object.hasOwn(patch, 'target')) { set.push('target = ?'); values.push(patch.target ?? null) }
+  if (Object.hasOwn(patch, 'error')) { set.push('error = ?'); values.push(patch.error ?? null) }
+  if (Object.hasOwn(patch, 'closeReason')) { set.push('close_reason = ?'); values.push(patch.closeReason ?? null) }
   // v0.24：结算落最近一次 stopReason（resume 判定与面板文案要用）；不传则不动这一列。
-  if (Object.hasOwn(patch, 'lastStopReason')) { sets.push('last_stop_reason = ?'); values.push(patch.lastStopReason ?? null) }
-  values.push(id)
-  db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...values)
+  if (Object.hasOwn(patch, 'lastStopReason')) { set.push('last_stop_reason = ?'); values.push(patch.lastStopReason ?? null) }
   // 观察者失败绝不能影响迁移本身（日志/事件是旁路）；放在落库之后，订阅方能读到新行。
   // 重读一次拿到迁移后的行（payload 里的 sessionId 可能就在这次 patch 里写入）——返回值也复用它。
-  const updated = getTask(db, id)
+  const updated = updateTaskRow(db, id, { set, values, touch: 'both', now })
   // 按台账实例取：该 db 上显式注册的观察者优先，否则用兼容的默认观察者。
   const observer = transitionObservers.has(db) ? transitionObservers.get(db) : defaultTransitionObserver
   if (observer !== null && observer !== undefined) {
@@ -663,12 +658,6 @@ export function transitionDynamic(db: DatabaseSync, id: string, to: TaskStatus, 
  *  同一任务多次回报按 path 合并：不同路径保留，同路径后报覆盖；总数上限 50，避免无限增长。 */
 export const MAX_TASK_ARTIFACTS = 50
 
-const artifactPathOf = (item: unknown): string | null => {
-  if (item === null || typeof item !== 'object') return null
-  const path = (item as { path?: unknown }).path
-  return typeof path === 'string' && path !== '' ? path : null
-}
-
 /**
  * 按 path 合并 + 截断。`position:'back'`（默认）= 首次出现位置优先、同路径新值覆盖（显式回报）；
  * `position:'front'` = 新条目排前（阶段快照），同路径仍取 current 的值——两者都必须逐字保持。
@@ -682,7 +671,7 @@ function mergeArtifacts(
   const byPath = new Map<string, TaskArtifact>()
   const feed = (items: unknown): void => {
     for (const item of Array.isArray(items) ? items : []) {
-      const path = artifactPathOf(item)
+      const path = pathOf(item)
       if (path === null) continue
       if (!byPath.has(path)) order.push(path)
       byPath.set(path, item as TaskArtifact)
@@ -805,14 +794,19 @@ export function setTaskPlanPath(db: DatabaseSync, id: string, planPath: string):
   return updateTaskRow(db, id, { set: ['plan_path = ?'], values: [String(planPath)], touch: 'updated' })
 }
 
-/** `setTaskWorktree` 可写的隔离快照字段（只允许这几个键，避免调用方拼错列名）。 */
-export interface TaskWorktreePatch {
+/** 隔离请求/结果快照（path/branch/repoRoot/base/mode/source/state）；创建入参与派发补写共用同一字段表。 */
+export interface WorktreeSnapshot {
   path?: string | null
   branch?: string | null
   repoRoot?: string | null
   base?: string | null
   mode?: string | null
   source?: string | null
+  state?: string | null
+}
+
+/** `setTaskWorktree` 可写的隔离快照字段（只允许这几个键，避免调用方拼错列名）。 */
+export interface TaskWorktreePatch extends WorktreeSnapshot {
   state?: WorktreeState | null
   targetDir?: string | null
 }
