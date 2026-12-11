@@ -166,6 +166,73 @@ test('git 并发锁：index.lock File exists → GIT_INDEX_LOCKED，可等待/�
 
 // ---- 判定矩阵（#3–#13） ------------------------------------------------------------
 
+test('宿主写授权失败：命令未启动，保留环境审计且不发权限升级通知', () => {
+  const error = String.raw`SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\Users\example\work). The command did not run.`
+  const logs = [], failures = [], notices = []
+  const watcher = createChildToolFailureWatcher({
+    taskOfAgent: () => ({ id: 't-acl', status: 'running' }),
+    logger: { log: (event, entry) => logs.push({ event, ...entry }) },
+    recordFailure: (_task, hit) => failures.push(hit),
+    notifier: { summary: (...args) => notices.push(args) },
+  })
+  const exec = execOf('pwsh', 'm-acl')
+  const wrapped = `sandbox-local: windows-acl workspace grant failed: Win32Error: ${error.replace('did not run.', 'did not run; check that the current user can change permissions on the workspace and temp directories, or run with danger-full-access.')}`
+  watcher.handle(exec, {
+    isError: true,
+    error: { message: wrapped, info: { name: 'SandboxPreparationError', code: 'SANDBOX_PREPARATION_FAILED' } },
+    content: [{ type: 'text', text: `Error: ${wrapped}` }],
+  })
+  watcher.handle(exec, {
+    isError: true,
+    error: { message: error, info: { name: 'HarnessError', code: 'WORKSPACE_ACL_GRANT_FAILED' } },
+    content: [],
+  })
+  watcher.handle(execOf('read', 'm-acl'), { isError: false, value: { content: error } })
+  watcher.handle(exec, shellResult({ exitCode: 2, stderr: 'assertion failed' }))
+  assert.equal(failures.length, 1, '实际非零退出不是宿主授权失败')
+  assert.equal(failures[0].kind, 'env')
+  assert.equal(failures[0].code, 'WORKSPACE_ACL_GRANT_FAILED')
+  assert.equal(failures[0].hostCode, 'SANDBOX_PREPARATION_FAILED')
+  assert.equal(failures[0].callId, exec.callId)
+  assert.equal(failures[0].category, 'environment')
+  assert.equal(failures[0].processStarted, false)
+  assert.equal('exitCode' in failures[0], false)
+  assert.equal(failures[0].retryable, false)
+  assert.equal(failures[0].action, 'inspect_acl_or_sandbox')
+  assert.equal(failures[0].head, error.replace(String.raw`C:\Users\example`, '~'))
+  assert.equal(logs[0].detail.processStarted, false)
+  assert.equal('exitCode' in logs[0].detail, false)
+  assert.equal(logs[0].detail.callId, exec.callId)
+  assert.equal(logs.length, 1, '同一工具调用的外层与底层错误只记一次')
+  assert.equal(notices.length, 0)
+
+  const anotherCall = { ...exec, callId: 'different-call' }
+  watcher.handle(anotherCall, { isError: true, error: { message: error }, content: [] })
+  assert.equal(logs.length, 2, '同样的证据不能压掉另一条调用')
+  assert.equal(logs[1].detail.code, 'WORKSPACE_ACL_GRANT_FAILED')
+  assert.equal(logs[1].detail.callId, anotherCall.callId)
+
+  const direct = {
+    isError: true,
+    error: { message: error, info: { name: 'HarnessError', code: 'WORKSPACE_ACL_GRANT_FAILED' } },
+    content: [],
+  }
+  watcher.handle({ ...exec, callId: undefined }, direct)
+  watcher.handle({ ...exec, callId: undefined }, direct)
+  assert.equal(logs.length, 4, '没有调用标识时不凭相同证据推断同一调用')
+  assert.equal('callId' in logs[2].detail, false)
+})
+
+test('宿主明确报告临时目录授权失败时，不归成工作区写授权失败', () => {
+  const detail = String.raw`Win32Error: SetNamedSecurityInfoW failed (Win32 5): grantWrite(C:\temp\dsh-private). The command did not run; check that the current user can change permissions on the workspace and temp directories, or run with danger-full-access.`
+  const text = `sandbox-local: windows-acl temp grant materialization failed and its cleanup also failed: ${detail}`
+  const hit = classifyToolFailure(execOf('pwsh', 'm-temp'), failedResult('SANDBOX_PREPARATION_FAILED', text))
+  assert.equal(hit.code, 'SANDBOX_PREPARATION_FAILED')
+  assert.equal(hit.action, 'fix_environment')
+  assert.match(hit.head, /temp grant materialization failed/)
+  assert.doesNotMatch(hit.head, /danger-full-access/)
+})
+
 test('判定矩阵：结构化 code / 文本兜底 / 沙箱事实 / 中断 / 无关失败各归其位', () => {
   const cases = [
     // #3 fs 写入被只读/工作区沙箱拒：结构化 code 优先。

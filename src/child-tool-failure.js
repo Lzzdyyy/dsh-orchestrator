@@ -46,6 +46,7 @@ const TOOL_FAILURE_TEXT_SCAN_MAX = 2000
 
 /** 去重表的软上限：超过就顺手清过期项，避免长跑进程无界增长。 */
 const TOOL_FAILURE_SEEN_MAX = 500
+const SANDBOX_PREPARATION_FAILED = 'SANDBOX_PREPARATION_FAILED'
 
 // 权限 / 审批被拒：结构化 code 命中即 denied（通知档）。
 export const DENIED_CODES = new Set([
@@ -59,7 +60,7 @@ export const DENIED_CODES = new Set([
 // 环境类：命令根本没跑起来（沙箱后端/宿主准备失败、工具缺上下文）——只写日志，不打扰协调者。
 export const ENV_CODES = new Set([
   'SANDBOX_UNAVAILABLE',            // 没有可用沙箱后端，拒绝无隔离执行（dsh-sandbox/src/index.ts:141-158）
-  'SANDBOX_PREPARATION_FAILED',     // 宿主准备失败（同上 :170）
+  SANDBOX_PREPARATION_FAILED,       // 宿主准备失败（同上 :170）
   'SANDBOX_INVALID_TEMP_ROOT',      // 临时目录落在工作区内（同上 :170）
   'SANDBOX_INVALID_ROOT',           // 根路径非法（dsh-sandbox/src/roots.ts:30）
   'TOOL_CONTEXT_UNAVAILABLE',       // 工具缺上下文（agent/session/服务）（dsh-tools/src/error-codes.ts:24）
@@ -76,6 +77,9 @@ const PERMISSION_TEXT = /permission denied|access is denied|operation not permit
 
 /** 环境词：命令/依赖/路径不存在（中文 Windows 的「找不到路径」也在此列）。 */
 const ENV_TEXT = /command not found|is not recognized as an internal or external command|\bENOENT\b|no such file or directory|找不到路径|无法识别/i
+const WORKSPACE_ACL_GRANT_FAILED = 'WORKSPACE_ACL_GRANT_FAILED'
+const WORKSPACE_ACL_TEXT = /(SetNamedSecurityInfoW failed \(Win32 \d+\): grantWrite\([^\r\n]+\)\. The command did not run)[.;]/i
+const TEMP_ACL_STEP = /sandbox-local: windows-acl temp grant materialization failed(?: and its cleanup also failed)?:/i
 
 /** git index 锁相关证据：并发锁、共享冲突、ACL/受限令牌拒绝分开判断。 */
 const GIT_INDEX_TEXT = /index\.lock/i
@@ -130,6 +134,28 @@ const firstNonEmptyLine = text => {
 export function failureHead(text, pattern) {
   const line = firstMatchingLine(text, pattern) ?? firstNonEmptyLine(text)
   return redactHomePath(line.replace(/\s+/g, ' ').trim()).slice(0, TOOL_FAILURE_HEAD_MAX)
+}
+
+/** 外层准备失败与底层工作区授权失败是同一宿主结果，不是两个命令。 */
+export function workspaceAclFailure(code, tool, text) {
+  const match = WORKSPACE_ACL_TEXT.exec(text)
+  if (TEMP_ACL_STEP.test(text)) return undefined
+  if (code !== WORKSPACE_ACL_GRANT_FAILED
+    && !(SHELL_TOOLS.has(tool) && (code == null || code === '' || code === SANDBOX_PREPARATION_FAILED)
+      && match !== null)) return undefined
+  return {
+    code: WORKSPACE_ACL_GRANT_FAILED,
+    ...(code === SANDBOX_PREPARATION_FAILED ? { hostCode: code } : {}),
+    category: 'environment',
+    retryable: false,
+    action: FAILURE_ACTIONS.INSPECT_ACL,
+    processStarted: false,
+    head: match === null ? failureHead(text, WORKSPACE_ACL_TEXT) : failureHead(`${match[1]}.`, WORKSPACE_ACL_TEXT),
+  }
+}
+
+export function failureCallId(value) {
+  return typeof value === 'string' && value.length <= 256 && /^[^\s\u0000-\u001f\u007f]+$/.test(value) ? value : undefined
 }
 
 const exitCodeOf = value => (typeof value?.exitCode === 'number' ? value.exitCode : undefined)
@@ -202,13 +228,15 @@ const envHit = ({ code, tool, text, exitCode, sandboxMode }) => ({
   tool,
   ...(exitCode === undefined ? {} : { exitCode }),
   ...(sandboxMode === undefined ? {} : { sandboxMode }),
-  head: failureHead(text, ENV_TEXT),
+  head: code === SANDBOX_PREPARATION_FAILED && TEMP_ACL_STEP.test(text)
+    ? failureHead(text.split(/(?<=The command did not run);/i, 1)[0], TEMP_ACL_STEP)
+    : failureHead(text, ENV_TEXT),
 })
 
 /**
  * 判定一次工具调用是否属于「权限 / 环境」失败。
  *
- * @returns `{ kind:'denied'|'env', code, category, retryable, action, tool, exitCode?, sandboxMode?, head }`，或 `undefined`（不是本功能范围）
+ * @returns `{ kind:'denied'|'env', code, category, retryable, action, tool, exitCode?, sandboxMode?, head, processStarted?, hostCode?, callId? }`，或 `undefined`
  */
 export function classifyToolFailure(exec, result) {
   const tool = typeof exec?.name === 'string' ? exec.name : ''
@@ -216,21 +244,26 @@ export function classifyToolFailure(exec, result) {
 
   if (result?.isError === true) {
     const code = typeof result?.error?.info?.code === 'string' ? result.error.info.code : undefined
+    const content = textBlocksOf(result.content).slice(0, TOOL_FAILURE_TEXT_SCAN_MAX)
+    const message = typeof result.error?.message === 'string' ? result.error.message.slice(0, TOOL_FAILURE_TEXT_SCAN_MAX) : ''
+    const acl = workspaceAclFailure(code, tool, [message, content].filter(Boolean).join('\n'))
+    if (acl !== undefined) {
+      const callId = failureCallId(exec.callId)
+      return { kind: 'env', tool, ...acl, ...(callId === undefined ? {} : { callId }) }
+    }
     if (code !== undefined) {
       if (INTERRUPT_CODES.has(code)) return undefined
       if (DENIED_CODES.has(code)) {
-        const text = textBlocksOf(result.content).slice(0, TOOL_FAILURE_TEXT_SCAN_MAX)
-        return deniedHit({ code, tool, text })
+        return deniedHit({ code, tool, text: content })
       }
       if (ENV_CODES.has(code)) {
-        const text = textBlocksOf(result.content).slice(0, TOOL_FAILURE_TEXT_SCAN_MAX)
-        return envHit({ code, tool, text })
+        return envHit({ code, tool, text: content || message })
       }
       // FS_NOT_FOUND / SEARCH_FAILED / FS_NOT_TEXT / WEB_* …：工具自身失败，不是权限/环境问题。
       return undefined
     }
     // 没有结构化身份（guard 以字符串拒绝等）：只能看正文。
-    const text = textBlocksOf(result.content).slice(0, TOOL_FAILURE_TEXT_SCAN_MAX)
+    const text = content
     if (PERMISSION_TEXT.test(text) || (GIT_INDEX_TEXT.test(text) && (GIT_LOCK_EXISTS_TEXT.test(text) || GIT_LOCK_BUSY_TEXT.test(text)))) {
       return deniedHit({ code: 'GUARD_TEXT_DENIED', tool, text })
     }
@@ -341,6 +374,7 @@ export function createChildToolFailureWatcher({
   }
   // 去重表：`taskId\0tool\0category` → { at, suppressed }。只在内存（进程重启后允许再报一次，与看门狗同口径）。
   const seen = new Map()
+  const aclCalls = new Set()
 
   const log = (event, fields) => {
     try { logger?.log?.(event, fields) } catch { /* 日志失败不影响监听 */ }
@@ -419,6 +453,12 @@ export function createChildToolFailureWatcher({
       if (task === undefined || task === null) return undefined
       const hit = classifyToolFailure(exec, result)
       if (hit === undefined) return undefined
+      if (hit.callId !== undefined) {
+        const call = JSON.stringify([task.id, agentId, hit.callId])
+        if (aclCalls.has(call)) return hit
+        aclCalls.add(call)
+        if (aclCalls.size > maxSeen) aclCalls.delete(aclCalls.values().next().value)
+      }
 
       log('subagent.tool.failure', {
         taskId: task.id,
@@ -430,7 +470,9 @@ export function createChildToolFailureWatcher({
           category: hit.category,
           retryable: hit.retryable,
           action: hit.action,
-          exitCode: hit.exitCode ?? null,
+          ...(hit.processStarted === false ? { processStarted: false } : { exitCode: hit.exitCode ?? null }),
+          ...(hit.hostCode === undefined ? {} : { hostCode: hit.hostCode }),
+          ...(hit.callId === undefined ? {} : { callId: hit.callId }),
           sandboxMode: hit.sandboxMode ?? null,
           taskStatus: task.status ?? null,
           head: hit.head,
@@ -467,7 +509,10 @@ export function createChildToolFailureWatcher({
     handle,
     /** 去重表大小（测试/排障用）。 */
     size: () => seen.size,
-    reset: () => seen.clear(),
+    reset: () => {
+      seen.clear()
+      aclCalls.clear()
+    },
     settings: { dedupeMs, maxSeen },
   }
 }

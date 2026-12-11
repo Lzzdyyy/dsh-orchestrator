@@ -2,7 +2,7 @@
 //
 // 为什么不直接存 classifyToolFailure 的 hit：`exitCode` / `sandboxMode` 是 watcher 的内部形态，
 // 落库与工具回执需要稳定、可版本化的字段；也不接受模型随手编的自由对象（只认明确信号）。
-import { TOOL_FAILURE_HEAD_MAX, redactHomePath } from './child-tool-failure.js'
+import { TOOL_FAILURE_HEAD_MAX, failureCallId, redactHomePath, workspaceAclFailure } from './child-tool-failure.js'
 import { text } from './util.js'
 
 const FAILURE_RECORD_VERSION = 1
@@ -64,15 +64,17 @@ export function normalizeFailureRecord(input, { now = Date.now(), kind, observed
   const rawKind = text(kind) || text(input.kind)
   const resolvedKind = FAILURE_KINDS.includes(rawKind) ? rawKind : 'reported'
   const tool = identifier(input.tool, 64)
-  const code = identifier(input.code, 80)
+  const evidence = firstText(input.head, input.message, input.evidence)
+  const inputCode = identifier(input.code, 80)
+  const acl = workspaceAclFailure(inputCode, tool, evidence)
+  const code = acl?.code ?? inputCode
   const rawCategory = identifier(input.category, 64)
-  const category = CATEGORY.test(rawCategory) ? rawCategory : ''
-  const action = FAILURE_ACTIONS.has(text(input.action)) ? text(input.action) : ''
+  const category = acl?.category ?? (CATEGORY.test(rawCategory) ? rawCategory : '')
+  const action = acl?.action ?? (FAILURE_ACTIONS.has(text(input.action)) ? text(input.action) : '')
   const rawExit = input.exit_code ?? input.exitCode
-  const exitCode = typeof rawExit === 'number' && Number.isFinite(rawExit) ? Math.trunc(rawExit) : undefined
-  const retryable = typeof input.retryable === 'boolean' ? input.retryable : undefined
-  const head = redactHomePath(firstText(input.head, input.message, input.evidence).replace(/\s+/g, ' ').trim())
-    .slice(0, TOOL_FAILURE_HEAD_MAX)
+  const exitCode = acl === undefined && typeof rawExit === 'number' && Number.isFinite(rawExit) ? Math.trunc(rawExit) : undefined
+  const retryable = acl?.retryable ?? (typeof input.retryable === 'boolean' ? input.retryable : undefined)
+  const head = acl?.head ?? redactHomePath(evidence.replace(/\s+/g, ' ').trim()).slice(0, TOOL_FAILURE_HEAD_MAX)
   const at = firstFinite(observedAt, input.observed_at, input.observedAt, Number.isFinite(now) ? now : undefined)
   const sandboxMode = identifier(input.sandbox_mode ?? input.sandboxMode, 48)
 
@@ -91,6 +93,13 @@ export function normalizeFailureRecord(input, { now = Date.now(), kind, observed
   if (at !== undefined && at > 0) record.observed_at = at
   if (exitCode !== undefined) record.exit_code = exitCode
   if (sandboxMode !== '') record.sandbox_mode = sandboxMode
+  if (acl !== undefined) {
+    record.process_started = false
+    const hostCode = acl.hostCode ?? input.host_code ?? input.hostCode
+    if (hostCode === 'SANDBOX_PREPARATION_FAILED') record.host_code = hostCode
+    const callId = failureCallId(input.call_id ?? input.callId)
+    if (callId !== undefined) record.call_id = callId
+  }
   return record
 }
 
@@ -109,7 +118,7 @@ export function parseFailureRecord(value) {
   }
 }
 
-/** 给 task_status / task_detail 的只读文本（一行结论 + 一行证据）。 */
+/** 给 task_status / task_detail 的只读文本：结论、可用的命令阶段和证据。 */
 export function failureRecordLines(record, { prefix } = {}) {
   if (record === null || record === undefined || typeof record !== 'object' || Array.isArray(record)) return []
   const tool = text(record.tool)
@@ -125,6 +134,13 @@ export function failureRecordLines(record, { prefix } = {}) {
 
   const title = text(prefix) || (record.kind === 'env' ? '上次环境失败' : '上次工具失败')
   const lines = [`${title}：${parts.join('｜')}`]
+  if (record.process_started === false) {
+    lines.push('工作区写授权准备失败，命令未启动。请有权限的人员检查工作区文件权限和沙箱配置，修复后按原请求权限重试。')
+    if (record.host_code) lines.push(`宿主错误码：${record.host_code}`)
+    if (record.call_id) lines.push(`工具调用：${record.call_id}`)
+  } else if (typeof record.exit_code === 'number') {
+    lines.push(`进程退出码：${record.exit_code}`)
+  }
   const head = text(record.head)
   if (head !== '') lines.push(`证据：${head}`)
   return lines

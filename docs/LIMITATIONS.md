@@ -118,10 +118,10 @@
 ## 平台 / 沙箱
 
 - `backend` 键已删除（P1-A）：派发只剩 subagent 一条路；老 profile 留着只会启动时给一条弃用警告。
-- rc.3 子会话沙箱根取父会话目录（平台缺陷）：插件给 target 登记可写根，但 Windows 上只对 harness 文件工具（read/write/edit）生效，`pwsh`/`bash` 写 target 仍被拒；`target` 不要用符号链接。
-- worker 不强制 chdir：`danger-full-access` 下模型给目标目录外的绝对路径仍可能写成功；硬约束只能调回 `workspace-write`。
+- **Windows 写沙箱准备失败**：DSH 0.2.3-alpha.4 在 `workspace-write` 下会在启动 PowerShell 前向实际工作区根申请写权限，即使只执行 `Get-Location`。看到 `SetNamedSecurityInfoW failed (Win32 5): grantWrite(...)` 且提示命令未运行时，不存在进程退出码。`writeScopes` 只声明并发写域；缩小它、换角色或给文件工具登记额外可写根，都不能修复根目录授权。
+- 宿主 `sandboxPolicy.resolve` 给出实际工作区根（0.2.3-alpha.4 优先取会话当前工作目录，旧版可取父会话目录）。额外写根在 Windows 上只对 Harness 文件工具生效；不要据一次 shell 准备失败推断 `read` 或 `apply_patch` 也失败。需要继续写时，请由工作区所有者针对报错路径使用宿主的 `diagnose-windows-sandbox-acl` 流程，核实后用原 `write` 模式复测。
 - 升级 DSH 后必须重跑 `docs/probes/*` 契约探针（平台入参形状变过 rc.1 → rc.3）。
-- **per-task 完整访问（`sandbox:'full'`）**：等于本会话 `sandbox/mode = danger-full-access`，`fs`/`pwsh`/`bash` 全部解封——**写权限等于模型能改的一切**，没有额外护栏。首回合窗口同样存在。平台在派发时把父会话自己的沙箱覆盖按 `source:'delegation'` 种进子会话：父会话是 `danger-full-access` 时**所有**子任务默认完整访问（不是插件给的，`sandbox` 只能往上设）。Windows 下只解除沙箱，**不解除平台审批/权限预设**，也不改 `chdir`。
+- **完整访问不作故障回退**：任务的 `sandbox` 配置（含角色默认值）为 `full` 时才请求 `danger-full-access`；普通写任务请求 `workspace-write`，只读任务请求 `read-only`。父会话的模式不是子任务的实际权限证明；插件不因启动失败更改模式。完整访问不局限于目标目录，也不解除审批或系统权限限制。
 - **子会话工具失败监听的三条边界**：① 外部子会话（codex / claude code / ACP / DSH-SDK 独立进程）的工具事件不在本进程，插件收不到，只能靠子会话自报（W1 要求权限/环境失败用 `task_report.failure` 结构化上报）；② 判定靠 stderr 文本兜底，模型自己往 stderr 打「Permission denied」会被判 denied——通知写「疑似」，插件不改任务状态、不自动重派；③ 去重表只在内存，`(taskId, tool, category)` 的 10 分钟窗口不落库，插件重启后同一失败允许再报一次（窗口是固定常量，没有配置键）；任务行只保留最近一次结构化快照，不存历史。
 
 ## 协调者读产物（`read_workspace`）

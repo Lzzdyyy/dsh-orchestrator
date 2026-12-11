@@ -149,12 +149,46 @@ test('结构化失败：task_status 与 task_detail 都展示最近一次工具�
   const status = await tools.task_status.execute({ task_id: task.id }, { agent: { id: 'm-1' } })
   assert.match(status, /上次工具失败：pwsh｜git_index_write_denied（COMMAND_PERMISSION_DENIED）｜不可重试｜检查 ACL\/沙箱/)
   assert.match(status, /证据：git : fatal: Unable to create '~\/x\/\.git\/index\.lock': Permission denied/)
+  assert.match(status, /进程退出码：0/)
   assert.equal(status.includes('72489'), false)
 
   const detail = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id } })
   assert.match(detail, /上次工具失败：pwsh｜git_index_write_denied/)
   assert.match(detail, /不可重试｜检查 ACL\/沙箱/)
   db.close()
+})
+
+test('子会话自报写授权失败：状态与详情区分命令未启动和进程退出', async () => {
+  const { db, tools } = await setup()
+  try {
+    const task = seed(db)
+    const worker = { agent: { id: task.session_id } }
+    const artifacts = [{ path: join(tempDir(), 'baseline.md'), label: '既有基线' }]
+    setTaskArtifacts(db, task.id, artifacts)
+    const evidence = String.raw`SetNamedSecurityInfoW failed (Win32 5): grantWrite(D:\example-workspace). The command did not run.`
+    await tools.task_report.execute({ task_id: task.id, status: 'progress', failure: {
+      tool: 'pwsh', code: 'WORKSPACE_ACL_GRANT_FAILED', message: evidence, exit_code: 1,
+    } }, worker)
+    const saved = getTask(db, task.id)
+    assert.equal(saved.status, task.status)
+    assert.deepEqual(saved.artifacts, artifacts)
+    assert.equal(saved.last_failure.process_started, false)
+    assert.equal('exit_code' in saved.last_failure, false, '宿主启动失败没有子进程退出码')
+    assert.equal(saved.last_failure.category, 'environment')
+    assert.equal(saved.last_failure.retryable, false)
+    assert.equal(saved.last_failure.action, 'inspect_acl_or_sandbox')
+    for (const output of [
+      await tools.task_status.execute({ task_id: task.id }, { agent: { id: 'm-1' } }),
+      await tools.task_detail.execute({ task_id: task.id }, worker),
+    ]) {
+      assert.match(output, /WORKSPACE_ACL_GRANT_FAILED/)
+      assert.match(output, /命令未启动/)
+      assert.match(output, /请有权限的人员检查工作区文件权限和沙箱配置/)
+      assert.doesNotMatch(output, /进程退出码/)
+    }
+  } finally {
+    db.close()
+  }
 })
 
 test('renderTaskDetail：前置任务块原样接入，经验文件区分「可读」与「已丢失」', () => {  const dir = tempDir()
