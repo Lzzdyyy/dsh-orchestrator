@@ -16,6 +16,7 @@ import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
 // A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
 import { releaseTaskSession } from './delivered.ts'
 import { errorMessage, recordOf } from '../../kernel/src/util.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 import type { SpawnResult } from './dispatch.ts'
 
 /**
@@ -25,6 +26,7 @@ import type { SpawnResult } from './dispatch.ts'
  */
 export const WRITE_DEFER_MAX = 12
 export const WRITE_DEFER_DELAY_MS = 30_000
+const WRITE_DOMAIN_NOTICE = '写域被其他任务占用：稍后重试，或先关闭占用任务'
 
 /** 写域判定的返回形状（`write/gate` 门面的结论；字段按读取方收窄）。 */
 export interface WriteDomainVerdict {
@@ -85,6 +87,29 @@ interface DeferredEntry {
   lastAt: number
   notifiedMax?: boolean
 }
+
+/** 派发失败的完整收尾材料（写域拒绝 / 检出失败 / spawn 抛错三处同构）。 */
+interface SpawnFailure {
+  readonly event: string
+  readonly detail: Record<string, unknown>
+  readonly summary: string
+  readonly worktree?: { state: string; branch: string | null; path: string | null; error: unknown }
+  readonly cleanup?: boolean
+}
+
+/** 队首的前置判定：只读状态与写域，不产生副作用。 */
+type Preflight =
+  | { readonly kind: 'skip' }
+  | { readonly kind: 'defer'; readonly message: string }
+  | { readonly kind: 'fail'; readonly failure: SpawnFailure }
+  | { readonly kind: 'go'; readonly cwd: string | undefined }
+
+/** 一次 `dispatcher.spawn` 的结论：已起 / 已被取消 / 容量重试 / 硬失败。 */
+type SpawnAttempt =
+  | { readonly kind: 'spawned'; readonly member: QueueMember }
+  | { readonly kind: 'cancelled' }
+  | { readonly kind: 'retry'; readonly error: unknown }
+  | { readonly kind: 'fail'; readonly failure: SpawnFailure }
 
 export interface CreateQueueOptions {
   db: DatabaseSync
@@ -185,35 +210,24 @@ export function createQueue({
     ...extra,
   })
 
-  /**
-   * 派发失败收尾（写域拒绝 / 检出失败 / spawn 抛错三处同构）：
-   * 出队 → 标 failed → 释放可写根 →（可选）清检出 → 通知 → 传播依赖失败。
-   */
-  const failSpawn = (
-    task: Task,
-    { event, detail, summary, worktree, cleanup }: {
-      event: string
-      detail: Record<string, unknown>
-      summary: string
-      worktree?: { state: string; branch: string | null; path: string | null; error: unknown }
-      cleanup?: boolean
-    },
-  ): void => {
+  /** 派发失败收尾：出队 → 标 failed → 释放可写根 →（可选）清检出 → 通知 → 传播依赖失败。 */
+  const failSpawn = (task: Task, failure: SpawnFailure): void => {
     remove(task.id)
-    log(event, { taskId: task.id, detail })
+    log(failure.event, { taskId: task.id, detail: failure.detail })
     try {
-      transition(db, task.id, 'failed', { error: summary })
+      transition(db, task.id, 'failed', { error: failure.summary })
     } catch (error) {
       log('task.spawn.transition-failed', { taskId: task.id, detail: { error: errorMessage(error) } })
     }
     // 终态释放 target 可写根（异常路径也不能留授权）。
     releaseTaskSession(task, taskId => dispatcher.releaseWritableRoots?.(taskId))
     // P9：派发失败也可能已经建了检出 → 按 worktreeCleanup 档位清理（默认 off = 保留）。
-    if (cleanup === true) {
+    if (failure.cleanup === true) {
       try { cleanupWorktree?.(getTask(db, task.id)) } catch { /* 清理失败只影响磁盘，不影响失败通知 */ }
     }
     // 失败必须让主会话看见（不能静默 failed）；sender 缺失时由 index 用主会话自身投递。
-    notifyTask(task, 'failed', summary, worktree === undefined ? {} : { worktree })
+    const extra = failure.worktree === undefined ? {} : { worktree: failure.worktree }
+    notifyTask(task, 'failed', failure.summary, extra)
     // 失败沿依赖链传播：下游 waiting_dep 立即失败，不再假装在等。
     try { promoteDependents(db, { enqueue, log }) } catch { /* 传播失败只影响下游，不打断队列 */ }
   }
@@ -224,7 +238,7 @@ export function createQueue({
     timer.unref?.()
   }
   // 容量满了 / 协调者还没加载：都算可重试，任务留在队列里，别标 failed。
-  const retryable = (error: unknown): boolean => recordOf(error)?.code === 'ACTIVATION_LIMIT_REACHED'
+  const retryable = (error: unknown): boolean => errorCodeOf(error) === 'ACTIVATION_LIMIT_REACHED'
     || /未找到协调者会话|尚未就绪/.test(errorMessage(error))
 
   // C：晋升前判写域——目标目录还被别的活跃任务占着就留在 waiting_dep 等释放（不迁移、不连坐）。
@@ -266,11 +280,6 @@ export function createQueue({
       push(`目标目录一直被占用（已重试 ${WRITE_DEFER_MAX} 次，约 12 分钟）：任务仍保留、不判失败；占用方释放后下一次队列唤醒就会派发`)
     }
     if (entry.count < WRITE_DEFER_MAX) schedule(WRITE_DEFER_DELAY_MS)
-  }
-
-  const deferWriteDomain = (task: Task, message: string): void => {
-    remove(task.id)
-    noteWriteDefer(task, { where: 'spawn', message })
   }
 
   /**
@@ -320,6 +329,146 @@ export function createQueue({
     }
   }
 
+  /** 队首判定：状态过期 / 写域推迟 / 硬失败 / 可派发（cwd 已就位）。 */
+  const preflight = (task: Task): Preflight => {
+    if (task.status !== 'pending' || task.session_id !== null) return { kind: 'skip' }
+    const cwd = task.target_dir ?? undefined
+    const verdict = task.read_only === true ? undefined : judge(task.id, cwd)
+    if (verdict === undefined || verdict.ok === true) return { kind: 'go', cwd }
+    const code = typeof verdict.code === 'string' ? verdict.code : WRITE_DOMAIN_DENIED
+    const text = typeof verdict.text === 'string' ? verdict.text : WRITE_DOMAIN_NOTICE
+    return code === WRITE_DOMAIN_DENIED
+      ? { kind: 'defer', message: text }
+      : { kind: 'fail', failure: { event: 'task.spawn.write-denied', detail: { code, error: text }, summary: text } }
+  }
+
+  /** P9：worktree 任务在派发前建检出；失败即硬失败（用户显式要的隔离没做成，不静默降级）。 */
+  const prepareIsolation = async (
+    task: Task, cwd: string | undefined,
+  ): Promise<{ ok: true; cwd: string | undefined } | { ok: false; failure: SpawnFailure }> => {
+    if (worktree === undefined || !WORKTREE_DISPATCH_STATES.includes(task.worktree_state)) return { ok: true, cwd }
+    const prepared = await prepareTaskWorktree({ db, task, service: worktree, log })
+    if (prepared.ok === true) return { ok: true, cwd: typeof prepared.cwd === 'string' ? prepared.cwd : cwd }
+    const message = `隔离创建失败（${prepared.failure.code}）：${prepared.failure.message}`
+    return {
+      ok: false,
+      failure: {
+        event: 'task.spawn.failed',
+        detail: { error: message, code: prepared.failure.code },
+        summary: message,
+        worktree: {
+          state: 'failed',
+          branch: task.worktree_branch ?? null,
+          path: task.worktree_path ?? null,
+          error: prepared.failure.message,
+        },
+      },
+    }
+  }
+
+  /** 起一个子会话：显式 worker 优先，否则专家角色默认路由；容量类错误单独归类为可重试。 */
+  const spawnAttempt = async (task: Task, id: string, cwd: string | undefined): Promise<SpawnAttempt> => {
+    const worker = resolveWorkerOf(task)
+    const agentPreset = typeof dispatcher.rolePresetOf === 'function' ? dispatcher.rolePresetOf(task) : undefined
+    const canStart = (): boolean => {
+      const current = getTask(db, id)
+      return !stopped && current?.status === 'pending' && current.session_id === null
+    }
+    try {
+      const member = await dispatcher.spawn({
+        name: dispatcher.slug?.(task.title) ?? task.title,
+        label: task.title,
+        // T1/P1：派发提示词就是 brief 本身，按任务行现渲染（同一函数、确定性输出）。
+        prompt: renderBriefForTask(task),
+        signal: abort.signal,
+        taskId: id,
+        cwd,
+        readOnly: task.read_only === true,
+        // per-task 访问级别：只把显式的 'full' 往派发层传；其余（含 undefined）一律沿用会话策略。
+        access: task.access === 'full' ? 'full' : undefined,
+        // P8：计划任务在派发时就进只读沙箱 + plan mode（见 dispatch.spawn）。
+        planFirst: task.plan_first === true,
+        goal: task.goal,
+        // 0.36.0 多协调者：parent 必须是派这条任务的协调者；它没打开 → 可读失败（不回落主协调者）。
+        coordinatorSession: task.coordinator_session,
+        agentPreset,
+        ...(worker === undefined ? {} : { worker, canStart }),
+      })
+      return { kind: 'spawned', member }
+    } catch (error) {
+      if (worker !== undefined && !canStart()) return { kind: 'cancelled' }
+      if (retryable(error)) return { kind: 'retry', error }
+      const reason = errorMessage(error)
+      const message = /^未找到协调者会话|^协调者会话尚未就绪|^创建这条任务的协调者会话/.test(reason) ? reason : `子会话创建失败：${reason}`
+      const stackValue = recordOf(error)?.stack
+      const stack = typeof stackValue === 'string' ? stackValue.split('\n').slice(0, 3).join(' | ') : null
+      return {
+        kind: 'fail',
+        failure: {
+          event: 'task.spawn.failed',
+          detail: { error: reason, ...(stack === null ? {} : { stack }) },
+          summary: message,
+          cleanup: true,
+        },
+      }
+    }
+  }
+
+  /** 子会话起好后落账：spawn 在途时被 stop/取消的，收掉刚起的会话；落账失败同样 best-effort 收掉。 */
+  const applySpawned = async (task: Task, id: string, member: QueueMember): Promise<boolean> => {
+    const sessionId = member.sessionId ?? member.id
+    const target = member.target ?? member.name
+    const current = getTask(db, id)
+    if (current === undefined || current.status !== 'pending') {
+      remove(id)
+      try {
+        await dispatcher.stop(target ?? undefined, id, task.coordinator_session)
+      } catch (error) {
+        log('task.spawn.discarded', { taskId: id, detail: { target, disposeError: errorMessage(error) } })
+        return false
+      }
+      log('task.spawn.discarded', {
+        taskId: id,
+        sessionId,
+        detail: { target, status: current?.status ?? 'missing' },
+      })
+      return false
+    }
+    try {
+      clearQueued(db, id)
+      transition(db, id, 'running', { sessionId, target })
+      deferred.delete(id)
+      remove(id)
+      log('task.spawn.ok', { taskId: id, sessionId, detail: { target } })
+      attempt = 0
+      return true
+    } catch (error) {
+      // 状态迁移失败：子会话已经起出来了，best-effort 收掉，别白占并发位。
+      // 这时任务 session_id 还是空的，孤儿对账筛不到它，所以这里必须自己收。
+      remove(id)
+      try {
+        await dispatcher.stop(target ?? undefined, id, task.coordinator_session)
+      } catch (stopError) {
+        log('task.spawn.stop-failed', { taskId: id, sessionId, detail: { target, error: errorMessage(stopError) } })
+      }
+      log('task.spawn.transition-failed', { taskId: id, sessionId, detail: { target, error: errorMessage(error) } })
+      return false
+    }
+  }
+
+  /** 容量满：整条队列都算「排队中」（否则重启时后面的任务会被当派发中断误杀），本轮停止派发。 */
+  const markQueueBlocked = (id: string, error: unknown): void => {
+    for (const queuedId of [...ids]) {
+      const queuedTask = getTask(db, queuedId)
+      if (queuedTask !== undefined && queuedTask.status === 'pending') markQueued(db, queuedId)
+    }
+    log('task.spawn.blocked', { taskId: id, detail: { reason: errorMessage(error), queued: ids.length } })
+    // 调用方传空数组是既有未定义行为（setTimeout 收到 undefined 即 0ms），这里按 0 显式收口。
+    const delay = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] ?? 0
+    attempt += 1
+    schedule(delay)
+  }
+
   async function pump(): Promise<void> {
     if (stopped) return
     // 先把依赖已完成的 waiting_dep 晋升为 pending；晋升动作只会发生在等待中的任务上。
@@ -351,160 +500,22 @@ export function createQueue({
         // while 条件保证队首存在；循环内只在 continue 前 shift，id 在整轮里保持有效。
         const id = ids[0]!
         const task = getTask(db, id)
-        if (task === undefined || task.status !== 'pending' || task.session_id !== null) {
-          ids.shift()
-          continue
-        }
-        // T1：派发提示词就是 brief 本身（任务编号 + task_detail 指引）；详情由子会话读台账，
-        // 前置任务/产物也走 task_detail 现读，不再在派发时拼一段快照。
-        // P1：台账 messages 里 brief 只剩借条（摘要），派发一律按任务行现渲染（同一函数、确定性输出）。
-        const rendered = renderBriefForTask(task)
-        // P9：worktree 任务在派发前建检出，子会话 cwd = 检出目录 + 原 target 偏移；普通任务一次 git 都不调。
-        let dispatchCwd = task.target_dir ?? undefined
-        // P0-2：派发前写域 preflight（chokepoint 在 spawn 前的同源快速失败）。
-        // C：写域被占 = 可重试冲突 → 留在 pending 等释放（30 秒 × 12 次），不判 failed、不连坐；
-        // 其余拒绝（内容/权限类）仍标 failed + 通知，下游按依赖链传播。
-        const verdict = task.read_only === true ? undefined : judge(id, dispatchCwd)
-        if (verdict !== undefined && verdict.ok !== true) {
-          const code = typeof verdict.code === 'string' ? verdict.code : WRITE_DOMAIN_DENIED
-          const message = typeof verdict.text === 'string' ? verdict.text : '写域被其他任务占用：稍后重试，或先关闭占用任务'
-          if (code === WRITE_DOMAIN_DENIED) {
-            deferWriteDomain(task, message)
-            continue
-          }
-          failSpawn(task, { event: 'task.spawn.write-denied', detail: { code, error: message }, summary: message })
-          continue
-        }
-        if (worktree !== undefined && WORKTREE_DISPATCH_STATES.includes(task.worktree_state)) {
-          const prepared = await prepareTaskWorktree({ db, task, service: worktree, log })
-          if (prepared.ok !== true) {
-            // 用户显式要的隔离没做成 → 标 failed 并写明原因，不静默降级（产物落回工作树才是灾难）。
-            const message = `隔离创建失败（${prepared.failure.code}）：${prepared.failure.message}`
-            failSpawn(task, {
-              event: 'task.spawn.failed',
-              detail: { error: message, code: prepared.failure.code },
-              summary: message,
-              worktree: {
-                state: 'failed',
-                branch: task.worktree_branch ?? null,
-                path: task.worktree_path ?? null,
-                error: prepared.failure.message,
-              },
-            })
-            continue
-          }
-          dispatchCwd = typeof prepared.cwd === 'string' ? prepared.cwd : dispatchCwd
-        }
-        let member: QueueMember
-        // 显式 worker 永远优先；没给（undefined）就用专家角色的默认路由（R6，同一份形状校验与授权链）。
-        // 读法收在 src/roles.js（角色库唯一入口）：`!== undefined` 的语义在那里逐字保留。
-        const worker = resolveWorkerOf(task)
-        // 角色预设通道（阶段 1）：任务角色在本进程已注册成预设时，把预设 id 交给派发层；否则 undefined（worker 预设）。
-        const agentPreset = typeof dispatcher.rolePresetOf === 'function' ? dispatcher.rolePresetOf(task) : undefined
-        const canStart = (): boolean => {
-          const current = getTask(db, id)
-          return !stopped && current?.status === 'pending' && current.session_id === null
-        }
-        try {
-          member = await dispatcher.spawn({
-            name: dispatcher.slug?.(task.title) ?? task.title,
-            label: task.title,
-            prompt: rendered,
-            signal: abort.signal,
-            taskId: id,
-            cwd: dispatchCwd,
-            readOnly: task.read_only === true,
-            // per-task 访问级别：只把显式的 'full' 往派发层传；其余（含 undefined）一律沿用会话策略。
-            access: task.access === 'full' ? 'full' : undefined,
-            // P8：计划任务在派发时就进只读沙箱 + plan mode（见 dispatch.spawn）。
-            planFirst: task.plan_first === true,
-            goal: task.goal,
-            // 0.36.0 多协调者：parent 必须是派这条任务的协调者；它没打开 → 可读失败（不回落主协调者）。
-            coordinatorSession: task.coordinator_session,
-            agentPreset,
-            ...(worker === undefined ? {} : { worker, canStart }),
-          })
-        } catch (error) {
-          if (worker !== undefined && !canStart()) {
-            remove(id)
-            continue
-          }
-          if (retryable(error)) {
-            // 容量满：整条队列都算「排队中」，不能只标队首，否则重启时后面的任务会被当派发中断误杀。
-            for (const queuedId of [...ids]) {
-              const queuedTask = getTask(db, queuedId)
-              if (queuedTask !== undefined && queuedTask.status === 'pending') markQueued(db, queuedId)
-            }
-            log('task.spawn.blocked', {
-              taskId: id,
-              detail: { reason: errorMessage(error), queued: ids.length },
-            })
-            // 调用方传空数组是既有未定义行为（setTimeout 收到 undefined 即 0ms），这里按 0 显式收口。
-            const delay = retryDelaysMs[Math.min(attempt, retryDelaysMs.length - 1)] ?? 0
-            attempt += 1
-            schedule(delay)
-            return
-          }
-          const reason = errorMessage(error)
-          const message = /^未找到协调者会话|^协调者会话尚未就绪|^创建这条任务的协调者会话/.test(reason) ? reason : `子会话创建失败：${reason}`
-          const stackValue = recordOf(error)?.stack
-          const stack = typeof stackValue === 'string' ? stackValue.split('\n').slice(0, 3).join(' | ') : null
-          failSpawn(task, {
-            event: 'task.spawn.failed',
-            detail: { error: reason, ...(stack === null ? {} : { stack }) },
-            summary: message,
-            cleanup: true,
-          })
-          continue
-        }
-
-        // spawn 在途时任务可能已被 stop（task_message action:stop）/取消：把刚起的子会话收掉，别让它白占一个并发位，
-        // 也不能把队列里后面的任务一起 shift 掉（审查 probe-queue-race）。
-        const sessionId = member.sessionId ?? member.id
-        const target = member.target ?? member.name
-        const current = getTask(db, id)
-        if (current === undefined || current.status !== 'pending') {
+        if (task === undefined) { ids.shift(); continue }
+        const verdict = preflight(task)
+        if (verdict.kind === 'skip') { ids.shift(); continue }
+        if (verdict.kind === 'defer') {
           remove(id)
-          try {
-            await dispatcher.stop(target ?? undefined, id, task.coordinator_session)
-          } catch (error) {
-            log('task.spawn.discarded', { taskId: id, detail: { target, disposeError: errorMessage(error) } })
-            continue
-          }
-          log('task.spawn.discarded', {
-            taskId: id,
-            sessionId,
-            detail: { target, status: current?.status ?? 'missing' },
-          })
+          noteWriteDefer(task, { where: 'spawn', message: verdict.message })
           continue
         }
-        try {
-          clearQueued(db, id)
-          transition(db, id, 'running', { sessionId, target })
-          deferred.delete(id)
-          remove(id)
-          log('task.spawn.ok', { taskId: id, sessionId, detail: { target } })
-          dispatched += 1
-          attempt = 0
-        } catch (error) {
-          // 状态迁移失败：子会话已经起出来了，best-effort 收掉，别白占并发位。
-          // 这时任务 session_id 还是空的，孤儿对账筛不到它，所以这里必须自己收。
-          remove(id)
-          try {
-            await dispatcher.stop(target ?? undefined, id, task.coordinator_session)
-          } catch (stopError) {
-            log('task.spawn.stop-failed', {
-              taskId: id,
-              sessionId,
-              detail: { target, error: errorMessage(stopError) },
-            })
-          }
-          log('task.spawn.transition-failed', {
-            taskId: id,
-            sessionId,
-            detail: { target, error: errorMessage(error) },
-          })
-        }
+        if (verdict.kind === 'fail') { failSpawn(task, verdict.failure); continue }
+        const isolation = await prepareIsolation(task, verdict.cwd)
+        if (isolation.ok !== true) { failSpawn(task, isolation.failure); continue }
+        const outcome = await spawnAttempt(task, id, isolation.cwd)
+        if (outcome.kind === 'cancelled') { remove(id); continue }
+        if (outcome.kind === 'retry') { markQueueBlocked(id, outcome.error); return }
+        if (outcome.kind === 'fail') { failSpawn(task, outcome.failure); continue }
+        if (await applySpawned(task, id, outcome.member)) dispatched += 1
       }
       if (dispatched > 0) log('task.queue.drained', { detail: { dispatched } })
     } catch (error) {
