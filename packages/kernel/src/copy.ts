@@ -58,18 +58,14 @@ export const PENDING_DECISION_NOTICE = (count: number): string => `待拍板 ${c
  * @returns {string}
  */
 /** 决策汇总的一行输入（外部回答数据，字段按 unknown 收窄）。 */
-export interface DecisionSummaryItem {
-  question?: unknown
-  chosen?: unknown
-}
+export interface DecisionSummaryItem { question?: unknown; chosen?: unknown }
 
 export function renderDecisionSummary(items: readonly DecisionSummaryItem[] | unknown = []): string {
   const list: readonly DecisionSummaryItem[] = Array.isArray(items) ? items : []
   const rows = list.map((item: DecisionSummaryItem) => {
     const question = typeof item?.question === 'string' ? item.question.trim() : ''
     const chosen = typeof item?.chosen === 'string' ? item.chosen.trim() : ''
-    if (question === '') return ''
-    return chosen === '' ? question : `${question} → ${chosen}`
+    return question === '' ? '' : chosen === '' ? question : `${question} → ${chosen}`
   }).filter(row => row !== '')
   if (rows.length === 0) return '决策汇总：（无待拍板项）'
   return ['决策汇总：', ...rows].join('\n')

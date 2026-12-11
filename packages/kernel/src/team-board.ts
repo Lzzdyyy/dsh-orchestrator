@@ -35,8 +35,7 @@ export interface TeamTaskViewLike {
 
 /** 宿主 agentTeams 的窄口（只用到的三个方法；缺失按能力缺失降级）。 */
 export interface AgentTeamsLike {
-  isEnabled?: (agent: unknown) => unknown
-  listTasks?: (agent: unknown) => unknown
+  isEnabled?: (agent: unknown) => unknown; listTasks?: (agent: unknown) => unknown
   updateTask?: (agent: unknown, input: { taskId: string; expectedRevision: number; action: 'complete' }) => unknown
 }
 
@@ -61,7 +60,6 @@ export type LinkBoardTaskResult =
 export type ConfirmBoardResult =
   | { ok: true; taskId: string; revision: number; fromRevision: number; reRead: boolean }
   | { ok: false; skipped?: boolean; warn?: boolean; stale?: boolean; code: string; reason?: string }
-
 /** 关联视图（面板抽屉 / 详情）。 */
 export interface TeamLinkView { id: string; revision: number | null; enabled: boolean; row: TeamBoardRow | null; degraded: TeamBoardDegraded | null }
 

@@ -56,10 +56,7 @@ const queryable = (db: DatabaseSync | null | undefined): db is DatabaseSync => d
 export function generateTaskRef(nextInt?: NextInt): string {
   const pick: NextInt = typeof nextInt === 'function' ? nextInt : max => Math.floor(Math.random() * max)
   let body = ''
-  for (let index = 0; index < TASK_REF_LENGTH; index += 1) {
-    const at = Math.min(TASK_REF_ALPHABET.length - 1, Math.max(0, Math.floor(pick(TASK_REF_ALPHABET.length))))
-    body += TASK_REF_ALPHABET[at]
-  }
+  for (let index = 0; index < TASK_REF_LENGTH; index += 1) body += TASK_REF_ALPHABET[Math.min(TASK_REF_ALPHABET.length - 1, Math.max(0, Math.floor(pick(TASK_REF_ALPHABET.length))))]
   return `${PREFIX}${body}`
 }
 

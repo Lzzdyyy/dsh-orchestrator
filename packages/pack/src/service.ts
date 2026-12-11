@@ -477,9 +477,7 @@ export function createPackService({
       }
     }
     const controller = sessionController()
-    if (controller === undefined || typeof controller.create !== 'function') {
-      return { ok: false, code: 'SESSION_UNAVAILABLE', error: '宿主未提供 sessionController，无法开包会话' }
-    }
+    if (controller === undefined || typeof controller.create !== 'function') return { ok: false, code: 'SESSION_UNAVAILABLE', error: '宿主未提供 sessionController，无法开包会话' }
     const target = text(cwd) !== '' ? cwd : workspaceDir()
     if (text(target) === '') return { ok: false, code: 'CWD_REQUIRED', error: '缺少 cwd：请给包会话工作目录（默认取主会话目录）' }
     const targetDir = target as string

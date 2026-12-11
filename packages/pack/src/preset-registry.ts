@@ -75,8 +75,7 @@ export function loadBuiltinPacks(root: string = builtinPacksDir()): BuiltinPack[
       if (check.ok !== true) errors.push(...check.errors)
     }
     out.push({ id: result.manifest.id, packRoot, manifest: result.manifest, errors })
-  }
-  return out.sort((left, right) => left.id.localeCompare(right.id))
+  } return out.sort((left, right) => left.id.localeCompare(right.id))
 }
 
 /** 预设注册表窄口：service / wiring 只认这五个方法；`hostIds` 是诊断用的扩展（不进本接口）。 */
@@ -152,7 +151,6 @@ export function createPresetRegistry({ agentPresets = () => undefined, onWarn = 
       return false
     }
   }
-
   const isRegistered = (id: string): boolean => registered.has(id)
 
   /** 宿主侧可见的预设 id 列表（诊断用；失败返回 undefined）。 */

@@ -55,9 +55,7 @@ const envValue = (env: EnvLike | undefined, ...names: string[]): string => {
   return ''
 }
 
-const defaultIsFile = (target: string): boolean => {
-  try { return statSync(target).isFile() === true } catch { return false }
-}
+const defaultIsFile = (target: string): boolean => { try { return statSync(target).isFile() === true } catch { return false } }
 
 /**
  * 按 PATHEXT 取「可执行扩展名」顺序：先照 PATHEXT 的原顺序，只留我们能跑的四种，
@@ -91,11 +89,9 @@ export function resolveWindowsCommand(command: unknown, { env = process.env, isF
   const name = String(command ?? '')
   const searched: string[] = []
   if (name === '') return { found: false, command: null, searched }
-  const dirs = envValue(env, 'PATH', 'Path', 'path')
-    .split(PATH_DELIMITER)
-    // PATH 项偶尔带引号（`"C:\Program Files\…"`），去掉后再拼。
-    .map(dir => dir.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1'))
-    .filter(dir => dir !== '')
+  // PATH 项偶尔带引号（`"C:\Program Files\…"`），去掉后再拼。
+  const dirs = envValue(env, 'PATH', 'Path', 'path').split(PATH_DELIMITER)
+    .map(dir => dir.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1')).filter(dir => dir !== '')
   const extensions = pathExtList(env)
   for (const dir of dirs) {
     // 相对 PATH 项（Windows 上极罕见）会按宿主进程 cwd 解析，和目标任务的 cwd 不是一回事：不认。

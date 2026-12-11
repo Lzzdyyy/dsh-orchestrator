@@ -170,9 +170,9 @@ export function loadSchemastery({ anchors = schemaAnchors(), requireFor = spec =
   const attempts: SchemaAttempt[] = []
   const attempt = (label: string, spec: string): SchemaFactory | undefined => {
     try {
-      const z = pickFactory(requireFor(spec)(packageName))
-      if (z === undefined) throw new Error('包已加载但取不到 schemastery 工厂（缺少 object() 工厂）')
-      return z
+      const found = pickFactory(requireFor(spec)(packageName))
+      if (found === undefined) throw new Error('包已加载但取不到 schemastery 工厂（缺少 object() 工厂）')
+      return found
     } catch (error) {
       attempts.push({ anchor: label, reason: reasonOf(error) })
       return undefined

@@ -29,8 +29,7 @@ function readPlatformEnv(ref: unknown, { platform = process.platform, execFile =
   if (typeof ref !== 'string' || !ENV_REF.test(ref)) return undefined
   try {
     if (platform === 'darwin') {
-      const stdout = execFile('launchctl', ['getenv', ref], { encoding: 'utf8', timeout: EXEC_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] })
-      const value = String(stdout ?? '').replace(/\r?\n$/, '')
+      const value = String(execFile('launchctl', ['getenv', ref], { encoding: 'utf8', timeout: EXEC_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }) ?? '').replace(/\r?\n$/, '')
       return value === '' ? undefined : value
     }
     if (platform !== 'win32') return undefined

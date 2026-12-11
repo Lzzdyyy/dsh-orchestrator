@@ -251,7 +251,6 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       })
       .sort((left, right) => left.id.localeCompare(right.id))
   }
-
   // ── 写包（原子目录替换） ──────────────────────────────────────
   /**
    * 写一个包目录。`pack.json` 由归一化 manifest 统一生成（调用方给的会被忽略）。
@@ -347,8 +346,7 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       rmSync(toolsDir(id), { recursive: true, force: true })
       forgetPack(id)
       log('pack.remove', { detail: { id, trash: existsSync(trashPath), deferred } })
-      if (deferred) return { outcome: 'deferred' }
-      return existsSync(trashPath) ? { outcome: 'removed', trashPath } : { outcome: 'removed' }
+      return deferred ? { outcome: 'deferred' } : (existsSync(trashPath) ? { outcome: 'removed', trashPath } : { outcome: 'removed' })
     } catch (error) {
       return { outcome: 'failed', error: `删除包失败：${errorMessage(error)}` }
     }
@@ -386,10 +384,7 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       let mtime = 0
       try { mtime = statSync(full).mtimeMs } catch { continue }
       if (mtime >= cutoff) continue
-      try {
-        rmSync(full, { recursive: true, force: true })
-        removed.push(name)
-      } catch { /* 单个删不掉不影响其余 */ }
+      try { rmSync(full, { recursive: true, force: true }); removed.push(name) } catch { /* 单个删不掉不影响其余 */ }
     }
     if (removed.length > 0) log('pack.trash.purge', { detail: { removed: removed.length } })
     return removed

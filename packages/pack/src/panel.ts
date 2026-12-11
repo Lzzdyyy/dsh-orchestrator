@@ -11,13 +11,7 @@
 //   - 打开包会话/安装/删除都要宿主侧再判一次（面板按钮不是授权）。
 
 /** 只读快照的形状（包列表 + 可用性）。 */
-export interface PackListSnapshot {
-  ok: boolean
-  usable: boolean
-  code?: string
-  error?: string
-  packs: unknown[]
-}
+export interface PackListSnapshot { ok: boolean; usable: boolean; code?: string; error?: string; packs: unknown[] }
 
 /** service 暴露给面板的窄口（其余字段转发，语义在 service）。 */
 export interface PackPanelService {
@@ -32,12 +26,9 @@ export interface PackPanelService {
 }
 
 export function createPackPanel({ service }: { service?: PackPanelService } = {}): {
-  snapshot: () => PackListSnapshot
-  describe: (id: string) => unknown
-  open: (id: string, cwd?: string) => unknown
+  snapshot: () => PackListSnapshot; describe: (id: string) => unknown; open: (id: string, cwd?: string) => unknown
   install: (id: string, cliId: string, options?: { confirm?: boolean; planHash?: string }) => unknown
-  uninstall: (id: string, cliId: string) => unknown
-  remove: (id: string, options?: { confirm?: boolean }) => unknown
+  uninstall: (id: string, cliId: string) => unknown; remove: (id: string, options?: { confirm?: boolean }) => unknown
   envCopy: (id: string, ref: string) => unknown
   envSet: (id: string, ref: string, value: string, options?: { confirm?: boolean }) => unknown
 } {
@@ -47,10 +38,8 @@ export function createPackPanel({ service }: { service?: PackPanelService } = {}
   const snapshot = (): PackListSnapshot => {
     const result = service.list({ persist: false })
     return {
-      ok: result.ok === true,
-      usable: result.usable === true,
-      ...(result.ok === true ? {} : { code: result.code, error: result.error }),
-      packs: result.packs ?? [],
+      ok: result.ok === true, usable: result.usable === true,
+      ...(result.ok === true ? {} : { code: result.code, error: result.error }), packs: result.packs ?? [],
     }
   }
 

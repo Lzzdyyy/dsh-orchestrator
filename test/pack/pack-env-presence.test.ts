@@ -14,7 +14,7 @@ import type { PackEnvDecl, PackHealthDecl, PackManifest } from '../../packages/p
 /** 只关心 env/health 的用例：给一份形状完整的 manifest，避免把无关字段写进每条用例。 */
 const manifestWith = (overrides: Partial<PackManifest> & { env?: PackEnvDecl[], health?: PackHealthDecl[] } = {}): PackManifest => ({
   schemaVersion: PACK_SCHEMA_VERSION, id: 'demo-pack', name: '演示包', description: '演示用能力包',
-  publisher: 'factory', version: '0.1.0', platforms: ['desktop'],
+  publisher: 'factory', version: '0.1.0', platforms: ['desktop'], opening: undefined,
   preset: { id: 'demo-preset', name: '演示', description: '', order: 1 },
   skillsDir: 'skills', skills: [], cli: [], env: [], health: [], research: [], ...overrides,
 })

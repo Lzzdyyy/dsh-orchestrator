@@ -128,8 +128,7 @@ function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() }: {
     } catch (error) {
       try { rmSync(dir, { recursive: true, force: true }) } catch { /* 清理失败不掩盖原错 */ }
       return { kind: 'spawn-error', error: errorMessage(error), stdout: '', stderrTail: '', bytes: 0 }
-    }
-    return await new Promise<WenyanRunResult>(resolve => {
+    } return await new Promise<WenyanRunResult>(resolve => {
       let settled = false
       const finish = (result: { kind: 'exit'; code: number | null } | { kind: 'timeout'; error: string } | { kind: 'spawn-error'; error: string }) => {
         if (settled) return

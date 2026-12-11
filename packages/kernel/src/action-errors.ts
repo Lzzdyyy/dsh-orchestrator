@@ -12,9 +12,7 @@ export type ErrorParams = Record<string, unknown>
 
 /** 一个错误码的定义：HTTP 状态 + 两个通道各自的文案渲染器（按通道使用的可只写一个）。 */
 export interface ActionErrorDefinition {
-  http: number
-  panel?: (params: ErrorParams) => string
-  tool?: (params: ErrorParams) => string
+  http: number; panel?: (params: ErrorParams) => string; tool?: (params: ErrorParams) => string
   /** 两个通道文案逐字相同时只写这一份，define 会同时挂到 panel / tool。 */
   both?: (params: ErrorParams) => string
 }
@@ -40,49 +38,33 @@ export const ACTION_ERRORS = Object.freeze({
   MAIN_SESSION_UNAVAILABLE: B(409, () => '主会话已失效，请从面板「打开主会话」重建。'), RETRY_FAILED: B(500, ({ reason }) => String(reason ?? '') || '子会话创建失败'),
   MESSAGE_EMPTY: P(400, () => '消息不能为空'), MESSAGE_TASK_ENDED: B(409, ({ label, statusLabel }) => `任务「${label}」已结束（${statusLabel}），不能续派；需要新工作请 task_create。`),
   MESSAGE_WAITING_DEP: B(409, ({ label, depends }) => `任务「${label}」还在等待前置任务（${depends}），依赖完成后会派发，暂不能续派；要取消用 task_message({ action: 'stop' })。`), MESSAGE_QUEUED: T(409, ({ label, ahead }) => `任务「${label}」正在排队（前面还有 ${ahead} 个），轮到时自动派发，暂不能续派。`),
-  MESSAGE_NO_SESSION: B(409, ({ label }) => `任务「${label}」还没有子会话，先停止再重建。`), MESSAGE_NOT_FOLLOWABLE: PT(409,
-    ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，不能续派；失败任务用「重派」按原 brief 新起一条，要新工作请 task_create。`,
+  MESSAGE_NO_SESSION: B(409, ({ label }) => `任务「${label}」还没有子会话，先停止再重建。`), MESSAGE_NOT_FOLLOWABLE: PT(409, ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，不能续派；失败任务用「重派」按原 brief 新起一条，要新工作请 task_create。`,
     ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，不能续派；失败任务用 task_message({ action: 'retry' }) 按原 brief 新起一条，要新工作请 task_create。`),
-  MESSAGE_DELIVERY_FAILED: PT(502,
-    ({ reason }) => `续派失败：${reason}`,
-    ({ label, reason }) => `续派失败：任务「${label}」已转为「等你确认」（已重试 3 次）。原因：${reason}`),
-  MESSAGE_WRITE_CONFLICT: B(409, ({ label, reason }) => `未把消息追给任务「${label}」：${reason}`), RESUME_WRITE_CONFLICT: PT(409,
-    ({ label, reason }) => `未续跑任务「${label}」：${reason}`,
+  MESSAGE_DELIVERY_FAILED: PT(502, ({ reason }) => `续派失败：${reason}`,
+    ({ label, reason }) => `续派失败：任务「${label}」已转为「等你确认」（已重试 3 次）。原因：${reason}`), MESSAGE_WRITE_CONFLICT: B(409, ({ label, reason }) => `未把消息追给任务「${label}」：${reason}`), RESUME_WRITE_CONFLICT: PT(409, ({ label, reason }) => `未续跑任务「${label}」：${reason}`,
     ({ label, reason }) => `未续跑任务「${label}」（状态、死因、续跑次数都没变）：${reason}`),
-  RETRY_WRITE_CONFLICT: PT(409,
-    ({ label, reason }) => `未重派任务「${label}」（没有新建任务）：${reason}`,
-    ({ label, reason }) => `未重派任务「${label}」——台账没有新增任务：${reason}`),
-  PLAN_APPROVE_WRITE_CONFLICT: PT(409,
-    ({ label, reason }) => `未续派任务「${label}」：计划已批准，但沙箱这次没切回可写（可重试）。${reason}`,
+  RETRY_WRITE_CONFLICT: PT(409, ({ label, reason }) => `未重派任务「${label}」（没有新建任务）：${reason}`,
+    ({ label, reason }) => `未重派任务「${label}」——台账没有新增任务：${reason}`), PLAN_APPROVE_WRITE_CONFLICT: PT(409, ({ label, reason }) => `未续派任务「${label}」：计划已批准，但沙箱这次没切回可写（可重试）。${reason}`,
     ({ label, reason }) => `未把消息追给任务「${label}」：计划已是「已批准执行」（可重试），但沙箱这次没切回可写——投递已取消、没有写入消息行。${reason}`),
-  MESSAGE_UNREACHABLE: B(502, ({ label, reason }) => `续派失败：任务「${label}」的子会话已不可达，已标「会话丢失」，可重建。原因：${reason}`), RESUME_NOT_ALLOWED: PT(409,
-    ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败 / 会话丢失（或超时自动完成）的任务能续跑；在跑的用「追加」，跑偏了用「重派（新会话）」。`,
+  MESSAGE_UNREACHABLE: B(502, ({ label, reason }) => `续派失败：任务「${label}」的子会话已不可达，已标「会话丢失」，可重建。原因：${reason}`), RESUME_NOT_ALLOWED: PT(409, ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败 / 会话丢失（或超时自动完成）的任务能续跑；在跑的用「追加」，跑偏了用「重派（新会话）」。`,
     ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有失败 / 会话丢失（或超时自动完成）的任务能续跑；在跑的用 task_message，跑偏了用 task_message({ action: 'retry' }) 新开一条。`),
-  RESUME_CLOSED: PT(409,
-    ({ label, closeReason }) => `任务「${label}」是确认完成（${closeReason}），不能续跑；要接着改请重派新任务，并把上次产物路径带上。`,
+  RESUME_CLOSED: PT(409, ({ label, closeReason }) => `任务「${label}」是确认完成（${closeReason}），不能续跑；要接着改请重派新任务，并把上次产物路径带上。`,
     ({ label, closeReason }) => `任务「${label}」是确认完成（${closeReason}），不能续跑；要接着改请 task_message({ action: 'retry' }) 重派，或在 brief 里带上上次产物路径。`),
-  RESUME_NO_SESSION: PT(409,
-    ({ label }) => `任务「${label}」还没有子会话（派发前就失败了），没有可续跑的会话；请用「重派（新会话）」。`,
+  RESUME_NO_SESSION: PT(409, ({ label }) => `任务「${label}」还没有子会话（派发前就失败了），没有可续跑的会话；请用「重派（新会话）」。`,
     ({ label }) => `任务「${label}」还没有子会话（派发前就失败了），没有可续跑的会话；请用 task_message({ action: 'retry' })。`),
-  RESUME_CHECKOUT_CLEANED: PT(409,
-    ({ label }) => `任务「${label}」的隔离检出已清理，原会话写不进去；请用「重派（新会话）」，插件会按原基线重建检出。`,
+  RESUME_CHECKOUT_CLEANED: PT(409, ({ label }) => `任务「${label}」的隔离检出已清理，原会话写不进去；请用「重派（新会话）」，插件会按原基线重建检出。`,
     ({ label }) => `任务「${label}」的隔离检出已清理，原会话写不进去；请用 task_message({ action: 'retry' })（按原基线重建检出）。`),
-  RESUME_UNREACHABLE: PT(502,
-    ({ reason }) => `续跑失败：子会话不可达（不能冷恢复），未新建任务。原因：${reason}`,
+  RESUME_UNREACHABLE: PT(502, ({ reason }) => `续跑失败：子会话不可达（不能冷恢复），未新建任务。原因：${reason}`,
     ({ label, reason }) => `续跑失败：任务「${label}」的子会话不可达（不能冷恢复）。**没有自动新建任务**——确认要重来请用 task_message({ action: 'retry' })。原因：${reason}`),
-  RESUME_DELIVERY_FAILED: PT(502,
-    ({ reason }) => `续跑投递失败（已重试 3 次），任务状态未变、未新建任务。原因：${reason}`,
+  RESUME_DELIVERY_FAILED: PT(502, ({ reason }) => `续跑投递失败（已重试 3 次），任务状态未变、未新建任务。原因：${reason}`,
     ({ label, reason }) => `续跑投递失败：任务「${label}」状态未变、**未新建任务**（已重试 3 次；可再续跑一次，或改用 task_message({ action: 'retry' })）。原因：${reason}`),
-  CLOSE_TASK_ENDED: B(409, ({ label, statusLabel }) => `任务「${label}」已结束（${statusLabel}），无需确认。`), CLOSE_NOT_DELIVERED: PT(409,
-    ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有「待确认」的任务能确认完成；在跑的先等它交付，卡住的用「追加」续派或「停止」取消。`,
+  CLOSE_TASK_ENDED: B(409, ({ label, statusLabel }) => `任务「${label}」已结束（${statusLabel}），无需确认。`), CLOSE_NOT_DELIVERED: PT(409, ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有「待确认」的任务能确认完成；在跑的先等它交付，卡住的用「追加」续派或「停止」取消。`,
     ({ label, statusLabel }) => `任务「${label}」当前是${statusLabel}，只有「待确认」的任务能确认完成；在跑的先等它交付，卡住的用 task_message 续派或 task_message({ action: 'stop' }) 取消。`),
   // P0-4 显式计划批准（task_message action:'approve'）：只有工具通道（面板刻意没有批准入口）。
   PLAN_APPROVE_NOT_PLAN: T(409, ({ label }) => `任务「${label}」不是计划任务（gate:"plan"），没有计划可批准；要推进直接 task_message 续派，要新活请 task_create。`), PLAN_APPROVE_NOT_WAITING: T(409, ({ label, detail }) => `任务「${label}」现在不能批准：${detail}。`),
   PLAN_APPROVE_NO_BLOCKED: T(409, ({ label }) => `任务「${label}」还没交回计划（plan_state=planning，子会话仍在只读探索）：等它 task_report blocked 上报摘要 + 计划文档路径后再批准。`), PLAN_APPROVE_NO_PLAN_PATH: T(409, ({ label }) => `任务「${label}」还没有落盘的计划文档（plan_path 为空）：让子会话先 plan_save 把计划写进 reports/plans/，再批准。`),
-  DELETE_TASK_ACTIVE: PT(409,
-    ({ label, statusLabel }) => `任务「${label}」还在${statusLabel}，不能删除；先「停止」再删。`,
-    ({ label, statusLabel }) => `任务「${label}」还在${statusLabel}，不能删除；先 task_message({ action: 'stop' }) 再删。`),
-  DELETE_HAS_ACTIVE_DEPENDENTS: B(409, ({ label, links }) => `还有活跃任务依赖「${label}」（${links}），删了会让它们变成缺前置；先处理下游再删。`), ARTIFACT_NOT_FOUND: P(404, ({ path }) => `这条任务的产物里没有 ${path ?? ''}`),
+  DELETE_TASK_ACTIVE: PT(409, ({ label, statusLabel }) => `任务「${label}」还在${statusLabel}，不能删除；先「停止」再删。`,
+    ({ label, statusLabel }) => `任务「${label}」还在${statusLabel}，不能删除；先 task_message({ action: 'stop' }) 再删。`), DELETE_HAS_ACTIVE_DEPENDENTS: B(409, ({ label, links }) => `还有活跃任务依赖「${label}」（${links}），删了会让它们变成缺前置；先处理下游再删。`), ARTIFACT_NOT_FOUND: P(404, ({ path }) => `这条任务的产物里没有 ${path ?? ''}`),
   ARTIFACT_MISSING: P(404, ({ path }) => `产物文件不存在：${path ?? ''}`), ARTIFACT_NOT_FILE: P(400, ({ path }) => `只能预览普通文件：${path ?? ''}`),
   ARTIFACT_READ_FAILED: P(500, ({ reason }) => `读取产物失败：${reason ?? ''}`),
   // 工作台 v1（P11）：组元数据 / 计划日 / 自动化。全部只服务面板端点，不暴露成工具。
@@ -128,12 +110,7 @@ export function actionErrorText(channel: ActionErrorChannel, code: string, param
 }
 
 /** 面板统一失败结果。 */
-export interface PanelFailure {
-  ok: false
-  code: string
-  error: string
-  [key: string]: unknown
-}
+export interface PanelFailure { ok: false; code: string; error: string; [key: string]: unknown }
 
 export function panelFailure(code: string, params: ErrorParams = {}, extra: Record<string, unknown> = {}): PanelFailure {
   return { ok: false, code, error: actionErrorText('panel', code, params), ...extra }

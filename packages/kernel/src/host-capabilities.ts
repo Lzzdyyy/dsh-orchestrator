@@ -38,19 +38,12 @@ export interface HostCapabilitiesReport { version: HostVersionInfo; couplings: H
 
 /** 宿主能力视图（惰性取值；所有服务按 unknown 返回，消费方按需收窄）。 */
 export interface HostCapabilities {
-  service: (name: string) => unknown
-  warnOnce: (key: string, message: string) => boolean
-  agents: () => unknown; subagents: () => unknown
-  sessionController: () => unknown; sessions: () => unknown
-  agentPresets: () => unknown; settings: () => unknown
-  workspaceRegistry: () => unknown; tokenMeter: () => unknown
-  sessionQuery: () => unknown; connection: () => unknown
-  sandboxPolicy: () => unknown; planMode: () => unknown
-  goals: () => unknown; agentTeams: () => unknown
-  schedule: () => unknown; sessionPersistence: () => unknown
-  workspaceChanges: () => unknown
-  slots: () => string[]
-  stateDir: () => string; logDir: () => string
+  service: (name: string) => unknown; warnOnce: (key: string, message: string) => boolean
+  agents: () => unknown; subagents: () => unknown; sessionController: () => unknown; sessions: () => unknown
+  agentPresets: () => unknown; settings: () => unknown; workspaceRegistry: () => unknown; tokenMeter: () => unknown
+  sessionQuery: () => unknown; connection: () => unknown; sandboxPolicy: () => unknown; planMode: () => unknown
+  goals: () => unknown; agentTeams: () => unknown; schedule: () => unknown; sessionPersistence: () => unknown
+  workspaceChanges: () => unknown; slots: () => string[]; stateDir: () => string; logDir: () => string
   version: () => HostVersionInfo; report: () => HostCapabilitiesReport
 }
 
@@ -100,9 +93,7 @@ export function compareVersions(left: unknown, right: unknown): number | undefin
   const a = parseVersion(left)
   const b = parseVersion(right)
   if (a === undefined || b === undefined) return undefined
-  for (const key of ['major', 'minor', 'patch'] as const) {
-    if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
-  }
+  for (const key of ['major', 'minor', 'patch'] as const) if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
   if (a.prerelease.length === 0 || b.prerelease.length === 0) {
     if (a.prerelease.length === b.prerelease.length) return 0
     // 有预发布的一侧更小（0.2.2-rc.5 < 0.2.2）。

@@ -67,11 +67,8 @@ export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 
     currentDay = day
     currentIndex = 0
     try {
-      mkdirSync(dir, { recursive: true })
-      cleanup(day)
-    } catch (error) {
-      warnOnce(error)
-    }
+      mkdirSync(dir, { recursive: true }); cleanup(day)
+    } catch (error) { warnOnce(error) }
   }
 
   const fileFor = (bytes: number): string => {
@@ -90,13 +87,10 @@ export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 
   return {
     log(event, fields = {}) {
       const bag = isObject(fields) ? fields : {}
+      const pick = (key: 'taskId' | 'sessionId' | 'agentId') => bag[key] === undefined ? {} : { [key]: bag[key] }
       const line = JSON.stringify({
-        at: new Date(now()).toISOString(),
-        event,
-        ...(bag.taskId === undefined ? {} : { taskId: bag.taskId }),
-        ...(bag.sessionId === undefined ? {} : { sessionId: bag.sessionId }),
-        ...(bag.agentId === undefined ? {} : { agentId: bag.agentId }),
-        detail: sanitize(bag.detail ?? {}),
+        at: new Date(now()).toISOString(), event,
+        ...pick('taskId'), ...pick('sessionId'), ...pick('agentId'), detail: sanitize(bag.detail ?? {}),
       })
       const bytes = Buffer.byteLength(line, 'utf8') + 1
       try {

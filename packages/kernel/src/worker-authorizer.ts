@@ -26,8 +26,7 @@ export type RoutePair = { provider: string; model: string }
 export type ParentRoute = { provider?: string; model?: string }
 /** 协调者 agent 的最小结构（只读 session.requestHeader 与 options）。 */
 export type CoordinatorAgentLike = {
-  session?: { requestHeader?: () => { config?: ParentRoute } | undefined }
-  options?: ParentRoute
+  session?: { requestHeader?: () => { config?: ParentRoute } | undefined }; options?: ParentRoute
 }
 /** 策略读数四态（{@link readAllowedRoutes} 的 `kind`）。 */
 export type PolicyKind = 'present' | 'none' | 'invalid' | 'unreadable'
@@ -106,7 +105,6 @@ const POLICY_KINDS = Object.freeze({
     modelMessage: '读不到会话事件通道（ownEvents/snapshotEvents/events 都不可用）：派发期会报 WORKER_UNSUPPORTED，不能显式指定 worker',
   }),
 } satisfies Readonly<Record<PolicyKind, Readonly<PolicyKindEntry>>>)
-
 /** 查四态语义：未知 kind 显式失败（漏改必须报错，不能静默当成「无策略」放行）。 */
 export function policyKindOf(kind: PolicyKind): PolicyKindEntry {
   const entry: PolicyKindEntry | undefined = POLICY_KINDS[kind]
@@ -136,8 +134,9 @@ export function readAllowedRoutes(session: unknown): PolicyRead {
   if (events === undefined) return { kind: 'unreadable' } // 不缓存：形状可能是暂时性的
   const event = events.find(candidate => candidate?.type === WORKER_POLICY_EVENT)
   let result: PolicyRead
-  if (event === undefined) result = { kind: 'none' }
-  else {
+  if (event === undefined) {
+    result = { kind: 'none' }
+  } else {
     const routes = recordOf(event.data)?.allowedModels
     const pairs = Array.isArray(routes) ? routes.map(routePairOf) : []
     result = pairs.length > 0 && pairs.every(pair => pair !== undefined)

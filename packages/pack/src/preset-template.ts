@@ -68,9 +68,7 @@ export function renderPackPersona({ manifest, installStatePath, stateDir, worksp
   // 交付位置。persona 是所有包共用的固定模板，其它包拿到就是串味。
   const wenyan = manifest.cli.some(cli => cli.id === WENYAN_CLI_ID)
   const draftOnly = wenyan ? '\n- 不发布/群发：本包只做到公众号草稿箱，最终发布由用户自己在公众号后台完成。' : ''
-  const wenyanAppData = wenyan
-    ? `\n- 执行任何 CLI 前把 APPDATA / LOCALAPPDATA 指向：${join(stateDir, '.state', 'wenyan')}（文颜会往这里写 token 存储）。`
-    : ''
+  const wenyanAppData = wenyan ? `\n- 执行任何 CLI 前把 APPDATA / LOCALAPPDATA 指向：${join(stateDir, '.state', 'wenyan')}（文颜会往这里写 token 存储）。` : ''
   const wenyanDelivery = wenyan
     ? '- 写文章：out/article.md（frontmatter title 必填）。\n- 排版预览：out/article.html（render 输出）。\n- 建草稿成功后记 out/draft.json（Media ID/时间/标题）；重复建前先问用户。\n'
     : ''
@@ -139,19 +137,14 @@ const yamlLines = (value: unknown, indent: number): string => {
   const lines: string[] = []
   if (Array.isArray(value)) {
     for (const item of value) {
-      lines.push(item !== null && typeof item === 'object'
-        ? `${pad}- ${yamlLines(item, indent + 2).trimStart()}`
-        : `${pad}- ${yamlValue(item)}`)
+      lines.push(item !== null && typeof item === 'object' ? `${pad}- ${yamlLines(item, indent + 2).trimStart()}` : `${pad}- ${yamlValue(item)}`)
     }
     return lines.join('\n')
   }
   const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
   for (const [key, item] of Object.entries(record)) {
-    if (item !== null && typeof item === 'object') {
-      lines.push(`${pad}${key}:`, yamlLines(item, indent + 2))
-    } else {
-      lines.push(`${pad}${key}: ${yamlValue(item)}`)
-    }
+    if (item !== null && typeof item === 'object') lines.push(`${pad}${key}:`, yamlLines(item, indent + 2))
+    else lines.push(`${pad}${key}: ${yamlValue(item)}`)
   }
   return lines.join('\n')
 }

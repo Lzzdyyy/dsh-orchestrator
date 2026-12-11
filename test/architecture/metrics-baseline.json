@@ -354,7 +354,7 @@
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 410,
+        "line": 405,
         "classification": "checked-cast",
         "reason": "StateRead.value 保持 unknown，由调用方收窄"
       },
