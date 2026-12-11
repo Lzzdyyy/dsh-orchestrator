@@ -8,21 +8,21 @@
   },
   "code": {
     "files": 167,
-    "totalLines": 40475,
-    "codeLines": 29827,
-    "commentLines": 7936,
-    "blankLines": 2712,
-    "astStatements": 19910
+    "totalLines": 40441,
+    "codeLines": 29751,
+    "commentLines": 7956,
+    "blankLines": 2734,
+    "astStatements": 19914
   },
   "type": {
-    "asExpressions": 271,
-    "asConst": 69,
-    "questionTokens": 4015,
-    "conditionalExpressions": 1595,
-    "catchClauses": 451,
+    "asExpressions": 263,
+    "asConst": 70,
+    "questionTokens": 3997,
+    "conditionalExpressions": 1603,
+    "catchClauses": 441,
     "anyKeywords": 0,
     "tsIgnore": 0,
-    "longFunctionCount": 48,
+    "longFunctionCount": 47,
     "longFunctions": [
       {
         "file": "packages/pack/src/install.ts",
@@ -58,25 +58,25 @@
         "file": "packages/runtime/src/auto-resume.ts",
         "name": "createAutoResumer",
         "line": 176,
-        "lines": 220
+        "lines": 218
       },
       {
         "file": "packages/runtime/src/child-tool-failure.ts",
         "name": "createChildToolFailureWatcher",
         "line": 365,
-        "lines": 159
+        "lines": 157
       },
       {
         "file": "packages/runtime/src/dispatch.ts",
         "name": "createSubagentDispatcher",
-        "line": 230,
-        "lines": 497
+        "line": 237,
+        "lines": 514
       },
       {
         "file": "packages/runtime/src/dispatch.ts",
         "name": "spawn",
-        "line": 366,
-        "lines": 129
+        "line": 403,
+        "lines": 133
       },
       {
         "file": "packages/runtime/src/dispatch/plan-mode.ts",
@@ -93,7 +93,7 @@
       {
         "file": "packages/runtime/src/goal.ts",
         "name": "createGoalBridge",
-        "line": 134,
+        "line": 121,
         "lines": 217
       },
       {
@@ -105,20 +105,14 @@
       {
         "file": "packages/runtime/src/queue.ts",
         "name": "createQueue",
-        "line": 118,
-        "lines": 431
-      },
-      {
-        "file": "packages/runtime/src/queue.ts",
-        "name": "runPump",
-        "line": 347,
-        "lines": 168
+        "line": 143,
+        "lines": 418
       },
       {
         "file": "packages/runtime/src/reconcile.ts",
         "name": "reconcileOrphans",
         "line": 89,
-        "lines": 124
+        "lines": 121
       },
       {
         "file": "packages/runtime/src/session-body.ts",
@@ -130,13 +124,13 @@
         "file": "packages/runtime/src/settlement.ts",
         "name": "createSettlementReporter",
         "line": 212,
-        "lines": 340
+        "lines": 341
       },
       {
         "file": "packages/runtime/src/settlement.ts",
         "name": "report",
-        "line": 313,
-        "lines": 227
+        "line": 308,
+        "lines": 233
       },
       {
         "file": "packages/runtime/src/task/create-args.ts",
@@ -148,12 +142,12 @@
         "file": "packages/runtime/src/watchdog.ts",
         "name": "createIdleWatchdog",
         "line": 182,
-        "lines": 137
+        "lines": 136
       },
       {
         "file": "packages/runtime/src/worktree/service.ts",
         "name": "createWorktreeService",
-        "line": 311,
+        "line": 302,
         "lines": 253
       },
       {
@@ -196,24 +190,24 @@
         "file": "packages/surfaces/src/main-session.ts",
         "name": "createMainSession",
         "line": 213,
-        "lines": 560
+        "lines": 569
       },
       {
         "file": "packages/surfaces/src/main-session.ts",
         "name": "openOnce",
-        "line": 627,
-        "lines": 127
+        "line": 639,
+        "lines": 124
       },
       {
         "file": "packages/surfaces/src/panel-actions.ts",
         "name": "createPanelActions",
         "line": 178,
-        "lines": 595
+        "lines": 593
       },
       {
         "file": "packages/surfaces/src/panel-actions.ts",
         "name": "message",
-        "line": 556,
+        "line": 554,
         "lines": 157
       },
       {
@@ -411,8 +405,8 @@
       "calls": 37
     },
     "errorTextOf": {
-      "declarations": 1,
-      "calls": 1
+      "declarations": 0,
+      "calls": 0
     },
     "labelOf": {
       "declarations": 4,
