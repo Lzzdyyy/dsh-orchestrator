@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { isObject, parseJsonValue } from './util.ts'
+import { isObject, parseJsonValue, recordOf } from './util.ts'
 
 /** 宿主版本解析结果（只做比较用的最小解析）。 */
 export interface ParsedVersion { major: number; minor: number; patch: number; prerelease: string[] }
@@ -127,10 +127,7 @@ export function compareVersions(left: unknown, right: unknown): number | undefin
 }
 
 /** 版本相对基线的位置。 */
-export function versionStatus(
-  version: unknown,
-  baseline: { min: string; upperExclusive: string } = HOST_BASELINE,
-): VersionStatus {
+export function versionStatus(version: unknown, baseline: { min: string; upperExclusive: string } = HOST_BASELINE): VersionStatus {
   if (parseVersion(version) === undefined) return 'unknown'
   const low = compareVersions(version, baseline.min)
   if (low !== undefined && low < 0) return 'below'
@@ -159,7 +156,6 @@ export function manifestFromArgv(argv: unknown = process.argv): string | undefin
   const inner = entry.slice(cut + '.asar'.length).split(/[\\/]/).filter(part => part !== '')[0] ?? 'dsh'
   return join(asarPath, inner, 'package.json')
 }
-
 /** 宿主安装清单的 version 字段：坏 JSON / 非对象 / 非字符串 version 一律 undefined。 */
 const parseManifestVersion = (text: string): string | undefined => {
   const parsed = parseJsonValue(text)
@@ -170,11 +166,7 @@ const parseManifestVersion = (text: string): string | undefined => {
  * 探测宿主版本：显式环境变量优先，其次宿主安装清单；都拿不到就是 unknown（不 warn、不猜）。
  * 探测全程 try/catch：读不到、坏 JSON、异形清单都只降级为 unknown。
  */
-export function readHostVersion({
-  env = process.env,
-  argv = process.argv,
-  readText = (path: string): string => readFileSync(path, 'utf8'),
-}: { env?: NodeJS.ProcessEnv; argv?: unknown[]; readText?: (path: string) => string } = {}): HostVersionProbe {
+export function readHostVersion({ env = process.env, argv = process.argv, readText = (path: string): string => readFileSync(path, 'utf8') }: { env?: NodeJS.ProcessEnv; argv?: unknown[]; readText?: (path: string) => string } = {}): HostVersionProbe {
   for (const key of ['DSH_HOST_VERSION', 'DSH_VERSION']) {
     const value = env?.[key]
     if (typeof value === 'string' && parseVersion(value) !== undefined) return { version: value.trim(), source: `env:${key}` }
@@ -189,6 +181,7 @@ export function readHostVersion({
 }
 
 // 10 类宿主耦合点：id 稳定（日志/面板/文档共用），label 给人看，probe 只查存在性、不执行业务。
+const hasMethod = (value: unknown, name: string): boolean => typeof recordOf(value)?.[name] === 'function'
 const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
   { id: 'team-api', label: '团队 / 子代理 API（agents · subagents）', probe: host => host.agents() !== undefined && host.subagents() !== undefined },
   { id: 'session-create', label: '会话创建（sessionController · agentPresets）', probe: host => host.sessionController() !== undefined || host.agentPresets() !== undefined },
@@ -205,7 +198,7 @@ const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
     id: 'team-board', label: '官方 Team 任务板（agentTeams.isEnabled / listTasks）',
     probe: host => {
       const teams = host.agentTeams()
-      return teams !== undefined && teams !== null && typeof (teams as { isEnabled?: unknown }).isEnabled === 'function' && typeof (teams as { listTasks?: unknown }).listTasks === 'function'
+      return teams !== null && teams !== undefined && hasMethod(teams, 'isEnabled') && hasMethod(teams, 'listTasks')
     },
   },
 ])

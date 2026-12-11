@@ -99,14 +99,12 @@ const teamBoardText = (error: unknown): string => {
 }
 
 /** 台账列 revision 归一：只认非负整数；旧库/手工改库的怪值按「不知道」处理（宁可拒绝 CAS，也不猜）。 */
-const normalizeRevision = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+const normalizeRevision = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
 
 /** 只读可用性：只要有 `isEnabled` + `listTasks` 就算可读（反写另外要求 `updateTask`）。 */
+const hasMethod = (service: unknown, name: string): boolean => typeof recordOf(service)?.[name] === 'function'
 function teamBoardAvailable(service: unknown): service is AvailableTeamService {
-  return service !== null && service !== undefined
-    && typeof (service as { isEnabled?: unknown }).isEnabled === 'function'
-    && typeof (service as { listTasks?: unknown }).listTasks === 'function'
+  return hasMethod(service, 'isEnabled') && hasMethod(service, 'listTasks')
 }
 
 const unavailableOf = (service: unknown): TeamBoardDegraded | undefined => {
@@ -143,14 +141,14 @@ export function readTeamBoard({ agentTeams, agent, limit = TEAM_BOARD_MAX_ROWS }
   if (unavailable !== undefined) return { enabled: false, rows: [], degraded: unavailable }
   const service = agentTeams as AvailableTeamService
   if (agent === null || agent === undefined) return { enabled: false, rows: [], degraded: { code: TEAM_BOARD_UNAVAILABLE, message: '协调者会话未加载，读不到官方 Team 板' } }
-  let enabled
+  let enabled: boolean
   try {
     enabled = service.isEnabled(agent) === true
   } catch (error) {
     return { enabled: false, rows: [], degraded: { code: TEAM_BOARD_UNAVAILABLE, message: `读官方 Team 状态失败：${teamBoardText(error)}` } }
   }
   if (!enabled) return { enabled: false, rows: [], degraded: null }
-  let tasks
+  let tasks: unknown
   try {
     tasks = service.listTasks(agent)
   } catch (error) {
@@ -182,8 +180,7 @@ export function linkBoardTask({ agentTeams, agent, teamTaskId }: LinkBoardTaskOp
     return { ok: false, code: TEAM_BOARD_INVALID_STATE, reason: `官方任务「${id}」已经是「${boardStatusLabel(row.status)}」，不需要再关联确认反写；换一个进行中的任务` }
   }
   return {
-    ok: true,
-    task: { id: row.id, revision: row.revision, status: row.status, subject: row.subject },
+    ok: true, task: { id: row.id, revision: row.revision, status: row.status, subject: row.subject },
     // 官方语义：只有 in_progress 能被 complete；pending 先关联也行，但确认时会失败——提前说清。
     note: row.status === 'in_progress' ? '' : '该官方任务当前不是「进行中」，确认交付时反写会被官方拒绝（需要先由官方成员认领）。',
   }
@@ -191,8 +188,7 @@ export function linkBoardTask({ agentTeams, agent, teamTaskId }: LinkBoardTaskOp
 
 const rereadBoardRow = (service: AvailableTeamService, agent: unknown, taskId: string): TeamTaskViewLike | null => {
   try {
-    const tasks = service.listTasks(agent)
-    return (asArray(tasks).find(item => recordOf(item)?.id === taskId) ?? null) as TeamTaskViewLike | null
+    return (asArray(service.listTasks(agent)).find(item => recordOf(item)?.id === taskId) ?? null) as TeamTaskViewLike | null
   } catch {
     return null
   }
@@ -213,7 +209,7 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
   const service = agentTeams as WritableTeamService
   if (typeof service.updateTask !== 'function') return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: 'agentTeams 服务缺少 updateTask（宿主形状可能已变）' }
   if (agent === null || agent === undefined) return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: '协调者会话未加载，无法反写官方 Team 板' }
-  let enabled
+  let enabled: boolean
   try {
     enabled = service.isEnabled(agent) === true
   } catch (error) {
@@ -254,11 +250,8 @@ export function teamLinkView({ agentTeams, agent, task }: TeamLinkViewOptions = 
   if (id === '') return null
   const board = readTeamBoard({ agentTeams, agent, limit: 500 })
   return {
-    id,
-    revision: normalizeRevision(task?.team_task_revision),
-    enabled: board.enabled,
-    row: board.rows.find(item => item.id === id) ?? null,
-    degraded: board.degraded,
+    id, revision: normalizeRevision(task?.team_task_revision), enabled: board.enabled,
+    row: board.rows.find(item => item.id === id) ?? null, degraded: board.degraded,
   }
 }
 
