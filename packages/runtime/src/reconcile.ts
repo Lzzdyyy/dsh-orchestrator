@@ -39,8 +39,9 @@ const SCANNED_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([...status
 
 /** 协调者目录里的条目（坏条目当空对象：`String(undefined)` 与旧口径一致）。 */
 const CatalogSchema = z.array(z.object({ id: z.unknown().optional() }).catch({})).catch([])
-/** 多协调者名单（面板/装配传进来的路由参数）：空串不算 owner。 */
-const CoordinatorIdsSchema = z.array(z.string().min(1)).catch([])
+/** 多协调者名单（面板/装配传进来的路由参数）：空串不算 owner；坏元素单独丢弃，不整表作废。 */
+const CoordinatorIdsSchema = z.array(z.unknown()).catch([]).transform(items =>
+  items.filter((id): id is string => typeof id === 'string' && id !== ''))
 
 /** 对账用到的派发层接口。 */
 export interface ReconcileDispatcher {
@@ -116,8 +117,10 @@ export async function reconcileOrphans({
   let catalogOk = true
   for (const owner of owners) {
     try {
-      const entries = await dispatcher.catalog(owner) ?? []
-      catalogs.set(owner, new Set(CatalogSchema.parse(entries).map(entry => String(entry.id))))
+      const entries = await dispatcher.catalog(owner)
+      // 非数组（宿主违约）与读不到同义：算「无法判定」，任务保持现状——空集会被误读成「查不到 → orphaned」。
+      if (entries != null && !Array.isArray(entries)) throw new TypeError('子会话目录返回的不是数组')
+      catalogs.set(owner, new Set(CatalogSchema.parse(entries ?? []).map(entry => String(entry.id))))
     } catch (error) {
       // 单个协调者的目录读不到只降级这一份：它名下的任务保持现状，其余协调者名下的照常判定。
       catalogs.set(owner, undefined)
