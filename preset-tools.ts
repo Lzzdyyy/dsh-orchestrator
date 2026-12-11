@@ -12,7 +12,7 @@
 //      0.26.0 起**本插件的两个预设都不再用它**（协调者改为遮挡式，见下）；保留形态只为兼容旧 profile
 //      与 docs/probes 的语义实验，别再往新配置里用。
 //   2. `deny`（遮挡式，协调者与子会话同形）：只 deny 点名的全局工具，其余原样继承。
-//      - 协调者：只点名「编排正确性」项 + 三个角色专属工具（task_report / task_detail / plan_save）；
+//      - 协调者：只点名「编排正确性」项 + 执行者专属工具（task_report / plan_save / artifact_save）；
 //        工具面其余部分全开（read/skill 由预设行自己挂，写由 read-only 权限预设兜底）。
 //      - 子会话：**不点名遮任何工具**（deny 为空）。0.29.x 存量的「遮 memory_note（写记忆仍仅主会话）」
 //        已按用户方向撤掉：子会话也能写**项目级**记忆（note/lesson/decision，project 强制为任务 target_dir、
@@ -20,7 +20,7 @@
 //      两边都不用 allow 补集：那需要把平台所有全局工具名抄全，漏一个 = 悄悄少一个工具。
 //
 // `keep`（仅遮挡式）：正向声明「这些全局工具必须对该会话**出生即可用**」
-//   （协调者声明 7 个任务工具；子会话声明只读的 `context`、`task_detail`、`task_report` 与可写的 `memory_note`）。
+//   （协调者声明 7 个全局工具；子会话声明只读的 `context`、`task_query`、`task_report` 与可写的 `memory_note`）。
 //   - keep 永不被 deny（与 deny 名单重叠是配置错误，直接抛）；
 //   - 挂载后随 `tools/change` 校验一次可见性：确认到就写一条 `preset.keep` 审计 + logger.info；
 //     还没注册就先静默（全局工具可能比预设挂得晚），缺了不抛——可见性由平台真值决定，本模块只声明并留痕。

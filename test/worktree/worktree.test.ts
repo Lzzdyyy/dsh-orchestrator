@@ -887,14 +887,14 @@ test('P9 视图接线：task_status 隔离行、task_list「·隔离」、通知
   const { db, tools } = await setupTools({ worktree: fakeServiceWithFacts({ repoRoot }) })
   await call(tools, 'task_create', sampleBrief({ title: '视图任务', target: repoRoot, worktree: true, worktreeBranch: 'feat/view' }), {})
   const [task] = listTasks(db, { active: true })
-  const status = await call(tools, 'task_status', { task_id: task.id })
+  const status = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(status, /隔离：已隔离/); assert.match(status, /合并由你决定/)
-  const list = await call(tools, 'task_list', {})
+  const list = await call(tools, 'task_query', {})
   assert.match(list, /·隔离/)
   // 普通任务零隔离字样。
   await call(tools, 'task_create', sampleBrief({ title: '普通视图', target: repoRoot }), {})
   const plain = foundOf(listTasks(db, { active: true }).find(item => item.title === '普通视图'))
-  const plainStatus = await call(tools, 'task_status', { task_id: plain.id })
+  const plainStatus = await call(tools, 'task_query', { view: 'status', task_id: plain.id })
   assert.equal(plainStatus.includes('隔离：'), false)
   // 通知：隔离任务带「产物在分支 X 的检出目录 Y，合并由你决定」。
   // 三种隔离状态各走一条通知行（已隔离 / 已降级 / 创建失败）——通知文案只有这一处实现，状态判定查

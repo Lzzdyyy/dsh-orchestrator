@@ -24,6 +24,7 @@ import { checkoutPathFor } from '../../../runtime/src/worktree.ts'
 import { decideCreate } from '../../../runtime/src/write/gate.ts'
 import { ISOLATED_WORKTREE_STATES, checkoutRejection, occupiesCheckout, serializedIdsOf } from '../../../runtime/src/write/guard.ts'
 import type { ToolDeps } from './deps.ts'
+import { mainOnly } from './deps.ts'
 import type { LinkTeamTaskResult } from '../../../runtime/src/task/create-args.ts'
 import { labelOf } from './shared.ts'
 
@@ -72,7 +73,7 @@ interface ScopeConflict {
 export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
   const {
     db, config, log, sanitizeFacing, defaultDir, roles, queue, status, coordinatorSession, worktreeService,
-    stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard, llm,
+    stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, invalidHint, teamBoard, llm,
   } = deps
 
   const sameScope = (left: string, right: string): boolean => left === right
@@ -98,14 +99,11 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
     if (queue === undefined) throw new TypeError('queue 不可用')
     return queue.enqueueAndPump(taskId)
   }
-
   return (
     wrap('task_create', '创建子任务：目标与验收必填；group 也必填（单条任务同样按需求语义命名，不可省略、不会自动生成）；其余执行参数按需。'
       + '\n多任务派发：同一需求拆成多条就 group 归组、writeScopes 标写域；B 的输入是 A 的产物就 dependsOn 建链；'
       + '互不依赖、不复用同一子会话上下文、同写域会撞车就 worktree:true 隔离并行。'
-      + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', TASK_CREATE_SCHEMA, async (args, exec) => {
-      const denied = requireMain(exec)
-      if (denied !== undefined) return denied
+      + '只有需要沿用同一个子会话上下文时才串行（task_message 追问原会话）。', TASK_CREATE_SCHEMA, mainOnly(deps, async (args, exec) => {
       const callId = exec?.callId
       const agentId = exec?.agent?.id
       // 创建期拒绝审计：三种入口共用同一形状（agentId + detail + callId）。
@@ -148,7 +146,7 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
           if (problem !== undefined) {
             logRejected({ reason: 'role-route', role: normalized.draft.roleEntry.id, code: problem.code })
             return `角色「${normalized.draft.roleEntry.id}」的默认路由本会话不可派：${problem.message}。`
-              + '改用本会话可派路由（model_routes），或显式传 task_create.worker。'
+              + '改用本会话可派路由（显式传 task_create.worker）。'
           }
           normalized.draft.roleEntry = { ...normalized.draft.roleEntry, worker: roleWorker }
         }
@@ -470,6 +468,6 @@ export function createTaskCreateTool(deps: ToolDeps): ToolDefinition {
       }
       const ahead = Math.max(outcome.position - 1, 0)
       return `任务「${taskLabelWithRef(task)}」已创建，前面还有 ${ahead} 个任务在排队，轮到时自动派发。${notes === '' ? '' : `\n${notes}`}`
-    })
+    }))
   )
 }

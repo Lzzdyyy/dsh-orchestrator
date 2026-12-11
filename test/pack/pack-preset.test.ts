@@ -107,10 +107,10 @@ test('P2 预设行：customSkillDirs 是绝对路径，工具面禁编排能力'
   // 只允许宿主分隔符：混拼（Windows 上出现 / 或 POSIX 上出现 \）说明用了错误的 join。
   assert.equal(skillConfig.customSkillDirs[0].includes(separator === '\\' ? '/' : '\\'), false)
   const presetTools = asPresetToolsConfig(presetRow(definition, 'preset-tools'))
-  for (const denied of ['task_create', 'task_report', 'plan_save', 'artifact_save', 'capability_pack', 'role_manage']) {
+  for (const denied of ['task_create', 'task_report', 'plan_save', 'artifact_save', 'capability_pack']) {
     assert.ok(presetTools.deny.includes(denied), `必须 deny ${denied}`)
   }
-  assert.deepEqual(presetTools.keep, ['context']); assert.deepEqual(PACK_DENY_TOOLS.length, 11)
+  assert.deepEqual(presetTools.keep, ['context']); assert.deepEqual(PACK_DENY_TOOLS.length, 7)
   // Linux 侧：bash 开、pwsh 关。
   assert.equal(presetRow(definition, 'tool-bash').disabled, false); assert.equal(presetRow(definition, 'tool-pwsh').disabled, true)
 })

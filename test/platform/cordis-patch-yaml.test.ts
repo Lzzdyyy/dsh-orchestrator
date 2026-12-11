@@ -114,8 +114,8 @@ test('两处 preset-tools 的 config 形状：deny / keep 都是字符串数组'
   assert.ok(worker !== undefined, '两侧 preset-tools 里必须有 worker 那条')
   const workerConfig = childOf(worker, 'config')
   assert.ok(workerConfig !== undefined, `${worker.lineNumber} 行的 preset-tools 缺 config`)
-  assert.deepEqual(listOf(workerConfig, 'deny'), ['capability_pack', 'model_routes', 'role_manage'])
-  assert.deepEqual(listOf(workerConfig, 'keep'), ['context', 'task_detail', 'task_report', 'memory_note'])
+  assert.deepEqual(listOf(workerConfig, 'deny'), ['capability_pack'])
+  assert.deepEqual(listOf(workerConfig, 'keep'), ['context', 'task_query', 'task_report', 'memory_note'])
 })
 
 test('解析器能抓住阻断 1 的两种错层形态（否则这条护栏等于没写）', () => {

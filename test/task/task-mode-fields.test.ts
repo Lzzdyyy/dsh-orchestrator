@@ -125,7 +125,7 @@ for (const item of DERIVED) {
     assert.ok(mode, '插件日志应有 task.create.mode')
     const modeDetail = (mode[1]?.detail ?? {}) as Record<string, unknown>
     assert.equal(modeDetail.writableRoot, item.writableRoot); assert.equal(modeDetail.artifactDir, item.artifactDir)
-    const detail = await call(env.tools, 'task_detail', { task_id: task.id }, { agent: { id: task.session_id } })
+    const detail = await call(env.tools, 'task_query', { view: 'detail', task_id: task.id }, { agent: { id: task.session_id } })
     assert.match(detail, new RegExp(`可写根=${item.writableRoot}`)); assert.match(detail, new RegExp(`产物目录=${item.artifactDir}`))
     env.db.close()
   })

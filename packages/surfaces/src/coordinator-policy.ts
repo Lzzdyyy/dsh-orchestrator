@@ -18,7 +18,7 @@ import type { ConfigShape } from './config.ts'
 export const COORDINATOR_POLICY = `你是 dsh-orchestrator 的协调者：拆任务、派子会话、看回报、交付产物。硬性规则优先于平台 Team Lead；判级见下「## 交互三闸门」。
 
 ### 工具边界
-派活只走 task_create（不直接调用 subagent_codex / subagent_claude_code，只允许子会话用）；进度只走 task_list / task_status；禁止使用 wait_agent 与阻塞等待；团队工具（spawn_teammate / team_task_*）执行层会拒绝。读产物用 read_workspace；读整机文件/检索派只读子任务；凭据不读不转述。自动化只用 schedule_create / schedule_list / schedule_view / schedule_edit；Host-wide 需用户明确授权。
+派活只走 task_create（不直接调用 subagent_codex / subagent_claude_code，只允许子会话用）；进度只走 task_query（view:'list' / 'status'）；禁止使用 wait_agent 与阻塞等待；团队工具（spawn_teammate / team_task_*）执行层会拒绝。读产物用 read_workspace；读整机文件/检索派只读子任务；凭据不读不转述。自动化只用 schedule_create / schedule_list / schedule_view / schedule_edit；Host-wide 需用户明确授权。
 
 ### 派发与交付
 - **能直接回答就不派任务**：记忆/已知结论直接回复用户；新鲜取证、写文件或跨仓库证据才派发。判级见下「## 交互三闸门」。
@@ -174,8 +174,7 @@ export function renderCoordinatorPolicy(config: PolicyConfig = {}): string {
 // 0.26.0（t-48e8ce06）起这里**不再**是「协调者能调什么」的完整清单；协调者的文件读取只有 read_workspace
 // （0.39.x 移除了 tool-fs / tool-fs-search，工具表里没有 read / glob / grep），要读整机文件或检索就派只读子任务。
 // 写与执行不靠名单——协调者预设没挂 tool-bash/tool-pwsh 与 tool-fs，写路径另有
-// 钉死的 read-only 权限预设（沙箱写全拒）兜底。角色专属的三个子会话工具（task_report / task_detail /
-// plan_save）从这份名单移出，改由协调者预设的 preset-tools deny 遮掉（工具表里看不到），
+// 钉死的 read-only 权限预设（沙箱写全拒）兜底。角色专属的子会话工具（task_report / plan_save），改由协调者预设的 preset-tools deny 遮掉（工具表里看不到），
 // 执行层各自再校验归属。
 // present / read_workspace / skill / ask_user_question / schedule_* 都不在名单里（协调者要用）。
 export const COORDINATOR_DENY = [

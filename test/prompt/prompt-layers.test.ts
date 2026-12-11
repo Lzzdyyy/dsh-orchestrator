@@ -134,7 +134,7 @@ test('L4 onboarding 瘦身：不再复述 L1 的 6 条能力边界（审计 §2.
 test('L2 brief 只指路、只报送商品：不定义交付/关闭口径，不讲协调者工具，不复述 L1 分级与评估', () => {
   const brief = renderBrief({ taskRef: 'tk-1a2b3c', access: 'full' })
   assert.match(brief, /【任务引用】tk-1a2b3c/)
-  assert.match(brief, /task_detail/)
+  assert.match(brief, /task_query/)
   assert.doesNotMatch(brief, /task_close|present|read_workspace|已交付待确认/)
   assert.doesNotMatch(brief, /task_report|worktree 检出|主动调 context/)
 })
@@ -143,7 +143,7 @@ test('L3 task_detail 只给任务详情：不重复 brief 的指路，不讲协�
   const detail = sampleDetail()
   assert.match(detail, /【验收标准】/)
   assert.match(detail, /【约束】/)
-  assert.doesNotMatch(detail, /先调 task_detail/)
+  assert.doesNotMatch(detail, /先调 task_query/)
   assert.doesNotMatch(detail, new RegExp(SUMMARY_FIELDS))
   assert.doesNotMatch(detail, /progress \/ done \/ blocked \/ needs_auth/)
 })

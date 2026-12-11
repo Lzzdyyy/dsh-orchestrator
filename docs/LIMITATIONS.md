@@ -9,7 +9,7 @@
 - 产物快照仅保存阶段/交付时已捕获内容，不提供编辑历史或删除前恢复。DSH 0.2.2-rc.5 的 `workspaceChanges` 跳过 worker，非 Git 工作文件需 `changedFiles`；缺摘要/截断/拒绝项标不完整。真源在宿主 `artifact-store`，主会话目录仅暂存与引用；覆盖私有库或无法核验写根时拒绝普通任务派发/续派。临时 DSH_HOME 通常落在宿主默认可写 temp 下，此类 profile 必须将 home 放在 temp 之外验证防覆盖。完整访问、外部进程及历史路径没有防覆盖保证。
 - 产物预览只读前 64 KiB 文本；二进制/目录只显示元信息。详情与产物页只能**复制路径**，不能直接打开本地文件（网页不允许脚本静默打开）；「打开子会话」打开的是产出它的任务会话，不是文件。
 - **最新返回消息只留最后一次**：`tasks.last_message_json` 只存借条（`at`/`stopReason`/`bytes`/`chars`/`digest`/240 字摘要），正文按需从宿主会话日志冷读；后续回合/续派会覆盖，没有历史版本。
-- **正文可用性与宿主会话绑定（P1 起）**：简报/追问/回报/最后一条消息的正文住在宿主会话日志里（`~/.dsh/sessions`）。宿主会话被删、被归档、格式迁移待办（`migration-required`）或 profile 没挂 `sessionPersistence`/`sessions` 时，插件只能给摘要：`task_status include:'full'` 显示「正文不可读：host-log-missing」，面板抽屉显示「正文不可读（摘要）」徽标。**读不到不报错、也不伪造**；台账自己的编排状态（状态机/依赖/验收/交付确认）不受影响。
+- **正文可用性与宿主会话绑定（P1 起）**：简报/追问/回报/最后一条消息的正文住在宿主会话日志里（`~/.dsh/sessions`）。宿主会话被删、被归档、格式迁移待办（`migration-required`）或 profile 没挂 `sessionPersistence`/`sessions` 时，插件只能给摘要：`task_query include:'full'` 显示「正文不可读：host-log-missing」，面板抽屉显示「正文不可读（摘要）」徽标。**读不到不报错、也不伪造**；台账自己的编排状态（状态机/依赖/验收/交付确认）不受影响。
 - 正文读取有 5 秒/32 条的进程内缓存：刚结束的回合若宿主还没 flush 完，可能短暂读到上一条正文；重开面板或等一会儿即可。
 - **只认结算事件**：插件在结算前被卸载、或进程被杀时没有返回消息可落；`subagent.failed`（激活被拒）本身没有输出，只留死因。
 
@@ -22,20 +22,20 @@
 - **外部 re-arm 不实时压回**：`goalRounds=0` 的任务只在 spawn/续派/终态钩子上压 `disarmed`；别的组件（宿主 `/goal resume`）把同一子会话重新 arm 时，下一次钩子才处理，中间平台可能自动续轮。
 - **不是所有环境都有 goal**：`ctx.goals` 缺失、旧 profile 或方法被裁剪时静默降级——不创建、不 warn、不影响派发/续派/结算；台账与面板不显示 goal 状态。
 - **子会话写入限制**：goal 只能由宿主对本插件注册表里的 live agent 操作。冷恢复/重启后子 agent 未进注册表时 `attach`/`update` 最多等 3 秒，超时跳过；该轮不补建，下一次 `task_message` 成功后才可能补上。
-- **目标不自动注入子会话**：平台 `dsh-goal` 只管状态与投影，不往系统提示/消息里写 objective；子会话要看**实时**目标必须自己 `get_goal`（worker 预设有 `tool-goal` 行；缺它就读不到之后 `task_message` 并进去的「最新指示」，创建时的目标快照仍能从 `task_detail` 拿）。`create_goal`/`update_goal` 要**顶层 agent 的直接人类回合**（`GOAL_TOOL_AUTHORITY_REQUIRED`），子会话调用必被拒。目标文本 = `task.goal` + `最新指示：<消息>`，超 2000 字符截断。
+- **目标不自动注入子会话**：平台 `dsh-goal` 只管状态与投影，不往系统提示/消息里写 objective；子会话要看**实时**目标必须自己 `get_goal`（worker 预设有 `tool-goal` 行；缺它就读不到之后 `task_message` 并进去的「最新指示」，创建时的目标快照仍能从 `task_query` 拿）。`create_goal`/`update_goal` 要**顶层 agent 的直接人类回合**（`GOAL_TOOL_AUTHORITY_REQUIRED`），子会话调用必被拒。目标文本 = `task.goal` + `最新指示：<消息>`，超 2000 字符截断。
 - **终态收敛的边界**：`done→complete`；`stop/retry/orphaned/failed→clear`。孤儿/失败时子 agent 往往已不在注册表，平台侧不会真的 `clear`，插件只把台账镜像标成 `cleared`。面板只读：能看 phase/activation/轮次/修订，没有暂停/恢复/清除的按钮或工具。
 
 ## 子会话与检查（A1）
 
-- **brief 只有引用和指引，详情要自己取（T1）**：brief 只有 `【任务引用】`（`tk-`）+ 三条回报指引；子会话第一个动作应当是 `task_detail`。若它跳过，只能靠 `get_goal` 与自身上下文；前提是工具表里有 `task_detail`——换成自带 allow 名单的 `workerPreset` 时要把它列进 allow。
+- **brief 只有引用和指引，详情要自己取（T1）**：brief 只有 `【任务引用】`（`tk-`）+ 三条回报指引；子会话第一个动作应当是 `task_query`。若它跳过，只能靠 `get_goal` 与自身上下文；前提是工具表里有 `task_query`——换成自带 allow 名单的 `workerPreset` 时要把它列进 allow。
 - **子会话不能直接问用户**：`userQuestions.ask` 的 `assertLiveRoot` 对 `origin === 'subagent'` 抛 `DELEGATED_CALLER`。要拍板只能交回协调者：`blocked`/`needs_auth` 带 `question` + `options`；`done` **不支持** `question`/`options`（`clearTaskQuestion` 会把它们清空），要点必须写进 `summary`。
 - **`blocked` 上报不等于授权**：它只是把决策点交回协调者；子会话不能因为「报过 blocked」就自行推进，也不能拿它绕过推送前双审查或人工确认门禁。
 - **检查跑在宿主进程，不是沙箱**：`checks` 按宿主权限执行（命令只来自协调者的 `task_create`，子会话无法注入）。cwd 固定为任务 target / 检出目录，**不继承主会话目录**；没有 `target` 或 `sandbox:'readonly'` 的任务不接受 `checks`。环境差异（命令不存在、CI 专用命令）用 `skipIfMissing`，不是绕过闸门。
 - **Windows 上 `pnpm`/`npm`/`npx`/`yarn` 是 `*.cmd` shim**：无扩展名命令先按 PATH × PATHEXT 找到真实 `.cmd`/`.exe` 入口（同名的无扩展名 bash shim 不认），`.cmd`/`.bat` 经 ComSpec `/d /s /c` 执行、命令行从 argv 逐项转义；解析不到时按「命令不存在」记账，错误里列出查找过的候选路径（不再只是干巴巴一句 ENOENT）。参数里带**双引号或控制字符**时直接判失败：cmd 没有引号转义语法，拼下去就是注入面——这类参数请改用 `.exe` 入口或去掉（`skipIfMissing` 不覆盖这种情况）。
 - **超时/失败语义**：超时先 SIGTERM、5 秒后 SIGKILL；失败即拒绝交付（状态不变），**确认交付与超时 sweeper 都不重跑**检查。**配了 `checks` 的任务必须 `task_report({status:'done'})` 才算交付**：子会话自然结束（`completed`）时结算会先查「本轮通过验收的证据」（`acceptance.ok` 且 `attempts` 匹配），没有就落 `failed` 并写明「验收未执行/本轮未通过」，用 `resume` 续跑补报或 `retry` 重派；`aborted`/`error`/`refusal` 与只报过 `progress` 的 `orphaned` 不受影响。
 - **worktree 装依赖提示只是「允许装」**：`【worktree 依赖】` 只在隔离任务里出现，措辞限定「只安装不升级」；插件不代为执行、不保证锁文件不变。
-- **经验文件是快照，不是台账（T1）**：`lessons/<项目>-<hash>.md` 每次派发覆盖为本次命中事实层记忆；无历史版本、不参与快照。手删后 `task_detail` 指针显示「已丢失」（下次派发重建）；写文件失败时经验改为只出现在 `task_detail` 的内联块。
-- **`task_detail` 只读且只给自己**：按创建时 `brief_json` 返回目标/验收/检查/经验，前置与产物按**当前**台账现读；主会话或别的子会话调用被拒。
+- **经验文件是快照，不是台账（T1）**：`lessons/<项目>-<hash>.md` 每次派发覆盖为本次命中事实层记忆；无历史版本、不参与快照。手删后 `task_query` 指针显示「已丢失」（下次派发重建）；写文件失败时经验改为只出现在 `task_query` 的内联块。
+- **`task_query` 只读且只给自己**：按创建时 `brief_json` 返回目标/验收/检查/经验，前置与产物按**当前**台账现读；主会话或别的子会话调用被拒。
 - **子会话能读上下文，也能写项目记忆（但只限自己任务的项目）**：`context` 三种 mode 对子会话只读开放（与协调者同一条实现）；`memory_note` 子会话可用（worker 预设 `preset-tools` 是 keep-only），但执行层按台账归属做硬护栏——只能写自己任务 `target_dir` 的项目 `note`/`lesson`/`decision`，单任务最多 3 条、同 `kind`+`text` 幂等、行上记 `source:'worker'` + taskId/sessionId；`preference`、全局/跨项目记忆、没有 target 的任务、找不到归属的会话一律拒绝，并给替代路径（写 `task_report` 的 summary / 让协调者记），记 `memory.note.rejected`。**能力声明在预设层、归属校验在执行层**：换成自带 allow 名单的 `workerPreset` 时要自己把 `memory_note` 放进 allow，否则子会话看不到它。
 - **`context` 不是任意文件读取**：只读台账/记忆/已登记工作区与白名单文件（README/AGENTS/`docs/ARCHITECTURE.md`/package 等），不枚举全盘、不读 `.env`；子会话拿到的默认项目目录仍是主会话目录（要读自己的目标仓库请显式传 `target` / `project`）。
 
@@ -67,12 +67,12 @@
 - **同写域并发防护是「事后判定 + 可绕过」的护栏，不是文件锁**：`sameDirGuard=require` 在 `task_create` 那一刻与「追问交付过的任务」那一刻按台账判定，放行路有（关闭/停止旧任务、`dependsOn` 串行、`worktree:true`、`allowConcurrent:true`；追问既没有 `dependsOn` 也没有 `allowConcurrent`）；显式放行后两个子会话仍会同时写，冲突要人兜。**交付即释放**：`delivered` 不再占目录，同目录可以新派；追问回 `running` 前会复判 target/写域，被占用就拒绝投递（`MESSAGE_WRITE_CONFLICT`）——代价是有约一个回合的「回报后到回合结束」窗口，子会话此时再写 target 会被沙箱拒（正常收尾不会发生）。判定是**路径字面量**比较（绝对路径相等/父子目录），不解析符号链接与 `..` 之外的挂载点/大小写语义；两个不同路径指向同一实体目录（bind mount/软链）时判不出来。`writeScopes` 是声明不是事实。
 - **防护覆盖 `task_create`、`retry`、`resume`、追问与派发 chokepoint**（都走 `write/gate` 的同一次判定）：`retry` 与面板「重派」按原 brief/target 新起任务，`resume` 是原会话冷恢复、投递前同样复判。**隔离任务**（`worktree`）只按它那份检出判（同一份检出仍拒、别人写进我的检出仍拒），原 target 与 `writeScopes` 不参与——检出天生在仓库根内，父子包含不是同一份工作树。
 - `priority` 只影响队列顺序，不抢占正在运行的子会话。连续 3 次 progress 无变化只提醒一次（固定口径），没有二次升级阶梯。
-- 空闲看门狗（W1）只告警一次、不改状态也不 kill；去重表在内存，重启后允许再报一次。长时间跑测试的单回合可能被误判「可能卡住」——先用 `task_status` 核对。
+- 空闲看门狗（W1）只告警一次、不改状态也不 kill；去重表在内存，重启后允许再报一次。长时间跑测试的单回合可能被误判「可能卡住」——先用 `task_query` 核对。
 
 ## 主会话与工具面
 
 - `spawn_teammate`/`send_message`/`list_agents`/`interrupt_agent`/`wait_agent`/`team_task_*` 是 **agent scope 自注册**的团队工具，`restrict` 遮不到；执行层 `guard` 硬拦协调者，但工具表里仍可能看到残留。
-- **协调者的 deny 名单只剩「编排正确性」**（0.26.0）：`skill` 与 `read_workspace` 照常可用，`read`/`glob`/`grep` 自 0.39.x 起随 `tool-fs` / `tool-fs-search` 整行移除（读文件/检索派只读子任务），`write`/`edit`/`bash`/`pwsh` 不挂；`subagent_codex`/`subagent_claude_code` 只允许子会话用，协调者硬拦（预设 `deny` + 执行层名单，worker 不遮）；`task_report`/`task_detail`/`plan_save` 改由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到），执行层仍按任务归属拒绝越权调用。读取面风险见「协调者不读整机文件」。
+- **协调者的 deny 名单只剩「编排正确性」**（0.26.0）：`skill` 与 `read_workspace` 照常可用，`read`/`glob`/`grep` 自 0.39.x 起随 `tool-fs` / `tool-fs-search` 整行移除（读文件/检索派只读子任务），`write`/`edit`/`bash`/`pwsh` 不挂；`subagent_codex`/`subagent_claude_code` 只允许子会话用，协调者硬拦（预设 `deny` + 执行层名单，worker 不遮）；`task_report`/`task_query`/`plan_save` 改由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到），执行层仍按任务归属拒绝越权调用。读取面风险见「协调者不读整机文件」。
 - `config.coordinatorSession` 覆盖的会话没有预设保证，运行期 `restrict` 挂在回合边界：绑定当回合仍是全工具表，下一回合才收窄。同一回合并行发出、且在 guard 判定前就开始执行的 `wait_agent` 不承诺拦住。
 - `run_code` / PTC：平台禁止 `restrict` 指名 PTC 保留传输 `run_code`；profile 配了 PTC executor 时协调者可能经它间接调用被 deny 的工具（desktop 默认没有）。
 - **`workerPreset` 只在派发时生效**：续派/冷恢复沿用会话创建时的 `agentPreset`，改配置不切换已有子会话；值非法时静默回落 `dsh-orchestrator-worker`（日志一行 warn）。
@@ -93,7 +93,7 @@
 - **有任务在跑时提醒会延后**：`pending` / `running` / `waiting_dep` / `waiting_user` / `waiting_auth` 任一存在就不弹卡，只记 `main.context.alert.deferred`（不写 `main_context_alert`、不占 band），任务收尾后下一次打开主会话再问；`delivered`（已交付待确认）不算在跑，照常问。代价：长期有任务在跑时提醒会一直不出现，需要换会话请手动「设为协调者」。
 - **「新建」之后的跳转是尽力而为**：服务端只建会话 + 切指针；跳转由浏览器插件每 5 秒轮询 `main-nav` 后调 `uiWorkspace.openSession`。宿主拒绝（新会话还没在客户端会话表里）最多重试 3 次（约 15 秒），仍失败就 ack 失败并在面板顶部给可读提示——**指针保持已切状态**（当前会话会失去「主会话」身份），用户从左侧会话列表打开标题「主会话」的会话即可；离线客户端在 5 分钟内回到页面会被补跳，超过 TTL（5 分钟）就不跳（避免很久以后把人拽走）。没有 `uiWorkspace.openSession` 的旧宿主/裁剪 profile 只给提示、不崩。
 - **换协调者 = 加入名单并提升为主**（0.36.0；跨工作区为最新一批）：adopt（会话头「设为协调者」）与代建写 `settings.main_session_ids`（首位 = 主协调者）并同步 `main_session_id` / `main_session_preset`；旧会话留在名单里，不改名、不归档、不退役。adopt 接受**任意已登记工作区**（含指挥舱）里的会话，未登记目录仍拒（`ADOPT_NOT_COCKPIT`，错误码沿用旧名）；已用其他预设开始（宿主拒绝换预设）会被拒并给可读原因——所以这条能力只对「在该工作区新建空白会话 + 选「协调者」预设」生效。名单上限 4 个（adopt 与压力代建满员时都淘汰最早成员腾位，会话保留），同一时刻只允许一次切换（`ADOPT_BUSY`）。代建 create 失败零处置；**写名单失败时新建会话留着待重用**（不归档）。「本会话退出协调者」（`drop-coordinator`）只删名单，删首位则下一位升主、删光等价「尚未打开主会话」。**跨工作区的两条后果**：①主协调者失效后 `open()` 重建、压力卡「新建协调者会话」都跟随原主协调者的 `header.cwd`，**只有取不到 cwd（会话记录已丢）才回落到指挥舱**；②无 `target` 的子会话 cwd 跟**派活协调者**（即在它自己的仓库里干活），而产物根与 `read_workspace` 读根仍固定在 `<state>/workspace`、不随协调者漂移（`artifacts/` 不会写进用户仓库）。
-- **多协调者共享一份台账**：名单成员都能 `task_create` / `task_list` / `task_status`，都钉 `read-only` 只读工具面；任务的 `coordinator_session` 记**实际派活的那个**，回报投给它、它离线或退出名单时回落主协调者（日志 `notify.route.fallback`）。已知边界：**上下文压力只观测主协调者**（副协调者的上下文增长不提醒）；派它的协调者会话没打开时该任务直接 `failed`（可读提示「先打开创建者会话」），**不回落主协调者派发**；对账按名单并集读目录，不会把副协调者的任务误判丢失。
+- **多协调者共享一份台账**：名单成员都能 `task_create` / `task_query` / `task_query`，都钉 `read-only` 只读工具面；任务的 `coordinator_session` 记**实际派活的那个**，回报投给它、它离线或退出名单时回落主协调者（日志 `notify.route.fallback`）。已知边界：**上下文压力只观测主协调者**（副协调者的上下文增长不提醒）；派它的协调者会话没打开时该任务直接 `failed`（可读提示「先打开创建者会话」），**不回落主协调者派发**；对账按名单并集读目录，不会把副协调者的任务误判丢失。
 
 ## 首次打开与仓库索引
 
@@ -165,7 +165,7 @@
 ## worktree 隔离（P9）
 
 - **合并责任在用户**：平台没有合并工具，插件也不提供；worktree 任务的产物**不在你的工作树里**。要不要合并由你决定。
-- **判定权在协调者（模型）**：声明只有结构化两处，插件不解析自然语言。**名字也归协调者**：「用户写了必须隔离但模型漏传」是真实风险——缓解是配置 `required`，以及 `task_status`/面板显示「未隔离（决定 …）」让人能发现。分支名同理：漏传 `worktreeBranch` 直接报错（`BRANCH_REQUIRED`，文案带 11 类 type 白名单 + 正例），插件不兜底、不猜、不自动改名。
+- **判定权在协调者（模型）**：声明只有结构化两处，插件不解析自然语言。**名字也归协调者**：「用户写了必须隔离但模型漏传」是真实风险——缓解是配置 `required`，以及 `task_query`/面板显示「未隔离（决定 …）」让人能发现。分支名同理：漏传 `worktreeBranch` 直接报错（`BRANCH_REQUIRED`，文案带 11 类 type 白名单 + 正例），插件不兜底、不猜、不自动改名。
 - **`needsBranchChoice` 多一次往返**：仓库近 N 天 ≥2 个活跃分支且没给 `worktreeBase` 时**不建任务**、只返回候选；任务不落库、不占并发位。
 - **检出目录占磁盘**：默认 `worktreeCleanup:'off'` 全保留，长期会堆积（`.agents/worktrees/<taskId>`）；推荐 `checkout-only`。
 - **宿主依赖 git**：没装 git/不在 PATH 时建树失败 → 任务 `failed`（`GIT_MISSING`），不自动降级。`.git/info/exclude` 不可写时只 warn，`.agents/` 可能出现在 `git status`。
@@ -175,7 +175,7 @@
 ## 通知与生命周期
 
 - 通知走 `agent.steer`：空闲唤醒、忙时 next-step 排队；平台另发 `subagent-settled`，不经过本插件、不写 `notifications`，不能当成插件投递成功。
-- **progress 通知是信号、不是终态**：默认送达（旧口径的 silent 已删），但同任务 60 秒水位 + 5 秒合并窗口内只留**最新一条**（被同窗口的 `done` 取代则直接撤掉）；被压住/覆盖/取代的写 `notifications`（`skipped` + `reason: progress_watermark | progress_merged | progress_superseded`），所以「主会话没收到这一条」永远有行可查。水位在进程内，插件重启会重置（重启后第一条 progress 立即送）。要逐条看历史请看台账 / `task_status`，通知面永远按节流口径。
+- **progress 通知是信号、不是终态**：默认送达（旧口径的 silent 已删），但同任务 60 秒水位 + 5 秒合并窗口内只留**最新一条**（被同窗口的 `done` 取代则直接撤掉）；被压住/覆盖/取代的写 `notifications`（`skipped` + `reason: progress_watermark | progress_merged | progress_superseded`），所以「主会话没收到这一条」永远有行可查。水位在进程内，插件重启会重置（重启后第一条 progress 立即送）。要逐条看历史请看台账 / `task_query`，通知面永远按节流口径。
 - **追问必达只覆盖第一条**：`task_message` / `resume` 投递成功后的**下一份**回报必达（跳过水位与合并窗口）；之后的 progress 回到正常节奏。子会话一次连发多条时，只有第一条保证即时送达，其余按水位合并（最新一条仍会补投）。
 - **结算自动收场（S1）只覆盖「一次 activation」**：派发侧 `activation.result` 只对第一次生效，续派/冷恢复起的轮次只能靠 `subagent/end` 观察；平台若停发该事件，续派轮次退回「只有 `task_report` 才推终态」。
 - **`completed` 不等于「工作做完了」**：continuable 子会话可以一轮正常收场等续派，所以只在「没上报过 progress」时自动 `done`；上报过 progress 的回合结束落 `orphaned`（可 `resume` 续跑，会话真不可达才 `retry`）。

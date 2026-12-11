@@ -213,7 +213,7 @@ test('cordis.patch.yml 注册协调者与 worker 两个预设行', () => {
   assert.match(patch, /dsh-orchestrator-coordinator/)
   assert.match(patch, /dsh-orchestrator-worker/)
   assert.match(patch, /@wjj865-code\/dsh-orchestrator\/preset-tools/)
-  for (const tool of ['task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace']) {
+  for (const tool of ['task_create', 'task_query', 'task_message', 'context', 'memory_note', 'read_workspace']) {
     assert.match(coordinator.text, new RegExp(`^\\s+- ${tool}\\s*$`, 'm'), `协调者 keep 名单应包含 ${tool}`)
   }
   for (const removed of ['task_stop', 'task_retry', 'task_close', 'task_inbox', 'history_search', 'project_context']) {
@@ -247,7 +247,7 @@ test('cordis.patch.yml 注册协调者与 worker 两个预设行', () => {
   assert.equal((patch.match(/id: present/g) ?? []).length, 2, '整份补丁应有协调者、worker 两行 present')
 })
 
-test('worker 预设不再遮 memory_note（keep-only）：context/task_detail/task_report/memory_note 出生即可用', () => {
+test('worker 预设不再遮 memory_note（keep-only）：context/task_query/task_report/memory_note 出生即可用', () => {
   // 挂载链：task_detail 等经 createTools 全局注册；worker 用 deny 点名遮挡（allow 补集要抄全全局工具名，漏一个就遮掉 task_report/task_detail）。
   const rows = worker.rows.filter(row => row.id === 'preset-tools')
   assert.equal(rows.length, 1, 'worker 预设应恰好挂一行 preset-tools（遮挡式）')
@@ -256,13 +256,12 @@ test('worker 预设不再遮 memory_note（keep-only）：context/task_detail/ta
   assert.match(rowText, /^\s+deny:\s*$/m, 'worker 预设用遮挡式 deny 点掉 capability_pack')
   assert.doesNotMatch(rowText, /- memory_note\s*\n\s+keep:/, 'deny 名单里不应出现 memory_note')
   assert.match(rowText, /- capability_pack\s*$/m, 'worker 预设应遮住 capability_pack')
-  assert.match(rowText, /- role_manage\s*$/m, 'worker 预设应遮住角色库管理（写入是授权面）')
   assert.doesNotMatch(rowText, /^\s+allow:/m, 'worker 预设不能用 allow 补集（会把全局工具全遮掉）')
   // 正向声明：这些全局工具必须对子会话出生即可用（preset-tools 挂载后校验并写 preset.keep 审计）。
-  for (const tool of ['context', 'task_detail', 'task_report', 'memory_note']) {
+  for (const tool of ['context', 'task_query', 'task_report', 'memory_note']) {
     assert.match(rowText, new RegExp(`- ${tool}\\s*$`, 'm'), `worker 预设 keep 应声明 ${tool}`)
   }
-  assert.match(worker.text, /task_report \/ task_detail \/ plan_save \/ context/, 'worker 预设应保留全局工具挂载链的说明')
+  assert.match(worker.text, /task_report \/ plan_save \/ context/, 'worker 预设应保留全局工具挂载链的说明')
   // 协调者那一侧同形：keep 里仍保留 memory_note（写记忆仍在主会话）。
   const coordinatorTools = coordinator.rows.find(row => row.id === 'preset-tools')
   assert.match(coordinatorTools!.lines.join('\n'), /^\s+- memory_note\s*$/m)
@@ -350,8 +349,8 @@ test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专�
     assert.match(text, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `协调者 deny 缺少 ${name}`)
   }
   // 角色专属：三个子会话工具遮在预设层，协调者工具表里才不会冒出它们。
-  for (const name of ['task_report', 'task_detail', 'plan_save']) {
-    assert.match(text, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `协调者 deny 应遮住角色专属工具 ${name}`)
+  for (const name of ['task_report', 'plan_save', 'artifact_save']) {
+    assert.match(text, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `协调者 deny 应遮住执行者专属工具 ${name}`)
   }
   // 宿主导航工具：0.26.0 发版前真机复验发现它漏在协调者工具表里（改 cwd = 改指挥锚）。
   assert.match(text, /^\s+- working_directory\s*$/m, '协调者 deny 应遮住宿主全局 working_directory（会改会话 cwd）')
@@ -365,7 +364,7 @@ test('协调者 preset-tools：遮挡式 deny 只列编排正确性 + 角色专�
   }
   // keep：8 个全局任务工具正向声明「出生即可用」（挂载后校验并写 preset.keep 审计）。
   const keepBlock = text.split(/^\s+keep:\s*$/m)[1] ?? ''
-  for (const name of ['task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace', 'role_manage']) {
+  for (const name of ['task_create', 'task_query', 'task_message', 'context', 'memory_note', 'read_workspace', 'capability_pack']) {
     assert.match(keepBlock, new RegExp(`^\\s+- ${name}\\s*$`, 'm'), `协调者 keep 缺少 ${name}`)
   }
   assert.doesNotMatch(keepBlock, /^\s+- working_directory\s*$/m, 'working_directory 不能进 keep（deny 与 keep 冲突会被 preset-tools 直接抛错）')

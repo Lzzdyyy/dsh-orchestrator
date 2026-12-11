@@ -59,7 +59,7 @@ test('brief 不带任何静态提示（这些句子归 W1 per-turn policy）', (
 })
 
 test('指引里点名 task_detail 与 task_id（字段清单归 W1）', () => {
-  assert.match(DETAIL_POINTER_TEXT, /task_detail/)
+  assert.match(DETAIL_POINTER_TEXT, /task_query/)
   assert.match(DETAIL_POINTER_TEXT, /task_id/)
   assert.equal(DETAIL_POINTER_TEXT.includes('目标全文'), false, '字段清单在 W1 的 WORKER_DETAIL_HINT 里')
 })

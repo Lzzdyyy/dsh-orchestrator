@@ -6,10 +6,11 @@ import { registeredArtifacts } from '../../../runtime/src/artifact/location.ts'
 import { listTasks } from '../../../runtime/src/ledger.ts'
 import { DEFAULT_LINES, MAX_LINES, readWorkspaceFile, renderWorkspaceRead } from '../read-workspace.ts'
 import { objectSchema, str, wrap } from '../../../kernel/src/tool-kit.ts'
+import { mainOnly } from './deps.ts'
 import type { ToolDeps } from './deps.ts'
 
 export function createReadWorkspaceTool(deps: ToolDeps) {
-  const { db, log, workspaceRoot, requireMain } = deps
+  const { db, log, workspaceRoot } = deps
 
   return (
     // 受控读（协调者读产物）：平台的文件工具没有读路径白名单（沙箱只管写、cwd 不是边界、
@@ -23,9 +24,7 @@ export function createReadWorkspaceTool(deps: ToolDeps) {
       path: str('主会话工作区内的相对路径（如 reports/plans/计划.md、diag/）、工作区内的绝对路径，或已登记产物的绝对路径'),
       offset: { type: 'number', description: '起始行号（1 起），默认 1' },
       limit: { type: 'number', description: `最多返回多少行，默认 ${DEFAULT_LINES}，上限 ${MAX_LINES}` },
-    }), async (args, exec) => {
-      const denied = requireMain(exec)
-      if (denied !== undefined) return denied
+    }), mainOnly(deps, async (args, exec) => {
       // 受控读根固定插件工作区（不跟协调者 cwd 漂移，见上面 workspaceRoot 的注释）。
       const root = workspaceRoot()
       if (root === undefined) return '读取失败：没有主会话工作区可用（主会话尚未打开），请先从面板「打开主会话」。'
@@ -61,6 +60,6 @@ export function createReadWorkspaceTool(deps: ToolDeps) {
         },
       })
       return renderWorkspaceRead(result)
-    })
+    }))
   )
 }

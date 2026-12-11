@@ -104,7 +104,7 @@ export async function apply(ctx: OrchestratorPluginContext, rawConfig: Record<st
     const value = getter === undefined ? rolesRef : getter.call(rolesRef)
     return typeof value === 'string' ? value.trim() : ''
   }
-  // 生效表 = 内置六角色 + 配置里的自定义/覆盖行（`completeRoleTable`）：L1 目录、role_manage、面板、
+  // 生效表 = 内置六角色 + 配置里的自定义/覆盖行（`completeRoleTable`）：L1 目录、面板、
   // task_create 查表看到的都是这一份；配置串只存「自定义角色 + 改动过的内置覆盖」。
   const currentRoles = (): RoleRow[] => completeRoleTable(parseRoles(rolesText()))
   // 已删除的配置键（P1-A 41 → 35）在加载时各 warn 一次：旧 profile 不用改也能跑，但用户能看见哪个键失效了。
@@ -536,7 +536,7 @@ export async function apply(ctx: OrchestratorPluginContext, rawConfig: Record<st
     // 0.32.0：能力包工厂工具（capability_pack）。
     capabilityPacks: packService,
     llm: llmService,
-    // 角色库管理（role_manage）+ task_create 查表：都读生效表（待重载时 = 已写入配置的新表，不拿旧表派活）。
+    // 角色库面板与 task_create 查表：都读生效表（待重载时 = 已写入配置的新表，不拿旧表派活）。
     roles: effectiveRoles,
     persistRoles,
     roleGuard,

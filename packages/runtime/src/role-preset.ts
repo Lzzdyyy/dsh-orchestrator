@@ -66,8 +66,8 @@ const PLAN_POLICY_SECTION = [
 ].join('\n')
 
 /** worker 预设的工具面（遮挡式）：与 `cordis.patch.yml` 的 worker 预设逐字。 */
-const WORKER_DENY_TOOLS: readonly string[] = Object.freeze(['capability_pack', 'model_routes', 'role_manage'])
-const WORKER_KEEP_TOOLS: readonly string[] = Object.freeze(['context', 'task_detail', 'task_report', 'memory_note'])
+const WORKER_DENY_TOOLS: readonly string[] = Object.freeze(['capability_pack'])
+const WORKER_KEEP_TOOLS: readonly string[] = Object.freeze(['context', 'task_query', 'task_report', 'memory_note'])
 /** worker 预设只挂「通用编码行为」这一组随包技能（编排指引是协调者专属）。 */
 const WORKER_SKILLS: readonly string[] = Object.freeze(['karpathy-guidelines', 'plan-protocol', 'refactor'])
 

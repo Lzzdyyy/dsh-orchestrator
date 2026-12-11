@@ -22,10 +22,10 @@ export type RoleSandbox = (typeof ROLE_SANDBOX_VALUES)[number]
 export type RoleGate = (typeof ROLE_GATE_VALUES)[number]
 
 /** 沙箱档位形状守卫：非字符串 / 不在枚举内一律 false。 */
-export const isRoleSandbox = (value: unknown): value is RoleSandbox => typeof value === 'string' && ROLE_SANDBOX_VALUES.some(item => item === value)
+const isRoleSandbox = (value: unknown): value is RoleSandbox => typeof value === 'string' && ROLE_SANDBOX_VALUES.some(item => item === value)
 
 /** 执行闸门形状守卫：非字符串 / 不在枚举内一律 false。 */
-export const isRoleGate = (value: unknown): value is RoleGate => typeof value === 'string' && ROLE_GATE_VALUES.some(item => item === value)
+const isRoleGate = (value: unknown): value is RoleGate => typeof value === 'string' && ROLE_GATE_VALUES.some(item => item === value)
 
 /** 角色行（内置/自定义/覆盖共用六键：id/name/responsibility/worker/sandbox/gate）。 */
 export interface RoleRow { id: string; name: string; responsibility: string; worker?: WorkerPin; sandbox?: RoleSandbox; gate?: RoleGate }

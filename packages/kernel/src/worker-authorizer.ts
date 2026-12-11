@@ -73,10 +73,10 @@ const policyCache = new WeakMap<object, PolicyRead>()
 
 /**
  * 策略路由项的取值规则（**不含 trim**）：`provider` / `model` 各须是非空字符串，合法才返回值对象。
- * 策略读取侧（{@link readAllowedRoutes}）与展示侧（`model-routes`）共用这一条；
+ * 策略读取侧（{@link readAllowedRoutes}）与路由校验共用这一条；
  * worker pin 另用 {@link workerPinProblem}（多一条「无首尾空白」），两者不合并。
  */
-export function routePairOf(value: unknown): RoutePair | undefined {
+function routePairOf(value: unknown): RoutePair | undefined {
   const record = recordOf(value)
   const provider = typeof record?.provider === 'string' ? record.provider : ''
   const model = typeof record?.model === 'string' ? record.model : ''

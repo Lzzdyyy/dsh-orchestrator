@@ -6,8 +6,9 @@
 // - CHANGELOG / README 的映射表、`test/tools/tool-migrations.test.js` 断言都读这张表——
 //   一处真源，别再各写一份（0.19.x 的 `RESUME_STATUS` 就是各写一份写歪的）。
 //
-// 注意：这里**只放被合并掉的 6 个名**；`task_create` / `task_status` / `task_detail` /
-// `task_report` / `plan_save` / `read_workspace` / `memory_note` 名字不变（子会话契约稳定）。
+// 注意：`task_create` / `task_message` / `task_report` / `plan_save` / `read_workspace` /
+// `memory_note` 名字不变（子会话契约稳定）。P2 起 `task_list` / `task_status` / `task_detail`
+// 合并为 `task_query` 的四个视图。
 import { DELIVERY_LINES } from './copy.ts'
 
 /** 一条迁移记录：`call` 可直接抄进提示词/文档，`note` 说清它原来干什么。 */
@@ -31,8 +32,20 @@ export const REMOVED_TOOLS = {
     note: `把「${DELIVERY_LINES.state}」确认成 done，行为与原 task_close 一致（走同一个 closeDelivered）`,
   },
   task_inbox: {
-    call: "task_list({ view: 'inbox' })",
+    call: "task_query({ view: 'inbox' })",
     note: '收件箱：待你决定/待确认/失败丢失/长时间没动静，输出与原 task_inbox 逐字一致',
+  },
+  task_list: {
+    call: "task_query({ view: 'list' })",
+    note: '活跃/历史任务列表；active / group 过滤照旧',
+  },
+  task_status: {
+    call: "task_query({ view: 'status', task_id })",
+    note: '单任务详情与最近消息；include: \'full\' 冷读全文',
+  },
+  task_detail: {
+    call: "task_query({ view: 'detail', task_id })",
+    note: '子会话读自己的任务创建详情（只读、owner-only）',
   },
   history_search: {
     call: "context({ mode: 'history', query })",
@@ -57,7 +70,7 @@ export function legacyToolHint(name: string): string | undefined {
     ? (REMOVED_TOOLS as Record<string, RemovedToolEntry>)[name]
     : undefined
   if (entry === undefined) return undefined
-  return `${name} 已删除（P1 工具面 15 → 10，0.21.0 起）：改用 ${entry.call}。${entry.note}。`
+  return `${name} 已删除（P1 工具面合并，0.21.0 起；task_list/task_status/task_detail 于 P2 并入 task_query）：改用 ${entry.call}。${entry.note}。`
 }
 
 /** 旧名清单（做断言/文档时用；顺序稳定便于 diff）。 */

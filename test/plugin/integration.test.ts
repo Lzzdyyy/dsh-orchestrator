@@ -121,12 +121,12 @@ test('集成冒烟：建任务 → 子会话 → 回报 → 卡片 → 交付通
   assert.equal(spawned[0].parent, coordinator)
   const promptText = foundOf(spawned[0].prompt)[0].text
   assert.match(promptText, new RegExp(`【任务引用】${taskId}`))
-  assert.match(promptText, /task_detail/)
+  assert.match(promptText, /task_query/)
   assert.equal(promptText.includes('空窗口时报表给出明确说明'), false)
   assert.throws(() => JSON.parse(promptText))
   assert.equal(promptText.includes('"title"'), false)
   // T1：子会话按指引读详情（验收/约束/原话都在 task_detail 里）。
-  const detail = await byName.task_detail.execute({ task_id: taskId }, { agent: teammate })
+  const detail = await byName.task_query.execute({ view: 'detail', task_id: taskId }, { agent: teammate })
   assert.match(detail, /【验收标准】/)
   assert.match(detail, /【约束】/)
   assert.match(detail, /【用户原话】/)

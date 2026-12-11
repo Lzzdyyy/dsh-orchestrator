@@ -140,9 +140,9 @@ test('P8 plan_save：计划写入 reports/plans/<任务名>.md 并登记为产�
   assert.equal(saved.plan_state, 'planning')
   assert.equal(saved.status, 'running')
   // 产物在协调者视角（task_status）和子会话视角（task_detail）都可见。
-  const status = await tools.task_status.execute({ task_id: task.ref }, { agent: { id: 's-1' } })
+  const status = await tools.task_query.execute({ view: 'status', task_id: task.ref }, { agent: { id: 's-1' } })
   assert.ok(status.includes(path), `task_status 应列出计划文档：${status}`)
-  const detail = await tools.task_detail.execute({ task_id: task.ref }, { agent: { id: task.session_id ?? undefined } })
+  const detail = await tools.task_query.execute({ view: 'detail', task_id: task.ref }, { agent: { id: task.session_id ?? undefined } })
   assert.match(detail, /【已有产物】/)
   assert.ok(detail.includes(path))
   db.close()

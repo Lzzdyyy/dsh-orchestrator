@@ -19,11 +19,7 @@ const PACK_PRESET_ORDER = 200
 
 /** 包会话**不该有**的全局工具（编排与台账只属于协调者/任务子会话）。 */
 export const PACK_DENY_TOOLS = Object.freeze([
-  'task_create', 'task_list', 'task_status', 'task_message', 'task_report', 'task_detail', 'plan_save', 'artifact_save', 'capability_pack',
-  // 只读的「本会话可派发路由」只属于协调者：包会话没有编排职责。
-  'model_routes',
-  // 角色库管理同样是协调者的授权面：包会话不能改以后任务的默认路由。
-  'role_manage',
+  'task_create', 'task_query', 'task_message', 'task_report', 'plan_save', 'artifact_save', 'capability_pack',
 ])
 
 /** 包会话声明「出生即可用」的全局只读上下文工具（不派活、只读）。 */
@@ -76,7 +72,7 @@ export function renderPackPersona({ manifest, installStatePath, stateDir, worksp
 你的职责：用本包技能把用户的事做完，产物写进工作目录（默认 ${workspaceDir}），交付时用 present 声明文件。
 
 ## 边界（硬性）
-- 不要调用 task_create / task_list / task_status / task_message / task_report / plan_save / capability_pack：能力包会话没有编排职责，工具层也会拒绝。
+- 不要调用 task_create / task_query / task_message / task_report / plan_save / capability_pack：能力包会话没有编排职责，工具层也会拒绝。
 - 不读 ~/.dsh 凭据文件、不读 .env、不打印任何 token/AppSecret；凭据只认环境变量存在性。${draftOnly}
 
 ## 本包 CLI

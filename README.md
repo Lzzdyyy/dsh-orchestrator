@@ -12,7 +12,7 @@
 
 1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@0.55.1`。
 2. **彻底退出 DSH 再启动**（只关窗口、重开窗口都不生效）：宿主侧代码在 DSH 进程启动时加载，**刷新页面不会换版本**；装完还是旧行为就是没重启。
-3. 自检：插件页有「任务编排」；侧栏有「◈ 主会话」「专家角色」与「能力包」；插件全局 **14 个工具**；派一条任务并确认后，状态能从「已交付待确认」被收成「已完成」。
+3. 自检：插件页有「任务编排」；侧栏有「◈ 主会话」「专家角色」与「能力包」；插件全局 **10 个工具**；派一条任务并确认后，状态能从「已交付待确认」被收成「已完成」。
 4. 升级 = 装新版 + 彻底重启。旧包名 `dsh-orchestrator` 与新版不兼容，先卸载。
 5. 装到旧版、插件页还是旧文档 = registry 镜像还没同步（几十分钟到几小时）：过一会儿重装，或直接用上面的显式版本号。
 
@@ -41,7 +41,7 @@ task_create({
 
 ### 3. 看进度（不用守着）
 
-协调者不阻塞等待：它用 `task_list` / `task_status` 看，子会话的回报会主动推给它（`progress` 也会送达，追问后的第一条必定立刻到）。你在面板里同样能看到「在跑 / 待确认 / 待你决定 / 失败 / 已完成」。
+协调者不阻塞等待：它用 `task_query` / `task_query` 看，子会话的回报会主动推给它（`progress` 也会送达，追问后的第一条必定立刻到）。你在面板里同样能看到「在跑 / 待确认 / 待你决定 / 失败 / 已完成」。
 
 ### 4. 确认交付（两段式）
 
@@ -84,7 +84,7 @@ task_create({
 
 ### 自动化：到点提醒协调者派单
 
-到点由宿主 `schedule` 投递一条话术给**创建这条自动化的协调者会话**（面板会带当前会话；未带时用主协调者），协调者先 `task_list` 核对再 `task_create`——不是定时器直接建任务。面板只有一个「创建自动化」按钮（对齐 DSH 官方「在会话中创建」）：点它会打开协调者会话并预填提示词，你在输入框补一句「做什么、什么时候」后发送，由协调者用官方 `schedule_create` 创建，**到期只投那个会话**；目标会话退出协调者名单后该行会标「目标会话已不是协调者」。暂停 / 恢复 / 删除仍要二次确认并落审计日志，全部宿主任务也能在官方「自动化任务」页查看。宿主没有自动化服务时整页只读降级；投递成功不等于任务完成。
+到点由宿主 `schedule` 投递一条话术给**创建这条自动化的协调者会话**（面板会带当前会话；未带时用主协调者），协调者先 `task_query` 核对再 `task_create`——不是定时器直接建任务。面板只有一个「创建自动化」按钮（对齐 DSH 官方「在会话中创建」）：点它会打开协调者会话并预填提示词，你在输入框补一句「做什么、什么时候」后发送，由协调者用官方 `schedule_create` 创建，**到期只投那个会话**；目标会话退出协调者名单后该行会标「目标会话已不是协调者」。暂停 / 恢复 / 删除仍要二次确认并落审计日志，全部宿主任务也能在官方「自动化任务」页查看。宿主没有自动化服务时整页只读降级；投递成功不等于任务完成。
 
 ### 隔离与验收
 
@@ -101,7 +101,7 @@ task_create({
 
 每个任务都有一个给人看/给模型调工具用的**引用**：`tk-` + 6 位（字母表去掉容易看错的 `0/1/l/o/i`，如 `tk-7f3a2c`）。
 
-- 工具回执、`task_list`、`task_status`、`brief`、`task_detail`、通知、面板与详情抽屉都写**任务名 + 引用**；`t-xxxx` 这类台账内部编号只留在台账、日志与 handoff JSONL 里（排障真源，不清洗）。
+- 工具回执、`task_query`、`task_query`、`brief`、`task_query`、通知、面板与详情抽屉都写**任务名 + 引用**；`t-xxxx` 这类台账内部编号只留在台账、日志与 handoff JSONL 里（排障真源，不清洗）。
 - `task_id` 参数没变、也没多一个参数：传 `tk-xxxxxx` 或台账编号都行（先按编号匹配，未命中再按引用匹配）。空值、未知值、已删除任务的引用都给可读错误，不会猜、不按会话绑定、不接受 session id 当别名。
 - 删除任务后引用**立即失效且永不复用**（墓碑），再解析会提示「引用已失效」。
 - 标题 / 摘要 / `question` / 选项 / 计划正文在**写入前**会把台账里已知的编号换成引用（只替换真实存在的编号，不做泛化脱敏，真实文件路径不动）。
@@ -144,7 +144,7 @@ task_create({
 | 插件装不上 / 启动后完全不加载 | 宿主版本不在 `engines.dsh`（`>=0.2.2-rc.2 <0.3.0-0`）区间：宿主会在 pnpm 之前**拒装**、或在启动时打 `disabling profile plugin …` 并禁用该行。换匹配的插件/宿主版本；确实要越界跑就按 [docs/compat.md §1.1](docs/compat.md#11-越界到底发生什么硬闸门不是-warn) 给 `compatibility.json` 精确豁免（`dsh plugin allow-version`）。 |
 | 会话头没有「任务」入口 | 它只在主会话显示：确认当前会话是从侧栏「主会话」打开的。 |
 | 子任务报完 done 后一直「待确认」 | 正常：默认保持待确认。要收尾用 `task_message({ action: 'close' })`，或等 `deliveredTimeoutMinutes` 超时。 |
-| 任务停在「会话丢失 / 失败」 | 先用 `task_status` 看原因；接着做用 `task_message({ action: 'resume' })`（同一子会话冷恢复），会话确实不可达才 `retry`。 |
+| 任务停在「会话丢失 / 失败」 | 先用 `task_query` 看原因；接着做用 `task_message({ action: 'resume' })`（同一子会话冷恢复），会话确实不可达才 `retry`。 |
 | 能力包装 CLI 很慢 | 冷装实测 259 个包 / ≈184 MiB / ≈4 分 04 秒（热装 ≈14 秒），是 npm 安装本身，不是插件卡住；失败会在确认卡里给原因，可重试。 |
 | 侧栏没有「能力包」 | 确认 0.33.0 + Desktop 宿主；检查 `capabilityPacks` / `capabilityPacksPanel` 没被关（Web 默认不启用，见 `capabilityPacksAllowOnWeb`），改完彻底重启。 |
 | 想换一个协调者会话 | 会话头「设为协调者」；或等上下文压力问题卡出现时点「新建协调者会话」（只切指针，旧会话不改名、不归档）。 |
@@ -166,16 +166,21 @@ task_create({
 | `task_stop` | `task_message({ task_id, action: 'stop' })` | 停止任务，行为不变 |
 | `task_retry` | `task_message({ task_id, action: 'retry' })` | 重派 failed/orphaned/waiting_user，新任务编号、旧任务留审计 |
 | `task_close` | `task_message({ task_id, action: 'close' })` | 确认「已交付待确认」→ `done` |
-| `task_inbox` | `task_list({ view: 'inbox' })` | 收件箱，输出与旧工具逐字一致 |
+| `task_inbox` | `task_query({ view: 'inbox' })` | 收件箱，输出与旧工具逐字一致 |
+| `task_list` | `task_query({ view: 'list' })` | 活跃/历史任务列表 |
+| `task_status` | `task_query({ view: 'status', task_id })` | 单任务详情与最近消息 |
+| `task_detail` | `task_query({ view: 'detail', task_id })` | 子会话读自己的创建详情 |
 | `history_search` | `context({ mode: 'history', query, project?, limit? })` | 跨项目历史检索 |
 | `project_context` | `context({ mode: 'project', target, query? })` | 项目背景；工作区与仓库索引传 `context({ mode: 'workspaces' })` |
+
+`model_routes` 与 `role_manage` 已退役：角色库改由侧栏「专家角色」面板维护；派发路由以 `task_create.worker` 的授权错误为准。
 
 ## 深入了解
 
 | 文档 | 内容 |
 |---|---|
 | [docs/CONFIG.md](docs/CONFIG.md) | 全部配置键、默认值、保存与生效语义 |
-| [docs/TOOLS.md](docs/TOOLS.md) | 14 个工具的完整清单、角色差异、只读工具与技能 |
+| [docs/TOOLS.md](docs/TOOLS.md) | 10 个工具的完整清单、角色差异、只读工具与技能 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 内部设计：状态机、队列与依赖、派发与结算、验收、面板与落盘 |
 | [docs/LIMITATIONS.md](docs/LIMITATIONS.md) | 完整边界与已知限制（平台、沙箱、计划、worktree、通知、UI） |
 | [docs/testing.md](docs/testing.md) | 测试与复核：怎么跑、门禁、断言口径 |

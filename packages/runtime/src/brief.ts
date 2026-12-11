@@ -44,7 +44,7 @@ const briefTaskSchema = z.object({ ref: z.unknown().optional(), title: z.unknown
 export type BriefTask = z.infer<typeof briefTaskSchema>
 
 // 一行指针：任务引用就是 task_detail 的 task_id（一次性的派发参数），其余字段清单在 W1。
-export const DETAIL_POINTER_TEXT = '先调 task_detail 读完整详情（task_id 就是上面的任务引用）。'
+export const DETAIL_POINTER_TEXT = '先调 task_query（view: \'detail\'，task_id 就是上面的任务引用）读完整详情。'
 
 /** 返回错误列表；空数组表示合法（issue 文案就是既有拒绝文案）。 */
 export function validateBrief(brief: BriefInput = {}): string[] {

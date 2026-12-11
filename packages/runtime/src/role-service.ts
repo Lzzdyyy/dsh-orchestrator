@@ -27,7 +27,7 @@ import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from '../../kernel/src/role-fac
 const RoleProblemDetailSchema = z.looseObject({ ok: z.literal(false), code: z.string(), message: z.string() })
 export type RoleProblemDetail = z.infer<typeof RoleProblemDetailSchema>
 
-export const invalid = (code: string, message: string, extra: Record<string, unknown> = {}): RoleProblemDetail =>
+const invalid = (code: string, message: string, extra: Record<string, unknown> = {}): RoleProblemDetail =>
   RoleProblemDetailSchema.parse({ ok: false, code, message, ...extra })
 
 /** 归一：只留六键、键序固定 —— revision 与回读比对都按它算（投影元数据与键序都不参与）。 */

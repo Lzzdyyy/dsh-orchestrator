@@ -118,7 +118,7 @@ export interface BodySourceLike {
 
 export type SessionsSource = (() => SessionsService | undefined) | SessionsService | undefined
 
-/** 宿主 llm 注册表（model_routes / 角色校验用）。 */
+/** 宿主 llm 注册表（角色校验用）。 */
 export interface LlmRegistryLike {
   resolveModelInfo?: (provider: string, model: string, signal?: AbortSignal) => Promise<unknown>
   [key: string]: unknown

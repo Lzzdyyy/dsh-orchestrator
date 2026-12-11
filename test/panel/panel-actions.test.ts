@@ -220,7 +220,7 @@ withInit('retry 的 brief 与 task_create 同口径：任务引用 + task_detail
   assert.equal(lines[0], `【任务引用】${retried.ref}`)
   assert.equal(lines[1], `【任务名】${retried.title}`)
   assert.doesNotMatch(resolved.text, /\bt-[0-9a-z]{8}\b/)
-  assert.match(lines[2], /^【任务详情】.*task_detail/)
+  assert.match(lines[2], /^【任务详情】.*task_query/)
   assert.equal(resolved.text.includes('把目标写得很长把目标写得很长'), false)
   assert.equal(resolved.text.includes('【目标】'), false)
 })
