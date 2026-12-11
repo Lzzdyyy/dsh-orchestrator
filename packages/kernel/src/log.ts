@@ -9,9 +9,7 @@ import { dayKeyOf as dateKey } from './workbench/date.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-const truncate = (value: unknown, max = 80): unknown => typeof value === 'string' && value.length > max
-  ? `${value.slice(0, max)}…`
-  : value
+const truncate = (value: unknown, max = 80): unknown => typeof value === 'string' && value.length > max ? `${value.slice(0, max)}…` : value
 
 const sanitize = (detail: unknown): Record<string, unknown> => {
   if (detail === null || typeof detail !== 'object') return {}
@@ -44,15 +42,7 @@ export interface LoggerOptions {
   filePrefix?: string
 }
 
-export function createLogger({
-  stateDir,
-  maxBytes = 5 * 1024 * 1024,
-  keepDays = 7,
-  now = Date.now,
-  onWarn = () => {},
-  subdir = 'logs',
-  filePrefix = 'orchestrator',
-}: LoggerOptions): Logger {
+export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 7, now = Date.now, onWarn = () => {}, subdir = 'logs', filePrefix = 'orchestrator' }: LoggerOptions): Logger {
   const dir = join(stateDir, subdir)
   const namePattern = new RegExp(`^${escapeRegExp(filePrefix)}-(\\d{4}-\\d{2}-\\d{2})(?:\\.\\d+)?\\.jsonl$`)
   let warned = false

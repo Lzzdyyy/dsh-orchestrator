@@ -34,19 +34,12 @@ import type { PackStore } from './store.ts'
 
 type EnvMap = Record<string, string | undefined>
 
-export interface SessionControllerLike {
-  create?: (input: { cwd?: string; workspaceId?: string; agentPreset?: string }) => unknown
-}
+export interface SessionControllerLike { create?: (input: { cwd?: string; workspaceId?: string; agentPreset?: string }) => unknown }
 
 /** 活 agent 的窄口（开场提示词补投用）。 */
-export interface AgentLike {
-  id?: unknown
-  steer?: (input: { text: string }) => unknown
-}
+export interface AgentLike { id?: unknown; steer?: (input: { text: string }) => unknown }
 
-export interface WorkspaceRegistryLike {
-  resolveByPath?: (path: string) => unknown
-}
+export interface WorkspaceRegistryLike { resolveByPath?: (path: string) => unknown }
 
 export interface PackServiceOptions {
   store: PackStore
@@ -82,16 +75,9 @@ export type PackEntryWithManifest = Extract<PackEntry, { broken?: false }>
 const hasManifest = (entry: PackEntry): entry is PackEntryWithManifest => entry.broken !== true
 
 /** 一条 CLI 的列表投影：安装状态 + 清单锁定版本（`version` 恒取清单，JSON 键集逐字固定）。 */
-export type CliStatusView = InstallStatus & {
-  id: string
-  package: string
-  version: string
-  purpose: string
-  license: string
-  plan?: InstallPlan
-}
+export type CliStatusView = InstallStatus & { id: string; package: string; version: string; purpose: string; license: string; plan?: InstallPlan }
 
-export interface PackView {
+export type PackView = {
   id: string
   kind: 'builtin' | 'factory'
   name: string
@@ -114,26 +100,15 @@ export interface PackView {
 }
 
 /** 列表里损坏包的条目。 */
-export interface PackBrokenEntry {
-  id: string
-  kind: 'builtin' | 'factory'
-  dir: string
-  error?: string
-}
+export type PackBrokenEntry = { id: string; kind: 'builtin' | 'factory'; dir: string; error?: string }
 
-export interface PackFailure {
-  ok: false
-  code?: string
-  error: string
-  errors?: string[]
-  staticYaml?: string
-}
+export type PackFailure = { ok: false; code?: string; error: string; errors?: string[]; staticYaml?: string }
 
 export type PackListResult =
   | { ok: true; usable: true; packs: Array<PackView | PackBrokenEntry> }
   | { ok: false; code: string; error: string; usable: false; packs: [] }
 
-export interface DescribeOk {
+export type DescribeOk = {
   ok: true
   pack: PackView
   manifest: PackManifest
@@ -143,17 +118,11 @@ export interface DescribeOk {
 }
 
 /** dry-run 计划卡。 */
-export interface PackPlan {
-  files: Array<{ path: string; chars: number }>
-  manifest: PackManifest
-  text: string
-  cliPlans: InstallPlan[]
-  env: PackEnvDecl[]
-}
+export type PackPlan = { files: Array<{ path: string; chars: number }>; manifest: PackManifest; text: string; cliPlans: InstallPlan[]; env: PackEnvDecl[] }
 
-export interface PackDryRunSuccess { ok: true; dryRun: true; id: string; plan: PackPlan; duplicate?: boolean }
+export type PackDryRunSuccess = { ok: true; dryRun: true; id: string; plan: PackPlan; duplicate?: boolean }
 
-export interface PackWriteSuccess {
+export type PackWriteSuccess = {
   ok: true
   id: string
   dryRun: false
@@ -171,7 +140,7 @@ export interface PackWriteSuccess {
 /** 写包结果：dry-run 计划 / 已写入 / 失败（三支互斥）。 */
 export type PackWriteResult = PackDryRunSuccess | PackWriteSuccess | PackFailure
 
-export interface PackDeleteResult {
+export type PackDeleteResult = {
   ok: true
   id: string
   deleted: true
@@ -185,10 +154,10 @@ export interface PackDeleteResult {
 /** install 结果（安装结果 + 回填后的健康）。 */
 export type PackInstallResult = (InstallOutcome & { health: PackHealth; healthLine: string }) | PackFailure
 
-export interface PackUninstallResult { ok: true; id: string; cliId: string | undefined; health: PackHealth; healthLine: string }
-export interface PackHealthResult { ok: true; id: string; health: PackHealth; healthLine: string }
+export type PackUninstallResult = { ok: true; id: string; cliId: string | undefined; health: PackHealth; healthLine: string }
+export type PackHealthResult = { ok: true; id: string; health: PackHealth; healthLine: string }
 
-export interface PackOpenResult {
+export type PackOpenResult = {
   ok: true
   sessionId: string
   presetId: string
@@ -198,8 +167,8 @@ export interface PackOpenResult {
   opening?: string
 }
 
-export interface PackExportStaticResult { ok: true; id: string; presetId: string; yaml: string; hint: string }
-export interface PackEnvListResult { ok: true; id: string; env: EnvSummaryItem[]; platform: NodeJS.Platform }
+export type PackExportStaticResult = { ok: true; id: string; presetId: string; yaml: string; hint: string }
+export type PackEnvListResult = { ok: true; id: string; env: EnvSummaryItem[]; platform: NodeJS.Platform }
 export type PackEnvCopyResult = ({ ok: true; id: string; ref: string } & EnvCommand) | PackFailure
 export type PackEnvSetResult = (SetxResult & { id: string; ref: string; restartRequired: boolean }) | PackFailure
 

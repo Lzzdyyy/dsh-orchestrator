@@ -35,11 +35,7 @@ const CMD_META_CHARS = /([()[\]%!^"`<>&|;, *?])/g
 export type EnvLike = Record<string, string | undefined>
 
 /** `resolveWindowsCommand` 的返回形状。 */
-export interface ResolvedCommand {
-  found: boolean
-  command: string | null
-  searched: string[]
-}
+export interface ResolvedCommand { found: boolean; command: string | null; searched: string[] }
 
 /** 一条 check 的 spawn 计划。 */
 export interface SpawnPlan {
@@ -52,11 +48,7 @@ export interface SpawnPlan {
 }
 
 /** 可注入的跨平台参数（默认取宿主真实值）。 */
-export interface SpawnPlanOptions {
-  platform?: string
-  env?: EnvLike
-  isFile?: (path: string) => boolean
-}
+export interface SpawnPlanOptions { platform?: string; env?: EnvLike; isFile?: (path: string) => boolean }
 
 const envValue = (env: EnvLike | undefined, ...names: string[]): string => {
   const source = env ?? {}
@@ -68,11 +60,7 @@ const envValue = (env: EnvLike | undefined, ...names: string[]): string => {
 }
 
 const defaultIsFile = (target: string): boolean => {
-  try {
-    return statSync(target).isFile() === true
-  } catch {
-    return false
-  }
+  try { return statSync(target).isFile() === true } catch { return false }
 }
 
 /**
@@ -162,14 +150,8 @@ export function unsafeCmdIndex(argv: unknown): number {
 export function comspecPlan(command: unknown, args: unknown = [], env: EnvLike = process.env): { command: string, args: string[], options: { windowsVerbatimArguments: true } } {
   const list: unknown[] = Array.isArray(args) ? args : []
   const line = [command, ...list].map(escapeCmdArgument).join(' ')
-  const comspec = envValue(env, 'ComSpec', 'COMSPEC', 'comspec') === ''
-    ? 'cmd.exe'
-    : envValue(env, 'ComSpec', 'COMSPEC', 'comspec')
-  return {
-    command: comspec,
-    args: ['/d', '/s', '/c', `"${line}"`],
-    options: { windowsVerbatimArguments: true },
-  }
+  const configured = envValue(env, 'ComSpec', 'COMSPEC', 'comspec')
+  return { command: configured === '' ? 'cmd.exe' : configured, args: ['/d', '/s', '/c', `"${line}"`], options: { windowsVerbatimArguments: true } }
 }
 
 /**
@@ -212,6 +194,5 @@ export function planCheckSpawn(argv: unknown, { platform = process.platform, env
 export function searchedText(searched: unknown, limit = 8): string {
   const list = (Array.isArray(searched) ? searched : []).filter((item): item is string => typeof item === 'string' && item !== '')
   if (list.length === 0) return ''
-  if (list.length <= limit) return list.join('、')
-  return `${list.slice(0, limit).join('、')} …（共 ${list.length} 个）`
+  return list.length <= limit ? list.join('、') : `${list.slice(0, limit).join('、')} …（共 ${list.length} 个）`
 }
