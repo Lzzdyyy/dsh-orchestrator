@@ -17,6 +17,7 @@ function fakeDispatcher() {
   let counter = 0
   const calls = []
   return {
+    canProtectPlanStartup() { return true },
     calls,
     releaseWritableRoots() {},
     slug() { counter += 1; return `task-${counter}` },

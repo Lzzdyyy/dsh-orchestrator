@@ -345,6 +345,7 @@ test('配置归一：默认 require；warn/off 认；拼错回落 require（默�
 function fakeDispatcher() {
   let counter = 0
   return {
+    canProtectPlanStartup() { return true },
     calls: [],
     slug() { counter += 1; return `task-${counter}` },
     async spawn(input) {

@@ -72,7 +72,8 @@ export function sameDirectory(left, right) {
   }
 }
 
-const planProtectionError = (reason = '宿主没有可验证的计划保护通道') => Object.assign(new Error(reason), { code: 'PLAN_PROTECTION_UNAVAILABLE' })
+export const PLAN_PROTECTION_UNAVAILABLE = 'PLAN_PROTECTION_UNAVAILABLE'
+export const planProtectionError = (reason = '宿主没有可验证的计划保护通道') => Object.assign(new Error(reason), { code: PLAN_PROTECTION_UNAVAILABLE })
 const overlaps = (a, b) => [relative(a, b), relative(b, a)].some(rel => rel === '' || (!isAbsolute(rel) && !/^\.\.(?:[\\/]|$)/.test(rel)))
 
 export function createSubagentDispatcher({ subagents, agent, getAgent, agentById, provider = 'spawn', workerPreset, workerStartPrompt = '', llm, retryDelaysMs = [1000, 2000, 4000], onWarn = noop, onEvent = noop, agents, sessions, sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs = 5000, goalBridge, writableRootJudge, artifactDirectoryOf, artifactProtectionJudge, rolePresetOf, verifiedPlanStartup, taskForSession }) {
@@ -206,13 +207,18 @@ export function createSubagentDispatcher({ subagents, agent, getAgent, agentById
 
   // activation 结算跟踪（activation.js）：settled / failed 事件与登记簿清理都在那里。
   const { track } = createActivationTracker({ registry, planMode, onEvent })
+  // 当前宿主未声明计划启动保护契约；仅有监听器不构成能力证明。
+  const canProtectPlanStartup = () => {
+    try { return creationListener && verifiedPlanStartup?.(provider) === true } catch { return false }
+  }
 
   return {
+    canProtectPlanStartup,
     slug(title) {
       return slugify(title)
     },
     async spawn({ name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession, worker, canStart, agentPreset: presetOverride }) {
-      if (planFirst === true && (!creationListener || verifiedPlanStartup?.(provider) !== true)) throw planProtectionError()
+      if (planFirst === true && !canProtectPlanStartup()) throw planProtectionError()
       // 0.36.0：parent = 派这条任务的协调者（创建者）；它没打开 → 直接可读失败（不回落主协调者）。
       const parent = requireAgent(coordinatorSession)
       // agent 已创建但 session 还没挂上时，平台 startActivation 会在 parent.session 上取 .id 抛 TypeError；

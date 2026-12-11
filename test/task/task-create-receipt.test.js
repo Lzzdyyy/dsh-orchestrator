@@ -14,6 +14,7 @@ import { sampleBrief, tempDir } from '../helpers.js'
 function fakeDispatcher() {
   let counter = 0
   return {
+    canProtectPlanStartup() { return true },
     async spawn(input) { counter += 1; return { id: `c-${counter}`, name: input.name, sessionId: `c-${counter}`, target: `c-${counter}` } },
     async sendReliable() { return { messageId: 'm-1' } },
     async stop() {},

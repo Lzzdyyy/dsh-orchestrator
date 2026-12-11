@@ -30,6 +30,7 @@ function fakeDispatcher() {
   let counter = 0
   const calls = []
   return {
+    canProtectPlanStartup() { return true },
     freezeWork() { return { ok: true } },
     calls,
     slug: title => `task-${counter += 1}-${title}`,
