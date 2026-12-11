@@ -15,7 +15,7 @@
 
 import { z } from 'zod'
 import { parseSkillMarkdown } from '../../kernel/src/skill-markdown.ts'
-import { isObject as isRecord, text } from '../../kernel/src/util.ts'
+import { errorMessage, isObject as isRecord, text } from '../../kernel/src/util.ts'
 import { PRESET_ID } from '../../kernel/src/role-facts.ts'
 import type { ParsedSkillMarkdown } from '../../kernel/src/skill-markdown.ts'
 
@@ -68,12 +68,16 @@ export function exactVersionProblem(value: unknown): string | undefined {
   return undefined
 }
 
-const relPath = (label: string) => trimmed
-  .superRefine((value, ctx) => {
-    const problem = relativePathProblem(value, { allowEmpty: label !== 'skillsDir' })
-    if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `${label} ${problem}` })
-  })
-  .transform(normalizeRelativePath)
+const relPath = (label: string) => trimmed.superRefine((value, ctx) => {
+  const problem = relativePathProblem(value, { allowEmpty: label !== 'skillsDir' })
+  if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `${label} ${problem}` })
+}).transform(normalizeRelativePath)
+
+/** 精确版本字段（install.version 与顶层 version 共用同一条规则与文案）。 */
+const exactVersion = (label: string) => trimmed.superRefine((value, ctx) => {
+  const problem = exactVersionProblem(value)
+  if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `${label} ${problem}` })
+})
 
 const skillItem = z.object({
   name: trimmed.regex(SKILL_NAME, 'skills 里的 name 不是 kebab-case'), description: trimmed.min(1, 'skills 里的 description 不能为空'),
@@ -81,10 +85,7 @@ const skillItem = z.object({
 
 const cliInstall = z.object({
   manager: z.enum(['pnpm'], 'install.manager 只支持 pnpm'), package: trimmed.regex(NPM_PACKAGE, 'install.package 不是合法 npm 包名'),
-  version: trimmed.superRefine((value, ctx) => {
-    const problem = exactVersionProblem(value)
-    if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `install.version ${problem}` })
-  }),
+  version: exactVersion('install.version'),
   scope: z.enum(['pack-local'], 'install.scope 只支持 pack-local（不写全局、不改 PATH）'), registry: z.enum(REGISTRY_ALLOWLIST, 'registry 不在白名单（只允许 https://registry.npmjs.org）'),
   integrity: trimmed.min(1, 'integrity 必填（钉死 tarball 摘要）'), license: trimmed.min(1, 'license 必填（跟随包许可与 NOTICE 要求）'),
   sourceUrl: trimmed.min(1, 'sourceUrl 必填（可追溯来源）'), provenance: emptyAsUndefined(trimmed),
@@ -101,20 +102,13 @@ const ENV_FORBIDDEN = ['value', 'default', 'secret', 'token'] as const
 const envItem = z.looseObject({
   ref: trimmed.regex(ENV_REF, 'ref 不合法（大写字母/数字/下划线，且不以数字开头）'), kind: z.enum(['secret', 'plain'], 'kind 只能是 secret / plain').default('secret'),
   required: z.preprocess(value => value !== false, z.boolean()), purpose: trimmed.min(1, 'purpose 不能为空（UI 要显示用途）'),
-  consumers: z.preprocess(
-    value => (Array.isArray(value) ? value.map(item => text(item)).filter(item => item !== '') : []),
-    z.array(z.string()),
-  ),
+  consumers: z.preprocess(value => (Array.isArray(value) ? value.map(item => text(item)).filter(item => item !== '') : []), z.array(z.string())),
   docs: emptyAsUndefined(trimmed),
 }).superRefine((value, ctx) => {
   for (const field of ENV_FORBIDDEN) {
-    if (Object.hasOwn(value, field)) {
-      ctx.addIssue({ code: 'custom', message: `不得包含 ${field} 字段：manifest 只声明变量名，不落盘任何值` })
-    }
+    if (Object.hasOwn(value, field)) ctx.addIssue({ code: 'custom', message: `不得包含 ${field} 字段：manifest 只声明变量名，不落盘任何值` })
   }
-}).transform(({ ref, kind, required, purpose, consumers, docs }) => ({
-  ref, kind, required, purpose, consumers, ...(docs === undefined ? {} : { docs }),
-}))
+}).transform(({ ref, kind, required, purpose, consumers, docs }) => ({ ref, kind, required, purpose, consumers, ...(docs === undefined ? {} : { docs }) }))
 
 const healthItem = z.object({
   id: trimmed.regex(SKILL_NAME, 'health 的 id 不合法'), kind: z.enum(['files', 'command', 'env'], 'kind 只能是 files / command / env'),
@@ -129,10 +123,7 @@ const researchItem = z.looseObject({
 const manifestShape = z.object({
   schemaVersion: z.literal(PACK_SCHEMA_VERSION, `schemaVersion 必须是 ${PACK_SCHEMA_VERSION}`), id: trimmed.regex(PACK_ID, 'id 不合法（小写字母/数字/连字符，2–64 位）'),
   name: trimmed.min(1, 'name 不能为空').max(80, 'name 太长（≤80 字）'), description: trimmed.max(300, 'description 太长（≤300 字）').default(''),
-  publisher: z.enum(['builtin', 'factory'], 'publisher 只能是 builtin / factory'), version: trimmed.superRefine((value, ctx) => {
-    const problem = exactVersionProblem(value)
-    if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `version ${problem}` })
-  }),
+  publisher: z.enum(['builtin', 'factory'], 'publisher 只能是 builtin / factory'), version: exactVersion('version'),
   platforms: z.array(z.enum(['desktop'], '不支持的 platform（只支持 desktop）'), 'platforms 不能为空（第一版只支持 desktop）')
     .min(1, 'platforms 不能为空（第一版只支持 desktop）'),
   hostBaseline: emptyAsUndefined(trimmed), preset: z.object({
@@ -178,14 +169,12 @@ const manifestShape = z.object({
         }
       }
     }),
-  opening: trimmed.max(1000, 'opening 太长（≤1000 字）').optional().transform(value => (value === '' ? undefined : value)), research: z.array(researchItem).default([]).transform(items => items
-    .filter(item => text(item.url) !== '')
-    .map(item => ({
-      url: text(item.url),
-      title: text(item.title),
-      ...(text(item.fetchedAt) === '' ? {} : { fetchedAt: text(item.fetchedAt) }),
-      ...(text(item.note) === '' ? {} : { note: text(item.note) }),
-    }))),
+  opening: trimmed.max(1000, 'opening 太长（≤1000 字）').optional().transform(value => (value === '' ? undefined : value)),
+  research: z.array(researchItem).default([]).transform(items => items.filter(item => text(item.url) !== '').map(item => ({
+    url: text(item.url), title: text(item.title),
+    ...(text(item.fetchedAt) === '' ? {} : { fetchedAt: text(item.fetchedAt) }),
+    ...(text(item.note) === '' ? {} : { note: text(item.note) }),
+  }))),
   createdAt: emptyAsUndefined(trimmed), updatedAt: emptyAsUndefined(trimmed),
 })
 
@@ -200,14 +189,10 @@ export type PackHealthDecl = PackManifest['health'][number]
 export type PackResearch = PackManifest['research'][number]
 
 /** 校验结果：成功带归一化 manifest，失败只带可读错误。 */
-export type ManifestResult =
-  | { ok: true; errors: string[]; manifest: PackManifest }
-  | { ok: false; errors: string[] }
+export type ManifestResult = { ok: true; errors: string[]; manifest: PackManifest } | { ok: false; errors: string[] }
 
-const issuePath = (path: readonly PropertyKey[]): string =>
-  path.reduce<string>((acc, segment) => typeof segment === 'number'
-    ? `${acc}[${segment}]`
-    : (acc === '' ? String(segment) : `${acc}.${String(segment)}`), '')
+const issuePath = (path: readonly PropertyKey[]): string => path.reduce<string>((acc, segment) => typeof segment === 'number'
+  ? `${acc}[${segment}]` : (acc === '' ? String(segment) : `${acc}.${String(segment)}`), '')
 
 const issueText = (issue: z.core.$ZodIssue): string =>
   issue.path.length === 0 ? issue.message : `${issuePath(issue.path)}：${issue.message}`
@@ -224,9 +209,7 @@ export function validateManifest(raw: unknown): ManifestResult {
 }
 
 /** 技能文件校验结果：成功带解析出的技能。 */
-export type SkillMarkdownResult =
-  | { ok: true; errors: string[]; skill: ParsedSkillMarkdown }
-  | { ok: false; errors: string[] }
+export type SkillMarkdownResult = { ok: true; errors: string[]; skill: ParsedSkillMarkdown } | { ok: false; errors: string[] }
 
 /** 校验一份技能文件：frontmatter 合法、name 与清单一致、description 非空。 */
 export function validateSkillMarkdown(source: string, { file = 'SKILL.md', expectedName }: { file?: string; expectedName?: string } = {}): SkillMarkdownResult {
@@ -237,8 +220,7 @@ export function validateSkillMarkdown(source: string, { file = 'SKILL.md', expec
     }
     return { ok: true, errors: [], skill }
   } catch (error) {
-    const message = error !== null && typeof error === 'object' && 'message' in error ? String((error as { message?: unknown }).message) : String(error)
-    return { ok: false, errors: [`${file}：${message}`] }
+    return { ok: false, errors: [`${file}：${errorMessage(error)}`] }
   }
 }
 
@@ -247,16 +229,10 @@ export function defaultHealth(manifest: PackManifest): PackHealthDecl[] {
   const health: PackHealthDecl[] = [
     { id: 'skills', kind: 'files', spec: { paths: manifest.skills.map(skill => `${manifest.skillsDir}/${skill.name}/SKILL.md`) }, soft: false },
   ]
-  if (manifest.cli.length > 0) {
-    health.push({ id: 'cli', kind: 'command', spec: { command: [...manifest.cli.map(item => `cli:${item.id}`), '--version'], expectExit: 0 }, soft: true })
-  }
-  if (manifest.env.length > 0) {
-    health.push({ id: 'env', kind: 'env', spec: { refs: manifest.env.map(item => item.ref) }, soft: true })
-  }
+  if (manifest.cli.length > 0) health.push({ id: 'cli', kind: 'command', spec: { command: [...manifest.cli.map(item => `cli:${item.id}`), '--version'], expectExit: 0 }, soft: true })
+  if (manifest.env.length > 0) health.push({ id: 'env', kind: 'env', spec: { refs: manifest.env.map(item => item.ref) }, soft: true })
   return health
 }
 
 /** 包根下技能文件的相对路径（store / 生成器 / 健康检查共用一处拼法）。 */
-export function skillRelPath(manifest: PackManifest, skillName: string): string {
-  return `${manifest.skillsDir}/${skillName}/SKILL.md`
-}
+export const skillRelPath = (manifest: PackManifest, skillName: string): string => `${manifest.skillsDir}/${skillName}/SKILL.md`

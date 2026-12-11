@@ -55,10 +55,7 @@ function renderList(result: PackListResult): string {
   if (result.packs.length === 0) return '还没有能力包（内置包应至少有一个：公众号文章）。'
   const lines = [`能力包（${result.packs.length} 个）：`]
   for (const pack of result.packs) {
-    if (!('name' in pack)) {
-      lines.push(`- ${pack.id}｜包损坏：${pack.error ?? ''}`)
-      continue
-    }
+    if (!('name' in pack)) { lines.push(`- ${pack.id}｜包损坏：${pack.error ?? ''}`); continue }
     const cli = pack.cli?.[0]
     const cliText = cli === undefined ? '无 CLI' : `${cli.package}@${cli.version}=${cli.status}`
     lines.push(`- ${pack.name}（${pack.id} @ ${pack.version}，${pack.kind === 'builtin' ? '内置' : '用户包'}）｜技能 ${pack.skills?.length ?? 0}｜CLI ${cliText}｜${pack.healthLine}`)
@@ -95,9 +92,7 @@ const renderPlan = (result: PackWriteResult): string => {
   }
   if (result.dryRun === true) return [result.plan.text, ...result.plan.cliPlans.filter(plan => plan.ok === true).map(plan => renderInstallCard(plan))].join('\n\n')
   return [
-    `能力包已写入：${result.id}（预设 ${result.presetId}，注册方式 ${result.mode}）`,
-    `文件：${result.files.join('、')}`,
-    result.healthLine ?? '',
+    `能力包已写入：${result.id}（预设 ${result.presetId}，注册方式 ${result.mode}）`, `文件：${result.files.join('、')}`, result.healthLine ?? '',
     ...(result.warning === undefined ? [] : [`⚠ ${result.warning}`, result.staticYaml ?? '']),
     '下一步：capability_pack({ action: "describe", id }) 看健康/安装卡；用「open」开包会话。',
   ].filter(Boolean).join('\n')
@@ -114,27 +109,14 @@ function renderInstall(result: PackInstallResult): string {
     return `已安装且版本一致，直接复用：${record.package}@${record.version}\n入口：${record.resolved?.entry ?? '-'}\n${result.healthLine ?? ''}`
   }
   return [
-    `安装完成：${record.package}@${record.version}`,
-    `入口（realpath）：${record.resolved?.entry ?? '-'}`,
-    `解释器：${record.resolved?.node ?? '-'}`,
-    `耗时：${Math.round(((record.finishedAt ?? 0) - (record.startedAt ?? 0)) / 1000)} 秒`,
-    result.healthLine ?? '',
+    `安装完成：${record.package}@${record.version}`, `入口（realpath）：${record.resolved?.entry ?? '-'}`, `解释器：${record.resolved?.node ?? '-'}`,
+    `耗时：${Math.round(((record.finishedAt ?? 0) - (record.startedAt ?? 0)) / 1000)} 秒`, result.healthLine ?? '',
     '下一步：面板「环境变量」段设置 WECHAT_APP_ID / WECHAT_APP_SECRET（需彻底重启 DSH），再用包会话建草稿。',
   ].filter(Boolean).join('\n')
 }
 
 /** 工具参数（工具宿主传进来的原始 JSON）。 */
-export interface PackToolArgs {
-  action?: unknown
-  id?: unknown
-  cliId?: unknown
-  draft?: unknown
-  dryRun?: unknown
-  confirm?: unknown
-  planHash?: unknown
-  clientRequestId?: unknown
-  cwd?: unknown
-}
+export interface PackToolArgs { action?: unknown; id?: unknown; cliId?: unknown; draft?: unknown; dryRun?: unknown; confirm?: unknown; planHash?: unknown; clientRequestId?: unknown; cwd?: unknown }
 
 /** 工具依赖（tools.ts 的 wrap 与 schema 生成器；保持窄口便于测试注入）。 */
 export interface PackToolOptions {
@@ -214,7 +196,6 @@ export function createCapabilityPackTool({ packs, wrap, schema }: PackToolOption
       if (result.ok !== true) return `健康检查失败（${result.code}）：${result.error}`
       return [`能力包 ${id}：${result.healthLine}`, ...result.health.checks.map(check => `- ${check.id}（${check.kind}${check.soft ? '，soft' : ''}）：${check.ok ? '通过' : `未通过${check.missing ? `（缺 ${check.missing.join('、')}）` : ''}${check.status ? `（${check.status}）` : ''}`}`)].join('\n')
     }
-    // export-static
     const result = await packs.exportStatic(id)
     if (result.ok !== true) return `导出失败（${result.code}）：${result.error}`
     return [`静态兜底（预设 ${result.presetId}）：`, result.yaml, '', result.hint].join('\n')
