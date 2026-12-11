@@ -29,6 +29,7 @@ import { decideRegrant } from './write/gate.ts'
 import { releaseWriteHold, withWriteHold } from './write/hold.ts'
 import { notifyWorktreeOf } from './worktree/request.ts'
 import { noticeIdentity } from './notify.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { errorMessage, recordOf } from '../../kernel/src/util.ts'
 
 /** 自动续跑预算：1 次（常量，不加配置键；用尽落 `waiting_user`，不判 failed）。 */
@@ -52,7 +53,6 @@ const TRIGGER_LABELS: Readonly<Record<string, string>> = Object.freeze({
 
 /** 「这一轮为什么结束」的默认表述（重启对账那条会传自己的口径，不冒充 stopReason=error）。 */
 const DEFAULT_SITUATION = '会话异常结束（stopReason=error）'
-const errorCodeOf = (error: unknown): unknown => recordOf(error)?.code
 const triggerLabelOf = (trigger: unknown): unknown =>
   typeof trigger === 'string' && Object.hasOwn(TRIGGER_LABELS, trigger) ? TRIGGER_LABELS[trigger] : trigger
 

@@ -326,9 +326,6 @@ export function classifyToolFailure(exec: unknown, result: unknown): ToolFailure
   return undefined
 }
 
-const isThenable = (value: unknown): value is PromiseLike<unknown> =>
-  value !== null && typeof (value as { then?: unknown }).then === 'function'
-
 /** 只有这些状态的任务才值得打断协调者（终态任务的迟到事件只写日志）。 */
 const FOLLOWUP_STATUSES: Set<TaskStatus> = statusSet('followup')
 
@@ -437,11 +434,7 @@ export function createChildToolFailureWatcher({
           detail: { tool: hit.tool, code: hit.code, reason: recordOf(value)?.reason ?? null },
         })
       }
-      if (isThenable(outcome)) {
-        void outcome.then(report, error => report({ delivered: false, reason: error instanceof Error ? error.message : String(error) }))
-      } else {
-        report(outcome)
-      }
+      void Promise.resolve(outcome).then(report, error => report({ delivered: false, reason: error instanceof Error ? error.message : String(error) }))
     } catch (error) {
       onWarn(`dsh-orchestrator: 子会话工具失败通知失败：${error instanceof Error ? error.message : String(error)}`)
     }

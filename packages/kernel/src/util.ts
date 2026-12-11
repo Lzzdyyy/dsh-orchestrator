@@ -16,28 +16,8 @@ export const pad = (value: unknown): string => String(value).padStart(2, '0')
 /** 数组兜底：非数组一律空数组（替掉各处 `Array.isArray(x) ? x : []`）。 */
 export const asArray = <T = unknown>(value: unknown): T[] => (Array.isArray(value) ? value : [])
 
-/** 错误转可读文本：带 `code` 的前缀成 `[code] message`（派发层告警/事件统一口径）。 */
-export const errorText = (error: unknown): string => {
-  const record = isObject(error) ? error : undefined
-  const code = record?.code
-  const prefix = code === undefined ? '' : `[${String(code)}] `
-  const message = record?.message ?? error
-  return `${prefix}${String(message)}`
-}
-
-/** 错误转可读文本（不拼 `code` 前缀）：对象上有 `message` 就用它，否则 `String(error)`。 */
-export const errorMessage = (error: unknown): string => {
-  const message = isObject(error) ? error.message : undefined
-  return message === undefined ? String(error) : String(message)
-}
-
-/** 错误对象上的 `message`（原样、不转字符串）：有 `message` 属性就取它，否则返回错误本身。 */
-export const messageOf = (error: unknown): unknown =>
-  error !== null && typeof error === 'object' && 'message' in error ? error.message : error
-
-/** 错误对象上的 `message`（原样）：没有该属性就是 undefined（调用方自行回落）。 */
-export const messageFieldOf = (error: unknown): unknown =>
-  error !== null && typeof error === 'object' && 'message' in error ? error.message : undefined
+// 错误渲染器以 cause.ts 为唯一实现；这里保留原 import 路径的兼容出口。
+export { errorMessage, errorText, messageFieldOf, messageOf } from './cause.ts'
 
 /** 对象属性包视图（排除 null/数组）：`recordOf(x)?.k` 的安全读入口。 */
 export const recordOf = (value: unknown): Record<string, unknown> | undefined =>

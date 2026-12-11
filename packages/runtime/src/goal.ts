@@ -5,6 +5,7 @@
 // （与 P2-2 之前完全一致）。轮次真源是平台 goal，台账只存只读镜像；能力缺失时所有钩子静默 no-op。
 import type { DatabaseSync } from 'node:sqlite'
 import { getTask, setTaskGoalState } from './ledger.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { messageFieldOf, recordOf } from '../../kernel/src/util.ts'
 
 // 需要的 GoalService 方法；缺任何一个都按「平台没有 goal 能力」处理（旧版/裁剪 profile）。
@@ -73,9 +74,6 @@ export interface GoalBridgeOptions {
   waitMs?: number
   now?: () => number
 }
-
-const errorCodeOf = (error: unknown): unknown =>
-  error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
 
 /** 归一化轮次预算：缺省 → 0；只认 0–50 的整数；其余返回 undefined，由调用方明确报错（不静默降级成 0）。 */
 export function normalizeGoalRounds(value: unknown): number | undefined {

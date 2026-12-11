@@ -46,6 +46,7 @@ import { applyReleasePlan } from '../../runtime/src/task/commit.ts'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from '../../runtime/src/handoff.ts'
 import { planRetry, retryTaskPayload, writeRetryBrief } from '../../runtime/src/task/actions.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { errorMessage, isObject } from '../../kernel/src/util.ts'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
@@ -106,8 +107,6 @@ export interface PanelActionsDeps {
 }
 
 /** 错误的 `code`（非对象/无 code 时 undefined）。 */
-const errorCodeOf = (error: unknown): unknown => isObject(error) ? error.code : undefined
-
 const projectOf = (task: Task): string | null => {
   const dir = typeof task.target_dir === 'string' ? task.target_dir.trim() : ''
   if (dir === '') return null

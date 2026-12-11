@@ -130,6 +130,7 @@ export function idleSummary(entries: unknown, {
   ].join('\n')
 }
 
+/** 可 then 的值：命中时走异步分支，同步返回值必须当场处理（去重状态在调用后立即被断言）。 */
 const isThenable = (value: unknown): value is PromiseLike<unknown> =>
   value !== null && typeof (value as { then?: unknown }).then === 'function'
 

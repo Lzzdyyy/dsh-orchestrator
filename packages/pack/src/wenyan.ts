@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { cliEnvironment } from './install.ts'
 import { errorMessage, text } from '../../kernel/src/util.ts'
-import { errorCodeOf } from './error-code.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 
 /** 文颜默认主题（技能与确认卡文案共用）。 */
 const DEFAULT_THEME = 'default'

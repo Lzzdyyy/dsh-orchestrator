@@ -16,6 +16,7 @@
 //   - `listTasks(caller)` → `TeamTaskView[]`（`{ id, revision, subject, status, ownerId?, ownerName?, blockedBy, writeScopes, ready, writeScopeWarnings }`）；
 //   - `updateTask(caller, { taskId, expectedRevision, action }, signal)` → 新视图；revision 不符抛 `TEAM_TASK_STALE_REVISION`。
 // 这些是 rc 级私有契约：全部走 `host-capabilities` 惰性访问，形状变了就整段降级，不「模拟成功」。
+import { causeOf, errorCodeOf } from './cause.ts'
 import { asArray, recordOf } from './util.ts'
 
 /** 只读快照一次最多下发多少行（官方板本身有 maxTasks=256；面板一屏用不完，别把快照撑大）。 */
@@ -167,17 +168,13 @@ const boardStatusLabel = (status: unknown): string => {
   return known ?? (typeof status === 'string' && status !== '' ? status : '未知')
 }
 
-const messageOf = (error: unknown): string => {
+/** 官方板告警的领域口径：null →「未知错误」，非空字符串 message 优先，超长截断。 */
+const teamBoardText = (error: unknown): string => {
   if (error === null || error === undefined) return '未知错误'
-  const message = error !== null && typeof error === 'object' && typeof (error as { message?: unknown }).message === 'string' && (error as { message: string }).message !== ''
-    ? (error as { message: string }).message
-    : String(error)
-  return message.length > 300 ? `${message.slice(0, 300)}…` : message
-}
-
-const errorCodeOf = (error: unknown): string | undefined => {
-  const code = error !== null && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
-  return typeof code === 'string' && code !== '' ? code : undefined
+  const cause = causeOf(error)
+  const message = cause.kind === 'unknown' ? undefined : cause.message
+  const raw = typeof message === 'string' && message !== '' ? message : String(error)
+  return raw.length > 300 ? `${raw.slice(0, 300)}…` : raw
 }
 
 /** 台账列 revision 归一：只认非负整数；旧库/手工改库的怪值按「不知道」处理（宁可拒绝 CAS，也不猜）。 */
@@ -238,14 +235,14 @@ export function readTeamBoard({ agentTeams, agent, limit = TEAM_BOARD_MAX_ROWS }
   try {
     enabled = agentTeams.isEnabled(agent) === true
   } catch (error) {
-    return { enabled: false, rows: [], degraded: { code: TEAM_BOARD_UNAVAILABLE, message: `读官方 Team 状态失败：${messageOf(error)}` } }
+    return { enabled: false, rows: [], degraded: { code: TEAM_BOARD_UNAVAILABLE, message: `读官方 Team 状态失败：${teamBoardText(error)}` } }
   }
   if (!enabled) return { enabled: false, rows: [], degraded: null }
   let tasks
   try {
     tasks = agentTeams.listTasks(agent)
   } catch (error) {
-    return { enabled: true, rows: [], degraded: { code: 'TEAM_BOARD_READ_FAILED', message: `读官方 Team 板失败：${messageOf(error)}` } }
+    return { enabled: true, rows: [], degraded: { code: 'TEAM_BOARD_READ_FAILED', message: `读官方 Team 板失败：${teamBoardText(error)}` } }
   }
   const max = typeof limit === 'number' && Number.isSafeInteger(limit) ? Math.max(1, Math.min(500, limit)) : TEAM_BOARD_MAX_ROWS
   const rows = asArray(tasks).slice(0, max).map(boardRowOf).filter(row => row.id !== '')
@@ -334,7 +331,7 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
   try {
     enabled = agentTeams.isEnabled(agent) === true
   } catch (error) {
-    return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: `读官方 Team 状态失败：${messageOf(error)}` }
+    return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: `读官方 Team 状态失败：${teamBoardText(error)}` }
   }
   if (!enabled) return { ok: false, skipped: true, code: TEAM_BOARD_DISABLED, reason: '官方 Team 模式已关闭，未反写' }
   const expected = normalizeRevision(task?.team_task_revision)
@@ -348,7 +345,7 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
     return { ok: true, taskId, revision: normalizeRevision(recordOf(next)?.revision) ?? expected + 1, fromRevision: expected, reRead: false }
   } catch (error) {
     if (errorCodeOf(error) !== TEAM_BOARD_STALE) {
-      return { ok: false, warn: true, code: errorCodeOf(error) ?? 'TEAM_BOARD_UPDATE_FAILED', reason: `反写官方任务「${taskId}」失败：${messageOf(error)}` }
+      return { ok: false, warn: true, code: errorCodeOf(error) ?? 'TEAM_BOARD_UPDATE_FAILED', reason: `反写官方任务「${taskId}」失败：${teamBoardText(error)}` }
     }
   }
   // 冲突：只重读一次、只再试一次。
@@ -369,7 +366,7 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
       warn: true,
       stale: errorCodeOf(error) === TEAM_BOARD_STALE,
       code: errorCodeOf(error) ?? 'TEAM_BOARD_UPDATE_FAILED',
-      reason: `官方任务「${taskId}」重读后仍未能反写：${messageOf(error)}；已停手，不会继续重试`,
+      reason: `官方任务「${taskId}」重读后仍未能反写：${teamBoardText(error)}；已停手，不会继续重试`,
     }
   }
 }
@@ -429,17 +426,12 @@ export function setTeamBoardSink(next: unknown): () => void {
   return () => { if (sink === normalized) sink = previous }
 }
 
-/** 可 then 的值（sink 通常返回 Promise）。 */
-const isThenable = (value: unknown): value is Promise<unknown> =>
-  value !== null && typeof value === 'object' && typeof (value as { then?: unknown }).then === 'function' ||
-  (typeof value === 'function' && typeof (value as { then?: unknown }).then === 'function')
-
 /** 任务被确认完成 → 尝试反写官方板。同步返回 sink 的返回值（通常是 Promise），**吞掉拒绝**：旁路不允许炸。 */
 export const emitTeamBoardConfirm = (task: unknown, context: TeamBoardConfirmContext = {}): unknown => {
   if (sink === null) return null
   try {
     const result = sink(task as TeamBoardSinkTask, context)
-    if (isThenable(result)) result.then(undefined, () => {})
+    void Promise.resolve(result).catch(() => {})
     return result ?? null
   } catch {
     return null

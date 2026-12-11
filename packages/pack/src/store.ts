@@ -24,7 +24,7 @@ import {
   emptyRegistry, normalizeRegistry, touchOpened, upsertEntry, type PackRegistry, type RegistryEntry,
 } from './registry.ts'
 import { errorMessage, isObject, text } from '../../kernel/src/util.ts'
-import { errorCodeOf } from './error-code.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 
 /** 状态目录的磁盘布局。 */
 export interface PackPaths {

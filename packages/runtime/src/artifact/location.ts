@@ -21,6 +21,7 @@
 // 不碰台账结构、不改工具入参：登记表就是台账里已有的那一列。
 import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { errorCodeOf } from '../../../kernel/src/cause.ts'
 import { recordOf, text } from '../../../kernel/src/util.ts'
 
 
@@ -46,10 +47,6 @@ export interface RegisteredArtifacts {
 export interface RegisteredMatch extends ArtifactOwner {
   viaDir?: string
 }
-
-/** 宿主异常的错误码（没有就 undefined）：产物各层共用的唯一判据。 */
-export const errorCodeOf = (error: unknown): unknown =>
-  error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
 
 /** 包含性判定：`path` 等于 `root` 或在 `root` 之下（两边都应是真实路径）。 */
 export function isInside(root: string, path: string): boolean {

@@ -16,6 +16,7 @@
 // 依赖方向：本模块**只碰 task_refs 与 tasks 的存在性**，不 import `src/ledger.ts`
 // （ledger 反过来 import 本模块；单向依赖避免环，见 ledger.ts 头部注释的同类纪律）。
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
+import { causeOf, textOf } from '../cause.ts'
 
 const PREFIX = 'tk-'
 
@@ -48,10 +49,9 @@ export interface TaskRefOptions {
   nextInt?: NextInt
 }
 
-const messageOf = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error ?? '')
-const tableMissing = (error: unknown): boolean => /no such table/i.test(messageOf(error))
-const uniqueViolation = (error: unknown): boolean => /UNIQUE|PRIMARY KEY/i.test(messageOf(error))
+const matchText = (error: unknown): string => textOf(causeOf(error ?? ''))
+const tableMissing = (error: unknown): boolean => /no such table/i.test(matchText(error))
+const uniqueViolation = (error: unknown): boolean => /UNIQUE|PRIMARY KEY/i.test(matchText(error))
 
 /**
  * 生成一个 token。`nextInt(max)` 可注入（测试用固定序列复现撞号）。

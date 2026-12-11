@@ -8,17 +8,17 @@
   },
   "code": {
     "files": 167,
-    "totalLines": 40470,
-    "codeLines": 29827,
-    "commentLines": 7932,
+    "totalLines": 40471,
+    "codeLines": 29825,
+    "commentLines": 7935,
     "blankLines": 2711,
-    "astStatements": 19900
+    "astStatements": 19905
   },
   "type": {
-    "asExpressions": 281,
+    "asExpressions": 271,
     "asConst": 69,
-    "questionTokens": 4031,
-    "conditionalExpressions": 1603,
+    "questionTokens": 4016,
+    "conditionalExpressions": 1596,
     "catchClauses": 451,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -63,8 +63,8 @@
       {
         "file": "packages/runtime/src/child-tool-failure.ts",
         "name": "createChildToolFailureWatcher",
-        "line": 368,
-        "lines": 163
+        "line": 365,
+        "lines": 159
       },
       {
         "file": "packages/runtime/src/dispatch.ts",
@@ -93,7 +93,7 @@
       {
         "file": "packages/runtime/src/goal.ts",
         "name": "createGoalBridge",
-        "line": 136,
+        "line": 134,
         "lines": 217
       },
       {
@@ -147,7 +147,7 @@
       {
         "file": "packages/runtime/src/watchdog.ts",
         "name": "createIdleWatchdog",
-        "line": 181,
+        "line": 182,
         "lines": 137
       },
       {
@@ -207,13 +207,13 @@
       {
         "file": "packages/surfaces/src/panel-actions.ts",
         "name": "createPanelActions",
-        "line": 179,
+        "line": 178,
         "lines": 595
       },
       {
         "file": "packages/surfaces/src/panel-actions.ts",
         "name": "message",
-        "line": 557,
+        "line": 556,
         "lines": 157
       },
       {
@@ -330,7 +330,7 @@
       },
       {
         "file": "packages/kernel/src/util.ts",
-        "line": 49,
+        "line": 29,
         "classification": "best-effort",
         "reason": "parseJsonValue：坏 JSON 回落 undefined，读取路径不抛错"
       },
@@ -395,16 +395,16 @@
         "reason": "技术栈探测；坏 package.json 静默忽略"
       }
     ],
-    "unvalidatedCount": 0
+    "unvalidatedCount": 1
   },
   "helpers": {
     "recordOf": {
       "declarations": 2,
-      "calls": 134
+      "calls": 133
     },
     "messageOf": {
-      "declarations": 3,
-      "calls": 16
+      "declarations": 1,
+      "calls": 9
     },
     "errorText": {
       "declarations": 3,

@@ -5,7 +5,7 @@ import type { Task } from '../ledger/tasks.ts'
 import type { SettlementReporter, SettlementReportInput, SettlementReportResult } from '../settlement.ts'
 import { collectArtifactStage } from './stage.ts'
 import { changedEventsOf, type WorkspaceChangesService } from './collect.ts'
-import { errorCodeOf } from './location.ts'
+import { errorCodeOf } from '../../../kernel/src/cause.ts'
 
 /** 交付上报的入参：结算字段 + 本轮事件序号。 */
 export interface ArtifactDeliveryInput extends SettlementReportInput {
