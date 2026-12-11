@@ -146,11 +146,11 @@ test('结构化失败：task_status 与 task_detail 都展示最近一次工具�
     head: "git : fatal: Unable to create 'C:/Users/72489/x/.git/index.lock': Permission denied",
     exitCode: 0,
   })
-  const status = await tools.task_status.execute({ task_id: task.id }, { agent: { id: 'm-1' } })
+  const status = await tools.task_query.execute({ view: 'status', task_id: task.id }, { agent: { id: 'm-1' } })
   assert.match(status, /上次工具失败：pwsh｜git_index_write_denied（COMMAND_PERMISSION_DENIED）｜不可重试｜检查 ACL\/沙箱/)
   assert.match(status, /证据：git : fatal: Unable to create '~\/x\/\.git\/index\.lock': Permission denied/)
   assert.equal(status.includes('72489'), false)
-  const detail = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
+  const detail = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   assert.match(detail, /上次工具失败：pwsh｜git_index_write_denied/); assert.match(detail, /不可重试｜检查 ACL\/沙箱/)
   db.close()
 })
@@ -195,7 +195,7 @@ test('task_detail：任务自己的子会话能读到创建详情（含依赖与
   const { db, tools } = await setup()
   const task = seed(db, { brief: briefOf({ target: tempDir() }) })
   setTaskArtifacts(db, task.id, [{ path: join(tempDir(), 'out.md'), label: '产物' }])
-  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
+  const text = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   assert.match(text, new RegExp(`任务：登录修复（${task.ref}）`))
   assert.match(text, /【验收标准】/); assert.match(text, /【已有产物】/)
   db.close()
@@ -210,7 +210,7 @@ test('task_detail：真实派发只注入项目偏好（派发时快照），全
     scope: 'global', appliesTo: 'coordinator', priority: 80, source: 'user', addedAt: Date.now(),
   })
   const task = seed(db, { extra: { targetDir: target }, brief: briefOf({ target }) })
-  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
+  const text = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   assert.match(text, /【项目偏好】派发时快照/); assert.match(text, /- \[项目\] 本项目测试用 vitest 不用 jest/)
   // 全局偏好只进协调者 L1：不进子会话快照（含出厂种子也不兜底）。
   assert.equal(text.includes('- [全局]'), false); assert.equal(text.includes('派任务优先 worktree 隔离'), false)
@@ -223,7 +223,7 @@ test('task_detail：真实派发只注入项目偏好（派发时快照），全
 test('task_detail：没有项目偏好时整段不出现（全局偏好不再兜底）', async () => {
   const { db, tools } = await setup()
   const task = seed(db, { extra: { targetDir: tempDir() }, brief: briefOf({ target: tempDir() }) })
-  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
+  const text = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   // 出厂种子是全局偏好：只进 L1，该项目一条项目偏好都没有时整段都不出现。
   assert.equal(text.includes('【项目偏好】'), false); assert.equal(text.includes('- [项目]'), false)
   db.close()
@@ -232,7 +232,7 @@ test('task_detail：没有项目偏好时整段不出现（全局偏好不再兜
 test('task_detail：exec.agent.session.id 也认（不只 agent.id）', async () => {
   const { db, tools } = await setup()
   const task = seed(db)
-  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { session: { id: task.session_id ?? undefined } } })
+  const text = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { session: { id: task.session_id ?? undefined } } })
   assert.match(text, /任务：登录修复（tk-[0-9a-z]{6}）/)
   db.close()
 })
@@ -241,11 +241,11 @@ test('task_detail：越权拒绝——主会话与别的子会话都读不到，
   const { db, tools } = await setup()
   const task = seed(db)
   const before = rowOf<{ n: number }>(db.prepare('SELECT count(*) AS n FROM messages WHERE task_id = ?').get(task.id)).n
-  const byMain = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: 'm-1' } })
-  assert.match(byMain, /读取被拒绝/); assert.match(byMain, /主会话查任务用 task_status/)
-  const byOther = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: 'c-other' } })
+  const byMain = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: 'm-1' } })
+  assert.match(byMain, /读取被拒绝/); assert.match(byMain, /主会话查任务用 view: 'status'/)
+  const byOther = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: 'c-other' } })
   assert.match(byOther, /读取被拒绝/); assert.match(byOther, new RegExp(`属于子会话 ${task.session_id}`))
-  const byNobody = await tools.task_detail.execute({ task_id: task.id })
+  const byNobody = await tools.task_query.execute({ view: 'detail', task_id: task.id })
   assert.match(byNobody, /读取被拒绝/)
   const after = rowOf<{ n: number }>(db.prepare('SELECT count(*) AS n FROM messages WHERE task_id = ?').get(task.id)).n
   assert.equal(after, before); assert.equal(getTask(db, task.id)!.status, 'running')
@@ -255,20 +255,20 @@ test('task_detail：越权拒绝——主会话与别的子会话都读不到，
 test('task_detail：还没派发的任务（没有 session_id）对任何调用方都拒绝', async () => {
   const { db, tools } = await setup()
   const task = seed(db, { status: 'pending' })
-  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: 'c-1' } })
+  const text = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: 'c-1' } })
   assert.match(text, /读取被拒绝/); assert.match(text, /尚未派发/)
   db.close()
 })
 
 test('task_detail：缺 task_id / 抄错引用给可读提示（不回声、不泄内部）', async () => {
   const { db, tools } = await setup()
-  const missing = await tools.task_detail.execute({}, { agent: { id: 'c-1' } })
-  assert.match(missing, /缺少任务引用/)
-  const unknown = await tools.task_detail.execute({ task_id: 't-nope' }, { agent: { id: 'c-1' } })
+  const missing = await tools.task_query.execute({ view: 'detail' }, { agent: { id: 'c-1' } })
+  assert.match(missing, /入参不合法/)
+  const unknown = await tools.task_query.execute({ view: 'detail', task_id: 't-nope' }, { agent: { id: 'c-1' } })
   assert.match(unknown, /找不到这个任务引用/); assert.doesNotMatch(unknown, /t-nope/)
   // 版本 B：接受 tk- 引用（task_list / 回执里给的就是它）。
   const seeded = seed(db)
-  const byRef = await tools.task_detail.execute({ task_id: seeded.ref }, { agent: { id: seeded.session_id ?? undefined } })
+  const byRef = await tools.task_query.execute({ view: 'detail', task_id: seeded.ref }, { agent: { id: seeded.session_id ?? undefined } })
   assert.match(byRef, new RegExp(`任务：登录修复（${seeded.ref}）`))
   db.close()
 })
@@ -285,7 +285,7 @@ test('task_detail：只读——不写消息、不动任务行（状态/时间�
     }
   }
   const before = snapshot()
-  await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
+  await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   assert.deepEqual(snapshot(), before)
   db.close()
 })
@@ -294,12 +294,12 @@ test('task_detail：前置任务按当前台账现读（创建时还没完成的
   const { db, tools } = await setup()
   const dep = seed(db, { brief: briefOf({ title: '前置', goal: '先把前置做完' }) })
   const downstream = seed(db, { sessionId: 'c-2', extra: { dependsOn: [dep.id] }, brief: briefOf({ title: '下游' }) })
-  const before = await tools.task_detail.execute({ task_id: downstream.id }, { agent: { id: downstream.session_id ?? undefined } })
+  const before = await tools.task_query.execute({ view: 'detail', task_id: downstream.id }, { agent: { id: downstream.session_id ?? undefined } })
   assert.match(before, /【前置任务】/); assert.match(before, /当前进行中/)
   // 前置完成后同一个调用方再读：摘要变成已完成 + 最近回报。
   addMessage(db, dep.id, { kind: 'report', rendered: '[done] 前置做完' })
   markDone(db, dep.id)
-  const after = await tools.task_detail.execute({ task_id: downstream.id }, { agent: { id: downstream.session_id ?? undefined } })
+  const after = await tools.task_query.execute({ view: 'detail', task_id: downstream.id }, { agent: { id: downstream.session_id ?? undefined } })
   assert.match(after, /已完成：前置做完/)
   db.close()
 })
@@ -307,12 +307,12 @@ test('task_detail：前置任务按当前台账现读（创建时还没完成的
 test('task_detail：关联了官方 Team 任务时如实说「只读关联、不要操作官方板」（P2-4）', async () => {
   const { db, tools } = await setup()
   const task = seed(db, { extra: { teamTask: { id: 'task-3', revision: 2 } } })
-  const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
+  const text = await tools.task_query.execute({ view: 'detail', task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   assert.match(text, /官方 Team 任务：task-3（只读关联；不要操作官方任务板/)
   assert.match(text, /确认交付时由协调者按 CAS 反写/)
   // 没关联的普通任务不出现这一行（旧输出逐字不变）。
   const plain = seed(db, { sessionId: 'c-9', brief: briefOf({ title: '普通任务' }) })
-  const plainText = await tools.task_detail.execute({ task_id: plain.id }, { agent: { id: plain.session_id ?? undefined } })
+  const plainText = await tools.task_query.execute({ view: 'detail', task_id: plain.id }, { agent: { id: plain.session_id ?? undefined } })
   assert.doesNotMatch(plainText, /官方 Team 任务/)
   db.close()
 })

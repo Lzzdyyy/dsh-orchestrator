@@ -237,7 +237,7 @@ async function setup(options: SetupOptions = {}) {
 }
 // 主会话工具默认以主会话身份调用；task_report 归子会话，保持调用方身份。
 const MAIN_TOOLS = new Set([
-  'task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace', ])
+  'task_create', 'task_query', 'task_query', 'task_message', 'context', 'memory_note', 'read_workspace', ])
 const call = (tools: ToolsByName, name: string, args?: object, exec?: ToolExecContext): Promise<string> => {
   const resolved: ToolExecContext | undefined = MAIN_TOOLS.has(name) ? { agent: { id: 's-1' }, ...(exec ?? {}) } : exec
   return tools[name].execute(args, resolved)
@@ -428,7 +428,7 @@ test('内置角色默认路由：动态继承协调者当前 provider/model 与�
       '继承协调者**当前**路由；implement 的偏好序列（medium → high → low → max）命中 high')
   } finally { queue.stop() }
 })
-test('注册 14 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +model_routes，+role_manage，遗忘并入 memory_note），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
+test('注册 10 个工具（P2 合并 task_query、退役 model_routes/role_manage），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
   const { db, tools } = await setup()
   const walk = (value: unknown, path: string): void => {
     if (value === null || typeof value !== 'object') return
@@ -478,12 +478,12 @@ test('task_create：正常创建、子会话 spawn、台账 running，prompt 是
   assert.equal(spawn[3].aborted, false)
   // T1：提示词只有任务引用 + task_detail 指引，目标/验收/原话都不再内联。
   const prompt = String(spawn[2]); assert.match(prompt, new RegExp(`【任务引用】${task.ref}`))
-  assert.match(prompt, /task_detail/)
+  assert.match(prompt, /task_query/)
   // 指引里会提到「用户原话」这个字段名，但不会带正文（引用块才是内联正文）。
   assert.equal(prompt.includes('> 原话'), false)
   assert.equal(prompt.includes('"title"'), false)
   // 详情确实能从台账读到（子会话按指引现取）。
-  const detail = await call(tools, 'task_detail', { task_id: task.id }, agentOf(task.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: task.id }, agentOf(task.session_id))
   assert.match(detail, /目标：目标A/)
 })
 test('task_create：缺 acceptance 返回可读提示且不建任务、不 spawn', async () => {
@@ -513,7 +513,7 @@ test('额度只算 pending/running：8 个 waiting_user 不阻塞第 9 个 task_
   await call(tools, 'task_create', sampleBrief({ title: '新任务' }))
   assert.equal(listTasks(db).length, 9)
   assert.ok(dispatcher.calls.some(call => call[0] === 'spawn'))
-  const listed = await call(tools, 'task_list', {}); assert.match(listed, /等待0/)
+  const listed = await call(tools, 'task_query', {}); assert.match(listed, /等待0/)
 })
 test('排队：容量满时任务进队列不报错，结算后自动补位', async () => {
   const { db, dispatcher, queue, tools } = await setup({ limit: 1 })
@@ -596,25 +596,25 @@ test('task_list：默认只列活跃、空表文案、全量与行格式', async
   await call(tools, 'task_create', sampleBrief({ title: '乙', goal: '做乙' }))
   const idB = foundOf(listTasks(db).find(task => task.title === '乙')).id
   await call(tools, 'task_message', { action: 'stop', task_id: idB })
-  const activeText = await call(tools, 'task_list', {}); assert.match(activeText, /甲/)
+  const activeText = await call(tools, 'task_query', {}); assert.match(activeText, /甲/)
   assert.equal(activeText.includes('乙'), false)
-  const allText = await call(tools, 'task_list', { active: false }); assert.match(allText, /乙/)
+  const allText = await call(tools, 'task_query', { active: false }); assert.match(allText, /乙/)
 })
 test('task_list：31 分钟无动静带 stale 标记，29 分钟不带', async () => {
   const { db, tools } = await setup()
   const task = await createOne(tools, db, sampleBrief({ title: '旧' })); const now = Date.now()
   db.prepare('UPDATE tasks SET last_event_at = ? WHERE id = ?').run(now - 31 * 60_000, task.id)
-  assert.match(await call(tools, 'task_list', {}), /⚠ 已 31 分钟无动静/)
+  assert.match(await call(tools, 'task_query', {}), /⚠ 已 31 分钟无动静/)
   db.prepare('UPDATE tasks SET last_event_at = ? WHERE id = ?').run(now - 29 * 60_000, task.id)
-  assert.equal((await call(tools, 'task_list', {})).includes('⚠'), false)
+  assert.equal((await call(tools, 'task_query', {})).includes('⚠'), false)
 })
 test('task_status：详情、最近 3 条、不存在提示', async () => {
   const { db, tools } = await setup()
-  const missing = await call(tools, 'task_status', { task_id: 't-nope' })
+  const missing = await call(tools, 'task_query', { view: 'status', task_id: 't-nope' })
   assert.match(missing, /找不到这个任务引用/)
   assert.doesNotMatch(missing, /t-nope/)
   const task = await createOne(tools, db, sampleBrief({ title: '甲' }))
-  const text = await call(tools, 'task_status', { task_id: task.id })
+  const text = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(text, /任务「.*（tk-[0-9a-z]{6}）/)
   assert.doesNotMatch(text, /最近返回/, '还没有结算返回消息时不显示该区块')
 })
@@ -642,19 +642,19 @@ test('task_status：返回子会话最新返回消息（台账只存借条），
   const short = foundOf(captureLastMessage({ text: hostText, taskId: task.id, stopReason: 'completed' }) ?? undefined)
   setTaskLastMessage(db, task.id, short)
   assert.equal(short.stored, 'host')
-  const shortText = await call(tools, 'task_status', { task_id: task.id })
+  const shortText = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(shortText, /最近返回（结算 completed｜/)
   assert.match(shortText, /改完了：npm test 540\/540 全绿。/)
   // include=full：宿主可读 → 给回全文（不出现降级说明）。
-  const shortFull = await call(tools, 'task_status', { task_id: task.id, include: 'full' })
+  const shortFull = await call(tools, 'task_query', { view: 'status', task_id: task.id, include: 'full' })
   assert.ok(shortFull.includes(hostText))
   // 长正文：默认只给摘要（≤240 字，尾部 …），全文要 include=full。
   hostText = '细'.repeat(2_000)
   setTaskLastMessage(db, task.id, captureLastMessage({ text: hostText, taskId: task.id }))
-  const preview = await call(tools, 'task_status', { task_id: task.id })
+  const preview = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(preview, /正文在子会话/)
   assert.ok(!preview.includes(hostText))
-  const full = await call(tools, 'task_status', { task_id: task.id, include: 'full' })
+  const full = await call(tools, 'task_query', { view: 'status', task_id: task.id, include: 'full' })
   assert.ok(full.includes(hostText))
   // 超 64KB：同样只存借条，宿主日志能读到就给全文。
   hostText = `结尾一行\n${'细'.repeat(25_000)}`
@@ -662,9 +662,9 @@ test('task_status：返回子会话最新返回消息（台账只存借条），
   setTaskLastMessage(db, task.id, record)
   assert.equal(record.stored, 'host')
   assert.equal(record.path, undefined)
-  const fileStatus = await call(tools, 'task_status', { task_id: task.id })
+  const fileStatus = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(fileStatus, /结算 max-tokens/)
-  const fromHost = await call(tools, 'task_status', { task_id: task.id, include: 'full' })
+  const fromHost = await call(tools, 'task_query', { view: 'status', task_id: task.id, include: 'full' })
   assert.ok(fromHost.includes(hostText))
 })
 test('task_status include=full：旧行自带正文（inline/file）不受影响', async () => {
@@ -674,10 +674,10 @@ test('task_status include=full：旧行自带正文（inline/file）不受影响
   const dir = tempDir(); const path = join(dir, 'old.md')
   writeFileSync(path, '旧文件里的全文', 'utf8')
   setTaskLastMessage(db, task.id, { at: 1, stopReason: 'completed', source: 'lifecycle', bytes: 24, chars: 24, digest: 'abcd', summary: '摘要…', stored: 'file', path })
-  const text = await call(tools, 'task_status', { task_id: task.id, include: 'full' })
+  const text = await call(tools, 'task_query', { view: 'status', task_id: task.id, include: 'full' })
   assert.ok(text.includes('旧文件里的全文'))
   setTaskLastMessage(db, task.id, { at: 2, stopReason: 'completed', source: 'lifecycle', bytes: 6, chars: 6, digest: 'efgh', summary: '正文', stored: 'inline', text: '正文' })
-  const inline = await call(tools, 'task_status', { task_id: task.id, include: 'full' })
+  const inline = await call(tools, 'task_query', { view: 'status', task_id: task.id, include: 'full' })
   assert.ok(inline.includes('正文'))
 })
 // P6 / T6.2：task_status 产物区块 —— 错过通知时的兜底回流路径。口径必须与通知一致（风险 R17）： 只列 present 能接住的普通文件，目录 / 符号链接 / 已不存在只计数；带交付指令与条数。
@@ -688,7 +688,7 @@ test('task_status 产物区块：列可交付绝对路径 + 条数，目录/不�
   const { db, tools } = await setup()
   const task = await createOne(tools, db, { ...sampleBrief({ title: '带产物' }), target })
   await reportTask(tools, task, 'done', '完成', { artifacts: [{ path: 'report.md', label: '报告' }, { path: 'dist' }, { path: 'missing.txt' }] })
-  const text = await call(tools, 'task_status', { task_id: task.id })
+  const text = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(text, /产物：共 2 条（可交付 2 条）/)
   assert.ok(text.includes('报告'))
   const stage = getTask(db, task.id).artifact_stage; assert.ok(stage, '台账应有 artifact_stage')
@@ -706,11 +706,11 @@ test('task_status 无产物不显示产物区块；产物被删后按现状重�
   writeFileSync(report, 'x', 'utf8')
   const { db, tools } = await setup()
   const task = await createOne(tools, db, { ...sampleBrief({ title: '产物变化' }), target })
-  assert.doesNotMatch(await call(tools, 'task_status', { task_id: task.id }), /产物：/)
+  assert.doesNotMatch(await call(tools, 'task_query', { view: 'status', task_id: task.id }), /产物：/)
   await reportTask(tools, task, 'done', '完成', { artifacts: [{ path: 'a.md', label: '甲' }] })
   // 台账里记着 exists:true，但交付判据是「现在还在不在」，所以删掉后按不存在计数、不给交付指令。
   unlinkSync(report)
-  const after = await call(tools, 'task_status', { task_id: task.id })
+  const after = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(after, /产物：共 2 条（可交付 2 条）/)
   assert.match(after, /调用 present/)
 })
@@ -755,8 +755,8 @@ test('对外文案：create/list/status 带**任务引用**（tk-），全链路
   // 同名不同 goal：允许再建，通知显示名要带引用后缀
   await call(tools, 'task_create', sampleBrief({ title: '同名', goal: '第二个' }))
   assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 2)
-  const list = await call(tools, 'task_list', {}); assert.match(list, /同名（tk-[0-9a-z]{6}）/)
-  const status = await call(tools, 'task_status', { task_id: refA })
+  const list = await call(tools, 'task_query', {}); assert.match(list, /同名（tk-[0-9a-z]{6}）/)
+  const status = await call(tools, 'task_query', { view: 'status', task_id: refA })
   assert.match(status, /任务「同名（tk-[0-9a-z]{6}）」/)
   const sent = await call(tools, 'task_message', { task_id: refA, message: '继续' })
   assert.doesNotMatch(sent, /t-[0-9a-f]{8}/, '续派回执不裸露 id')
@@ -798,10 +798,10 @@ test('task_create sandbox:"readonly"：落库并进 brief；非法值显式拒�
   assert.equal(lastPushed(notifier).readOnly, true)
   await call(tools, 'task_create', { ...sampleBrief({ title: '字符串真值' }), sandbox: 'true' })
   assert.equal(listTasks(db).some(task => task.title === '字符串真值'), false)
-  const list = await call(tools, 'task_list', { active: false }); assert.match(list, /只读任务.*只读/)
+  const list = await call(tools, 'task_query', { active: false }); assert.match(list, /只读任务.*只读/)
   assert.doesNotMatch(list, /普通任务.*只读/)
-  const status = await call(tools, 'task_status', { task_id: ro.id }); assert.match(status, /权限：只读/)
-  const plainStatus = await call(tools, 'task_status', { task_id: plain.id })
+  const status = await call(tools, 'task_query', { view: 'status', task_id: ro.id }); assert.match(status, /权限：只读/)
+  const plainStatus = await call(tools, 'task_query', { view: 'status', task_id: plain.id })
   assert.doesNotMatch(plainStatus, /只读/)
 })
 test('task_message 门控：不存在、无子会话、终态与失败任务都拒绝且不投递', async () => {
@@ -1091,8 +1091,8 @@ test('非主会话调用 task_* 被拒，且不产生副作用', async () => {
   const { db, dispatcher, tools } = await setup()
   const other = { agent: { id: 'other-1' } }
   await call(tools, 'task_create', sampleBrief({ title: '甲' }), other)
-  await call(tools, 'task_list', {}, other)
-  await call(tools, 'task_status', { task_id: 't-x' }, other)
+  await call(tools, 'task_query', {}, other)
+  await call(tools, 'task_query', { view: 'status', task_id: 't-x' }, other)
   assert.equal(listTasks(db).length, 0)
   assert.equal(dispatcher.calls.length, 0)
 })
@@ -1107,7 +1107,7 @@ test('task_create 校验 target 并落 target_dir；brief 是纯指引，工作�
   const brief = foundOf(db.prepare("SELECT rendered FROM messages WHERE kind = 'brief' ORDER BY rowid DESC LIMIT 1").get())
   assert.match(String(brief.rendered), new RegExp(`【任务引用】${task.ref}`))
   assert.equal(String(brief.rendered).includes('【工作目录】'), false)
-  const detail = await call(tools, 'task_detail', { task_id: task.id }, agentOf(task.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: task.id }, agentOf(task.session_id))
   assert.equal(detail.includes(target), true)
 })
 test('task_create 拒绝不存在的绝对目录', async () => {
@@ -1140,9 +1140,9 @@ test('target 推断：唯一命中、多命中、无命中、空白、显式优�
   const inferred = listTasks(db)[0]; assert.equal(inferred.target_dir, inferredDir)
   assert.equal(inferred.brief.target, inferredDir)
   const brief = foundOf(db.prepare("SELECT rendered FROM messages WHERE kind = 'brief' ORDER BY rowid DESC LIMIT 1").get())
-  assert.match(String(brief.rendered), /task_detail/)
+  assert.match(String(brief.rendered), /task_query/)
   assert.equal(String(brief.rendered).includes('【工作目录】'), false)
-  const detail = await call(tools, 'task_detail', { task_id: inferred.id }, agentOf(inferred.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: inferred.id }, agentOf(inferred.session_id))
   assert.equal(detail.includes(`工作目录：${inferredDir}`), true)
   assert.equal(dispatcher.calls.filter(call => call[0] === 'spawn').length, 1)
   workspaceList = [
@@ -1422,7 +1422,7 @@ test('T1 brief 纯指引：目标与经验都不进提示词，详情在 task_de
   const task = await createOne(tools, db, { ...sampleBrief({ title: '修复登录模块', goal: longGoal }), target })
   const prompt = String(foundOf(dispatcher.calls.find(callRow => callRow[0] === 'spawn'))[2])
   const promptLines = prompt.split('\n'); assert.equal(promptLines[0], `【任务引用】${task.ref}`)
-  assert.match(prompt, /task_detail/)
+  assert.match(prompt, /task_query/)
   assert.equal(prompt.includes('【worktree 依赖】'), false)
   assert.equal(prompt.includes('【执行中待确认】'), false)
   assert.equal(prompt.includes('【确认方式】'), false)
@@ -1432,7 +1432,7 @@ test('T1 brief 纯指引：目标与经验都不进提示词，详情在 task_de
     assert.equal(prompt.includes(section), false, `brief 不应内联 ${section}`)
   }
   // 详情：目标全文 + 经验文件指针（完整内容在文件里，可 read）。
-  const detail = await call(tools, 'task_detail', { task_id: task.id }, agentOf(task.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: task.id }, agentOf(task.session_id))
   assert.equal(detail.includes(longGoal), true)
   const pointerLine = detail.split('\n').find(line => line.startsWith('【经验文件】'))
   assert.ok(pointerLine !== undefined, detail)
@@ -1451,7 +1451,7 @@ test('T1 经验降级：stateDir 缺失时经验只进 task_detail（内联块�
   const prompt = String(foundOf(dispatcher.calls.find(callRow => callRow[0] === 'spawn'))[2])
   assert.equal(prompt.includes('session cookie'), false)
   assert.equal(prompt.includes('【历史经验】'), false)
-  const detail = await call(tools, 'task_detail', { task_id: task.id }, agentOf(task.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: task.id }, agentOf(task.session_id))
   assert.match(detail, /session cookie/)
   assert.equal(detail.includes('【经验文件】'), false)
 })
@@ -1461,7 +1461,7 @@ test('T1 不相关经验：task_create 不为无关任务建经验指针，详�
   await call(tools, 'memory_note', { text: '登录模块统一走 session cookie', kind: 'decision' })
   const task = await createOne(tools, db, sampleBrief({ title: '写周报', goal: '整理本周进度' }))
   assert.equal(task.brief.experience, undefined)
-  const detail = await call(tools, 'task_detail', { task_id: task.id }, agentOf(task.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: task.id }, agentOf(task.session_id))
   assert.equal(detail.includes('【经验文件】'), false)
   assert.equal(detail.includes('【历史经验】'), false)
   assert.equal(dispatcher.calls.length, 1)
@@ -1480,11 +1480,11 @@ test('T1 重派：task_message action:retry 重渲染的 brief 与 task_create �
   const resolved = await resolveMessageBody(retried, row, {})
   assert.equal(resolved.source, 'derived')
   assert.equal(resolved.text.split('\n')[0], `【任务引用】${retried.ref}`)
-  assert.match(resolved.text, /task_detail/)
+  assert.match(resolved.text, /task_query/)
   assert.equal(resolved.text.includes(longGoal), false)
   assert.equal(dispatcher.calls.some(callRow => callRow[0] === 'spawn'), true)
   // 重派的新任务自己的子会话能读到原目标全文。
-  const detail = await call(tools, 'task_detail', { task_id: retried.id }, agentOf(retried.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: retried.id }, agentOf(retried.session_id))
   assert.equal(detail.includes(longGoal), true)
 })
 test('context mode:history 合并 memories、历史任务与 sessionQuery 结果', async () => {
@@ -1633,8 +1633,8 @@ test('依赖：前置未完成时建 waiting_dep、不派发；前置 done 后�
   const prompt = String(foundOf(dispatcher.calls.filter(callRow => callRow[0] === 'spawn').at(-1))[2])
   // T1：派发提示词不拼前置摘要（避免快照过期），改为子会话 task_detail 现读。
   assert.equal(prompt.includes('【前置任务】'), false)
-  assert.match(prompt, /task_detail/)
-  const detail = await call(tools, 'task_detail', { task_id: downstream.id }, agentOf(downstream.session_id))
+  assert.match(prompt, /task_query/)
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: downstream.id }, agentOf(downstream.session_id))
   assert.match(detail, /前置已完成/)
   assert.match(detail, /dep\.md/)
 })
@@ -1680,7 +1680,7 @@ test('写域冲突在 sameDirGuard=off 时退回 advisory 提示；同组任务�
   const { db, tools } = await setup({ config: { sameDirGuard: 'off' } })
   await call(tools, 'task_create', { ...sampleBrief({ title: '写域A' }), writeScopes: ['src/api'], group: 'G' })
   await call(tools, 'task_create', { ...sampleBrief({ title: '写域B' }), writeScopes: ['src'], group: 'G' })
-  const list = await call(tools, 'task_list', { group: 'G', active: true })
+  const list = await call(tools, 'task_query', { group: 'G', active: true })
   assert.match(list, /写域A/)
   assert.match(list, /写域B/)
   assert.equal(listTasks(db).filter(task => task.group_id === 'G').length, 2)
@@ -1716,8 +1716,8 @@ test('task_list view:inbox 汇总待你决定，并带出 blocked 的问题/选�
     question: '选哪个方案？', options: ['方案A', '方案B'], })
   const saved = getTask(db, task.id); assert.equal(saved.question, '选哪个方案？')
   assert.deepEqual(saved.options, ['方案A', '方案B'])
-  const inbox = await call(tools, 'task_list', { view: 'inbox' }); assert.match(inbox, /【待你决定】1/)
-  await call(tools, 'task_status', { task_id: task.id })
+  const inbox = await call(tools, 'task_query', { view: 'inbox' }); assert.match(inbox, /【待你决定】1/)
+  await call(tools, 'task_query', { view: 'status', task_id: task.id })
 })
 test('连续 progress 达到 stallRounds 时推一条「可能卡住」通知，不重复刷', async () => {
   const { db, notifier, tools } = await setup()
@@ -1756,7 +1756,7 @@ test('M1 分层：done 只沉淀 task-log（一行、无产物清单），不注
   const prompts = dispatcher.calls.filter(callRow => callRow[0] === 'spawn').map(callRow => callRow[2])
   assert.equal(prompts.length, 2)
   assert.doesNotMatch(String(prompts[1]), /【历史经验】/)
-  const detail = await call(tools, 'task_detail', { task_id: next.id }, agentOf(next.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: next.id }, agentOf(next.session_id))
   assert.doesNotMatch(detail, /【历史经验】/)
   assert.doesNotMatch(detail, /替换了登录校验逻辑/)
   // 显式查历史时日志层可见，单独成块并标出层（P0：task-log 不再混进【记忆】块）
@@ -1784,7 +1784,7 @@ test('M1 分层：done 摘要里的经验分句蒸馏成 lesson 原子事实并�
   // T1：经验不进 brief 提示词，只进 task_detail（stateDir 缺失时是内联块降级）。
   assert.doesNotMatch(prompt, /【历史经验】/)
   assert.doesNotMatch(prompt, /先查半成品/)
-  const detail = await call(tools, 'task_detail', { task_id: next.id }, agentOf(next.session_id))
+  const detail = await call(tools, 'task_query', { view: 'detail', task_id: next.id }, agentOf(next.session_id))
   assert.match(detail, /【历史经验】/)
   assert.match(detail, /先查半成品/)
   assert.match(detail, /\[经验\]/)
@@ -1822,7 +1822,7 @@ test('task_create.checks：全部通过才交付，验收证据入台账、kind=
     title: '带验收', target, checks: [{ name: '单测', command: [process.execPath, '-e', 'process.exit(0)'] }],
   }))
   const task = taskByTitle(db, '带验收'); assert.equal(getTask(db, task.id).acceptance, null, '创建时不跑检查')
-  await call(tools, 'task_detail', { task_id: task.id }, agentOf(task.session_id))
+  await call(tools, 'task_query', { view: 'detail', task_id: task.id }, agentOf(task.session_id))
   await call(tools, 'task_report', { task_id: task.id, status: 'done', summary: '改完了' }, agentOf(task.session_id))
   const after = getTask(db, task.id); assert.equal(after.status, 'delivered')
   assert.ok(after.acceptance, '应有验收记录')
@@ -1835,7 +1835,7 @@ test('task_create.checks：全部通过才交付，验收证据入台账、kind=
   assert.equal(after.acceptance.cwd, target)
   const acceptanceMessage = recentMessages(db, task.id, 10).find(row => row.kind === 'acceptance')
   assert.ok(acceptanceMessage, '通过也要留一条 kind=acceptance 消息（证据）')
-  const status = await call(tools, 'task_status', { task_id: task.id })
+  const status = await call(tools, 'task_query', { view: 'status', task_id: task.id })
   assert.match(status, /验收：1\/1 通过/)
 })
 test('task_create.checks：任一失败即拒绝交付（保持 running、不登记产物、不发交付通知）', async t => {
@@ -2013,10 +2013,10 @@ test('task_create.teamTaskId：空串等价于没传（普通任务行为逐字�
 test('task_status：关联了官方任务才多一行（带创建时 revision 与 CAS 说明）', async () => {
   const { db, tools } = await setup({ teamBoard: fakeTeamBoard() })
   const linked = await createOne(tools, db, { ...sampleBrief({ title: '关联状态' }), teamTaskId: 'task-3' })
-  const linkedText = await call(tools, 'task_status', { task_id: linked.id })
+  const linkedText = await call(tools, 'task_query', { view: 'status', task_id: linked.id })
   assert.match(linkedText, /官方 Team 任务：task-3（创建时 revision 2；确认交付时按 CAS 反写完成，冲突只提示）/)
   const plain = await createOne(tools, db, sampleBrief({ title: '没关联状态' }))
-  const plainText = await call(tools, 'task_status', { task_id: plain.id })
+  const plainText = await call(tools, 'task_query', { view: 'status', task_id: plain.id })
   assert.doesNotMatch(plainText, /官方 Team 任务/)
 })
 test('task_message retry：官方板关联跟着原任务复制（重派不丢确认反写目标）', async () => {

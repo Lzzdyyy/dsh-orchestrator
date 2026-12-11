@@ -5,11 +5,11 @@ import { legacyToolHint } from '../packages/kernel/src/tool-migrations.ts'
 import { errorMessage } from '../packages/kernel/src/util.ts'
 import type { CoordinatorAgent, PluginToolsService } from './context.ts'
 
-export const WAIT_AGENT_DENIAL = '协调者禁止阻塞等待：不要调用 wait_agent；查看进度用 task_list / task_status，本回合没有别的事就立即结束回合。'
+export const WAIT_AGENT_DENIAL = '协调者禁止阻塞等待：不要调用 wait_agent；查看进度用 task_query，本回合没有别的事就立即结束回合。'
 
 const SCHEDULE_TOOLS = ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
 
-const denyHint = (toolName: string): string => `${toolName} 是协调者禁止的工具：协调者只做协调（派活走 task_create，查进度 task_list / task_status），不派队友、不操作团队任务板、不直接调用 subagent_codex / subagent_claude_code 这类直连子代理（只允许子会话用）、不管理插件或密钥、不发 IM。读产物用 read_workspace，需要读文件或检索就派只读子任务，交付用 present。`
+const denyHint = (toolName: string): string => `${toolName} 是协调者禁止的工具：协调者只做协调（派活走 task_create，查进度用 task_query），不派队友、不操作团队任务板、不直接调用 subagent_codex / subagent_claude_code 这类直连子代理（只允许子会话用）、不管理插件或密钥、不发 IM。读产物用 read_workspace，需要读文件或检索就派只读子任务，交付用 present。`
 
 export interface CoordinatorSurfaceInput {
   /** 根 ctx 上的 tools（宿主未提供时 undefined）。 */

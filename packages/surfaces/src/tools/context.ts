@@ -4,45 +4,40 @@
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
+import { z } from 'zod'
 import { validateTargetDir } from '../../../runtime/src/brief.ts'
 import { listTasks, recentMessages } from '../../../runtime/src/ledger.ts'
 import { GLOBAL_PROJECT, MEMORY_FACT_KINDS, TASK_LOG_KIND, buildMemoryBlock, memoryAgeLabel, memoryHiddenCounts, memoryInvalidLabel, memoryLineLabel, memoryRowState, memoryTokens, projectKeyOf, searchMemories } from '../../../runtime/src/memory.ts'
 import type { MemoryEntry } from '../../../runtime/src/memory.ts'
+import { assertNever } from '../../../kernel/src/result.ts'
 import { taskLabelWithRef } from '../../../kernel/src/task/label.ts'
 import { objectSchema, str, strList, wrap } from '../../../kernel/src/tool-kit.ts'
-import type { ToolArgs, ToolExecContext, ToolDefinition } from '../../../kernel/src/tool-kit.ts'
+import type { ToolDefinition } from '../../../kernel/src/tool-kit.ts'
 import type { ToolDeps, WorkspaceInfo } from './deps.ts'
 import { loadWorkspaceIndex, workspaceIndexText } from '../../../runtime/src/workspace/scan.ts'
 import { inferWorkspaceTarget } from '../../../kernel/src/workspace-match.ts'
 import { labelOf, short } from './shared.ts'
 
-const CONTEXT_MODES = ['history', 'project', 'workspaces']
-
 /** package.json 的技术栈字段：只读 name / dependencies / scripts（坏 JSON 由调用方错误边界处理）。 */
 const parsePackageJson = (text: string): { name?: unknown; dependencies?: unknown; scripts?: unknown } =>
   JSON.parse(text) as { name?: unknown; dependencies?: unknown; scripts?: unknown }
 
+/** 边界 ADT：mode 是判别键；旧别名（workspaces 布尔 / target 隐含 project）已删除。 */
+const ContextSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('history'), query: z.string().optional(), project: z.union([z.string(), z.array(z.string())]).optional(), limit: z.number().optional(), includeInvalid: z.boolean().optional() }),
+  z.object({ mode: z.literal('project'), query: z.string().optional(), target: z.string().optional(), include: z.union([z.string(), z.array(z.string())]).optional() }),
+  z.object({ mode: z.literal('workspaces') }),
+])
+type ContextRequest = z.infer<typeof ContextSchema>
+type HistoryRequest = Extract<ContextRequest, { mode: 'history' }>
+type ProjectRequest = Extract<ContextRequest, { mode: 'project' }>
+
 /** `project` 参数归一后的检索范围：keys=null 表示 'all'（不按项目过滤）。 */
-interface HistoryScope {
-  keys: string[] | null
-  label: string
-  warnings: string[]
-}
+interface HistoryScope { keys: string[] | null; label: string; warnings: string[] }
 
-/** `searchMemories` 的工具侧入参（JS 模块的推断类型漏掉无默认值键，这里显式声明）。 */
-interface MemorySearchOptions {
-  projectKeys?: string[] | string | null
-  query?: string
-  limit?: number
-  kinds?: readonly string[]
-  includeInvalid?: boolean
-  invalidOnly?: boolean
-}
-
-interface MemoryHiddenOptions {
-  projectKeys?: string[] | string | null
-  now?: number
-}
+/** `searchMemories` / `memoryHiddenCounts` 的工具侧入参（JS 模块的推断类型漏掉无默认值键）。 */
+interface MemorySearchOptions { projectKeys?: string[] | string | null; query?: string; limit?: number; kinds?: readonly string[]; includeInvalid?: boolean; invalidOnly?: boolean }
+interface MemoryHiddenOptions { projectKeys?: string[] | string | null; now?: number }
 
 export function createContextTool(deps: ToolDeps): ToolDefinition {
   const { db, defaultDir, workspaceList, workspaceForPath, resolveProjectHint, sessionQuery } = deps
@@ -60,12 +55,8 @@ export function createContextTool(deps: ToolDeps): ToolDefinition {
   const MAX_PROJECT_CONTEXT_CHARS = 8000
   const PROJECT_DOC_DEFAULT_CHARS = 1200
   const PROJECT_DOC_INCLUDE_CHARS = 4000
-  // project 白名单文档（含显式 include 的别名）——只有这些能被 include「加长」，其它路径一律不读。
-  const PROJECT_INCLUDE_DOCS = Object.freeze({
-    'docs/architecture.md': 'docs/ARCHITECTURE.md',
-    architecture: 'docs/ARCHITECTURE.md',
-    arch: 'docs/ARCHITECTURE.md',
-  })
+  // project 白名单文档（只保留一个入口，别名已删）：只有它能被 include 加长。
+  const PROJECT_INCLUDE_DOCS = Object.freeze({ 'docs/architecture.md': 'docs/ARCHITECTURE.md' })
   /** include 归一：识别出的白名单文档集合 + 未识别的项（给一行提示，不静默）。 */
   const normalizeInclude = (value: unknown): { docs: Set<string>, unknown: string[] } => {
     const raw = Array.isArray(value) ? value : (typeof value === 'string' ? [value] : [])
@@ -192,18 +183,18 @@ export function createContextTool(deps: ToolDeps): ToolDefinition {
       warnings,
     }
   }
-  const historyView = async (args: ToolArgs, _exec: ToolExecContext): Promise<string> => {
-    const query = String(args.query ?? '').trim()
+  const historyView = async (request: HistoryRequest): Promise<string> => {
+    const query = (request.query ?? '').trim()
     if (query === '') return '给一个关键词再查历史（任务名、目标、决策或文件名）。'
-    const limit = typeof args.limit === 'number' && Number.isFinite(args.limit)
-      ? Math.min(10, Math.max(1, Math.floor(args.limit)))
+    const limit = typeof request.limit === 'number' && Number.isFinite(request.limit)
+      ? Math.min(10, Math.max(1, Math.floor(request.limit)))
       : 5
-    const scope = resolveHistoryScope(args.project)
+    const scope = resolveHistoryScope(request.project)
     const tokens = memoryTokens(query)
     // 记忆生命周期：默认只查 active/未过期；includeInvalid 是**审计视图**，回答「被隐藏的旧说法写了什么」。
     // 失效块用**独立查询 + 独立窗口**（≤5），不与 active 共用 limit——否则 limit=5 时 active 满额就把
     // 失效行挤出窗口，审计视图反而看不到它们（F1）。
-    const includeInvalid = args.includeInvalid === true
+    const includeInvalid = request.includeInvalid === true
     const now = Date.now()
     const memoryScope = scope.keys === null ? 'all' : scope.keys
     // 事实层与日志层分开查：日志层单独成块、最多 2 条，不占事实层的 limit 槽位。
@@ -290,58 +281,59 @@ export function createContextTool(deps: ToolDeps): ToolDefinition {
     return blocks.length > 1 ? blocks.join('\n') : `${blocks[0]}\n没有找到相关历史。`
   }
 
-  // 已登记工作区 + 仓库采样索引（原 project_context({workspaces:true}) 的实现，输出逐字不变）。
-  const workspacesView = async (_args: ToolArgs, _exec: ToolExecContext): Promise<string> => {
+  // 已登记工作区 + 仓库采样索引。
+  const workspacesView = async (): Promise<string> => {
     return `【已登记工作区】\n${workspaceList().map((item: WorkspaceInfo) => JSON.stringify({ id: item.id, title: item.title, path: item.path })).join('\n')}\n${workspaceIndexText(loadWorkspaceIndex(db)) || '尚无仓库索引，派只读工作区与仓库索引任务。'}`
   }
 
-  // 项目背景（原 project_context 的实现；P0：架构正本进白名单，include 可显式加长）。
-  const projectView = async (args: ToolArgs, exec: ToolExecContext): Promise<string> => {
-    if (args.workspaces === true) return workspacesView(args, exec)
-    const query = typeof args.query === 'string' ? args.query : ''
-    if (query !== '' && !args.target) {
+  // 项目背景：架构正本进白名单，include 可显式加长。
+  const projectView = async (request: ProjectRequest): Promise<string> => {
+    const query = request.query ?? ''
+    if (query !== '' && !request.target) {
       const match = inferWorkspaceTarget({ title: query, goal: query }, workspaceList())
       if (match.ok === false) return `匹配多个工作区，请确认 target：\n${match.candidates.map(item => `${item.title} → ${item.path}`).join('\n')}`
     }
     let dir
-    if (typeof args.target === 'string' && args.target.trim() !== '') {
-      const error = validateTargetDir(args.target)
+    const target = request.target?.trim() ?? ''
+    if (target !== '') {
+      const error = validateTargetDir(target)
       if (error !== undefined) return `${error}。`
-      dir = resolve(args.target.trim())
+      dir = resolve(target)
     } else {
-      const hint = resolveProjectHint(args.query)
+      const hint = resolveProjectHint(request.query)
       dir = hint.path ?? defaultDir()
     }
     if (dir === undefined) return '没有可用项目目录：请给 target 绝对路径，或先打开主会话。'
     let isDir = false
     try { isDir = statSync(dir).isDirectory() } catch { isDir = false }
     if (!isDir) return `项目目录不存在或不是目录：${dir}`
-    return projectContextFor(dir, String(args.query ?? ''), { include: args.include })
+    return projectContextFor(dir, query, { include: request.include })
   }
 
   return (
-    // P1-B：history_search + project_context 合并成 context（mode 区分）。
-    // P0（0.26.0 记忆优化）：history 首行打印【检索范围】、project 支持多键/'all'、日志层单独成块、
-    // project 白名单加 docs/ARCHITECTURE.md。行为变更见 CHANGELOG。
-    // 「读」对协调者与子会话都开放（同一条实现、同参数逐字同输出）；「写」只在 memory_note：
-    // 协调者写任意项目与全局偏好，子会话只写自己任务目录的项目记忆（见下面的护栏）。
+    // 三种读法一个入口：边界收窄成判别联合，域内只按 mode 匹配。
+    // 「读」对协调者与子会话都开放；「写」只在 memory_note。
     wrap('context', '读上下文（只读，不开放任意文件读取；协调者与子会话都可用）：按 mode 取历史、项目背景或工作区索引。', objectSchema({
-      mode: { type: 'string', enum: CONTEXT_MODES, description: '读哪一类：history（默认，历史检索，吸收原 history_search）｜project（项目背景，吸收原 project_context）｜workspaces（已登记工作区 + 仓库索引）' },
-      query: str('history：检索关键词（任务名/目标/决策/文件名）；project：用于推断项目与匹配记忆的关键词'),
-      project: str('history：项目绝对路径、工作区名，或字符串数组（合并 ≤2 个项目键）/ "all"（全部项目）；不传只查 global（跨项目记忆），要查本项目必须显式传 target_dir 或工作区名'),
+      mode: { type: 'string', enum: ['history', 'project', 'workspaces'], description: '读哪一类，默认 history' },
+      query: str('history：检索关键词；project：用于推断项目与匹配记忆的关键词'),
+      project: str('history：项目绝对路径、工作区名，或字符串数组（合并 ≤2 个项目键）/ "all"；不传只查 global'),
       target: str('project：项目绝对目录；不传则按 query 推断或使用主会话目录'),
-      include: strList('project：可选，显式包含的白名单文档（目前支持 docs/ARCHITECTURE.md；默认给前 1200 字，显式 include 给前 4000 字）'),
-      limit: { type: 'number', description: 'history：事实层最多几条，默认 5，最大 10（日志层 task-log 另给 ≤2 条、排在事实层之后）' },
-      includeInvalid: { type: 'boolean', description: 'history：审计视图——同时返回已失效/已过期/已遗忘的记忆（默认 false，只给 active 且未过期的；默认输出会有一行「隐藏了几条」计数）' },
-      workspaces: { type: 'boolean', description: '兼容旧调用 project_context({ workspaces: true })：等价 mode:"workspaces"（新调用请直接用 mode）' },
-    }), async (args, exec) => {
-      const mode = typeof args.mode === 'string' ? args.mode.trim() : ''
-      // 旧入参形状继续可用（不静默）：workspaces:true 等价 mode:'workspaces'，只有 target 等价 mode:'project'。
-      if (mode === 'workspaces' || (mode === '' && args.workspaces === true)) return workspacesView(args, exec)
-      if (mode === 'project' || (mode === '' && typeof args.target === 'string' && args.target.trim() !== '')) return projectView(args, exec)
-      if (mode === '' || mode === 'history') return historyView(args, exec)
-      return `mode 只能是 ${CONTEXT_MODES.join(' / ')}（默认 history）：收到的是 ${JSON.stringify(args.mode)}。`
-        + '旧的 history_search → context({ mode: "history", query })；旧的 project_context → context({ mode: "project", target }) 或 context({ mode: "workspaces" })（映射见 CHANGELOG）。'
+      include: strList('project：可选，显式包含 docs/ARCHITECTURE.md（默认前 1200 字，显式 include 给前 4000 字）'),
+      limit: { type: 'number', description: 'history：事实层最多几条，默认 5，最大 10' },
+      includeInvalid: { type: 'boolean', description: 'history：审计视图，同时返回已失效/已过期记忆，默认 false' },
+    }), async (args) => {
+      const rawMode = args.mode === undefined || args.mode === '' ? 'history' : args.mode
+      const parsed = ContextSchema.safeParse({ ...args, mode: rawMode })
+      if (!parsed.success) {
+        return `context 入参不合法：mode 只能是 history / project / workspaces（默认 history），收到 ${JSON.stringify(args.mode)}。`
+      }
+      const request = parsed.data
+      switch (request.mode) {
+        case 'history': return historyView(request)
+        case 'project': return projectView(request)
+        case 'workspaces': return workspacesView()
+        default: return assertNever(request)
+      }
     })
   )
 }

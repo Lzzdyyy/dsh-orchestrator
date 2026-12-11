@@ -342,8 +342,8 @@ export const BLOCKER_RULE = '验收不可达：已确认的验收/范围/方案�
 /** 交付 summary 的三要素（W1 的交付口径引用；brief / task_detail 都不再各写一份）。 */
 export const SUMMARY_FIELDS = '改了什么、改了哪些文件、怎么验证的'
 
-/** 开工先读详情（W1 唯一措辞）：brief 只留一行指针，字段清单归 task_detail schema。 */
-const WORKER_DETAIL_HINT = '开工前先调 task_detail（参数 task_id 就是任务引用 tk-xxxxxx）：' + '详情以台账为准，brief 只是指针。'
+/** 开工先读详情（W1 唯一措辞）：brief 只留一行指针，字段清单归 task_query detail 视图。 */
+const WORKER_DETAIL_HINT = '开工前先调 task_query 的 detail 视图（task_id 就是任务引用）：' + '详情以台账为准，brief 只是指针。'
 
 /**
  * 动手前按任务类型加载技能（W1 唯一措辞，2026-12-01 用户原话「补一句最小强制：在 WORKER_POLICY_LINES 里加

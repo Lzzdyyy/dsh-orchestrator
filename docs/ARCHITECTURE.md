@@ -5,7 +5,7 @@
 ## 角色
 
 - **协调者**：名单里的会话（0.36.0 起可多个，首位 = 主协调者），固定入口；只拆任务、派子会话、看回报、交付产物。能**只读**读产物（`read_workspace`：工作区 ∪ 已登记产物；要读整机文件或检索就派只读子任务），但**不写文件、不执行命令**（预设不挂 `tool-fs`、`write`/`edit`/`bash`/`pwsh`，权限钉 `read-only`）。
-- **子任务**：独立 DSH 子会话，直连 `ctx.subagents.startActivation`，不占 Team 名册；另有四个专属插件工具：`task_report`（回报）、`task_detail`（只读创建详情）、`plan_save`（计划落盘）、`artifact_save`（阶段文档）。
+- **子任务**：独立 DSH 子会话，直连 `ctx.subagents.startActivation`，不占 Team 名册；专属插件工具三个：`task_report`（回报）、`plan_save`（计划落盘）、`artifact_save`（阶段文档）；创建详情走 `task_query` 的 `detail` 视图。
 - **客户端**：侧栏「主会话」入口（始终可见，打开名单首位）+ 会话头「任务」面板（名单成员都可见）；只读快照 + 面板动作 + 协调者名单（「协调者 N」/「本会话退出协调者」）。
 
 ## 主会话
@@ -24,7 +24,7 @@
 - `dependsOn` 最多 20 个，必须指向已存在且不是 `failed/cancelled/orphaned` 的任务；创建时不接受未来 id，因此不会成环。
 - 前置未完成 → `waiting_dep`；`queue.pump` 前先晋升：全部 `done` → `pending` 入队；任一失败/取消/丢失/不存在 → 下游 `failed`（写明原因）；晋升是循环的，失败沿依赖链传播。**晋升前再判一次写域（C）**：目标目录还被活跃任务占着就**不迁移、不入队**，留在 `waiting_dep`（日志 `task.dep.deferred`），释放后下一次 pump 立即晋升——不判死、不连坐。
 - **写域被占 = 等，不判死（C）**：spawn 前 preflight 的写域拒绝（`WRITE_DOMAIN_DENIED`）不再标 `failed`，而是留在 `pending`（`task.spawn.write-deferred`）按 **12 次 × 30 秒**（常量 `WRITE_DEFER_MAX` / `WRITE_DEFER_DELAY_MS`，不加配置键）自动重试；**晋升（`waiting_dep → pending`）被挡也走同一份预算**（`task.dep.deferred-wait`，留 `waiting_dep`）。首次与到上限各推一条 `stalled` 通知（上限那条每周期只推一次），**到上限只通知、仍不判失败、不再自排轮询**，释放后任何一次 pump 都能派发。两个依赖已就绪的同写域 `waiting_dep` 会互相推迟（谁都不会有「占用方交付」），队列按判定给出的占用方 id 识别这种互推并推一条 `task.dep.deadlock` 通知（每组只一次）。非写域拒绝（内容/权限类）仍标 `failed`。
-- 前置任务摘要与产物不在派发时预渲染：子会话用 `task_detail` 按**当前**台账现读。
+- 前置任务摘要与产物不在派发时预渲染：子会话用 `task_query` 按**当前**台账现读。
 - **任务链规则进 L1（0.28.0；C2-3b 起只渲染判据一句）**：`renderTaskChainPolicy()`（`packages/surfaces/src/prompt-layers.ts`，拼在推进循环之后、worktree/写域之前）把既有机制写成协调者每回合都读得到的判断口径——**L1 只渲染标题 + 一句判据**（`packages/kernel/src/copy.ts` 的 `TASK_CHAIN_CRITERIA`：「B 的输入是 A 的产物就在派 A 的同一回合建 `dependsOn`」），六条细则的完整展开（`TASK_CHAIN_LINES`：建链时机 / 晋升不占回合 / 前置失败传播 / 只认 `done` / 同检出串行 / `chain:'auto'` 自动放行）留在 `packages/kernel/src/copy.ts`，供 `task_create.dependsOn` 描述（`TASK_CHAIN_TOOL_DESC`）、`waiting_dep` 回执（`TASK_CHAIN_WAITING_NOTE`）与 `skills/orch-task-chain/SKILL.md` 逐字引用。**只改提示词与工具描述**：`packages/runtime/src/deps.ts`/`packages/runtime/src/queue.ts`/状态机/权限一行未动。
 - **并行策略进 L1（t-c8adaeb1；C2-3b 起只渲染判据一句）**：`renderParallelPolicy()`（`packages/surfaces/src/prompt-layers.ts`，拼在任务链之后、worktree/写域之前）回答「没依赖时不要排队」——**L1 只渲染标题 + 一句判据**（`PARALLEL_CRITERIA`：互不依赖 / 无需复用同一子会话上下文 / 同写域会撞车三条同时满足 → 优先 `worktree:true` 隔离并行，不排 `dependsOn` 链），三条的完整口径与代价（合并由用户决定、检出要先装依赖、并发 commit 争 `.git` 锁）留在 `PARALLEL_LINES` 与 `skills/orch-parallel/SKILL.md`；与 worktree / 写域 / 任务链三段互相引用、不出现「默认先串行」。**C3 起 L1 整体受预算控制**：`policyMaxChars` 超限按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，`promptProfile` 分 `full`（八段）/ `minimal`（只留硬规则 + 拍板流程），**硬规则段与拍板流程段永不降级**。**只改提示词**：派发、队列、写域判定一行未动。
 - `group` 在 `task_create` 里**必填**（单条任务也要按需求语义命名）；`group_id` 只用于展示/过滤与 worktree 复用；`priority` 只影响队列顺序。
@@ -43,7 +43,7 @@
 
 - 通知走 `agent.steer` 直插**任务的协调者**（0.36.0：投给派它的那个协调者会话；它已不在名单或不在线时回落主协调者，日志 `notify.route.fallback`；汇总/系统类通知固定投主协调者），不经过 Team 的 `sendMessage`；每次投递写 `notifications` 行（`delivered`/`failed`/`skipped`，合并后续行 `merged_into` 指向首条）。
 - **追问必达**（`tasks.report_expected_at`）：`task_message` / `resume` 投递成功后置位（面板「追加」同口径，`packages/surfaces/src/panel-actions.ts`）；下一份回报带 `answeredFollowup` → progress 跳过水位与合并窗口立刻投递。回报一到就清标记——必达只对**第一条**生效，长任务不会因为一次追问变成每条 progress 都即时唤醒。
-- `task_list({view:'inbox'})` 汇总待决、失败/丢失、长时间没动静；问题/选项来自台账 `question` / `question_options_json`，`progress`/`done`/`task_message` 会清掉旧问题。
+- `task_query({ view: 'inbox' })` 汇总待决、失败/丢失、长时间没动静；问题/选项来自台账 `question` / `question_options_json`，`progress`/`done`/`task_message` 会清掉旧问题。
 - **卡住提醒**：连续 3 次 progress 且距上次提醒超过 `staleMinutes` 推一次「可能卡住」（与上面的送达并列，不互相替代）。
 - 日报：`digestAt`（HH:MM）开启后在**主协调者**上维护一条每日 `schedule`（只有一个、跟名单首位），到点提示协调者汇总；主协调者变化/重建/时区变化会重建，配置为空会删除。
 
@@ -84,7 +84,7 @@
 
 ### 契约字段
 
-`handoff` 出现在 `task_status`、面板 detail 端点、JSONL 事件三处，字段与顺序以此表为唯一真源（`packages/runtime/src/handoff.ts` 的 `HANDOFF_FIELDS`；`scripts/check-docs.ts` 断言两边逐字一致，防止代码与文档漂移）：
+`handoff` 出现在 `task_query`、面板 detail 端点、JSONL 事件三处，字段与顺序以此表为唯一真源（`packages/runtime/src/handoff.ts` 的 `HANDOFF_FIELDS`；`scripts/check-docs.ts` 断言两边逐字一致，防止代码与文档漂移）：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -102,7 +102,7 @@
 
 **没有交接 = `null`**：从没交付过的任务（pending / running / failed / 存量 done）没有 `handoff`（不是空壳对象）；「交付了但没确认」是 `acceptedAt: null` + `acceptedBy: null`，两者必须能区分。
 
-三个视图粒度不同、字段同源：面板 snapshot 只下发精简版 `{contract, deliveredAt, acceptedAt, acceptedBy, acceptedByLabel, acceptanceOk}`（不给证据，避免快照变大）；`task_status` 渲染「交接 / 交接轮次」两行；面板 detail 与 JSONL 事件给完整契约对象。
+三个视图粒度不同、字段同源：面板 snapshot 只下发精简版 `{contract, deliveredAt, acceptedAt, acceptedBy, acceptedByLabel, acceptanceOk}`（不给证据，避免快照变大）；`task_query` 渲染「交接 / 交接轮次」两行；面板 detail 与 JSONL 事件给完整契约对象。
 
 ### JSONL 事件
 
@@ -120,7 +120,7 @@
 - **字段只增不改**：v1 冻结字段名与语义；改名/改语义必须升 `contract`，读方见到不认识的版本应忽略而不是猜。
 - **幂等**：`already` 分支不写 accepted_*、不发事件；并发确认（工具与面板撞车）只会有一次真实写入。
 - **超时也是确认**：超时走同一条 `closeDelivered`，`acceptedBy: 'timeout'`、`close_reason: 'timeout'`，事件照发——「没人确认」与「超时自动完成」必须能区分。
-- **存量行**：`accepted_by` / `accepted_at` 旧库启动时 ALTER 补列，存量行 NULL；v1 之前已 `done` 的存量任务直接没有 `handoff`，面板与 `task_status` 按「没有交接记录」显示，不猜。
+- **存量行**：`accepted_by` / `accepted_at` 旧库启动时 ALTER 补列，存量行 NULL；v1 之前已 `done` 的存量任务直接没有 `handoff`，面板与 `task_query` 按「没有交接记录」显示，不猜。
 - **失败是旁路**：事件写入失败只 warn 一次，不影响迁移/确认（JSONL 是审计旁路，不是交付的前置条件）。
 
 ## 机器可判定验收（A1：`task_create.checks`）
@@ -136,7 +136,7 @@
 | 输出 | stdout / stderr 各只留最后 4 KiB，超出标 `truncated`；失败回执给最后 10 行 |
 | 台账 | `tasks.acceptance_json`：`{ spec, ranAt, cwd, ok, total, passed, skipped, failed, attempts, results[] }`（`attempts` 是跑这一轮验收时的 `tasks.attempts`，结算据此判断证据属于哪一轮）；旧库启动时 ALTER 补列，存量行 NULL = 没跑过 |
 | 消息 | 每次跑都写 `messages.kind='acceptance'`（通过写「验收通过」，失败写完整失败清单） |
-| 面板 | detail 端点下发完整证据，抽屉「验收」区块逐条显示；`task_status` 有验收段；snapshot 只下发摘要（计数/ranAt） |
+| 面板 | detail 端点下发完整证据，抽屉「验收」区块逐条显示；`task_query` 有验收段；snapshot 只下发摘要（计数/ranAt） |
 
 **安全边界**（不做假安全，如实声明）：命令只来自协调者的 `task_create`（写进 brief 快照），`task_report` 没有任何命令参数，子会话无法注入或覆盖；执行用 `spawn(argv[0], argv.slice(1), { shell:false })`，不经 sh 拼串；**Windows 唯一例外**：无扩展名命令先按 PATH × PATHEXT 解析到 `.com/.exe/.bat/.cmd` 入口（`pnpm`/`npm` 的真实入口是 `*.cmd` shim，同目录的无扩展名 bash shim 不认），`.cmd/.bat` 由 ComSpec `/d /s /c` 执行且命令行从 argv 逐项转义（参数含双引号/控制字符直接判失败：cmd 没有引号转义语法，拼下去就是注入面）。cwd 固定为 `worktree_path ?? target_dir`，**不继承主会话目录**（没有 target 的任务创建阶段就拒绝配 `checks`）；**`sandbox:'readonly'` 的任务拒绝配 `checks`**（宿主进程执行保证不了只读）；环境变量继承插件进程；检查跑在**插件宿主进程**里，不是子会话沙箱——隔离任务只是 cwd 在检出目录，权限仍来自宿主。
 
@@ -208,7 +208,7 @@
 | `occupiesTarget` | none / degraded / rejected / failed / cleaned | 仍在原工作树里写，参与同写域判定 |
 | `needsCreate` | requested | 派发前要真建检出 |
 | `hasCheckout` | created / reused / cleaned | 台账里有检出路径（cleaned 的目录已删） |
-| `liveCheckout` | created / reused | 检出目录真的还在（详情行、列表小标、复用候选、清理前置、`task_detail` 的工作目录问的都是这个） |
+| `liveCheckout` | created / reused | 检出目录真的还在（详情行、列表小标、复用候选、清理前置、`task_query` 的工作目录问的都是这个） |
 | `retryable` | created / reused / failed / cleaned | 重派时沿用/重建检出 |
 | `isolationTracked` | requested / created / reused / degraded / failed / cleaned | 这条任务走过隔离流程（`none` / `rejected` 不算）；通知条目要不要带 worktree 块问的是这个 |
 
@@ -221,8 +221,8 @@
 | 层 | 载体 | 生命周期 | 唯一职责 |
 |---|---|---|---|
 | **L1** | `ctx.systemPrompt.context().text`（`index.ts`，order 130） | 每回合重渲染 | 协调者行为规则：硬规则段只保留**工具边界**与**派发/交付**；能力判级、提问与批准放交互三闸门/拍板流程，回报后的动作放推进循环。含 **能直接答就不委派**、工具可用/禁用（`read_workspace` 与 `skill`；读文件/检索派只读子任务；直连子代理只允许子会话用）、交付与确认口径（**不主动问「能否关闭」**；done 后可再派全新只读子任务独立复核、不复用原会话避免自证）、`present`/`read_workspace`、**`grill-me` 澄清**、任务链/并行/worktree/写域、**用户偏好**与能力诊断 |
-| **W1** | 同一个 `ctx.systemPrompt.context`（`index.ts`，order 131，**只命中 `tasks.session_id` 属于任务的子会话**） | 每回合重渲染 | 任务子会话的回报与确认：开工先读 `task_detail`（`WORKER_DETAIL_HINT`）、执行中 `blocked` 上报（`BLOCKED_HINT`）、交付 `task_report` 四状态 + summary + 两段式终态（`CONFIRM_HINT`）、隔离任务装依赖授权（`WORKTREE_INSTALL_HINT`，条件渲染）、主动调 `context`（`WORKER_CONTEXT_HINT`）；句子真源 `packages/kernel/src/copy.ts` 的 `WORKER_POLICY_LINES`，渲染入口 `renderWorkerPolicy` |
-| **L2** | 派发消息（`packages/runtime/src/brief.ts`）＋ worker 预设 persona（`cordis.patch.yml`） | 每次派发/续派；persona 出生即带 | 只留**一次性参数**：任务编号、访问级别（`sandbox:'full'`）、一行 `task_detail` 指针；persona 只说身份 |
+| **W1** | 同一个 `ctx.systemPrompt.context`（`index.ts`，order 131，**只命中 `tasks.session_id` 属于任务的子会话**） | 每回合重渲染 | 任务子会话的回报与确认：开工先读 `task_query`（`WORKER_DETAIL_HINT`）、执行中 `blocked` 上报（`BLOCKED_HINT`）、交付 `task_report` 四状态 + summary + 两段式终态（`CONFIRM_HINT`）、隔离任务装依赖授权（`WORKTREE_INSTALL_HINT`，条件渲染）、主动调 `context`（`WORKER_CONTEXT_HINT`）；句子真源 `packages/kernel/src/copy.ts` 的 `WORKER_POLICY_LINES`，渲染入口 `renderWorkerPolicy` |
+| **L2** | 派发消息（`packages/runtime/src/brief.ts`）＋ worker 预设 persona（`cordis.patch.yml`） | 每次派发/续派；persona 出生即带 | 只留**一次性参数**：任务编号、访问级别（`sandbox:'full'`）、一行 `task_query` 指针；persona 只说身份 |
 | **L3** | 子会话按需调用（`packages/runtime/src/task/detail.ts`） | 按需 | 任务创建详情（目标/验收/约束/背景/原话/目录与权限/前置/经验/产物/计划/隔离说明） |
 | **L4** | 一次性 `agent.steer`（`packages/surfaces/src/onboarding.ts`） | 仅新主会话首次 | 只开场：一句话自我介绍 + 派索引任务（能力边界一条都不重复） |
 | 旁路 | 通知（`packages/runtime/src/notify.ts`） | 每次通知 | 只讲「现在要你做什么」的动作指令 |
@@ -286,14 +286,14 @@
 |---|---|---|
 | `messages.kind` = brief / followup / resume / report | 有：子会话日志里的 `user/message`（简报/追问）与 `tool/call`（`task_report` 参数） | **只存借条**：`rendered` = 单行摘要（≤240 字），`meta_json = {body:'host', chars, digest, summary}` |
 | `tasks.last_message_json` | 有：该会话最后一条 `assistant/message` | **只存借条**（同上 + `at`/`stopReason`/`source`） |
-| `tasks.brief_json`（创建快照：目标/验收/约束/背景/原话/checks/workspaceIndex/worktreeCleanup） | **没有**（这是用户输入的编排参数，宿主不存） | **原样保留**——删了 `task_detail` 会丢字段、A1 机器验收拿不到 `checks` |
+| `tasks.brief_json`（创建快照：目标/验收/约束/背景/原话/checks/workspaceIndex/worktreeCleanup） | **没有**（这是用户输入的编排参数，宿主不存） | **原样保留**——删了 `task_query` 会丢字段、A1 机器验收拿不到 `checks` |
 | 交付确认（`delivered`/`accepted_*`/`close_reason`）、依赖链、验收证据、`notifications`、`question`、goal/worktree/team 列、`memories`/`groups_v1`/`automations` | **没有** | **一律不删**（删了就丢编排语义） |
 
 **读侧口径**（`packages/runtime/src/message-body.ts` + `packages/runtime/src/last-message.ts`）：
 
 - 新行：`meta.body === 'host'` → brief 用 `renderBriefForTask(task)` **确定性重渲染**（`source:'derived'`）；followup/resume 按 `digest` 在宿主 `user/message` 里精确找回；report 按 `digest` 在 `task_report` 的 `tool/call` 参数里找回（`source:'host'`）。
 - 旧行（P1 之前的行）：没有 `body` 标记 → `rendered`/`text`/`path` 就是正文，**原样返回**（`source:'inline'|'file'`），不需要任何数据迁移。
-- 读不到：返回摘要 + `unavailable`（`panel.detailBody` 的 `body:{source:'summary', unavailable:'host-log-missing'}`、`task_status` 的「正文不可读：…」），**不抛错、不伪造**。
+- 读不到：返回摘要 + `unavailable`（`panel.detailBody` 的 `body:{source:'summary', unavailable:'host-log-missing'}`、`task_query` 的「正文不可读：…」），**不抛错、不伪造**。
 - 缓存：按 `sessionId` 短 TTL（5 秒、最多 32 条），失败不缓存。
 
 ## 启动对账（S2）
@@ -315,7 +315,7 @@
 
 - **为什么**：子会话被权限/沙箱拒绝时，协调者原本只拿得到 `task_report` 的 summary，这条事实在编排面上会消失。`packages/runtime/src/child-tool-failure.ts` 订阅宿主 `tools/result`（`index.ts` 装配，只观察、不改结果、不拦子会话自我纠错），把 denied/env 失败落成日志 + 任务行上的最近一次结构化快照；denied 另发一条去重通知。
 - **判定三通道（顺序固定）**：`result.error.info.code` 结构化优先 → pwsh/bash 的 `value.sandbox.denied` → `value.stderr` 文本兜底；**不要求退出码非零**（`git add` 撞 `.git/index.lock` 的拒绝退出码就是 0），`timedOut`/`aborted`/`stopped`/`signal` 一律不算失败。命中再细分为 `category`（sandbox / approval / filesystem ACL / `git_index_locked` / `git_index_write_denied` / environment）、`retryable` 与建议 `action`：并发锁可等待/确认后清理，`index.lock: Permission denied` 归 ACL/受限令牌，不按锁盲目重试；环境类只写日志。
-- **归属与告警**：`workerTaskOf(exec.agent.id)` 归任务，协调者自身调用与包会话/普通 root 会话直接丢弃，只有任务还在 `followup` 状态集合（running / waiting_user / waiting_auth / delivered）才打断；`subagent.tool.failure` 日志每个命中都写（被窗口压住的重复另写 `…suppressed`），`denied` 走 notifier 并按 `(taskId, tool, category)` 10 分钟去重（文案带脱敏后的 stderr 首行）；denied/env 都只把最近一次结构化快照写进 `tasks.last_failure_json`（不改状态/活跃时间），`task_status`/`task_detail` 直接展示，`task_report.failure` 可自报同类结构；外部子会话与文本误判是盲区，见 [LIMITATIONS](LIMITATIONS.md)。
+- **归属与告警**：`workerTaskOf(exec.agent.id)` 归任务，协调者自身调用与包会话/普通 root 会话直接丢弃，只有任务还在 `followup` 状态集合（running / waiting_user / waiting_auth / delivered）才打断；`subagent.tool.failure` 日志每个命中都写（被窗口压住的重复另写 `…suppressed`），`denied` 走 notifier 并按 `(taskId, tool, category)` 10 分钟去重（文案带脱敏后的 stderr 首行）；denied/env 都只把最近一次结构化快照写进 `tasks.last_failure_json`（不改状态/活跃时间），`task_query`/`task_query` 直接展示，`task_report.failure` 可自报同类结构；外部子会话与文本误判是盲区，见 [LIMITATIONS](LIMITATIONS.md)。
 
 ## 子会话目标（G1）与续跑（P2-2）
 
@@ -326,22 +326,22 @@
 - **task_message / 面板**：投递成功后用 `objectiveForMessage(task.goal, message)` 得到「原目标 + 最新指示」，文本变了才 `edit`；`goalRounds=0` 时若发现 goal 是 armed（宿主 `/goal resume` 或上一段 activation 残留），压回 `disarmed`——「默认不续跑」是硬约束，不靠运气。目标文本上限 2000 字符。
 - **done**：`task_report done` 与结算自动 `done` 走 `complete`；**stop/cancelled/failed/orphaned/retry** 走 `clear`。没有 live agent 时只收口台账镜像，平台侧不调用。
 - **台账/面板只读**：每次成功变更把裁剪后的 `{id,revision,objective,phase,activation,roundsStarted,maxGoalRounds,updatedAt}` 写进 `tasks.goal_state_json`；snapshot 只下发生命周期字段（不含 objective），面板没有任何 goal 写操作。
-- **静默降级**：`ctx.goals` 缺失或方法不全时所有钩子 no-op；`goalRounds>0` 但平台没 arm（旧宿主没有 driver）时记一条 `goal.degraded`（`reason:'not-armed'`），`task_status` 显示「不自动续轮」——**不模拟续跑**。
-- **子会话可读**：worker 预设带一行 `tool-goal`，子会话用 `get_goal` 读实时目标；`create_goal`/`update_goal` 因 `requireDirectHuman` 在子会话里必然被拒，等于只读。平台不把 objective 注入系统提示，创建时的目标快照另由 `task_detail` 提供。
+- **静默降级**：`ctx.goals` 缺失或方法不全时所有钩子 no-op；`goalRounds>0` 但平台没 arm（旧宿主没有 driver）时记一条 `goal.degraded`（`reason:'not-armed'`），`task_query` 显示「不自动续轮」——**不模拟续跑**。
+- **子会话可读**：worker 预设带一行 `tool-goal`，子会话用 `get_goal` 读实时目标；`create_goal`/`update_goal` 因 `requireDirectHuman` 在子会话里必然被拒，等于只读。平台不把 objective 注入系统提示，创建时的目标快照另由 `task_query` 提供。
 
 ## brief 只留一次性参数（T1 / t-4f7ce108）
 
-派发给子会话的 brief 只回答「你是哪个任务、去哪读详情」，创建详情全部留在台账、由子会话用 `task_detail` 现取；静态提示改由 W1 每回合注入：
+派发给子会话的 brief 只回答「你是哪个任务、去哪读详情」，创建详情全部留在台账、由子会话用 `task_query` 现取；静态提示改由 W1 每回合注入：
 
-- **形态**：`renderBrief({ taskRef, access })` 输出两行（完整访问多一行【访问级别】）——`【任务引用】tk-xxxxxx` + `【任务详情】先调 task_detail 读完整详情（task_id 就是上面的任务引用）。`（版本 B：brief 只写**引用**，不写台账内部编号）。目标、验收、约束、背景、用户原话、工作目录/权限、经验/前置/产物都不内联；`worktree_state` 不进 brief（装依赖提示归 W1，按同一台账字段条件渲染）。
-- **静态提示归 W1（per-turn policy）**：`WORKER_DETAIL_HINT`（先读 `task_detail` 的字段清单与「不要凭 brief 猜任务内容」）、`BLOCKED_HINT`（执行中要拍板 → `blocked` 上报「问题 + 选项」，协调者问用户后续派）、`CONFIRM_HINT`（`task_report` 四状态；交付把 summary 写成「结论 + 改了什么/改了哪些文件/怎么验证的」；子会话**不能**调 `ask_user_question`——平台对 `origin === 'subagent'` 抛 `DELEGATED_CALLER`；`done` 会清空 `question`/`options`；交付后协调者**不会为「任务能否关闭」提问**，任务保持「已交付待确认」、等 `deliveredTimeoutMinutes` 超时自动完成，用户要改再 `task_message` 追问）、`WORKTREE_INSTALL_HINT`（隔离任务：可以装依赖，**只安装不升级**）、`WORKER_CONTEXT_HINT`（主动读上下文）、`WORKER_MEMORY_HINT`（收尾沉淀项目经验：只写自己任务 `target_dir` 的 `note`/`lesson`/`decision`，不写 `preference`/全局/日志）。句子真源都在 `packages/kernel/src/copy.ts`，渲染在 `renderWorkerPolicy`，注入在 `index.ts` 的第二条 `systemPrompt.context`。
-- **task_detail（只读）**：`packages/runtime/src/task/detail.ts` 渲染编号/标题/状态 → 目标全文 → 工作目录 + 可写/只读提示 → `【验收标准】`/`【可执行检查】`/`【约束】`/`【背景资料】`/`【用户原话】` → 编排（非默认才出现）→ `【前置任务】`（按**当前**台账现读）→ `【经验文件】<路径>（N 条）` → `【已有产物】`。实现只读台账：不写消息、不改状态/时间戳；交付/完成口径不在这里重复（归 W1）。
-- **越权拒绝**：只允许任务自己的子会话；主会话或别的子会话调用返回「读取被拒绝…主会话查任务用 task_status」，并记 `task.detail.rejected`。
-- **挂载链**：和其它 `task_*` 一样由 `index.ts` 注册成 host plane 全局工具；协调者预设的 `preset-tools` 把 `task_detail` 列进 `deny`（0.26.0 起它与 `task_report` / `plan_save` 一起按「角色专属」遮在预设层），主会话看不到/调不到。
+- **形态**：`renderBrief({ taskRef, access })` 输出两行（完整访问多一行【访问级别】）——`【任务引用】tk-xxxxxx` + `【任务详情】先调 task_query 读完整详情（task_id 就是上面的任务引用）。`（版本 B：brief 只写**引用**，不写台账内部编号）。目标、验收、约束、背景、用户原话、工作目录/权限、经验/前置/产物都不内联；`worktree_state` 不进 brief（装依赖提示归 W1，按同一台账字段条件渲染）。
+- **静态提示归 W1（per-turn policy）**：`WORKER_DETAIL_HINT`（先读 `task_query` 的字段清单与「不要凭 brief 猜任务内容」）、`BLOCKED_HINT`（执行中要拍板 → `blocked` 上报「问题 + 选项」，协调者问用户后续派）、`CONFIRM_HINT`（`task_report` 四状态；交付把 summary 写成「结论 + 改了什么/改了哪些文件/怎么验证的」；子会话**不能**调 `ask_user_question`——平台对 `origin === 'subagent'` 抛 `DELEGATED_CALLER`；`done` 会清空 `question`/`options`；交付后协调者**不会为「任务能否关闭」提问**，任务保持「已交付待确认」、等 `deliveredTimeoutMinutes` 超时自动完成，用户要改再 `task_message` 追问）、`WORKTREE_INSTALL_HINT`（隔离任务：可以装依赖，**只安装不升级**）、`WORKER_CONTEXT_HINT`（主动读上下文）、`WORKER_MEMORY_HINT`（收尾沉淀项目经验：只写自己任务 `target_dir` 的 `note`/`lesson`/`decision`，不写 `preference`/全局/日志）。句子真源都在 `packages/kernel/src/copy.ts`，渲染在 `renderWorkerPolicy`，注入在 `index.ts` 的第二条 `systemPrompt.context`。
+- **task_query（只读）**：`packages/runtime/src/task/detail.ts` 渲染编号/标题/状态 → 目标全文 → 工作目录 + 可写/只读提示 → `【验收标准】`/`【可执行检查】`/`【约束】`/`【背景资料】`/`【用户原话】` → 编排（非默认才出现）→ `【前置任务】`（按**当前**台账现读）→ `【经验文件】<路径>（N 条）` → `【已有产物】`。实现只读台账：不写消息、不改状态/时间戳；交付/完成口径不在这里重复（归 W1）。
+- **越权拒绝**：只允许任务自己的子会话；主会话或别的子会话调用返回「读取被拒绝…主会话查任务用 task_query」，并记 `task.detail.rejected`。
+- **挂载链**：和其它 `task_*` 一样由 `index.ts` 注册成 host plane 全局工具；协调者预设的 `preset-tools` 把 `task_query` 列进 `deny`（0.26.0 起它与 `task_report` / `plan_save` 一起按「角色专属」遮在预设层），主会话看不到/调不到。
 
 ## 子会话读上下文（只读 `context`）
 
-子会话以前只能拿到协调者注入的那一点记忆（`task_detail` 的经验指针），自己查不到历史/项目背景。现在 `context` 对子会话开放，模型**主动读**，注入侧只留关键指针。
+子会话以前只能拿到协调者注入的那一点记忆（`task_query` 的经验指针），自己查不到历史/项目背景。现在 `context` 对子会话开放，模型**主动读**，注入侧只留关键指针。
 
 **权限矩阵（能力声明在预设层，执行层只做只读语义兜底）**：
 
@@ -349,12 +349,12 @@
 |---|---|---|---|
 | `context` | 可调（只读） | 可调（只读，**同一条实现**，同参数输出逐字一致） | worker 预设 `preset-tools` 的 `keep: [context, …]`；`packages/surfaces/src/tools/context.ts` 三种 mode 都不再拦主会话 |
 | `memory_note` | 可写（任意项目 + 全局偏好） | 可写，但**只能写自己任务 `target_dir` 的项目记忆**（`note`/`lesson`/`decision`，单任务 ≤3 条、同 `kind`+`text` 幂等、行上记 `source:'worker'` + taskId/sessionId）；`preference`、`global`/跨项目一律拒绝并给替代路径 | worker 预设 `preset-tools` 的 `keep`（keep-only，不遮任何工具）；执行层 `taskOfWorker` + `countWorkerMemories` 做归属与护栏校验，拒绝记 `memory.note.rejected`（见 [LIMITATIONS](LIMITATIONS.md)「子会话与检查」） |
-| `task_report` / `task_detail` / `plan_save` | 不可见（协调者预设 `preset-tools` 的 `deny`） | 只对任务自己的子会话 | 预设层遮挡 + 执行层 `task.detail.rejected` 等归属校验 |
+| `task_report` / `task_query` / `plan_save` | 不可见（协调者预设 `preset-tools` 的 `deny`） | 只对任务自己的子会话 | 预设层遮挡 + 执行层 `task.detail.rejected` 等归属校验 |
 
-- **两种收窄形态**（`preset-tools.ts`）：0.26.0 起本插件的**两个预设都用遮挡式**（点名 `deny` + `keep` 正向声明）。协调者只遮「编排正确性」项与三个角色专属工具（`keep` 声明 7 个任务工具）；worker 是 **keep-only**（deny 为空）：不遮任何工具，只 keep 声明 `context` / `task_detail` / `task_report` / `memory_note` 出生即可用（0.29.x 起子会话也可写项目记忆，边界见 [LIMITATIONS](LIMITATIONS.md)「子会话与检查」）。不再用 `allow` 补集：那要把平台所有全局工具名抄全，漏一个就悄悄少一个工具（协调者还会把只读工具也遮掉）。保留式（`allow`）形态仍留在模块里兼容旧 profile 与探针，新配置不再使用。真机语义实验见 `docs/probes/preset-scope-restrict.mjs`（10/10 PASS，含「deny 名单只遮点名项」「`keep` 晚注册后补确认」）。
+- **两种收窄形态**（`preset-tools.ts`）：0.26.0 起本插件的**两个预设都用遮挡式**（点名 `deny` + `keep` 正向声明）。协调者只遮「编排正确性」项与三个角色专属工具（`keep` 声明 7 个任务工具）；worker 是 **keep-only**（deny 为空）：不遮任何工具，只 keep 声明 `context` / `task_query` / `task_report` / `memory_note` 出生即可用（0.29.x 起子会话也可写项目记忆，边界见 [LIMITATIONS](LIMITATIONS.md)「子会话与检查」）。不再用 `allow` 补集：那要把平台所有全局工具名抄全，漏一个就悄悄少一个工具（协调者还会把只读工具也遮掉）。保留式（`allow`）形态仍留在模块里兼容旧 profile 与探针，新配置不再使用。真机语义实验见 `docs/probes/preset-scope-restrict.mjs`（10/10 PASS，含「deny 名单只遮点名项」「`keep` 晚注册后补确认」）。
 - **`keep` 是正向声明**：声明这些全局工具必须对子会话出生即可用；挂载后随 `tools/change` 校验，确认到就写 `preset.keep` 审计（写 `$DSH_HOME/state/orchestrator/logs/*.jsonl`），未注册先静默、不抛——可见性以平台真值为准。
 - **引导写在 W1 per-turn policy 里**（不是每条 brief、也不再写进 persona）：`packages/kernel/src/copy.ts` 的 `WORKER_CONTEXT_HINT`（「需要历史经验/项目背景时主动调 context：查本项目经验要显式传 project:<你的 target_dir 或工作区名>（不传只查 global 跨项目记忆），不要等协调者注入」）与 `WORKER_MEMORY_HINT`（「有值得复用的项目经验就用 memory_note 写一条 note/lesson/decision：project 只能是你自己任务的 target_dir、单任务最多 3 条；不写 preference、不写全局/跨项目记忆，也不写日志」）由 `renderWorkerPolicy` 每回合渲染，`test/prompt/prompt-layers.test.ts` 逐字校验；brief 只剩两行、persona 只剩身份一句，都不重复这两句。
-- **注入侧只做减法**：brief 自 T1 起就没有记忆正文；`task_detail` 的 `【经验文件】<路径>（N 条）` 保留（关键指针），只在末尾加一句出口「更多历史与项目背景用 `context({ mode: 'history' | 'project' })`」。
+- **注入侧只做减法**：brief 自 T1 起就没有记忆正文；`task_query` 的 `【经验文件】<路径>（N 条）` 保留（关键指针），只在末尾加一句出口「更多历史与项目背景用 `context({ mode: 'history' | 'project' })`」。
 
 ## 记忆检索与写入
 
@@ -380,7 +380,7 @@
 
 用户决策：「工作区只读权限下没必要限制工具；手切 full 是用户自担风险」。落地分两片，都只对本插件自己的两个预设生效：
 
-- **只读文件工具（0.26.0 挂上，0.39.x 收回）**。0.26.0 给协调者挂 `tool-fs`（只开 `read`）与 `tool-fs-search`（`glob`/`grep`），无写工具；但用户 2026-11-29 拍板「直接关闭，开关也不需要了」——协调者会自己做调用、排查、搜索，偏离协调职责。0.39.x 把两行**整行移除**（不加兼容开关），协调者工具表里没有 `read`/`glob`/`grep`；唯一读取入口是 `read_workspace`，需要整机读/检索就派只读子任务。同批把直连子代理 `subagent_codex`/`subagent_claude_code` 加进协调者硬拦（只允许子会话用）。worker 预设的 `tool-fs`（可写）/`tool-fs-search` 原样保留。执行层 `COORDINATOR_DENY` 仍是「编排正确性」名单（`wait_agent` / 团队工具 / 直连子代理 / `plugin_manager` / 密钥 / IM）；角色专属的 `task_report` / `task_detail` / `plan_save` 由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到，执行层各自还有归属校验）。`bash` / `pwsh` **不挂**；默认权限仍是钉死的 `read-only`，用户手切 `full` 时插件不加限制、也不放宽工具面。
+- **只读文件工具（0.26.0 挂上，0.39.x 收回）**。0.26.0 给协调者挂 `tool-fs`（只开 `read`）与 `tool-fs-search`（`glob`/`grep`），无写工具；但用户 2026-11-29 拍板「直接关闭，开关也不需要了」——协调者会自己做调用、排查、搜索，偏离协调职责。0.39.x 把两行**整行移除**（不加兼容开关），协调者工具表里没有 `read`/`glob`/`grep`；唯一读取入口是 `read_workspace`，需要整机读/检索就派只读子任务。同批把直连子代理 `subagent_codex`/`subagent_claude_code` 加进协调者硬拦（只允许子会话用）。worker 预设的 `tool-fs`（可写）/`tool-fs-search` 原样保留。执行层 `COORDINATOR_DENY` 仍是「编排正确性」名单（`wait_agent` / 团队工具 / 直连子代理 / `plugin_manager` / 密钥 / IM）；角色专属的 `task_report` / `task_query` / `plan_save` 由预设 `preset-tools` 的 `deny` 遮掉（工具表里看不到，执行层各自还有归属校验）。`bash` / `pwsh` **不挂**；默认权限仍是钉死的 `read-only`，用户手切 `full` 时插件不加限制、也不放宽工具面。
 - **`working_directory` 被两处遮掉**（发版前真机复验补漏）：宿主全局工具 `@deepseek-ai/dsh-tool-working-directory` 在 0.25.x 的 `allow` 补集下被顺带遮住，0.26.0 改遮挡式后漏进了协调者工具表。它会改**协调者会话的 cwd**——而 cwd 是指挥锚（`task_create` 未给 `target` 时子会话继承它、工作区/写域判定与 `projectKeyOf` 推断都以它为准），会话内切目录会让锚点静默漂移。所以协调者预设 `preset-tools` 的 `deny` 与执行层 `COORDINATOR_DENY` 各列一份（预设层出生即生效、执行层再硬拦），`test/config/config.test.ts` / `test/plugin/index.test.ts` 双锁。读产物不需要它：`read_workspace` 收路径。
 <!-- docrefs:history:start -->
 - **A 片：随包技能（0.44.0 起统一注册器）**。`skills/*/SKILL.md` 随包发（`package.json.files` 含 `skills/`），`packages/pack/src/skill-bundled.ts`（原单技能模块与批量模块已合并，唯一清单 `BUNDLED_SKILL_NAMES`）在 `apply()` 里逐个读文件 → `packages/kernel/src/skill-markdown.ts` 的 `parseSkillMarkdown` 解析 frontmatter（name/description/whenToUse，只认顶层标量）→ `ctx.skills.register({ name, description, whenToUse, content, source: 'bundled', path })`。注册进的是**调用方 context 的作用域层**（dsh-skill 的分层注册表：预设挂载的插件进该预设层，unscoped 插件进全局层），所以协调者预设挂的这份**只有协调者可见**；worker 预设挂同一模块但只取清单子集（`config.skills`，目前是 `karpathy-guidelines`、`plan-protocol` 与 `refactor`，按任务类型路由）。`@deepseek-ai/dsh-tool-skill` 同挂该预设，提供模型面 `skill({name})` 与技能目录（目录随会话注入、只含 name+description，正文按需加载）。**0.35.0 又给协调者补挂 `skill-filesystem`**（纯行、无 config，与 worker 预设同一位置）：本地技能发现已下放给预设（base 补丁把 `skill-filesystem` / `tool-skill` 都 `disabled` 了），不挂它主会话就只有宿主内置技能 + 随包技能；挂上以后**技能目录来自预设的 `skill-filesystem`，含用户本地全局技能**（`~/.agents/skills`、`~/.dsh/skills`）与项目技能根（`<project>/.agents/skills`、`<project>/.dsh/skills`）——本机 2026-11-24 实测 8 → 35 条（`disable-model-invocation: true` 的那些不进模型目录，数字随装机变化 ±1），代价是会话前缀约 +5.7k 字符（≈1.5–2k tokens）、只影响新开的协调者会话。
@@ -393,7 +393,7 @@
 
 ## per-task 完整访问（`sandbox:'full'`）
 
-`sandbox:'full'` **复用只读的整条注入路径**，只是模式换成 `danger-full-access`：`ensureSandboxMode(childId, mode)` 在 `agent/created` 一到就 append（`source:'delegation'`），激活返回后再幂等补一次，续派/冷恢复再补；`taskOf` 只把 `tasks.access='full'` 当真。普通任务（`sandbox:'write'` + `gate:'none'`）同样走这条入口，显式钉 `workspace-write`：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进每个子会话（`@deepseek-ai/dsh-subagent` 的 `appendDelegatedPolicyOverrides`），主会话钉成只读后不写回来，子任务就会跟着只读、写不了文件。都不碰默认配置、不碰父会话。视图：brief `【访问级别】完整`、`task_detail`「访问级别：完整」、`task_list`「·完整访问」、`task_status`「访问级别：完整」、通知标题「（完整访问）」、日志 `subagent.full-access` / `subagent.read-only` / `subagent.workspace-write`。
+`sandbox:'full'` **复用只读的整条注入路径**，只是模式换成 `danger-full-access`：`ensureSandboxMode(childId, mode)` 在 `agent/created` 一到就 append（`source:'delegation'`），激活返回后再幂等补一次，续派/冷恢复再补；`taskOf` 只把 `tasks.access='full'` 当真。普通任务（`sandbox:'write'` + `gate:'none'`）同样走这条入口，显式钉 `workspace-write`：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进每个子会话（`@deepseek-ai/dsh-subagent` 的 `appendDelegatedPolicyOverrides`），主会话钉成只读后不写回来，子任务就会跟着只读、写不了文件。都不碰默认配置、不碰父会话。视图：brief `【访问级别】完整`、`task_query`「访问级别：完整」、`task_query`「·完整访问」、`task_query`「访问级别：完整」、通知标题「（完整访问）」、日志 `subagent.full-access` / `subagent.read-only` / `subagent.workspace-write`。
 
 ## 计划阶段（P8）
 `gate:'plan'` 的任务 = **仓库只读沙箱（硬拦）+ 可写临时目录（`$TMPDIR`/scratch）+ 平台 plan-mode 提示（软引导）**；不开 `gate:'plan'` 的任务行为一字不改。
@@ -418,7 +418,7 @@
 
 目标：用户面与工具面不再出现台账内部编号（`t-xxxx`）。做法分两层，写入前清洗是唯一硬门禁：
 
-1. **不喂**（结构性）：参考值统一是**任务引用**——`task_refs` 表（`token` 主键、`task_id` 唯一、`retired_at` 墓碑），`token = tk-` + 6 位（字母表去掉 `0/1/l/o/i`）。生成时机：`createTask` 与任务行**同事务**（`SAVEPOINT`）、打开台账时幂等回填（`LEFT JOIN … IS NULL`）、`getTask` 命中无 token 时懒补。删除任务置墓碑、**永不复用**。读任务行一律 `LEFT JOIN task_refs` 带出 `ref`，所以面板/回执/详情不必各自查表。brief、`task_list`、`task_status`、`task_detail`、通知、`resume` 提示、对账/看门狗摘要、面板与抽屉都只写「任务名 + 引用」。
+1. **不喂**（结构性）：参考值统一是**任务引用**——`task_refs` 表（`token` 主键、`task_id` 唯一、`retired_at` 墓碑），`token = tk-` + 6 位（字母表去掉 `0/1/l/o/i`）。生成时机：`createTask` 与任务行**同事务**（`SAVEPOINT`）、打开台账时幂等回填（`LEFT JOIN … IS NULL`）、`getTask` 命中无 token 时懒补。删除任务置墓碑、**永不复用**。读任务行一律 `LEFT JOIN task_refs` 带出 `ref`，所以面板/回执/详情不必各自查表。brief、`task_query`、`task_query`、`task_query`、通知、`resume` 提示、对账/看门狗摘要、面板与抽屉都只写「任务名 + 引用」。
 2. **写入前清洗**（`packages/kernel/src/user-facing.ts`）：标题、`task_report` 的 summary/question/options/产物 label、`plan_save` 正文在**落库/落盘前**把台账里**真实存在**的编号换成引用（命中记 `task.ref.sanitized`）。只认台账已知编号——不做泛化脱敏，真实文件路径（例如历史 `reports/plans/t-xxxx.md`）一个字都不改。
 
 接口不变：参数仍叫 `task_id`、仍接受台账编号；`resolveTaskInput`（`packages/kernel/src/task/ref.ts`）是**五个 `task_*` + `plan_save` 的唯一解析入口**——先按 `t-xxxx` 查台账，未命中再按 `tk-` 查引用，空值/未知值/已失效都给可读文案（不出现表名/SQL/内部列/裸编号），不支持 session id 别名、不做空参绑定。`task_create.dependsOn` 同样接受两种值并归一成台账 id 落库。
@@ -490,7 +490,7 @@
 
 插件页只展示一段简介与文档链接；这里只留运维需要口径：
 
-- **常用工具**（11 个，完整清单与角色差异见 [TOOLS](TOOLS.md#工具清单)）：协调者 `task_create` / `task_list` / `task_status` / `task_message` / `context` / `memory_note` / `read_workspace` / `capability_pack`（另有预设自有的 `skill`、`present`、`schedule_*`，不计入这 11 个）；子会话 `task_report` / `task_detail` / `plan_save` / 共用的只读 `context` 与**只能写自己任务目录项目记忆**的 `memory_note`。
+- **常用工具**（11 个，完整清单与角色差异见 [TOOLS](TOOLS.md#工具清单)）：协调者 `task_create` / `task_query` / `task_query` / `task_message` / `context` / `memory_note` / `read_workspace` / `capability_pack`（另有预设自有的 `skill`、`present`、`schedule_*`，不计入这 11 个）；子会话 `task_report` / `task_query` / `plan_save` / 共用的只读 `context` 与**只能写自己任务目录项目记忆**的 `memory_note`。
 - **面板动作与错误码同源**：面板 stop / retry / message / delete 与 `task_message({action})` 共用 `packages/kernel/src/action-errors.ts` 的 code 与门控；面板失败返回 `{ok:false, code, error}`，`host-route` 按 code 映射 HTTP 状态（400 参数 / 404 不存在 / 409 状态冲突 / 502 投递失败 / 500 内部）。
 - `stop`：已结束再 stop 返回 `{ok:true, already:true}`；收子会话失败不阻断取消（`warnings[].code=STOP_DISPATCH_FAILED`）。
 - `retry`：只允许 failed/orphaned/waiting_user（能力表的 `retryable`；waiting_user 的落点选项就写着重派，必须能执行）；已有活跃重派直接返回那条任务（工具层与面板层同口径）；同 title+goal 的**链外**活跃任务返回 `RETRY_DUPLICATE_ACTIVE`——比对时排除任务自己与 `retry_of` 链上的祖先/子孙（否则 `A waiting_user → 重派出 B → B 又失败 → 重派 B` 会被祖先 A 顶掉），文案点名占位任务并带引用。
@@ -539,7 +539,7 @@ $DSH_HOME/state/orchestrator/
   snapshots/tasks-YYYY-MM-DD.sqlite
   logs/YYYY-MM-DD.jsonl
   handoff/handoff-YYYY-MM-DD.jsonl  # 交接契约 v1 事件（task.handoff.*，保留 30 天）
-  lessons/<项目>-<short-hash>.md   # task_detail 经验指针指向的记忆文件（每次派发覆盖）
+  lessons/<项目>-<short-hash>.md   # task_query 经验指针指向的记忆文件（每次派发覆盖）
   workspace/                       # 指挥舱（默认 cwd；产物根与受控读根固定在这里）
 ```
 

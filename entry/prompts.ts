@@ -40,7 +40,7 @@ export function wirePrompts({
         : renderPreferenceBlock(loadPreferences(db), {
           maxChars: config.preferencesMaxChars,
         })
-      // roles 传运行时视图：`role_manage` 保存后 L1 角色目录下一回合就能看到新 id（默认无角色时逐字不变）。
+      // roles 传运行时视图：面板保存角色后 L1 角色目录下一回合就能看到新 id（默认无角色时逐字不变）。
       return [renderCoordinatorPolicy({ ...config, roles: effectiveRoles() }), preferences, capability]
         .filter(part => part !== '')
         .join('\n\n')

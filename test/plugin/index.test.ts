@@ -75,7 +75,7 @@ async function readTaskRow(dbPath: string, sql: string, ...params: SQLInputValue
 
 process.env.DSH_ORCH_NOTIFY_MERGE_MS = '5'
 
-const DENY_FIXTURE = [...COORDINATOR_DENY, 'read', 'write', 'bash', 'skill', 'task_report', 'task_detail', 'plan_save', 'ask_user', 'show_view']
+const DENY_FIXTURE = [...COORDINATOR_DENY, 'read', 'write', 'bash', 'skill', 'task_report', 'task_query', 'plan_save', 'ask_user', 'show_view']
 
 /** 一条注入消息（协调者收到的主会话画外音）。 */
 interface InjectedMessage { content: Array<{ text: string }>; source?: unknown }
@@ -428,8 +428,8 @@ async function settledStatus(
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT id, last_message_json FROM tasks').get())
   db.close()
-  const preview = await f.byName.task_status.execute({ task_id: row.id }, { agent })
-  const full = await f.byName.task_status.execute({ task_id: row.id, include: 'full' }, { agent })
+  const preview = await f.byName.task_query.execute({ view: 'status', task_id: row.id }, { agent })
+  const full = await f.byName.task_query.execute({ view: 'status', task_id: row.id, include: 'full' }, { agent })
   return { record: JSON.parse(String(row.last_message_json)), preview, full }
 }
 
@@ -473,47 +473,24 @@ test('缺 systemPrompt / tools.guard 时 warn 不崩，其余照常装配', with
   assert.ok(b.warnings.some(message => /tools\.guard/.test(message)))
 }))
 
-test('apply 注册 14 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +model_routes，+role_manage，遗忘并入 memory_note），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
+test('apply 注册 10 个工具（P2 合并 task_query、退役 model_routes/role_manage），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
   const { registered } = await boot({}, { coordinatorSession: 's-1' })
-  assert.equal(registered.length, 14)
+  assert.equal(registered.length, 10)
   assert.deepEqual(registered.map(tool => tool.name).sort(),
-    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'role_manage', 'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status'])
+    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'plan_save', 'read_workspace', 'task_create', 'task_message', 'task_query', 'task_report'])
   assert.deepEqual(readdirSync(home), ['state'])
   assert.deepEqual(readdirSync(join(home, 'state', 'orchestrator')).filter(file => !file.startsWith('tasks.sqlite')), ['capability-packs', 'logs', 'snapshots'])
 }))
 
-test('role_manage：volatile 引用 + .get() 让保存后的角色在同一进程立即可见（list / L1 / task_create）', withHome(async () => {
-  // 宿主的 volatile 包装：只暴露 get()；configEditor.edit 写回后引用原地返回新值（真实 Loader 的语义）。
-  const roleState = { text: '' }
-  const rolesWrapper = { get: () => roleState.text }
-  const configEditor = {
-    async edit(_entry: unknown, mutator: (config: { roles: string }) => { roles: string }) {
-      roleState.text = mutator({ roles: roleState.text }).roles
-      return true
-    },
-  }
-  const f = fakeCtx({ extraServices: { configEditor } })
+test('角色表：配置里的自定义角色同时进入 L1 与 task_create 查表（role_manage 已退役，面板同一入口）', withHome(async () => {
+  const f = fakeCtx()
   f.ctx.fiber = { entry: { options: { id: 'dsh-orchestrator' } } }
-  await apply(f.ctx, { coordinatorSession: 's-1', roles: rolesWrapper })
-  const roleTool = foundOf(f.registered.find(tool => tool.name === 'role_manage'), '缺少 role_manage')
-  const before = jsonOf<{ roles: Array<{ id: string }>; revision: number }>(await roleTool.execute({ action: 'list' }, { agent: f.agent }))
-  assert.deepEqual(before.roles.map(role => role.id),
-    ['plan', 'research', 'implement', 'fix', 'refactor', 'review'], '没配角色时也看得到内置六角色')
-  const saved = jsonOf<{ ok?: boolean; applied?: string }>(await roleTool.execute({
-    action: 'save', id: 'ops', responsibility: '排查告警', revision: before.revision,
-  }, { agent: f.agent }))
-  assert.equal(saved.ok, true)
-  assert.equal(saved.applied, 'immediate', '回读拿到新值 = 不重启即生效')
-  assert.equal(roleState.text.includes('"ops"'), true, '写入走 configEditor.edit，roles 落回配置串')
-  assert.equal(roleState.text.includes('"plan"'), false, '未改动的内置角色不占配置')
-  const listed = jsonOf<{ roles: Array<{ id: string }> }>(await roleTool.execute({ action: 'list' }, { agent: f.agent }))
-  assert.deepEqual(listed.roles.map(role => role.id),
-    ['plan', 'research', 'implement', 'fix', 'refactor', 'review', 'ops'])
-  // L1 角色目录与 task_create 的角色查表读同一份运行时视图。
+  await apply(f.ctx, { coordinatorSession: 's-1', roles: JSON.stringify([{ id: 'ops', name: '运维', responsibility: '排查告警' }]) })
   const l1 = foundOf(f.promptContexts.find(entry => entry.name === 'orchestrator:coordinator-policy'), '缺少 L1 协调者段')
-  assert.match(l1.text({ agent: f.agent }), /ops/)
+  assert.match(l1.text({ agent: f.agent }), /ops/, 'L1 角色目录应读到配置里的自定义角色')
   const create = foundOf(f.registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
-  await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', sandbox: 'readonly', group: '测试' }, { agent: f.agent })
+  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', sandbox: 'readonly', group: '测试' }, { agent: f.agent })
+  assert.match(String(created), /已派发|已创建/)
 }))
 
 test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确定性整理（日志留计数）', withHome(async home => {
@@ -552,13 +529,13 @@ test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确�
 test('task_detail 走全局注册：主会话越权被拒，任务自己的子会话可读', withHome(async () => {
   const coordinator = makeAgent('s-1')
   const { byName } = await boot({ agent: coordinator }, { coordinatorSession: 's-1' })
-  assert.ok(byName.task_detail, 'task_detail 应注册在 host plane（子会话继承全局工具）')
+  assert.ok(byName.task_query, 'task_detail 应注册在 host plane（子会话继承全局工具）')
   const created = await byName.task_create.execute({ title: '详情', goal: '完整目标', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
   const taskId = refOf(created)
-  const denied = await byName.task_detail.execute({ task_id: taskId }, { agent: coordinator })
+  const denied = await byName.task_query.execute({ view: 'detail', task_id: taskId }, { agent: coordinator })
   assert.match(denied, /读取被拒绝/)
   // 派发出去的会话 id 就是 m-1（fakeCtx 的 spawn 结果），它以「任务自己的子会话」身份读到详情。
-  const detail = await byName.task_detail.execute({ task_id: taskId }, { agent: { id: 'm-1' } })
+  const detail = await byName.task_query.execute({ view: 'detail', task_id: taskId }, { agent: { id: 'm-1' } })
   assert.match(detail, /目标：完整目标/)
 }))
 
@@ -844,7 +821,7 @@ test('协调者工具面：deny 只剩编排正确性项（读工具已随预设
   // 真机复验（0.26.0）发现它漏在协调者工具表里，预设 deny + 执行层名单两处都遮。
   assert.ok(deny.includes('working_directory'), 'working_directory 应被协调者执行层名单遮住')
   // 角色专属工具改由预设层遮（cordis.patch.yml），不在执行层名单里。
-  for (const name of ['task_report', 'task_detail', 'plan_save']) {
+  for (const name of ['task_report', 'task_query', 'plan_save']) {
     assert.equal(deny.includes(name), false, `${name} 移到预设层遮挡`)
   }
   assert.equal(deny.includes('ask_user'), false)
@@ -868,12 +845,12 @@ test('主会话保留四个原生自动化工具，团队工具仍被 guard 硬�
     assert.equal(f.guards[0]({ name, agent: otherRoot }), undefined)
   }
   // 只读工具与子会话专属工具不再是执行层硬拦项：读工具放行，专属工具由各自执行层校验归属。
-  for (const name of ['read', 'skill', 'task_report', 'task_detail', 'plan_save']) {
+  for (const name of ['read', 'skill', 'task_report', 'task_query', 'plan_save']) {
     assert.equal(f.guards[0]({ name, agent: main }), undefined, `${name} 不应被协调者 guard 拦`)
   }
   const create = foundOf(f.registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
   assert.match(await create.execute({ title: 'new/new_once', goal: 'g', acceptance: ['a'] }, { agent: otherRoot }), /主会话/)
-  assert.equal(f.registered.length, 14, '不在 host plane 注册自动化包装')
+  assert.equal(f.registered.length, 10, '不在 host plane 注册自动化包装')
 }))
 
 test('自动化诊断在边界重查、warning 去重、恢复可见且不污染其他会话', withHome(async () => {
@@ -940,7 +917,7 @@ test('首次打开启动欢迎模型轮次，正常task_create只读索引回报
   const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
   const created = await byName.task_create.execute({ title: '工作区与仓库索引', goal: '索引', sandbox: 'readonly', worktree: false, acceptance: ['完整JSON'], role: 'inherit', group: '测试' }, { agent: main })
   const id = refOf(created)
-  const detail = await byName.task_detail.execute({ task_id: id }, { agent: { id: 'm-1' } })
+  const detail = await byName.task_query.execute({ view: 'detail', task_id: id }, { agent: { id: 'm-1' } })
   assert.match(detail, /项目别名/)
   assert.match(detail, /workspace-index\.js/)
   const payload = JSON.stringify({ entries: [{ ...entries[0], status: 'not_git', sampledAt: new Date().toISOString() }] })
@@ -1442,7 +1419,7 @@ test('D5：结算自动 done 的通知在发送前补齐产物，注入文案带
   // 产物路径按平台分隔符渲染：断言前把 `\` 归一成 `/`（不放松——仍要求是快照里的 files/report.md）。
   assert.ok(text.split(sep).join('/').includes('files/report.md'))
   // 同一份清单也能从 task_status 取回（错过通知的兜底路径）。
-  const status = await byName.task_status.execute({ task_id: row.id }, { agent: s1 })
+  const status = await byName.task_query.execute({ view: 'status', task_id: row.id }, { agent: s1 })
   assert.ok(status.split(sep).join('/').includes('files/report.md'))
   await disposers.at(-1)?.()
 }))
@@ -1472,7 +1449,7 @@ test('S1：平台 subagent/end（续派/冷恢复）也能把 running 推到 can
   assert.equal(JSON.parse(String(message.meta_json)).source, 'lifecycle')
   assert.equal(rowOf(db.prepare('SELECT count(*) AS n FROM notifications').get()).n, 1)
   db.close()
-  const status = await byName.task_status.execute({ task_id: row.id, include: 'full' }, { agent: s1 })
+  const status = await byName.task_query.execute({ view: 'status', task_id: row.id, include: 'full' }, { agent: s1 })
   assert.match(status, /被中断了/)
   await disposers.at(-1)?.()
 }))
@@ -1555,7 +1532,7 @@ test('P2-2 续跑委托宿主 goals：0 立即 disarm，>0 保持 armed 并显�
     const hasTurnStopping = f.listeners.has('agent/turn-stopping')
     const check = await openLedger(join(home, 'state', 'orchestrator'))
     const task = foundOf(listTasks(check).find(item => item.title === title))
-    const status = await byName.task_status.execute({ task_id: task.id }, { agent: s1 })
+    const status = await byName.task_query.execute({ view: 'status', task_id: task.id }, { agent: s1 })
     const keepalive = rowOf(check.prepare("SELECT count(*) AS n FROM messages WHERE kind = 'keepalive'").get()).n
     await byName.task_message.execute({ task_id: task.id, action: 'stop' }, { agent: s1 })
     check.close()
@@ -1677,7 +1654,7 @@ test('P2-4 快照：装了官方板就下发只读行，且读板不创建任务
   assert.equal('description' in foundOf(foundOf(body.teamBoard).rows[0]), false)
   // 只读：快照只调 isEnabled/listTasks，绝不写官方板。
   assert.deepEqual(agentTeams.calls.filter(([kind]) => kind === 'updateTask'), [])
-  assert.equal(f.registered.length, 14, '新增执行者 artifact_save')
+  assert.equal(f.registered.length, 10, '新增执行者 artifact_save')
   await f.disposers.at(-1)?.()
 }))
 
@@ -1779,9 +1756,9 @@ test('settings.main_session_id 的主会话调用 wait_agent 也被 guard 拒绝
   assert.equal(guards.length, 1)
   const guard = guards[0]
   assert.match(String(guard({ name: 'wait_agent', agent: s1 })), /禁止阻塞等待/)
-  assert.match(String(guard({ name: 'wait_agent', agent: s1 })), /task_list \/ task_status/)
+  assert.match(String(guard({ name: 'wait_agent', agent: s1 })), /task_query/)
   assert.equal(guard({ name: 'wait_agent', agent: other }), undefined)
-  assert.equal(guard({ name: 'task_list', agent: s1 }), undefined)
+  assert.equal(guard({ name: 'task_query', agent: s1 }), undefined)
 }))
 
 test('guard 覆盖整个 COORDINATOR_DENY 名单：主会话全拒、子会话同名放行、同步返回不阻塞', withHome(async () => {
@@ -1797,7 +1774,7 @@ test('guard 覆盖整个 COORDINATOR_DENY 名单：主会话全拒、子会话�
     assert.match(String(denied), toolName === 'wait_agent' ? /禁止阻塞等待/ : /协调者禁止的工具/)
     assert.equal(guard({ name: toolName, agent: sub }), undefined, `${toolName} 不应影响子会话`)
   }
-  for (const allowed of ['task_create', 'task_list', 'task_status', 'task_message', 'context', 'memory_note', 'read_workspace', 'present', 'ask_user_question', 'read', 'skill', 'task_report', 'task_detail', 'plan_save']) {
+  for (const allowed of ['task_create', 'task_query', 'task_message', 'context', 'memory_note', 'read_workspace', 'present', 'ask_user_question', 'read', 'skill', 'task_report', 'plan_save']) {
     assert.equal(guard({ name: allowed, agent: main }), undefined, `${allowed} 应放行`)
   }
   // 直连子代理：主会话硬拒、子会话照常可用（只有协调者不该自己调）。

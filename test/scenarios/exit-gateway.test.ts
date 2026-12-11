@@ -97,10 +97,10 @@ test('出口：task_create / task_list / task_status 回执只有 tk-，没有�
   const { db, tools } = await setup()
   const created = await asMain(tools, 'task_create', sampleBrief({ title: '网关任务', goal: '验证出口' }))
   assert.doesNotMatch(created, BARE_ID, created); assert.match(created, REF)
-  const list = await asMain(tools, 'task_list', {})
+  const list = await asMain(tools, 'task_query', {})
   assert.doesNotMatch(list, BARE_ID, list)
   const task = listTasks(db)[0]
-  const status = await asMain(tools, 'task_status', { task_id: task.ref })
+  const status = await asMain(tools, 'task_query', { view: 'status', task_id: task.ref })
   assert.doesNotMatch(status, BARE_ID, status)
   // 回执「子会话」按用户拍板保留会话 id（不是任务编号，别误清洗）。
   assert.match(status, /子会话：c-2/)
@@ -117,7 +117,7 @@ test('出口：计划任务链路的依赖/重派文案不出现裸编号', asyn
   const waiting = listTasks(db).find(task => task.title === '下游')
   assert.ok(waiting !== undefined, '下游任务应已落库'); assert.equal(waiting.depends_on.length, 1, 'dependsOn 归一成台账 id 落库')
   // 等待前置的 task_status 也只写名称 + 引用。
-  const status = await asMain(tools, 'task_status', { task_id: waiting.ref })
+  const status = await asMain(tools, 'task_query', { view: 'status', task_id: waiting.ref })
   assert.doesNotMatch(status, BARE_ID, status)
   db.close()
 })
@@ -185,10 +185,10 @@ test('出口：错误文案（工具层）零裸编号、零内部结构', async
   const ref = refOf(created)
   const task = listTasks(db)[0]
   const cases = [
-    await asMain(tools, 'task_status', { task_id: 't-deadbeef' }),
-    await asMain(tools, 'task_status', { task_id: '' }),
+    await asMain(tools, 'task_query', { view: 'status', task_id: 't-deadbeef' }),
+    await asMain(tools, 'task_query', { view: 'status', task_id: '' }),
     await asMain(tools, 'task_message', { task_id: 'not-a-ref', message: 'x' }),
-    await asMain(tools, 'task_detail', { task_id: task.id }), // 主会话越权（文案里含子会话 id，不含任务编号）
+    await asMain(tools, 'task_query', { view: 'detail', task_id: task.id }), // 主会话越权（文案里含子会话 id，不含任务编号）
     await asMain(tools, 'task_create', { ...sampleBrief({ title: '缺前置', goal: 'g' }), dependsOn: [task.id, 'tk-000000'] }),
   ]
   for (const text of cases) {
@@ -225,7 +225,7 @@ test('出口：brief / task_detail / resume 里没有 t-xxxx，只有 tk-', asyn
   const spawn = dispatcher.calls.find(call => call[0] === 'spawn')
   const briefText = spawn === undefined ? '' : promptTextOf(spawn[1])
   assert.match(briefText, new RegExp(`【任务引用】${ref}`)); assert.doesNotMatch(briefText, BARE_ID, briefText)
-  const detail = String(await tools.task_detail.execute({ task_id: ref }, agentOf(task)))
+  const detail = String(await tools.task_query.execute({ view: 'detail', task_id: ref }, agentOf(task)))
   assert.doesNotMatch(detail, BARE_ID, detail); assert.match(detail, new RegExp(`任务：派发（${ref}）`))
   // 续跑文案同样只写引用。
   const { resumePrompt } = await import('../../packages/runtime/src/resume.ts')

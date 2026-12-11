@@ -99,10 +99,10 @@ test('mount 时一次性 deny 已存在的全部非 allow 全局工具，并写�
 })
 
 test('后注册的全局工具在 tools/change 后补 deny，且不重复', () => {
-  const ctx = makeCtx(['task_create', 'task_list'])
-  applyIsolated(ctx, { allow: ['task_create', 'task_list'] })
+  const ctx = makeCtx(['task_create', 'task_query'])
+  applyIsolated(ctx, { allow: ['task_create', 'task_query'] })
   assert.equal(ctx.calls.length, 0)
-  ctx.setGlobals(['task_create', 'task_list', 'show_view'])
+  ctx.setGlobals(['task_create', 'task_query', 'show_view'])
   ctx.fire()
   assert.deepEqual(ctx.calls, [{ deny: ['show_view'] }])
   ctx.fire()
@@ -113,9 +113,9 @@ test('allow 名单里的工具即使后注册也不会被 deny', () => {
   const ctx = makeCtx([])
   applyIsolated(ctx, { allow: ['task_create'] })
   assert.equal(ctx.calls.length, 0)
-  ctx.setGlobals(['task_create', 'task_status'])
+  ctx.setGlobals(['task_create', 'task_query'])
   ctx.fire()
-  assert.deepEqual(ctx.calls, [{ deny: ['task_status'] }])
+  assert.deepEqual(ctx.calls, [{ deny: ['task_query'] }])
 })
 
 test('四个原生自动化工具初始及晚注册均保留，未知工具继续 deny', () => {
@@ -144,10 +144,10 @@ test('空 allow 直接报错（避免协调者工具全开或全空）', () => {
 })
 
 test('遮挡式（deny）：只遮点名工具，其余全局工具原样继承', () => {
-  const ctx = makeCtx(['context', 'memory_note', 'task_detail', 'task_report', 'read'])
+  const ctx = makeCtx(['context', 'memory_note', 'task_query', 'task_report', 'read'])
   applyIsolated(ctx, { deny: ['memory_note'] })
   assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
-  assert.deepEqual(ctx.visible(), ['context', 'read', 'task_detail', 'task_report'])
+  assert.deepEqual(ctx.visible(), ['context', 'read', 'task_query', 'task_report'])
 })
 
 test('遮挡式：后注册的 deny 目标经 tools/change 补遮，且不重复', () => {
@@ -163,28 +163,28 @@ test('遮挡式：后注册的 deny 目标经 tools/change 补遮，且不重复
 
 test('keep 是「出生即可用」的正向声明：确认后写 preset.keep 审计，未注册时静默等待', () => {
   const ctx = makeCtx(['memory_note', 'task_report'])
-  applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_detail', 'task_report'] })
-  // 只确认已注册的 task_report；context / task_detail 还没注册 → 不抛、不误报。
+  applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_query', 'task_report'] })
+  // 只确认已注册的 task_report；context / task_query 还没注册 → 不抛、不误报。
   assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
   assert.deepEqual(ctx.logLines, ['preset-tools: deny memory_note', 'preset-tools: keep task_report'])
   // 稍后注册上来的 keep 目标补确认（幂等，不重复记）。
-  ctx.setGlobals(['memory_note', 'task_report', 'context', 'task_detail'])
+  ctx.setGlobals(['memory_note', 'task_report', 'context', 'task_query'])
   ctx.fire()
-  assert.deepEqual(ctx.logLines.at(-1), 'preset-tools: keep context, task_detail')
+  assert.deepEqual(ctx.logLines.at(-1), 'preset-tools: keep context, task_query')
   ctx.fire()
   assert.equal(ctx.logLines.filter(line => line.startsWith('preset-tools: keep')).length, 2)
   // keep 的工具有没有被误遮：没有（context 与 task_report 都还在）。
-  assert.deepEqual(ctx.visible(), ['context', 'task_detail', 'task_report'])
+  assert.deepEqual(ctx.visible(), ['context', 'task_query', 'task_report'])
 })
 
 test('keep-only（deny 为空）：不遮任何工具，只做「出生即可用」正向声明', () => {
   // 子会话预设 0.29.x 起就是这一形态：不再遮 memory_note（子会话可写项目记忆），只 keep 声明。
-  const ctx = makeCtx(['context', 'memory_note', 'task_detail', 'task_report'])
-  applyIsolated(ctx, { keep: ['context', 'task_detail', 'task_report', 'memory_note'] })
+  const ctx = makeCtx(['context', 'memory_note', 'task_query', 'task_report'])
+  applyIsolated(ctx, { keep: ['context', 'task_query', 'task_report', 'memory_note'] })
   assert.deepEqual(ctx.calls, [], '没有 deny 名单 → 一次 restrict 都不该发')
-  assert.deepEqual(ctx.logLines, ['preset-tools: keep context, task_detail, task_report, memory_note'])
+  assert.deepEqual(ctx.logLines, ['preset-tools: keep context, task_query, task_report, memory_note'])
   // memory_note 不被遮：子会话工具表里保留它（写权限由执行层按任务归属校验）。
-  assert.deepEqual(ctx.visible(), ['context', 'memory_note', 'task_detail', 'task_report'])
+  assert.deepEqual(ctx.visible(), ['context', 'memory_note', 'task_query', 'task_report'])
 })
 
 test('配置互斥：allow 与 deny 只能二选一，deny 与 keep 不许重叠，keep 只用于遮挡式', () => {

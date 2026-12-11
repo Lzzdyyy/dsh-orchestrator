@@ -247,10 +247,10 @@ test('快照与 task_status：精简字段、未确认文案、确认后带确�
   assert.match(confirmed, /交接轮次：派发 1 次｜追问 0 次/)
   // task_status 与面板/JSONL 同源：有交接就渲染，存量行（accepted_* NULL）也照样渲染「未确认」。
   const tools = Object.fromEntries(createTools({ db, config: loadConfig({}), coordinatorStatus: () => ({ id: 's-1', live: true }) }).map(tool => [tool.name, tool]))
-  const text = String(await tools.task_status.execute({ task_id: task.id }, { agent: { id: 's-1' } }))
+  const text = String(await tools.task_query.execute({ view: 'status', task_id: task.id }, { agent: { id: 's-1' } }))
   assert.match(text, /交接：契约 v1/)
   assert.match(text, /面板确认/)
-  const pendingText = String(await tools.task_status.execute({ task_id: pending.id }, { agent: { id: 's-1' } }))
+  const pendingText = String(await tools.task_query.execute({ view: 'status', task_id: pending.id }, { agent: { id: 's-1' } }))
   assert.doesNotMatch(pendingText, /交接：契约/)
   db.close()
 })

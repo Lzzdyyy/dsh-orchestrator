@@ -12,6 +12,17 @@
 
 **验证**：`CI=1 pnpm test` 全绿（1797 tests / 1791 pass / 0 fail / 6 skipped，含 `pretest` 的 `vite build` + `check:client-size` + `check:docs`）；`node scripts/check-version.mjs` 核对 0.55.1 的 package.json / CHANGELOG 首条 / README 四处点位一致。`npm publish` 交给 release workflow（推 `v0.55.1` tag 触发），本地不发布。
 
+### P2 工具面合并（重构分支）
+
+| 旧工具名 | 现在怎么调 |
+|---|---|
+| `task_inbox` | `task_query({ view: 'inbox' })` |
+| `task_list` | `task_query({ view: 'list' })` |
+| `task_status` | `task_query({ view: 'status', task_id })` |
+| `task_detail` | `task_query({ view: 'detail', task_id })` |
+
+`model_routes` / `role_manage` 退役；角色库改由侧栏「专家角色」面板维护。
+
 ## 0.55.0（2026-12-08）—— plan-protocol 机制分析技能 + 执行回流
 
 **一句话**：把计划前的机制分析做成随包技能——先列不变量、入口矩阵与接缝，再把分析压成 3–5 小节计划；完整证据放 `plan-evidence`，执行后用 `plan-corrections` 回流偏差。工具层不新增硬门禁，结构与证据靠技能提示与复核。

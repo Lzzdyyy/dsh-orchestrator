@@ -36,7 +36,7 @@
 
 | 宿主 | 核实方式 | 结论 |
 |---|---|---|
-| `0.2.2-rc.2` | 本机 Web 测试 profile 全链路 PASS（16 工具；`task_create`→`task_detail`→worker 写文件→`task_report(done)`→delivered；控制台零 error） | 本版声明的下限：`startActivation` 已是扁平 spec，全链路可用 |
+| `0.2.2-rc.2` | 本机 Web 测试 profile 全链路 PASS（16 工具；`task_create`→`task_query`→worker 写文件→`task_report(done)`→delivered；控制台零 error） | 本版声明的下限：`startActivation` 已是扁平 spec，全链路可用 |
 | `0.2.2-rc.3` | 本机 desktop 真机实测（P0-1 及之前）+ `docs/probes/*` 契约探针 | 基线内。`agentTeams` 成员 API 已移除 → P0-1 删掉 team 后端 |
 | `0.2.2-rc.4` | 未单独实测 | 同 minor；**按基线内声明，不代表已逐项验证** |
 | `0.2.2-rc.5` | P0-2b 静态复核本机 desktop 安装包（asar 内 338 个 `@deepseek-ai/*` 全为 `0.2.2-rc.5`）；P2-4 复核 `dsh-agent-team` 的任务板契约 | 10 类耦合点的服务仍在（`settings` / `token-meter` / `session-query-sqlite` / 工作区 registry / `plan-mode` / `goal` / `agentTeams` 任务板 / `subagent` 系）；`app-boot` 按插件 `engines.dsh` 做装载前兼容预检（本包已声明，§1.1） |
@@ -62,7 +62,7 @@ grep host.capabilities "$DSH_HOME/state/orchestrator/logs/orchestrator-$(date +%
 **启动瞬间读数 ≠ 最终能力面**：全新 profile 刚加载那一刻，`host.capabilities` 可能报 `available: 8`、`missing: ["registry","team-board"]`——这两项按需懒挂载，不是缺能力；等协调者会话起来（或延迟加载）后即可用：面板快照的 `teamBoard` 不再带 `degraded`、worktree 建树正常。§3 三条冒烟都不依赖这两项，所以「首次加载行不是 10/10」不构成冒烟失败；判能力面缺失前先等主会话起来再看一行。（0.28.0 隔离 web 冒烟实测：启动瞬间 8/10，会话起来后 teamBoard 可用、worktree 按传入的 `<type>/<slug>` 正常建出检出。）
 
 **冒烟 1：派 3 个活 → 交付确认 → 追问复用同一子会话**
-协调者会话里说：*「用 task_create 给三个不同目录各派一个只读任务，标题分别 call-A/B/C」* → 期望 `task_list` 出现 3 行、`task_status` 可查；让其中一个 `task_report(done)` → 状态变「已交付待确认」；`task_message` 追问 → **同一个 sessionId** 继续；`task_message({action:'close'})` → `done`。
+协调者会话里说：*「用 task_create 给三个不同目录各派一个只读任务，标题分别 call-A/B/C」* → 期望 `task_query` 出现 3 行、`task_query` 可查；让其中一个 `task_report(done)` → 状态变「已交付待确认」；`task_message` 追问 → **同一个 sessionId** 继续；`task_message({action:'close'})` → `done`。
 失败判据：`task_create` 报「缺少 subagents 服务」= `team-api` 缺失（§4），不是任务本身的问题。
 
 **冒烟 2：只读任务写文件被拒**

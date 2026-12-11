@@ -255,12 +255,7 @@ export const preferenceSavedHint = (title: unknown): string => `已保存为协�
   + `注入预算：最多 ${DEFAULT_MAX_ITEMS} 条 / ${DEFAULT_MAX_CHARS} 字（超出部分不注入，界面上仍保留）；`
   + '要停用请 memory_note({ action: \'forget\', id: \'<偏好 id>\' })（软停用、可恢复；重写同一句即恢复注入）。'
 
-/** 项目偏好的返回文案。 */
-export const projectPreferenceSavedHint = (title: unknown): string => `已保存为项目偏好（${title ?? '本项目'}）：`
-  + `派发到该目录的任务会在 task_detail 里看到它（最多 ${WORKER_MAX_ITEMS} 条 / ${WORKER_MAX_CHARS} 码点快照）；`
-  + '不进协调者提示词（协调者没有单一项目上下文）。'
-
-/** 偏好条数/字数的生效预算摘要。 */
+/** 偏好条数/字数的生效预算摘要（返回给协调者，让「超限被截」可见）。 */
 export function preferenceBudgetLine(
   items: unknown,
   { maxItems = DEFAULT_MAX_ITEMS, maxChars = DEFAULT_MAX_CHARS }: PreferenceBudgetOptions = {},

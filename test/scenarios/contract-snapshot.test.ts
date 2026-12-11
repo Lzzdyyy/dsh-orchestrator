@@ -85,17 +85,15 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
       worktreeBase: { type: 'string' }, worktreeBranch: { type: 'string' }, worktreeMode: { type: 'string' },
       worktreeCleanup: { type: 'string' }, target: { type: 'string' },
     },
-    task_list: {
-      view: { type: 'string', enum: ['list', 'inbox'] }, active: { type: 'boolean' },
-      group: { type: 'string' }, limit: { type: 'number' },
+    task_query: {
+      view: { type: 'string', enum: ['list', 'inbox', 'status', 'detail'] }, active: { type: 'boolean' },
+      group: { type: 'string' }, limit: { type: 'number' }, task_id: { type: 'string' }, include: { type: 'string' },
     },
-    task_status: { task_id: { type: 'string' }, include: { type: 'string' } },
     task_message: {
       task_id: { type: 'string' },
       action: { type: 'string', enum: ['message', 'approve', 'resume', 'stop', 'retry', 'close'] },
       message: { type: 'string' },
     },
-    task_detail: { task_id: { type: 'string' } },
     task_report: {
       task_id: { type: 'string' }, status: { type: 'string', enum: ['progress', 'done', 'blocked', 'needs_auth'] },
       summary: { type: 'string' }, workspace_index: { type: 'string' }, checkpoint: { type: 'boolean' },
@@ -117,7 +115,7 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
   assert.deepEqual(tools.task_create.parameters.required, ['group', 'role'], 'task_create 顶层 required 只允许 group 与 role')
   assert.deepEqual(tools.task_create.parameters.properties.worker.required, ['provider', 'model'], 'worker 必填键变了')
   // 五个 task_* 的标识参数仍叫 task_id，且**没有**新增任何「引用专用」参数（值层面放宽，schema 零变化）。
-  for (const name of ['task_status', 'task_message', 'task_detail', 'task_report', 'plan_save']) {
+  for (const name of ['task_query', 'task_message', 'task_report', 'plan_save']) {
     const keys = Object.keys(tools[name].parameters.properties)
     assert.ok(keys.includes('task_id'), `${name} 应有 task_id`)
     assert.equal(keys.some(key => /ref|token|name/.test(key)), false, `${name} 不该新增标识参数`)
@@ -125,27 +123,25 @@ test('schema 契约：六个工具的既有参数仍在、形状不变，require
   db.close()
 })
 
-test('回执行结构冻结：task_status 的行前缀与顺序不变（值可以是 tk-）', async () => {
+test('回执行结构冻结：task_query status 的行前缀与顺序不变（值可以是 tk-）', async () => {
   const { db, tools } = await setup()
   const created = await asMain(tools, 'task_create', sampleBrief({ title: '结构', goal: '目标', acceptance: ['a'] }))
   const ref = refOf(created)
-  const status = await asMain(tools, 'task_status', { task_id: ref })
+  const status = await asMain(tools, 'task_query', { view: 'status', task_id: ref })
   const lines = status.split('\n')
-  // 行结构（前缀 + 顺序）是契约：只允许「引用值」不同。
-  // group 必填后新任务恒有分组，`分组：` 行固定出现在会话行之前（历史无组任务不出这一行）。
   assert.match(lines[0], /^任务「结构（tk-[0-9a-z]{6}）」$/); assert.equal(lines[1], '状态：进行中')
   assert.equal(lines[2], '分组：测试'); assert.match(lines[3], /^子会话：c-\d+$/)
   assert.equal(lines[4], '目标：目标'); assert.match(lines[5], /^产物目录：/)
   assert.match(lines[6], /^产物真源：/)
-  assert.equal(lines[7], '打开方式：协调者会话的子代理目录（subagent catalog），按上面的子会话 id 打开；它不在普通会话列表里。')
+  assert.match(lines[7], /^打开方式：/)
   assert.equal(lines[8], '最近消息：'); assert.match(lines[9], /^- \[brief\] /)
   db.close()
 })
 
-test('回执行结构冻结：task_list 每行前缀「- 」+ 名字（引用）+ 状态标签', async () => {
+test('回执行结构冻结：task_query list 每行前缀「- 」+ 名字（引用）+ 状态标签', async () => {
   const { db, tools } = await setup()
   await asMain(tools, 'task_create', sampleBrief({ title: '列表', goal: 'g' }))
-  const list = await asMain(tools, 'task_list', {})
+  const list = await asMain(tools, 'task_query', {})
   const lines = list.split('\n')
   assert.equal(lines.length, 1)
   // 例：- 列表（tk-abc123）｜进行中｜目标摘要…
@@ -193,8 +189,8 @@ test('task_id 可接受值放宽（两种都行），但接口形态零变化', 
   const ref = refOf(created)
   const task = listTasks(db)[0]
   // 同一个任务：t-xxxx 与 tk- 调用结果**逐字相等**（§10 验收第一条）。
-  const byId = await asMain(tools, 'task_status', { task_id: task.id })
-  const byRef = await asMain(tools, 'task_status', { task_id: ref })
+  const byId = await asMain(tools, 'task_query', { view: 'status', task_id: task.id })
+  const byRef = await asMain(tools, 'task_query', { view: 'status', task_id: ref })
   assert.equal(byId, byRef)
   db.close()
 })

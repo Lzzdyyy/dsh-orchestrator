@@ -144,7 +144,7 @@ test('G1 工具挂钩：message 投递目标、retry 重建目标、stop 传 tas
   assert.deepEqual(dispatcher.calls.find(call => call[0] === 'stop'), ['stop', 'c-1', task.id])
   // task_status 只读展示目标生命周期。
   setTaskGoalState(db, task.id, { id: 'goal-1', revision: 2, phase: 'active', activation: 'disarmed', roundsStarted: 0 })
-  assert.match(await tools.task_status.execute({ task_id: task.id }, { agent: { id: 's-1' } }), /目标状态：进行中｜不自动续轮｜修订 2/)
+  assert.match(await tools.task_query.execute({ view: 'status', task_id: task.id }, { agent: { id: 's-1' } }), /目标状态：进行中｜不自动续轮｜修订 2/)
   db.close()
 })
 

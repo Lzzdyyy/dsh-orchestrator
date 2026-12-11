@@ -13,7 +13,7 @@ whenToUse: 准备 task_create 派发写文件的子任务；目标仓库是 git 
 - 用户当场表述或 AGENTS.md 里的要求优先于本默认；判断后传结构化字段，不要问「怎么解析文件」。
 判断流程（你做判断，插件只执行）：
 1. 读指引：上下文里 DSH 已注入用户级/工作区级 AGENTS.md；再用 context({ mode: 'project', target }) 看目标仓库的 AGENTS.md（有就按它，回复里写明来源）。用户当场表述优先于文件。
-2. 拿事实：context({ mode: 'project', target }) 看顶层结构是不是 git 仓库；task_list 看同 group / dependsOn 链上有没有在跑的任务。isRepo/defaultBranch/recentBranches 这类仓库事实由插件在 worktree:true 的返回里给，你不要跑 git。
+2. 拿事实：context({ mode: 'project', target }) 看顶层结构是不是 git 仓库；task_query 看同 group / dependsOn 链上有没有在跑的任务。isRepo/defaultBranch/recentBranches 这类仓库事实由插件在 worktree:true 的返回里给，你不要跑 git。
 3. 判要不要建（默认三条件，仅在用户/配置都没说死时用）：A 目标是 git 仓库 ∧ B 同一需求已有任务在执行 ∧ C 本次是新需求 → worktree:true；若与某个活跃未隔离任务同写域、而两个任务互不依赖且无需复用上下文，也传 true（并行优先，见 orch-parallel 技能）；否则省略或传 false，并在回复里说一句原因（「不是 git 仓库」「续派复用已有检出」…）。
 4. 判基线 + 分支名：用户指定就从哪起（worktreeBase）；没说时插件给事实——近 7 天 0 个活跃分支用默认分支、1 个直接用那条；**≥2 个时插件返回 needsBranchChoice 且不创建任务**，你用 ask_user_question 问用户，拿到答案后带 worktreeBase 重调 task_create。**分支名必须你传**：worktreeBranch: "<type>/<slug>"（type 白名单 feat | fix | docs | refactor | chore | test | perf | build | ci | style | revert；slug 小写 ASCII kebab，1–40 字符，如 feat/login-retry）；不传或不规范当场报错，插件不猜、不改名、不再有默认 orch/<taskId>（worktreeMode:'continue' 复用检出时不需要）。
 5. 收尾标注：按返回的 worktree 块在回复里写「产物在分支 X 的检出目录 Y，合并由你决定」；hint 非空时一并解释。

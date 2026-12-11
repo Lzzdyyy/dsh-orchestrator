@@ -1,4 +1,4 @@
-// 工具层共享上下文（deps）：把 createTools 的装配注入收成**一个对象**，14 个工具工厂统一为 `createXxxTool(deps)`。
+// 工具层共享上下文（deps）：把 createTools 的装配注入收成**一个对象**，10 个工具工厂统一为 `createXxxTool(deps)`。
 // 端口类型在 ./host-ports.ts（这里原样再导出）；本文件只做构造与派生 helper。
 //
 // 约定：纯常量/纯小工具走 ./shared.ts；运行期能力只走 deps；工具文件不许出现第二套取数入口
@@ -57,6 +57,21 @@ export interface ToolDeps extends Omit<ToolDepsInput, 'db' | 'dispatcher' | 'que
   workspaceForPath: (path: unknown) => WorkspaceInfo | undefined
   resolveProjectHint: (hint: unknown) => ProjectHint
 }
+
+/**
+ * 高阶切面：协调者专用工具的「统一前置」。
+ *
+ * 所有只对协调者开放的工具都必须经过这里，而不是各自手写 `requireMain`——
+ * 漏写前置在结构上不可能发生。载荷类型 `Q` 原样透传，不做 any 收窄。
+ */
+export const mainOnly = <Q, R>(
+  deps: Pick<ToolDeps, 'requireMain'>,
+  run: (query: Q, exec: ToolExecContext) => R | Promise<R>,
+): (query: Q, exec: ToolExecContext) => Promise<R | string> =>
+  async (query, exec) => {
+    const denied = deps.requireMain(exec)
+    return denied === undefined ? run(query, exec) : denied
+  }
 
 export function createToolDeps({
   db, dispatcher, queue, notifier, config, coordinatorStatus, logger, workspaces, defaultCwd, artifactCwd,

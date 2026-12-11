@@ -15,10 +15,10 @@ import type { RemovedToolName } from '../../packages/kernel/src/tool-migrations.
 import { asConfig, asDispatcher, tempDir } from '../helpers.ts'
 
 const EXPECTED_TOOLS = [
-  'artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'role_manage',
-  'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status',
+  'artifact_save', 'capability_pack', 'context', 'memory_note', 'plan_save', 'read_workspace',
+  'task_create', 'task_message', 'task_query', 'task_report',
 ]
-const EXPECTED_REMOVED: RemovedToolName[] = ['task_stop', 'task_retry', 'task_close', 'task_inbox', 'history_search', 'project_context']
+const EXPECTED_REMOVED: RemovedToolName[] = ['task_stop', 'task_retry', 'task_close', 'task_inbox', 'task_list', 'task_status', 'task_detail', 'history_search', 'project_context']
 
 async function makeTools() {
   const db = await openLedger(tempDir())
@@ -29,16 +29,16 @@ async function makeTools() {
   return createTools({ db, dispatcher: asDispatcher(dispatcher), queue, notifier, config, coordinatorStatus: () => ({ id: 's-1', live: true }) })
 }
 
-test('工具面 15 → 10（0.32.0 +capability_pack = 12，0.52.0 +model_routes = 13，+role_manage = 14）：名字集合精确相等，旧名一个都不在', async () => {
+test('工具面 10（P2 合并 task_list/status/detail 为 task_query，退役 model_routes/role_manage）：名字集合精确相等，旧名一个都不在', async () => {
   const tools = await makeTools()
-  assert.equal(tools.length, 14, 'createTools 必须返回 14 个工具')
+  assert.equal(tools.length, 10, 'createTools 必须返回 10 个工具')
   assert.deepEqual(tools.map(tool => tool.name).sort(), EXPECTED_TOOLS)
   for (const removed of EXPECTED_REMOVED) {
     assert.equal(tools.some(tool => tool.name === removed), false, `${removed} 不该还注册着`)
   }
 })
 
-test('迁移账：6 个旧名各有一条「旧名 → 新调用」，且新调用真的存在', async () => {
+test('迁移账：9 个旧名各有一条「旧名 → 新调用」，且新调用真的存在', async () => {
   assert.deepEqual(REMOVED_TOOL_NAMES.sort(), [...EXPECTED_REMOVED].sort())
   const names = new Set((await makeTools()).map(tool => tool.name))
   for (const [legacy, entry] of Object.entries(REMOVED_TOOLS)) {
@@ -60,7 +60,7 @@ test('迁移提示只对旧名生效：新名与无关名返回 undefined', () =
   }
 })
 
-test('映射表在 CHANGELOG / README 各有一处，且两处都覆盖 6 个旧名', () => {
+test('映射表在 CHANGELOG / README 各有一处，且两处都覆盖 9 个旧名', () => {
   const changelog = readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8')
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
   assert.match(changelog, /工具面 15 → 10/)

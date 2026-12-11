@@ -135,21 +135,21 @@ test('原生自动化 policy：工具名/授权/名单边界在 L1，细节落�
   assert.equal(policy.includes('只改沙箱'), false, 'L1 不该再重复 access 的沙箱边界（落点是 schema）')
 })
 
-test('inbox 口径落在 task_list 描述与 approval-flow 技能：L1 不再重抄', () => {
-  const description = toolsOf().find(item => item.name === 'task_list')?.description
-  assert.ok(description !== undefined, '工具表缺少 task_list')
+test('inbox 口径落在 task_query 描述与 approval-flow 技能：L1 不再重抄', () => {
+  const description = toolsOf().find(item => item.name === 'task_query')?.description
+  assert.ok(description !== undefined, '工具表缺少 task_query')
   for (const fragment of ['待你决定', '待确认', '失败丢失', '长时间没动静']) {
-    assert.ok(description.includes(fragment), `task_list 描述的收件箱口径缺少：${fragment}`)
+    assert.ok(description.includes(fragment), `task_query 描述的收件箱口径缺少：${fragment}`)
   }
-  assert.match(flowSkill(), /task_list\(\{ view: 'inbox' \}\)/, 'approval-flow 的通知处理缺少 inbox 入口')
-  assert.equal(renderCoordinatorPolicy({}).includes('inbox'), false, 'L1 不该再重抄 inbox 指引（落点是 task_list 描述 + 技能）')
+  assert.match(flowSkill(), /task_query\(\{ view: 'inbox' \}\)/, 'approval-flow 的通知处理缺少 inbox 入口')
+  assert.equal(renderCoordinatorPolicy({}).includes('inbox'), false, 'L1 不该再重抄 inbox 指引（落点是 task_query 描述 + 技能）')
 })
 
-test('文档口径：工具数一致（14 个），README 不再自带技术整表', () => {
+test('文档口径：工具数一致（10 个），README 不再自带技术整表', () => {
   for (const file of ['README.md', 'docs/ARCHITECTURE.md', 'docs/testing.md']) {
     const text = docText(file)
     for (const match of text.matchAll(/(\d+)\s*个(?:全局)?工具/g)) {
-      assert.equal(match[1], '14', `${file} 的工具数写成 ${match[1]}，实现是 14 个`)
+      assert.equal(match[1], '10', `${file} 的工具数写成 ${match[1]}，实现是 10 个`)
     }
     assert.doesNotMatch(text, /仍为\s*15|工具数\s*15/, `${file} 还写着 15 个工具`)
   }

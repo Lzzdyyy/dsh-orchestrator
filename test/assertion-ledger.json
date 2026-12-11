@@ -990,6 +990,46 @@
       },
       "replacements": [],
       "reason": "宿主无 schedule 时 saveAutomation 的 AUTOMATION_UNAVAILABLE 断言随端点删除（toggle 仍断言同一降级）。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/model-routes.test.ts",
+        "line": 1,
+        "count": 57,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "model_routes 工具按 P2 授权整体退役（路由查询改由 task_create.worker 的授权错误反馈）；该文件的五组路由/档位用例无对应外部行为，删除。"
+    },
+    {
+      "removed": {
+        "file": "test/roles/role-tool.test.ts",
+        "line": 1,
+        "count": 100,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "role_manage 工具按 P2 授权整体退役；角色表读写由面板与服务层保留，createRoleWriteGuard/listRoles/saveRoleTable 的行为由 test/roles/roles-ui.test.ts 覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/plugin/index.test.ts",
+        "line": 485,
+        "count": 5,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "role_manage 的 volatile 可见性用例改为「配置里的角色进入 L1 与 task_create」两条行为断言；工具保存路径随工具退役删除。"
+    },
+    {
+      "removed": {
+        "file": "test/config/config.test.ts",
+        "line": 259,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "worker 预设 deny 名单不再含 role_manage（工具已退役），对应断言删除；按 P2 授权登记。"
     }
   ]
 }

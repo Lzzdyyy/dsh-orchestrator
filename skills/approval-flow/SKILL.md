@@ -34,7 +34,7 @@ whenToUse: 子会话 blocked 报告里有多项待拍板要逐项问；要给计
 3. 问新任务：仅当「没有活跃任务、也没有待确认任务」时，用 ask_user_question 问「还有新任务吗」；用户明确说没有才静默；同一事件只问一次，用户不答不重复轰炸，也不许宣称「已全部完成」然后静默
 
 - 已批准的计划任务（plan_state=approved）：用户批准后立即 task_message 续派实现，不要只回一句确认；要调整或遇卡点就按拍板流程处理，不自己改范围。
-- 计划任务交付时看一眼 `plan-corrections`：task_status 显示本轮验收失败过、或计划前提被推翻，却没有这份修正记录，就 task_message 追问原会话补上；这是提示词约束，不拦交付。
+- 计划任务交付时看一眼 `plan-corrections`：task_query 显示本轮验收失败过、或计划前提被推翻，却没有这份修正记录，就 task_message 追问原会话补上；这是提示词约束，不拦交付。
 - 这是提示词约束（软门禁），不是执行层拦截；只汇报不推进时按本段纠正并继续。
 
 ## 通知怎么处理
@@ -43,5 +43,5 @@ whenToUse: 子会话 blocked 报告里有多项待拍板要逐项问；要给计
 - **done / delivered**：默认保持待确认、不要主动 task_message({ action: 'close' })；要改就 task_message 追问（复用同一个子会话）；不要问「任务能不能关闭」、不要催关闭；不确认就等超时自动完成。
 - **blocked / needs_auth**：按「一项一问」把待拍板项转给用户，答复后 task_message 续派原会话。
 - **失败（failed / orphaned）**：先看 error 与子会话工具失败记录，决定 retry 还是改派，不要原地等。
-- **待决定 / 失败 / 久无动静**：task_list({ view: 'inbox' }) 看收件箱；状态与冲突先 task_list / task_status。
+- **待决定 / 失败 / 久无动静**：task_query({ view: 'inbox' }) 看收件箱；状态与冲突先 task_query。
 - 没有通知、没有活跃任务就立即结束回合——不 sleep、不轮询、不阻塞等待。

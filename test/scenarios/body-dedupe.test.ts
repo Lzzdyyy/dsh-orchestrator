@@ -151,7 +151,7 @@ test('读侧：旧行（自带正文）原样可读，新行按 digest 从宿主
   const briefRow = rows.find(row => row.kind === 'brief')
   const briefResolved = await resolveMessageBody(fresh, briefRow, bodySource)
   assert.equal(briefResolved.source, 'derived'); assert.match(briefResolved.text, /^【任务引用】/)
-  assert.match(briefResolved.text, /task_detail/)
+  assert.match(briefResolved.text, /task_query/)
   // 旧行（P1 之前的行）：没有 meta.body 标记 → 原样返回 stored rendered，不查宿主、不降级。
   const legacy = { seq: 99, kind: 'report', rendered: '[done] 旧行的完整回报正文', at: 1, meta: null }
   const legacyResolved = await resolveMessageBody(fresh, legacy, bodySource)
@@ -168,7 +168,7 @@ test('读侧降级：宿主日志读不到 → 摘要 + unavailable，不抛错�
   db.prepare('UPDATE tasks SET session_id = ? WHERE id = ?').run('child-gone', task.id)
   const long = '正文'.repeat(500)
   setTaskLastMessage(db, task.id, captureLastMessage({ text: long, taskId: task.id, stopReason: 'completed' }))
-  const status = await callTool(tools, 'task_status', { task_id: task.id, include: 'full' })
+  const status = await callTool(tools, 'task_query', { view: 'status', task_id: task.id, include: 'full' })
   assert.match(status, /正文不可读：host-log-missing/); assert.match(status, /以下只是摘要/)
   assert.ok(!status.includes(long))
   const detail = await panel.detailBody(task.id)
