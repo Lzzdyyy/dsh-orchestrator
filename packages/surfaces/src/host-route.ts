@@ -56,67 +56,6 @@ export interface HostRouteContextSnapshot {
 /** `openMain` 的 panel 线回执（= `MainSessionOpenResult` 别名；HTTP 线只发三键）。 */
 export type HostRouteOpenMainResult = MainSessionOpenResult
 
-/** adopt 成功回执的 wire 形状（只发今天的键；key 集合由测试锁定）。 */
-export interface HostRouteAdoptResult {
-  ok: true
-  sessionId: string
-  previous: string | null
-  unchanged: boolean
-  added: boolean
-  promoted: boolean
-  evicted: string | null
-  ids: string[]
-  primary: string | null
-}
-
-/** drop 成功回执的 wire 形状（只发今天的键）。 */
-export interface HostRouteDropResult {
-  ok: true
-  sessionId: string
-  ids: string[]
-  primary: string | null
-  primaryChanged: boolean
-}
-
-/** `adoptSession` / `dropCoordinator` 的 wire 输出（协调者名单窄写口）。 */
-export type HostRouteCoordinatorResult = HostRouteAdoptResult | HostRouteDropResult
-
-/**
- * 角色端点成功回执（读投影 / 目录 / 整表保存共用；字段原样透传给客户端，key 集合由测试锁定）。
- * 必填只有 `ok`，具体字段由注入的角色服务决定。
- */
-export interface HostRouteRolesSuccess {
-  ok: true
-  count?: number
-  revision?: string
-  roles?: unknown
-  policy?: unknown
-  allowedRoutes?: unknown
-  writable?: boolean
-  reloadRequired?: boolean
-  applied?: string
-  note?: string
-  groups?: unknown
-}
-
-/** 角色端点失败回执（`RoleProblemDetail` 用 `message`，保存失败用 `error`；诊断字段原样透传）。 */
-export interface HostRouteRolesFailure {
-  ok: false
-  code: string
-  error?: string
-  message?: string
-  problems?: unknown
-  efforts?: string[]
-  providers?: string[]
-  models?: string[]
-}
-
-/** 角色端点回执（读/写/目录统一窄口）。 */
-export type HostRouteRolesResult = HostRouteRolesSuccess | HostRouteRolesFailure
-
-/** 角色端点处理函数（读、写、目录三个窄口同形；读口同步、写口异步）。 */
-export type HostRouteRolesHandler = (input: { sessionId?: string; roles?: unknown; revision?: unknown }) => HostRouteRolesResult | Promise<HostRouteRolesResult>
-
 /** 能力包面板（只暴露 host-route 用到的窄口；服务形状在 pack/panel.ts）。 */
 export interface HostRoutePackPanel {
   snapshot(): unknown
@@ -128,6 +67,9 @@ export interface HostRoutePackPanel {
   envCopy(id: string, ref: string): unknown
   envSet(id: string, ref: string, value: string, options?: { confirm?: unknown }): unknown
 }
+
+/** 角色端点处理函数（读、写、目录三个窄口同形；读口同步、写口异步；回执原样透传给客户端）。 */
+export type HostRouteRolesHandler = (input: { sessionId?: string; roles?: unknown; revision?: unknown }) => unknown | Promise<unknown>
 
 /** `createHostRoute` 的装配依赖。 */
 export interface HostRouteDeps {
@@ -217,7 +159,7 @@ const openResultToHttp = (
  * adopt 回执 → wire（只发今天的键）。先按 `change` 收窄；`created`/`dropped` 在 adopt 端点不可达，
  * 返回 undefined 由调用方转成失败回执，不伪造字段。
  */
-const coordinatorToAdoptWire = (result: MainSessionCoordinatorResult): HostRouteAdoptResult | undefined => {
+const coordinatorToAdoptWire = (result: MainSessionCoordinatorResult) => {
   if (result.ok !== true) return undefined
   switch (result.change) {
     case 'unchanged':
@@ -253,17 +195,11 @@ const coordinatorToAdoptWire = (result: MainSessionCoordinatorResult): HostRoute
 }
 
 /** 协调者窄写口（adopt / drop 同形）：都能未装配、空 id、抛错。 */
-type CoordinatorWriter = (input: { sessionId: string }) => Promise<MainSessionCoordinatorResult | null | undefined>
-
-/**
- * adopt-session / drop-coordinator 共用的路由壳：未装配 500、空 id 409、抛错 500、
- * 成功走各自的 wire 投影，失败按稳定 code 映射 HTTP。两个端点的差异只有错误码与 wire 形状。
- */
 const coordinatorWrite = async (
-  handler: CoordinatorWriter | undefined,
+  handler: ((input: { sessionId: string }) => Promise<MainSessionCoordinatorResult | null | undefined>) | undefined,
   body: Record<string, unknown>,
   codes: { unavailable: string; noSession: string; failed: string },
-  wire: (result: MainSessionCoordinatorResult) => HostRouteCoordinatorResult | undefined,
+  wire: (result: MainSessionCoordinatorResult) => unknown,
 ): Promise<Response> => {
   if (typeof handler !== 'function') return json(panelFailure(codes.unavailable), 500)
   const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
@@ -281,7 +217,7 @@ const coordinatorWrite = async (
 }
 
 /** drop 回执 → wire（只发今天的键）；其余成员在 drop 端点不可达。 */
-const coordinatorToDropWire = (result: MainSessionCoordinatorResult): HostRouteDropResult | undefined => {
+const coordinatorToDropWire = (result: MainSessionCoordinatorResult) => {
   if (result.ok !== true) return undefined
   switch (result.change) {
     case 'dropped':
