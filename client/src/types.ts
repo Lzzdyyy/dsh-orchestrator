@@ -7,7 +7,7 @@
  *
  * 状态枚举与服务端同源：`TaskStatus` 直接取自 `src/status-facts.ts`（不复制方言）。
  */
-import type { TaskStatus } from '../../src/status-facts.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 
 /** 一条验收检查的声明（task_create.checks）。 */
 export interface CheckSpec { name?: string; command?: unknown; [key: string]: unknown }

@@ -2,13 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { collectWorkspaceArtifacts, appendMissingArtifacts, changedEventsOf } from '../../src/artifact/collect.ts'
+import { collectWorkspaceArtifacts, appendMissingArtifacts, changedEventsOf } from '../../packages/runtime/src/artifact/collect.ts'
 import { tempDir } from '../helpers.ts'
 
-const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
-  assert.ok(value, message)
-  return value
-}
+const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
 
 const sessionWith = (events: unknown[]) => ({ id: 'c-1', ownEvents: () => events })
 const changeEvent = (seq: number) => ({ type: 'workspace/changes', seq, data: { turn: 1 } })
@@ -43,12 +40,11 @@ test('collectWorkspaceArtifacts：跨回合汇总、相对路径按摘要 cwd �
 })
 
 test('collectWorkspaceArtifacts：无事件 / 无服务 / 摘要已释放都返回空，不抛错', () => {
-  assert.deepEqual(collectWorkspaceArtifacts({ session: sessionWith([]), workspaceChanges: { summary: () => undefined } }),
-    { artifacts: [], turns: 0, omitted: 0 })
-  assert.deepEqual(collectWorkspaceArtifacts({ session: sessionWith([changeEvent(1)]) }),
-    { artifacts: [], turns: 0, omitted: 0 })
-  assert.deepEqual(collectWorkspaceArtifacts({ session: undefined, workspaceChanges: { summary: () => ({ files: [] }) } }),
-    { artifacts: [], turns: 0, omitted: 0 })
+  for (const input of [
+    { session: sessionWith([]), workspaceChanges: { summary: () => undefined } },
+    { session: sessionWith([changeEvent(1)]) },
+    { session: undefined, workspaceChanges: { summary: () => ({ files: [] }) } },
+  ]) assert.deepEqual(collectWorkspaceArtifacts(input), { artifacts: [], turns: 0, omitted: 0 })
 })
 
 test('collectWorkspaceArtifacts：超过上限截断并报告 omitted；cwd 缺失时保留绝对路径', () => {

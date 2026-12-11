@@ -14,28 +14,24 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   deliverableOf, isInside, isRegisteredArtifact, registeredArtifacts, registeredMatch,
-} from '../../src/artifact/location.ts'
-import { MAX_FILE_BYTES, readWorkspaceFile, renderWorkspaceRead } from '../../src/read-workspace.ts'
-import type { DirectoryReadResult, ReadFailure, TextReadResult, WorkspaceReadResult } from '../../src/read-workspace.ts'
-import { createTools } from '../../src/tools.ts'
-import type { ToolDefinition } from '../../src/tool-kit.ts'
-import { createQueue } from '../../src/queue.ts'
-import type { QueueDispatcher } from '../../src/queue.ts'
-import { createTask as createTaskUnchecked, openLedger, setTaskArtifacts, transition as transitionUnchecked } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
+} from '../../packages/runtime/src/artifact/location.ts'
+import { MAX_FILE_BYTES, readWorkspaceFile, renderWorkspaceRead } from '../../packages/surfaces/src/read-workspace.ts'
+import type { DirectoryReadResult, ReadFailure, TextReadResult, WorkspaceReadResult } from '../../packages/surfaces/src/read-workspace.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
+import type { QueueDispatcher } from '../../packages/runtime/src/queue.ts'
+import { createTask as createTaskUnchecked, openLedger, setTaskArtifacts, transition as transitionUnchecked } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import type { DatabaseSync as DatabaseSyncType } from 'node:sqlite'
 import { asConfig, asDispatcher, canCreateFileSymlink, sampleBrief, SYMLINK_SKIP_REASON, tempDir } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSyncType, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
-const transition = (db: DatabaseSyncType, id: string, to: TaskStatus, patch?: TransitionPatch): Task =>
-  transitionUnchecked(db, id, to, patch)!
+const transition = (db: DatabaseSyncType, id: string, to: TaskStatus, patch?: TransitionPatch): Task => transitionUnchecked(db, id, to, patch)!
 
-const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
-  assert.ok(value, message)
-  return value
-}
+const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
 
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
@@ -88,11 +84,7 @@ function locationFixture() {
   return { workspace, target, secretDir }
 }
 
-interface TaskRowFixture {
-  id: string
-  artifacts: Array<{ path: string, label?: string }>
-  ref?: string
-}
+interface TaskRowFixture { id: string; artifacts: Array<{ path: string, label?: string }>; ref?: string }
 
 const taskRow = (id: string, artifacts: TaskRowFixture['artifacts'], ref: string | undefined = undefined): TaskRowFixture =>
   ({ id, artifacts, ...(ref === undefined ? {} : { ref }) })
@@ -106,11 +98,12 @@ const taskRow = (id: string, artifacts: TaskRowFixture['artifacts'], ref: string
 const isOversizeRejection = (read: WorkspaceReadResult | undefined): boolean =>
   read?.ok === false && /文件过大/.test(read.error ?? '')
 
-test('已登记产物可读：target 目录下（工作区外）的文件按真实路径放行', () => {
+test('读取面：已登记可读、未登记仍拒、工作区优先 via、已登记缺失报不存在', () => {
   const { workspace, target } = locationFixture()
-  const registered = registeredArtifacts([taskRow('t-1', [{ path: join(target, 'reports', 'preference-mechanism-plan.md') }], 'tk-000001')])
-  const read = textOf(readWorkspaceFile({ root: workspace, path: join(target, 'reports', 'preference-mechanism-plan.md'), registered }))
-  assert.equal(read.ok, true)
+  const plan = join(target, 'reports', 'preference-mechanism-plan.md')
+  const registered = registeredArtifacts([taskRow('t-1', [{ path: plan }], 'tk-000001')])
+  const read = textOf(readWorkspaceFile({ root: workspace, path: plan, registered }))
+  // 已登记产物可读：target 目录下（工作区外）的文件按真实路径放行。
   assert.equal(read.via, 'registered')
   assert.equal(foundOf(read.artifact).taskId, 't-1')
   assert.match(read.text, /偏好机制方案/)
@@ -119,20 +112,38 @@ test('已登记产物可读：target 目录下（工作区外）的文件按真�
   // 版本 B：归属只写任务引用（tk-），不写裸编号。
   assert.match(renderWorkspaceRead(read), /任务 tk-000001 登记/)
   assert.doesNotMatch(renderWorkspaceRead(read), /\bt-1\b/)
-})
-
-test('未登记的同一目录文件仍被拒：登记表不放宽目录', () => {
-  const { workspace, target } = locationFixture()
-  const registered = registeredArtifacts([taskRow('t-1', [{ path: join(target, 'reports', 'preference-mechanism-plan.md') }])])
+  // 未登记的同一目录文件仍被拒：登记表不放宽目录。
   const denied = failureOf(readWorkspaceFile({ root: workspace, path: join(target, 'reports', 'unregistered.md'), registered }))
   assert.equal(denied.ok, false)
   assert.match(denied.error, /越界被拒绝/)
   assert.match(denied.error, /已登记的产物/)
   assert.doesNotMatch(denied.error, /没登记过的文件/)
   // 没有登记表（旧调用方式）时行为与 0.19.x 一致：仍然拒绝。
-  const legacy = failureOf(readWorkspaceFile({ root: workspace, path: join(target, 'reports', 'preference-mechanism-plan.md') }))
+  const legacy = failureOf(readWorkspaceFile({ root: workspace, path: plan }))
   assert.equal(legacy.ok, false)
   assert.match(legacy.error, /越界被拒绝/)
+  // 工作区包含性优先：工作区内的路径仍标 via:workspace（原行为不变）。
+  const inside = textOf(readWorkspaceFile({ root: workspace, path: 'reports/plan.md', registered }))
+  assert.equal(inside.via, 'workspace')
+  assert.match(renderWorkspaceRead(inside), /【工作区文件】/)
+  // 工作区内的路径不需要登记表也照样可读。
+  assert.equal(readWorkspaceFile({ root: workspace, path: 'reports/plan.md' }).ok, true)
+  // 已登记但已缺失的产物：报「不存在」，不报越界（避免误导）。
+  const gone = join(target, 'reports', 'gone.md')
+  // 台账里登记过、文件后来被删：不可读（不进 files），但登记表记住它曾登记过。
+  const goneRegistered = registeredArtifacts([taskRow('t-1', [{ path: gone }])])
+  assert.equal(goneRegistered.files.size, 0)
+  assert.equal(goneRegistered.missing.size, 1)
+  // 关键：文案说「不存在 + 已登记但被删」，而不是「越界（未登记）」——后者会让模型以为权限不够。
+  const missing = failureOf(readWorkspaceFile({ root: workspace, path: gone, registered: goneRegistered }))
+  assert.match(missing.error, /不存在/)
+  assert.match(missing.error, /已登记/)
+  assert.doesNotMatch(missing.error, /越界被拒绝/)
+  // 从没登记过的工作区外缺失路径 → 越界（这是真的越界，不是产物被删）。
+  const outside = failureOf(readWorkspaceFile({ root: workspace, path: join(target, 'reports', 'never.md'), registered: goneRegistered }))
+  assert.match(outside.error, /越界被拒绝/)
+  // 工作区内缺失 → 不存在。
+  assert.match(failureOf(readWorkspaceFile({ root: workspace, path: 'reports/nope.md', registered })).error, /不存在/)
 })
 
 test('登记表里的符号链接仍被拒：不放行真实路径，也不放行链接本身', t => {
@@ -153,7 +164,6 @@ test('登记表里的符号链接仍被拒：不放行真实路径，也不放�
   symlinkSync(join(target, 'reports', 'preference-mechanism-plan.md'), inside)
   const withFile = registeredArtifacts([taskRow('t-1', [{ path: join(target, 'reports', 'preference-mechanism-plan.md') }])])
   const ok = textOf(readWorkspaceFile({ root: workspace, path: inside, registered: withFile }))
-  assert.equal(ok.ok, true)
   assert.match(ok.text, /偏好机制方案/)
 })
 
@@ -161,13 +171,10 @@ test('已登记目录放开子树（产物可以是目录），未登记目录�
   const { workspace, target } = locationFixture()
   const registered = registeredArtifacts([taskRow('t-1', [{ path: join(target, 'diag') }])])
   const ok = textOf(readWorkspaceFile({ root: workspace, path: join(target, 'diag', 'snap.json'), registered }))
-  assert.equal(ok.ok, true)
   assert.equal(ok.via, 'registered')
   assert.equal(foundOf(ok.artifact).viaDir, realpathSync(join(target, 'diag')))
   // 目录本身也能读（列一层条目），且条目标签是「已登记产物目录」。
   const listed = dirOf(readWorkspaceFile({ root: workspace, path: join(target, 'diag'), registered }))
-  assert.equal(listed.ok, true)
-  assert.equal(listed.kind, 'directory')
   assert.match(renderWorkspaceRead(listed), /【已登记产物目录】/)
   // 尾段要给目录里造一条指向未登记的链接：环境不支持文件链接时只跳过这一段（前面的断言已跑过），
   // 不把整条用例判失败，也不假装验过。
@@ -182,38 +189,12 @@ test('已登记目录放开子树（产物可以是目录），未登记目录�
   assert.equal(readWorkspaceFile({ root: workspace, path: join(target, 'diag', 'link-out.txt'), registered }).ok, false)
 })
 
-test('工作区包含性优先：工作区内的路径仍标 via:workspace（原行为不变）', () => {
-  const { workspace, target } = locationFixture()
-  const registered = registeredArtifacts([taskRow('t-1', [{ path: join(target, 'reports', 'preference-mechanism-plan.md') }])])
-  const read = textOf(readWorkspaceFile({ root: workspace, path: 'reports/plan.md', registered }))
-  assert.equal(read.ok, true)
-  assert.equal(read.via, 'workspace')
-  assert.match(renderWorkspaceRead(read), /【工作区文件】/)
-  // 工作区内的路径不需要登记表也照样可读。
-  assert.equal(readWorkspaceFile({ root: workspace, path: 'reports/plan.md' }).ok, true)
-})
-
-test('已登记但已缺失的产物：报「不存在」，不报越界（避免误导）', () => {
-  const { workspace, target } = locationFixture()
-  const gone = join(target, 'reports', 'gone.md')
-  // 台账里登记过、文件后来被删：不可读（不进 files），但登记表记住它曾登记过。
-  const registered = registeredArtifacts([taskRow('t-1', [{ path: gone }])])
-  assert.equal(registered.files.size, 0)
-  assert.equal(registered.missing.size, 1)
-  const denied = failureOf(readWorkspaceFile({ root: workspace, path: gone, registered }))
-  assert.equal(denied.ok, false)
-  // 关键：文案说「不存在 + 已登记但被删」，而不是「越界（未登记）」——后者会让模型以为权限不够。
-  assert.match(denied.error, /不存在/)
-  assert.match(denied.error, /已登记/)
-  assert.doesNotMatch(denied.error, /越界被拒绝/)
-  // 从没登记过的工作区外缺失路径 → 越界（这是真的越界，不是产物被删）。
-  const outside = failureOf(readWorkspaceFile({ root: workspace, path: join(target, 'reports', 'never.md'), registered }))
-  assert.match(outside.error, /越界被拒绝/)
-  // 工作区内缺失 → 不存在。
-  assert.match(failureOf(readWorkspaceFile({ root: workspace, path: 'reports/nope.md', registered })).error, /不存在/)
-})
-
-test('registeredMatch / isRegisteredArtifact：文件命中自己、目录命中子树、其余不命中', () => {
+test('路径判定：登记命中、deliverableOf 类型、isInside 包含性', t => {
+  // isInside：等值算在内，父目录/前缀相似目录不算。
+  assert.equal(isInside('/a/b', '/a/b'), true)
+  assert.equal(isInside('/a/b', '/a/b/c'), true)
+  assert.equal(isInside('/a/b', '/a/bc'), false)
+  assert.equal(isInside('/a/b', '/a'), false)
   const { target } = locationFixture()
   const file = join(target, 'reports', 'preference-mechanism-plan.md')
   const registered = registeredArtifacts([taskRow('t-9', [{ path: file, label: '方案' }], 'tk-000009')])
@@ -224,11 +205,7 @@ test('registeredMatch / isRegisteredArtifact：文件命中自己、目录命中
   // 非绝对路径的登记项一律忽略（台账里历史行可能是相对路径）。
   const relative = registeredArtifacts([taskRow('t-2', [{ path: 'reports/x.md' }])])
   assert.equal(relative.files.size, 0)
-})
-
-test('deliverableOf：present 的类型判定（普通文件/目录/链接/缺失/相对路径）', t => {
-  const { target } = locationFixture()
-  const file = join(target, 'reports', 'preference-mechanism-plan.md')
+  // deliverableOf：present 的类型判定（普通文件/目录/链接/缺失/相对路径）。
   assert.equal(deliverableOf(file), 'file')
   assert.equal(deliverableOf(join(target, 'reports')), 'directory')
   assert.equal(deliverableOf(join(target, 'reports', 'nope.md')), 'missing')
@@ -239,13 +216,6 @@ test('deliverableOf：present 的类型判定（普通文件/目录/链接/缺�
   const link = join(target, 'reports', 'link-deliver.md')
   symlinkSync(file, link)
   assert.equal(deliverableOf(link), 'symlink')
-})
-
-test('isInside：等值算在内，父目录/前缀相似目录不算', () => {
-  assert.equal(isInside('/a/b', '/a/b'), true)
-  assert.equal(isInside('/a/b', '/a/b/c'), true)
-  assert.equal(isInside('/a/b', '/a/bc'), false)
-  assert.equal(isInside('/a/b', '/a'), false)
 })
 
 // ---- 工具层：台账登记 → read_workspace 可读（端到端） ----
@@ -274,7 +244,6 @@ test('read_workspace 能读台账登记过的 target 产物（端到端），审
   const task = createTask(db, { brief: sampleBrief({ title: '规划偏好机制' }), coordinatorSession: 's-1', targetDir: target })
   transition(db, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
   setTaskArtifacts(db, task.id, [{ path: artifact, label: '方案' }])
-
   const text = await tools.read_workspace.execute({ path: artifact }, { agent: { id: 's-1' } })
   assert.match(String(text), /【已登记产物文件】/)
   assert.match(String(text), /偏好机制方案/)
@@ -285,7 +254,6 @@ test('read_workspace 能读台账登记过的 target 产物（端到端），审
   assert.equal(detail.artifactTaskId, task.id)
   // 审计日志不记正文。
   assert.equal(JSON.stringify(detail).includes('偏好机制方案'), false)
-
   // 同一目录里没登记的文件仍然被拒，且写审计日志。
   const denied = await tools.read_workspace.execute({ path: join(target, 'reports', 'unregistered.md') }, { agent: { id: 's-1' } })
   assert.match(String(denied), /读取失败/)
@@ -294,18 +262,14 @@ test('read_workspace 能读台账登记过的 target 产物（端到端），审
   db.close()
 })
 
-test('存量产物兼容：登记表为空时工作区路径照旧、target 路径照旧被拒（不静默放宽）', async () => {
+test('存量产物兼容与工具描述：登记表为空时行为照旧，描述不再声称 reports/', async () => {
   const { db, tools, target } = await toolFixture()
+  // 登记表为空时工作区路径照旧、target 路径照旧被拒（不静默放宽）。
   assert.match(String(await tools.read_workspace.execute({ path: 'reports/plan.md' }, { agent: { id: 's-1' } })), /工作区里的计划/)
   assert.match(
     String(await tools.read_workspace.execute({ path: join(target, 'reports', 'preference-mechanism-plan.md') }, { agent: { id: 's-1' } })),
     /越界被拒绝/,
   )
-  db.close()
-})
-
-test('工具描述不再声称「子会话产物常落在工作区 reports/」', async () => {
-  const { db, tools } = await toolFixture()
   const description = tools.read_workspace.description
   assert.doesNotMatch(description, /常落在 reports/)
   assert.match(description, /已登记产物/)
@@ -327,7 +291,6 @@ test('已登记的超大产物：按体积拒绝，不判成读取面缺口（�
   // 同一登记项、同一路径，只是变小到上限内 → 立刻可读（证明拒绝的是体积，不是读取面）。
   writeFileSync(big, '{"ok":true}\n', 'utf8')
   const read = textOf(readWorkspaceFile({ root: workspace, path: big, registered }))
-  assert.equal(read.ok, true)
   assert.equal(read.via, 'registered')
   assert.match(read.text, /"ok":true/)
 })
@@ -356,24 +319,15 @@ test('存量台账抽样：已登记产物要么可读、要么只按体积拒�
       if (typeof item?.path !== 'string' || !existsSync(item.path)) continue
       total += 1
       const read = readWorkspaceFile({ root: workspace, path: item.path, registered })
-      if (read.ok === true) {
-        readable += 1
-        continue
-      }
+      if (read.ok === true) { readable += 1; continue }
       const size = statSync(item.path).size
-      if (size > MAX_FILE_BYTES && isOversizeRejection(read)) {
-        oversized += 1
-        continue
-      }
+      if (size > MAX_FILE_BYTES && isOversizeRejection(read)) { oversized += 1; continue }
       unexpected.push(`${task.id}｜${item.path}（${size} 字节）｜${read.error}`)
     }
   }
   if (total === 0) return
-  assert.deepEqual(
-    unexpected,
-    [],
-    `存量产物应可读、或仅按体积拒绝（可读 ${readable}/${total}，体积拒 ${oversized}）`,
-  )
+  assert.deepEqual(unexpected, [],
+    `存量产物应可读、或仅按体积拒绝（可读 ${readable}/${total}，体积拒 ${oversized}）`)
   // 体积拒只可能是「内容太大」，不是「读取面被收窄」：越界/未登记一条都不许有。
   assert.equal(readable + oversized, total)
 })

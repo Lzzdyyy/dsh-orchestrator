@@ -35,8 +35,8 @@
 // `$DSH_HOME/state/orchestrator/logs/orchestrator-*.jsonl`（复用 src/log.ts），真机可查。
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createLogger } from './src/log.ts'
-import type { Logger } from './src/log.ts'
+import { createLogger } from './packages/kernel/src/log.ts'
+import type { Logger } from './packages/kernel/src/log.ts'
 
 export const name = 'dsh-orchestrator-preset-tools'
 export const inject: string[] = ['tools']

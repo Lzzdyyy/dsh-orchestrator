@@ -3,18 +3,18 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { getTask, transition } from '../src/ledger.ts'
-import type { Task } from '../src/ledger.ts'
-import { createSettlementReporter } from '../src/settlement.ts'
-import type { SettlementNotifier, SettlementReportResult } from '../src/settlement.ts'
-import { assertNever } from '../src/result.ts'
-import { createArtifactDelivery } from '../src/artifact/delivery.ts'
-import type { WorkspaceChangesService } from '../src/artifact/collect.ts'
-import { canTransition } from '../src/state.ts'
-import type { TaskStatus } from '../src/status-facts.ts'
-import type { BriefSnapshot } from '../src/ledger/tasks.ts'
-import type { ConfigShape } from '../src/config.ts'
-import type { Dispatcher } from '../src/dispatch.ts'
+import { getTask, transition } from '../packages/runtime/src/ledger.ts'
+import type { Task } from '../packages/runtime/src/ledger.ts'
+import { createSettlementReporter } from '../packages/runtime/src/settlement.ts'
+import type { SettlementNotifier, SettlementReportResult } from '../packages/runtime/src/settlement.ts'
+import { assertNever } from '../packages/kernel/src/result.ts'
+import { createArtifactDelivery } from '../packages/runtime/src/artifact/delivery.ts'
+import type { WorkspaceChangesService } from '../packages/runtime/src/artifact/collect.ts'
+import { canTransition } from '../packages/kernel/src/state.ts'
+import type { TaskStatus } from '../packages/kernel/src/status-facts.ts'
+import type { BriefSnapshot } from '../packages/runtime/src/ledger/tasks.ts'
+import type { ConfigShape } from '../packages/surfaces/src/config.ts'
+import type { Dispatcher } from '../packages/runtime/src/dispatch.ts'
 
 /**
  * 测试替身只实现被用到的窄面，而装配契约收完整类型：集中在这里做一次显式收窄。
@@ -158,10 +158,12 @@ export function clientModuleSource(name: string): string {
   return files.map(file => readFileSync(new URL(file, base), 'utf8')).join('\n')
 }
 
-/** 服务端源码全文（`src/**`）：字段口径这类「整个服务端」的源码断言用它（拆文件后仍成立）。 */
+/** 服务端源码全文（三个 `packages/<包>/src`）：字段口径这类「整个服务端」的源码断言用它（拆包/拆文件后仍成立）。 */
 export function serverSource(): string {
-  const base = new URL('../src/', import.meta.url)
-  return sourceFilesOf(base, ['.js', '.ts']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
+  return ['packages/kernel/src', 'packages/runtime/src', 'packages/surfaces/src'].flatMap(root => {
+    const base = new URL(`../${root}/`, import.meta.url)
+    return sourceFilesOf(base, ['.js', '.ts']).map(name => readFileSync(new URL(name, base), 'utf8'))
+  }).join('\n')
 }
 
 /** 客户端样式全文（`client/src` 下所有 `.css`）：样式规则断言用它（CSS 拆文件后仍成立）。 */
@@ -170,9 +172,13 @@ export function clientStyles(): string {
   return sourceFilesOf(base, ['.css']).map(name => readFileSync(new URL(name, base), 'utf8')).join('\n')
 }
 
-/** 插件装配源码全文（`index.js` + `src/**`）：注册/装配类断言用它（拆 `index.js` 后仍成立）。 */
+/** 插件装配源码全文（`index.ts` + `entry/**` + `src/**`）：注册/装配类断言用它（拆 `index.ts` 后仍成立）。 */
 export function pluginSource(): string {
-  return `${readFileSync(new URL('../index.ts', import.meta.url), 'utf8')}\n${serverSource()}`
+  const entryBase = new URL('../entry/', import.meta.url)
+  const entry = sourceFilesOf(entryBase, ['.ts'])
+    .map(name => readFileSync(new URL(name, entryBase), 'utf8'))
+    .join('\n')
+  return `${readFileSync(new URL('../index.ts', import.meta.url), 'utf8')}\n${entry}\n${serverSource()}`
 }
 
 /**

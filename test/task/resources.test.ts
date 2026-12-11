@@ -1,36 +1,21 @@
-// 任务资源事实源与统一释放计划（src/task/resources.ts + src/task/commit.ts）。
+// 任务资源事实源与统一释放计划（task/resources.ts + task/commit.ts）。
 //
-// 这两层只回答两个问题：
-//   1. 这个任务此刻**可能占着**哪些资源？（heldResources，纯读台账字段）
-//   2. 迁到目标状态后，**按策略**该对哪些资源做什么？（planRelease，纯函数）
-// 真正碰资源的是 applyReleasePlan：端口一个个执行、单个失败不阻断其余。
+// 这两层只回答两个问题：1) 这个任务此刻**可能占着**哪些资源？（heldResources，纯读台账字段）2) 迁到目标状态后，**按策略**该对哪些资源做什么？（planRelease，纯函数）真正碰资源的是 applyReleasePlan：端口一个个执行、单个失败不阻断其余。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {
-  heldResources, planRelease, resourceAction, sessionIdOf,
-} from '../../src/task/resources.ts'
-import type { ReleaseOp, ResourceAction, ResourceKind, ResourceTask } from '../../src/task/resources.ts'
-import { applyReleasePlan, convergeReleaseResources } from '../../src/task/commit.ts'
-import type { Task } from '../../src/ledger.ts'
-
+import { heldResources, planRelease, resourceAction, sessionIdOf } from '../../packages/runtime/src/task/resources.ts'
+import type { ReleaseOp, ResourceAction, ResourceKind, ResourceTask } from '../../packages/runtime/src/task/resources.ts'
+import { applyReleasePlan, convergeReleaseResources } from '../../packages/runtime/src/task/commit.ts'
+import type { Task } from '../../packages/runtime/src/ledger.ts'
 type ResourceTaskFixture = ResourceTask & { status?: string; worktree_path?: string | null }
-
 const task = (overrides: Partial<ResourceTaskFixture> = {}): ResourceTaskFixture => ({
-  id: 't-1',
-  status: 'running',
-  session_id: 'c-1',
-  target: 'c-1',
-  goal_state: { phase: 'active' },
-  worktree_state: 'created',
-  worktree_path: '/repo/.agents/worktrees/t-1',
-  ...overrides,
+  id: 't-1', status: 'running', session_id: 'c-1', target: 'c-1', goal_state: { phase: 'active' },
+  worktree_state: 'created', worktree_path: '/repo/.agents/worktrees/t-1', ...overrides,
 })
-
 // convergeReleaseResources 的入参契约是完整 Task 行；这里只造它真正读的字段，用局部断言收窄。
 const asTask = (value: object): Task => value as Task
 // 未知状态用例刻意传 undefined：类型层只收 string，这里放宽入口复现运行时的 keep 行为。
 const resourceActionLoose = resourceAction as (kind: ResourceKind, status: string | undefined) => ResourceAction
-
 const kindsOf = (plan: readonly ReleaseOp[]): string[] => plan.map(op => `${op.kind}:${op.action}`)
 
 test('释放策略：交付只放写根；真终态按 done/其它收口 goal 并清理占位与检出', () => {
@@ -55,13 +40,10 @@ test('heldResources：没有子会话的任务只可能占着写占位', () => {
     writeHold: true, writeRoots: false, goal: false, checkout: false,
   })
   // 有会话：写根 / goal 可能在；检出只在 liveCheckout 状态算占着。
-  assert.deepEqual(heldResources(task()), {
-    writeHold: true, writeRoots: true, goal: true, checkout: true,
-  })
+  assert.deepEqual(heldResources(task()), { writeHold: true, writeRoots: true, goal: true, checkout: true })
   assert.equal(heldResources(task({ worktree_state: 'cleaned' })).checkout, false, '已清理的检出不算还占着')
   assert.equal(heldResources(task({ status: 'waiting_dep', session_id: null, target: undefined, goal_state: null })).goal, false)
-  // 队列位不算释放计划的一部分：内存队列由 queue.js 自己在派发/停止时 remove（重启即空），
-  // 计划只放跨进程仍可能占着的资源。
+  // 队列位不算释放计划的一部分：内存队列由 queue.ts 自己在派发/停止时 remove（重启即空）。
   assert.deepEqual(kindsOf(planRelease(task({ status: 'pending', session_id: null, target: null, goal_state: null }), 'cancelled')), [
     'writeHold:release', 'checkout:cleanup',
   ])
@@ -82,7 +64,6 @@ test('applyReleasePlan：逐项执行，单个端口抛错不阻断后续释放'
     goal: (op: ReleaseOp) => called.push(`goal:${op.action}`),
     checkout: () => called.push('checkout'),
   }, { onError: (error, op) => failures.push(`${op.kind}:${error instanceof Error ? error.message : String(error)}`) })
-
   assert.deepEqual(called, ['hold', 'goal:clear', 'checkout'], '写根失败后仍要继续收口 goal 与清理检出')
   assert.deepEqual(failures, ['writeRoots:写根释放炸了'])
   assert.deepEqual(results.map(result => `${result.kind}:${result.outcome}`), [
@@ -110,14 +91,11 @@ test('convergeReleaseResources：只补放终态里仍持有的 goal / 检出（
     ],
     ports,
   })
-
   assert.deepEqual(calls, ['a:goal:clear', 'a:checkout', 'd:goal:complete', 'd:checkout'])
   assert.deepEqual(reports.map(report => report.taskId), ['a', 'd'])
 })
 
 test('resourceAction：未知状态一律 keep，策略不猜', () => {
-  assert.equal(resourceAction('goal', 'weird'), 'keep')
-  assert.equal(resourceActionLoose('goal', undefined), 'keep')
-  assert.equal(resourceAction('checkout', 'delivered'), 'keep')
-  assert.equal(resourceAction('goal', 'done'), 'complete')
+  assert.equal(resourceAction('goal', 'weird'), 'keep'); assert.equal(resourceActionLoose('goal', undefined), 'keep')
+  assert.equal(resourceAction('checkout', 'delivered'), 'keep'); assert.equal(resourceAction('goal', 'done'), 'complete')
 })

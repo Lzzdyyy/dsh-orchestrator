@@ -4,40 +4,32 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, addMessage, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, recentMessages, transition as transitionUnchecked,
-} from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import {
-  CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered, closeReasonLabel, createDeliveredSweeper,
-  findExpiredDelivered,
-} from '../../src/delivered.ts'
-import { __resetHolds, acquireWriteHold, releaseWriteHold } from '../../src/write/hold.ts'
+  CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered, closeReasonLabel, createDeliveredSweeper, findExpiredDelivered,
+} from '../../packages/runtime/src/delivered.ts'
+import { __resetHolds, acquireWriteHold, releaseWriteHold } from '../../packages/runtime/src/write/hold.ts'
 import type { PanelTask } from '../../client/src/types.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
-
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: TransitionPatch): Task => transitionUnchecked(db, id, to, patch)!
-
 /** `.find()`/`.get()` 的结果断言存在（测试里「查不到」本身就是失败）。 */
 const foundOf = <T>(value: T | undefined, message = '期望值应存在'): T => {
   assert.ok(value, message)
   return value
 }
-
 type ResourceCall = [kind: string, id?: string | null]
-
 /** 面板纯函数只读 status；局部断言拿到 PanelTask 形状（其余字段与这些判据无关）。 */
 const panelTask = (status: string): PanelTask => ({ status } as PanelTask)
-
 const MINUTE = 60_000
-
 interface DeliveredTaskOptions {
   at?: number
   title?: string
 }
-
 /** 建一条 running 任务再推到 delivered（delivered_at 由 transition 写入）。 */
 const deliveredTask = async (db: DatabaseSync, { at = Date.now(), title = '交付' }: DeliveredTaskOptions = {}): Promise<Task> => {
   const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1' })
@@ -47,7 +39,6 @@ const deliveredTask = async (db: DatabaseSync, { at = Date.now(), title = '交�
   if (at !== undefined) db.prepare('UPDATE tasks SET delivered_at = ? WHERE id = ?').run(at, task.id)
   return getTask(db, task.id)
 }
-
 test('findExpiredDelivered：只挑 delivered 且 delivered_at 早于阈值的任务', async () => {
   const db = await openLedger(tempDir())
   const now = 10_000 * MINUTE
@@ -68,15 +59,12 @@ test('findExpiredDelivered：只挑 delivered 且 delivered_at 早于阈值的�
   assert.ok(!idsOf(findExpiredDelivered({ db, now })).includes(fresh.id))
   db.close()
 })
-
 test('closeDelivered：delivered → done，写审计消息并释放占位/写根、收口 goal、清理检出、补位', async () => {
   const db = await openLedger(tempDir())
   const task = await deliveredTask(db)
   const calls: ResourceCall[] = []
   const outcome = closeDelivered({
-    db,
-    taskId: task.id,
-    reason: CLOSE_REASONS.coordinator,
+    db, taskId: task.id, reason: CLOSE_REASONS.coordinator,
     releaseSession: id => calls.push(['release', id]),
     completeGoal: closed => calls.push(['goal', closed.id]),
     releaseWriteHold: id => calls.push(['hold', id]),
@@ -99,11 +87,9 @@ test('closeDelivered：delivered → done，写审计消息并释放占位/写�
   const closeRow = foundOf(recentMessages(db, task.id, 1)[0])
   assert.equal(closeRow.kind, 'close')
   assert.match(closeRow.rendered, /协调者确认：已完成/)
-  // P2-3 交接契约：审计消息带上确认人（by 未传时按原因推断为 coordinator）。
   assert.deepEqual(closeRow.meta, { closeReason: 'coordinator', status: 'done', acceptedBy: 'coordinator' })
   db.close()
 })
-
 test('closeDelivered：链式自动放行（by=chain）落 close_reason=chain、accepted_by=chain、accepted_kind=delivery', async () => {
   const db = await openLedger(tempDir())
   const task = await deliveredTask(db)
@@ -124,7 +110,6 @@ test('closeDelivered：链式自动放行（by=chain）落 close_reason=chain、
   assert.equal(getTask(db, task.id).accepted_at, closed.accepted_at)
   db.close()
 })
-
 test('closeDelivered：幂等与门控（done 重复确认、其它状态拒绝）', async () => {
   const db = await openLedger(tempDir())
   const task = await deliveredTask(db)
@@ -134,7 +119,6 @@ test('closeDelivered：幂等与门控（done 重复确认、其它状态拒绝�
   assert.equal(again.already, true)
   // 只写了一条 close 消息，不重复落库。
   assert.equal(recentMessages(db, task.id, 10).filter(row => row.kind === 'close').length, 1)
-
   const running = createTask(db, { brief: sampleBrief({ title: '在跑' }), coordinatorSession: 's-1' })
   transition(db, running.id, 'running', { sessionId: 'c-1', target: 'c-1' })
   assert.deepEqual(closeDelivered({ db, taskId: running.id }), { ok: false, reason: 'not-delivered', task: getTask(db, running.id) })
@@ -142,7 +126,6 @@ test('closeDelivered：幂等与门控（done 重复确认、其它状态拒绝�
   assert.equal(getTask(db, running.id).status, 'running')
   db.close()
 })
-
 test('createDeliveredSweeper：启动即扫、只收超时任务、stop 后不再扫', async () => {
   const db = await openLedger(tempDir())
   const now = 5 * 60 * MINUTE
@@ -150,10 +133,7 @@ test('createDeliveredSweeper：启动即扫、只收超时任务、stop 后不�
   const fresh = await deliveredTask(db, { at: now - 5 * MINUTE, title: '新交付' })
   const calls: ResourceCall[] = []
   const sweeper = createDeliveredSweeper({
-    db,
-    config: { deliveredTimeoutMinutes: 60 },
-    now: () => now,
-    intervalMs: 5,
+    db, config: { deliveredTimeoutMinutes: 60 }, now: () => now, intervalMs: 5,
     releaseSession: id => calls.push(['release', id]),
     completeGoal: task => calls.push(['goal', task.id]),
     cleanupWorktree: () => {},
@@ -165,30 +145,21 @@ test('createDeliveredSweeper：启动即扫、只收超时任务、stop 后不�
   assert.equal(getTask(db, old.id).close_reason, 'timeout')
   assert.equal(getTask(db, fresh.id).status, 'delivered')
   assert.ok(calls.some(([kind, id]) => kind === 'goal' && id === old.id))
-  const result = sweeper.sweep()
-  assert.deepEqual(result, { checked: 0, closed: [] })
+  assert.deepEqual(sweeper.sweep(), { checked: 0, closed: [] })
   sweeper.stop()
   assert.equal(sweeper.timeoutMinutes(), 60)
   db.close()
 })
-
 test('createDeliveredSweeper：timeoutMinutes 跟随 config，巡检异常只告警不抛', async () => {
   const db = await openLedger(tempDir())
   const task = await deliveredTask(db, { at: Date.now() - 2 * MINUTE, title: '两分钟前' })
   const warnings: string[] = []
-  const sweeper = createDeliveredSweeper({
-    db,
-    config: { deliveredTimeoutMinutes: 1 },
-    intervalMs: 5,
-    onWarn: message => warnings.push(message),
-  })
-  const result = sweeper.sweep()
+  const sweeper = createDeliveredSweeper({ db, config: { deliveredTimeoutMinutes: 1 }, intervalMs: 5, onWarn: message => warnings.push(message) })
   // 1 分钟阈值：2 分钟前交付的任务被收掉。
-  assert.deepEqual(result.closed, [task.id])
+  assert.deepEqual(sweeper.sweep().closed, [task.id])
   assert.equal(getTask(db, task.id).status, 'done')
   assert.deepEqual(warnings, [] as string[])
   sweeper.stop()
-
   // 台账被关掉后巡检：只告警、不抛（定时器不能在异常里把进程带崩）。
   db.close()
   const broken = createDeliveredSweeper({ db, onWarn: (message: string) => warnings.push(message), intervalMs: 5 })
@@ -196,7 +167,6 @@ test('createDeliveredSweeper：timeoutMinutes 跟随 config，巡检异常只告
   assert.equal(warnings.length, 1)
   broken.stop()
 })
-
 test('createDeliveredSweeper：投递在途（写域占位）时不收终态，占位释放后下一轮再收', async () => {
   const db = await openLedger(tempDir())
   __resetHolds()
@@ -217,7 +187,6 @@ test('createDeliveredSweeper：投递在途（写域占位）时不收终态，�
   sweeper.stop()
   db.close()
 })
-
 test('默认超时是 60 分钟（配置缺省时按它判过期）', async () => {
   const db = await openLedger(tempDir())
   const now = Date.now()
@@ -228,7 +197,6 @@ test('默认超时是 60 分钟（配置缺省时按它判过期）', async () =
   assert.ok(!expired.some(task => task.id === fresh.id))
   db.close()
 })
-
 test('审计消息：超时关闭写「超时自动完成」，与协调者确认可区分', async () => {
   const db = await openLedger(tempDir())
   const task = await deliveredTask(db)
@@ -238,7 +206,6 @@ test('审计消息：超时关闭写「超时自动完成」，与协调者确�
   assert.equal(getTask(db, task.id).close_reason, 'timeout')
   db.close()
 })
-
 // 迁移兼容：0.13.2 的台账没有 delivered_at / close_reason 两列，且存量 done 行必须原样保留。
 test('迁移兼容：旧库自动补两列，存量 done 行不动（状态/时间/返回消息都不变）', async () => {
   const dir = tempDir()
@@ -259,7 +226,6 @@ test('迁移兼容：旧库自动补两列，存量 done 行不动（状态/时�
   legacy.prepare(`INSERT INTO tasks (id, title, goal, brief_json, status, coordinator_session, attempts, created_at, updated_at, last_event_at)
     VALUES (?, ?, ?, ?, ?, ?, 1, 100, 200, 200)`).run('t-legacy', '旧任务', '旧目标', '{}', 'done', 's-1')
   legacy.close()
-
   const db = await openLedger(dir)
   // 两列已补齐，旧行取值为 NULL（不是 0，也不是脏字符串）。
   const columns = db.prepare('PRAGMA table_info(tasks)').all().map(row => (row as { name: string }).name)
@@ -280,7 +246,6 @@ test('迁移兼容：旧库自动补两列，存量 done 行不动（状态/时�
   assert.doesNotThrow(() => db.prepare('UPDATE tasks SET delivered_at = 1, close_reason = ? WHERE id = ?').run('coordinator', 't-legacy'))
   db.close()
 })
-
 // 面板口径直接读源码（不依赖 dist 构建产物）：服务端状态值、文案、色调、筛选必须一致。
 test('面板口径：待确认文案/色调 + 「待你决定」筛选包含 delivered', async () => {
   const { STATUS_LABEL, STATUS_TONE } = await import('../../client/src/constants.ts')

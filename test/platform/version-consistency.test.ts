@@ -4,7 +4,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { changelogHeadVersion, collectVersionProblems, readmeVersionPoints } from '../../scripts/check-version.ts'
-
 const read = (name: string) => readFile(new URL(`../../${name}`, import.meta.url), 'utf8')
 const pkg = async () => JSON.parse(await read('package.json'))
 
@@ -27,10 +26,8 @@ test('版本口径：README 漂移 / CHANGELOG 落后 / files 缺 CHANGELOG 都�
     readme: '当前 `0.19.1`\n@wjj865-code/dsh-orchestrator@0.19.1',
     changelog: '# Changelog\n\n## 0.19.2（2026-11-17）\n',
   })
-  assert.equal(problems.length, 4)
-  assert.match(problems.join('\n'), /README\.md:1/)
-  assert.match(problems.join('\n'), /README\.md:2/)
-  assert.match(problems.join('\n'), /CHANGELOG\.md 首条版本/)
+  assert.equal(problems.length, 4); assert.match(problems.join('\n'), /README\.md:1/)
+  assert.match(problems.join('\n'), /README\.md:2/); assert.match(problems.join('\n'), /CHANGELOG\.md 首条版本/)
   assert.match(problems.join('\n'), /files 没包含 CHANGELOG\.md/)
 })
 

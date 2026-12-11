@@ -3,41 +3,35 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transition as transitionUnchecked, addMessage, touchTask,
-} from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import {
   findIdleTasks, lastActivityAt, idleSummary, createIdleWatchdog,
   DEFAULT_WATCHDOG_INTERVAL_MINUTES, DEFAULT_WATCHDOG_IDLE_MINUTES,
-} from '../../src/watchdog.ts'
+} from '../../packages/runtime/src/watchdog.ts'
 import { tempDir, sampleBrief, markDone } from '../helpers.ts'
 
-// 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: TransitionPatch): Task => transitionUnchecked(db, id, to, patch)!
-
 const MIN = 60_000
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
-
 /** `.find()`/`.get()` 的结果断言存在（测试里「查不到」本身就是失败）。 */
 const foundOf = <T>(value: T | undefined, message = '期望值应存在'): T => {
   assert.ok(value, message)
   return value
 }
-
 interface CreateOptions {
   status?: TaskStatus
   sessionId?: string
   coordinatorSession?: string
 }
-
 interface SetupApi {
   db: DatabaseSync
   create: (title: string, options?: CreateOptions) => Task
   age: (id: string, minutes: number) => Task
 }
-
 async function setup(): Promise<SetupApi> {
   const db = await openLedger(tempDir())
   const create = (title: string, { status = 'running', sessionId, coordinatorSession = 's-1' }: CreateOptions = {}): Task => {
@@ -49,7 +43,6 @@ async function setup(): Promise<SetupApi> {
     else if (status !== 'pending' && status !== 'running') transition(db, task.id, status)
     return getTask(db, task.id)
   }
-  // 把三条活动时间都推到 minutes 分钟前（模拟长时间无动静）。
   const age = (id: string, minutes: number): Task => {
     const at = Date.now() - minutes * MIN
     db.prepare('UPDATE tasks SET created_at = ?, updated_at = ?, last_event_at = ? WHERE id = ?').run(at, at, at, String(id))
@@ -57,30 +50,24 @@ async function setup(): Promise<SetupApi> {
   }
   return { db, create, age }
 }
-
 interface SummaryCall {
   items: Array<Record<string, unknown>>
   text: string | null
   target?: string
 }
-
-interface FakeNotifierOptions {
-  deliver?: (items: Array<Record<string, unknown>>, text: string | null, target?: string) => unknown
-}
-
 interface FakeNotifier {
   summaries: SummaryCall[]
   pushes: Array<Record<string, unknown>>
   summary(items: Array<Record<string, unknown>>, text: string | null, target?: string): unknown
   push(item: Record<string, unknown>): void
 }
-
-function fakeNotifier({ deliver }: FakeNotifierOptions = {}): FakeNotifier {
+function fakeNotifier({ deliver }: {
+  deliver?: (items: Array<Record<string, unknown>>, text: string | null, target?: string) => unknown
+} = {}): FakeNotifier {
   const summaries: SummaryCall[] = []
   const pushes: Array<Record<string, unknown>> = []
   return {
-    summaries,
-    pushes,
+    summaries, pushes,
     summary(items, text, target) {
       summaries.push({ items, text, target })
       return typeof deliver === 'function' ? deliver(items, text, target) : { delivered: true }
@@ -103,20 +90,15 @@ test('findIdleTasks：只看 running；心跳/消息/状态变化三源里任一
   age(waiting.id, 60)
   const done = create('已完成', { status: 'done' })
   age(done.id, 60)
-
   const now = Date.now()
   const idle = findIdleTasks({ db, now, idleMinutes: 15 })
   assert.deepEqual(idle.map(entry => entry.task.id), [idleTask.id])
   assert.equal(idle[0].task.status, 'running')
   assert.ok(idle[0].idleMs >= 19 * MIN, `idleMs=${idle[0].idleMs}`)
-
-  // 消息源：把任务的时间戳推老，但补一条新回报 → 不算空闲。
   age(fresh.id, 60)
   addMessage(db, fresh.id, { kind: 'report', rendered: '[progress] 还在跑' })
   assert.ok(lastActivityAt(db, getTask(db, fresh.id)) > now - MIN)
   assert.equal(findIdleTasks({ db, now, idleMinutes: 15 }).some(entry => entry.task.id === fresh.id), false)
-
-  // 心跳源：touchTask 刷新 last_event_at → 不算空闲。
   age(idleTask.id, 30)
   touchTask(db, idleTask.id)
   assert.equal(findIdleTasks({ db, now, idleMinutes: 15 }).some(entry => entry.task.id === idleTask.id), false)
@@ -128,23 +110,26 @@ test('阈值口径：达到 idleMinutes 即空闲，差 1 毫秒不算；阈值�
   const task = create('边界任务')
   age(task.id, 15)
   const lastActivity = lastActivityAt(db, getTask(db, task.id))
-  assert.equal(findIdleTasks({ db, now: lastActivity + 15 * MIN, idleMinutes: 15 }).length, 1)
-  assert.equal(findIdleTasks({ db, now: lastActivity + 15 * MIN - 1, idleMinutes: 15 }).length, 0)
-  assert.equal(findIdleTasks({ db, now: lastActivity + 5 * MIN, idleMinutes: 5 }).length, 1)
-  assert.equal(findIdleTasks({ db, now: lastActivity + 30 * MIN, idleMinutes: 30 }).length, 1)
-  assert.equal(findIdleTasks({ db, now: lastActivity + 30 * MIN, idleMinutes: 31 }).length, 0)
+  assert.deepEqual([
+    findIdleTasks({ db, now: lastActivity + 15 * MIN, idleMinutes: 15 }).length,
+    findIdleTasks({ db, now: lastActivity + 15 * MIN - 1, idleMinutes: 15 }).length,
+    findIdleTasks({ db, now: lastActivity + 5 * MIN, idleMinutes: 5 }).length,
+    findIdleTasks({ db, now: lastActivity + 30 * MIN, idleMinutes: 30 }).length,
+    findIdleTasks({ db, now: lastActivity + 30 * MIN, idleMinutes: 31 }).length,
+  ], [1, 0, 1, 1, 0])
   db.close()
 })
 
-test('看门狗：同一段空闲每任务只告警一次，且不改状态', async () => {
+test('看门狗：同一段空闲只告警一次且不改状态；有活动后去重重置、再次空闲再告警', async () => {
   const { db, create, age } = await setup()
   const task = create('卡住的任务')
   age(task.id, 30)
   const notifier = fakeNotifier()
   const events: Array<[string, Record<string, unknown> | undefined]> = []
+  let at = Date.now()
   const watchdog = createIdleWatchdog({
     db, notifier, logger: { log: (event, fields) => events.push([event, fields]) },
-    idleMinutes: 15, intervalMinutes: 5,
+    idleMinutes: 15, intervalMinutes: 5, now: () => at,
   })
   const first = watchdog.scan()
   assert.deepEqual(first.alerted, [task.id])
@@ -154,46 +139,23 @@ test('看门狗：同一段空闲每任务只告警一次，且不改状态', as
   assert.match(String(notifier.summaries[0].text), /卡住的任务/)
   assert.match(String(notifier.summaries[0].text), /只告警、不改任务状态/)
   const item = notifier.summaries[0].items[0]
-  assert.equal(item.taskId, task.id)
-  assert.equal(item.status, 'stalled')
-  assert.equal(item.system, true)
+  assert.deepEqual([item.taskId, item.status, item.system], [task.id, 'stalled', true])
   assert.match(String(item.summary), /30 分钟没有心跳/)
   assert.equal(watchdog.notifiedCount(), 1)
   assert.equal(events.some(([event]) => event === 'task.idle.watchdog'), true)
-
-  // 再扫一轮：同一段空闲不重复告警。
+  // 再扫一轮：同一段空闲不重复告警；只告警不改状态与 error。
   const second = watchdog.scan()
   assert.deepEqual(second.alerted, [])
   assert.equal(second.skipped, 'already-alerted')
   assert.equal(notifier.summaries.length, 1)
-
-  // 只告警：状态与 error 都没被改，也没有被 stop/kill。
   const after = getTask(db, task.id)
-  assert.equal(after.status, 'running')
-  assert.equal(after.error, null)
-  assert.equal(after.session_id, `c-${task.id}`)
-  db.close()
-})
-
-test('看门狗：有活动后去重重置，再次空闲时再告警一次', async () => {
-  const { db, create, age } = await setup()
-  const task = create('断断续续')
-  age(task.id, 40)
-  const notifier = fakeNotifier()
-  let at = Date.now()
-  const watchdog = createIdleWatchdog({ db, notifier, idleMinutes: 15, now: () => at })
-  assert.deepEqual(watchdog.scan().alerted, [task.id])
-  assert.equal(notifier.summaries.length, 1)
-
-  // 有活动：新增一条回报消息，活动水位抬高 → 本轮不再告警。
-  const messageAt = at
+  assert.deepEqual([after.status, after.error, after.session_id], ['running', null, `c-${task.id}`])
+  // 有活动：新增一条回报消息，活动水位抬高 → 本轮不再告警；又空闲超过阈值则再报一次。
+  at += 1000
   addMessage(db, task.id, { kind: 'report', rendered: '[progress] 继续' })
-  at = messageAt + MIN
   assert.deepEqual(watchdog.scan().alerted, [])
   assert.equal(notifier.summaries.length, 1)
-
-  // 又空闲超过阈值：允许再报一次。
-  at = messageAt + 20 * MIN
+  at += 20 * MIN
   assert.deepEqual(watchdog.scan().alerted, [task.id])
   assert.equal(notifier.summaries.length, 2)
   db.close()
@@ -276,25 +238,19 @@ test('启动立即巡检一次；stop()/卸载清理后定时器不再巡检', a
   const notifier = fakeNotifier()
   const watchdog = createIdleWatchdog({ db, notifier, idleMinutes: 15, intervalMs: 10 })
   const dispose = watchdog.start()
-  // 启动即巡检：已有的空闲任务立刻告警。
   assert.equal(notifier.summaries.length, 1)
   assert.deepEqual(notifier.summaries[0].items.map(item => item.taskId), [existing.id])
-
-  // 定时器在跑：新出现的空闲任务下一轮会被巡检到。
   const later = create('后来才空闲')
   age(later.id, 40)
   await wait(60)
   assert.equal(notifier.summaries.length, 2)
   assert.deepEqual(notifier.summaries[1].items.map(item => item.taskId), [later.id])
-
-  // 卸载清理：stop 后不再巡检、去重表清空。
   dispose()
   assert.equal(watchdog.notifiedCount(), 0)
   const afterStop = create('卸载后新增')
   age(afterStop.id, 40)
   await wait(60)
   assert.equal(notifier.summaries.length, 2)
-  // 显式 stop() 同样幂等。
   assert.equal(watchdog.stop(), undefined)
   db.close()
 })
@@ -308,8 +264,7 @@ test('没有 summary 的通知器：逐条 push，仍按任务去重', async () 
   watchdog.scan()
   watchdog.scan()
   assert.equal(pushed.length, 1)
-  assert.equal(pushed[0].taskId, task.id)
-  assert.equal(pushed[0].status, 'stalled')
+  assert.deepEqual([pushed[0].taskId, pushed[0].status], [task.id, 'stalled'])
   db.close()
 })
 
@@ -319,9 +274,7 @@ test('通知投递被跳过：仍然每任务只告警一次（不每轮刷）',
   age(task.id, 40)
   const notifier = fakeNotifier({ deliver: () => ({ delivered: false, reason: '尚未打开主会话' }) })
   const events: Array<[string, Record<string, unknown> | undefined]> = []
-  const watchdog = createIdleWatchdog({
-    db, notifier, logger: { log: (event, fields) => events.push([event, fields]) }, idleMinutes: 15,
-  })
+  const watchdog = createIdleWatchdog({ db, notifier, logger: { log: (event, fields) => events.push([event, fields]) }, idleMinutes: 15 })
   assert.deepEqual(watchdog.scan().alerted, [task.id])
   assert.deepEqual(watchdog.scan().alerted, [])
   assert.equal(notifier.summaries.length, 1)
@@ -334,9 +287,7 @@ test('台账读失败只 warn，不抛、不改状态', async () => {
   const task = create('读失败')
   age(task.id, 40)
   const warnings: string[] = []
-  const watchdog = createIdleWatchdog({
-    db, notifier: fakeNotifier(), idleMinutes: 15, onWarn: message => warnings.push(message),
-  })
+  const watchdog = createIdleWatchdog({ db, notifier: fakeNotifier(), idleMinutes: 15, onWarn: message => warnings.push(message) })
   db.close()
   const result = watchdog.scan()
   assert.equal(result.skipped, 'error')
@@ -345,10 +296,7 @@ test('台账读失败只 warn，不抛、不改状态', async () => {
 })
 
 test('idleSummary：空列表返回 null，超过上限折叠', () => {
-  const entries = Array.from({ length: 3 }, (_, index) => ({
-    task: { id: `t-${index}`, title: `T${index}` },
-    idleMs: 20 * MIN,
-  }))
+  const entries = Array.from({ length: 3 }, (_, index) => ({ task: { id: `t-${index}`, title: `T${index}` }, idleMs: 20 * MIN }))
   assert.equal(idleSummary([], {}), null)
   const text = idleSummary(entries, { max: 2, idleMinutes: 15 })
   assert.match(String(text), /3 个任务在 running/)

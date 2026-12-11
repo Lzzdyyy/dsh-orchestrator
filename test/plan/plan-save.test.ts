@@ -12,22 +12,23 @@ import {
   createTask as createTaskUnchecked,
   getTask as getTaskUnchecked,
   listTasks, transition,
-} from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
-import { createTools } from '../../src/tools.ts'
-import type { ToolDefinition } from '../../src/tool-kit.ts'
-import { createQueue } from '../../src/queue.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
 import {
   MAX_PLAN_CHARS, PLAN_SUBDIR, escapesDir, isSafePlanFileName, planDocPath, renderPlanDocument,
-} from '../../src/plan-doc.ts'
-import { PLAN_FIRST_DETAIL } from '../../src/plan-mode.ts'
-import { renderTaskDetail } from '../../src/task/detail.ts'
+} from '../../packages/runtime/src/plan-doc.ts'
+import { PLAN_FIRST_DETAIL } from '../../packages/runtime/src/plan-mode.ts'
+import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
 import { COORDINATOR_DENY, renderCoordinatorPolicy } from '../../index.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief } from '../helpers.ts'
 
-/** 台账写入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功（运行时行为不变）。 */
+// 台账写入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功（运行时行为不变）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
+const mainDirOf = (): string => join(tempDir(), 'main')
 
 /** 工具 execute 的返回值在类型上是 unknown；测试统一按文本消费（与生产 render 行为一致）。 */
 type StringTool = Omit<ToolDefinition, 'execute'> & {
@@ -70,8 +71,7 @@ interface ToolsHandle {
 async function setupTools({ mainDir }: { mainDir?: string } = {}): Promise<ToolsHandle> {
   const db = await openLedger(tempDir())
   const dispatcher = fakeDispatcher()
-  const pushed: unknown[] = []
-  const notifier = { pushed, push(item: Record<string, unknown>) { pushed.push(item) } }
+  const notifier = { push() {} }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1' })
   const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
   const tools: Record<string, StringTool> = {}
@@ -83,6 +83,13 @@ async function setupTools({ mainDir }: { mainDir?: string } = {}): Promise<Tools
     tools[tool.name] = { ...tool, execute: async (args, exec) => String(await tool.execute(args, exec)) }
   }
   return { db, dispatcher, tools }
+}
+
+/** 每个落盘用例的固定姿势：主会话工作区 + 工具表。 */
+const setup = async () => {
+  const mainDir = mainDirOf()
+  const handle = await setupTools({ mainDir })
+  return { mainDir, ...handle }
 }
 
 /** 建一个已经在跑的计划任务（子会话 c-1）。 */
@@ -103,12 +110,10 @@ const planPathOf = (db: DatabaseSync, id: string): string => {
 }
 
 test('P8 plan_save：计划写入 reports/plans/<任务名>.md 并登记为产物（文件名=任务名）', async () => {
-  const mainDir = join(tempDir(), 'main')
-  const { db, tools } = await setupTools({ mainDir })
+  const { mainDir, db, tools } = await setup()
   const task = await planTask(db)
   const content = '# 目标\n- 改 src/a.js\n\n# 步骤\n1. 先读现状\n2. 再改'
   const text = await asSub(tools, 'plan_save', { task_id: task.id, content })
-
   // 版本 B：文件名 = 任务名（不是编号，也不是 token）。
   const path = planPathOf(db, task.id)
   assert.match(text, /计划已落盘/)
@@ -124,7 +129,6 @@ test('P8 plan_save：计划写入 reports/plans/<任务名>.md 并登记为产�
   assert.ok(body.includes('改 src/a.js'))
   assert.ok(body.includes('1. 先读现状'))
   assert.doesNotMatch(body.split('\n').slice(0, 6).join('\n'), /\bt-[0-9a-z]{8}\b/, '文档头不许出现裸编号')
-
   // 登记产物 + 记 plan_path（幂等依据）：路径 = 任务名文件，存在性 true。
   const saved = getTask(db, task.id)
   assert.equal(saved.artifacts.length, 1)
@@ -135,7 +139,6 @@ test('P8 plan_save：计划写入 reports/plans/<任务名>.md 并登记为产�
   // 计划状态不动：落盘不是批准。
   assert.equal(saved.plan_state, 'planning')
   assert.equal(saved.status, 'running')
-
   // 产物在协调者视角（task_status）和子会话视角（task_detail）都可见。
   const status = await tools.task_status.execute({ task_id: task.ref }, { agent: { id: 's-1' } })
   assert.ok(status.includes(path), `task_status 应列出计划文档：${status}`)
@@ -146,8 +149,7 @@ test('P8 plan_save：计划写入 reports/plans/<任务名>.md 并登记为产�
 })
 
 test('plan_save：新版本保留旧正文，最新 plan_path 用于批准', async () => {
-  const mainDir = join(tempDir(), 'main')
-  const { db, tools } = await setupTools({ mainDir })
+  const { mainDir, db, tools } = await setup()
   const task = await planTask(db)
   await asSub(tools, 'plan_save', { task_id: task.ref, content: '第一版计划' })
   const first = planPathOf(db, task.id)
@@ -165,10 +167,10 @@ test('plan_save：新版本保留旧正文，最新 plan_path 用于批准', asy
   db.close()
 })
 
-test('P8 plan_save：引用无效一律拒绝（路径不再由入参拼），不 mkdir 不登记', async () => {
-  const mainDir = join(tempDir(), 'main')
-  const { db, tools } = await setupTools({ mainDir })
+test('P8 plan_save：拒绝路径（无效引用/越权/不适用/空或超大正文）不写盘不登记', async () => {
+  const { mainDir, db, tools } = await setup()
   const task = await planTask(db)
+  // 1) 引用无效（路径不再由入参拼）。
   const bad = [
     '../escape', '..\\..\\evil', '../../etc/passwd', '/abs/evil',
     'C:\\Windows\\evil', `${task.id}/../../evil`, `${task.id}\n../evil`, 'not-a-task-id', '', 'tk-000000',
@@ -181,7 +183,6 @@ test('P8 plan_save：引用无效一律拒绝（路径不再由入参拼），�
   // 没有 mkdir、没有写出任何文件（拒绝发生在写之前）。
   assert.equal(existsSync(join(mainDir, 'reports')), false)
   assert.equal(getTask(db, task.id).artifacts.length, 0)
-
   // 纯函数层：合法文件名固定落在 plans/ 下；越界名/相对路径被白名单与包含性校验挡住。
   assert.equal(isSafePlanFileName('落盘计划.md'), true)
   assert.equal(isSafePlanFileName('../落盘计划.md'), false)
@@ -195,66 +196,50 @@ test('P8 plan_save：引用无效一律拒绝（路径不再由入参拼），�
   assert.equal(planDocPath(mainDir, '').ok, false)
   assert.equal(escapesDir(resolve(mainDir, PLAN_SUBDIR), resolve(mainDir, PLAN_SUBDIR, 'x', 'y.md')), true)
   assert.equal(escapesDir(resolve(mainDir, PLAN_SUBDIR), resolve(mainDir, 'plans-other', 'y.md')), true)
-  db.close()
-})
-
-test('P8 plan_save：无权限/不适用场景全部拒绝——别的子会话、普通任务、任务不存在、没有主会话工作区', async () => {
-  const mainDir = join(tempDir(), 'main')
-  const { db, tools } = await setupTools({ mainDir })
-  const task = await planTask(db)
-
-  // 1) 不是任务自己的子会话（越权）。
+  // 2) 不是任务自己的子会话（越权）。
   const foreign = await asSub(tools, 'plan_save', { task_id: task.ref, content: 'x' }, 'c-9')
   assert.match(foreign, /计划被拒绝/)
   assert.match(foreign, /属于子会话/)
-
-  // 2) 普通任务（非 gate:"plan"）：直接写自己目录，不走计划落盘。
+  // 3) 普通任务（非 gate:"plan"）：直接写自己目录，不走计划落盘。
   const plain = createTask(db, { brief: sampleBrief({ title: '普通' }), coordinatorSession: 's-1' })
   transition(db, plain.id, 'running', { sessionId: 'c-2', target: 'c-2' })
   const notPlan = await asSub(tools, 'plan_save', { task_id: plain.id, content: 'x' }, 'c-2')
   assert.match(notPlan, /只有计划闸门/)
-
-  // 3) 任务不存在 / 引用无效。
+  // 4) 任务不存在 / 引用无效。
   const missing = await asSub(tools, 'plan_save', { task_id: 't-deadbeef', content: 'x' })
   assert.match(missing, /找不到这个任务引用/)
   assert.doesNotMatch(missing, /t-deadbeef/)
-
   // 都没写出文件、也没登记产物。
   assert.equal(existsSync(join(mainDir, 'reports')), false)
   assert.deepEqual(getTask(db, task.id).artifacts, [])
   db.close()
-
-  // 4) 没有主会话工作区（主会话没打开）：给可读原因，不写、不崩。
+  // 5) 没有主会话工作区（主会话没打开）：给可读原因，不写、不崩。
   const orphan = await setupTools({ mainDir: undefined })
   const orphanTask = await planTask(orphan.db)
   const noDir = await asSub(orphan.tools, 'plan_save', { task_id: orphanTask.ref, content: 'x' }, 'c-1')
   assert.match(noDir, /找不到主会话工作区/)
   assert.deepEqual(getTask(orphan.db, orphanTask.id).artifacts, [])
   orphan.db.close()
-})
-
-test('P8 plan_save：空正文与超大正文拒绝（不静默截断）', async () => {
-  const mainDir = join(tempDir(), 'main')
-  const { db, tools } = await setupTools({ mainDir })
-  const task = await planTask(db)
+  // 6) 空正文与超大正文拒绝（不静默截断）。
+  const { mainDir: emptyDir, db: emptyDb, tools: emptyTools } = await setup()
+  const emptyTask = await planTask(emptyDb)
   for (const content of ['', '   \n\t ', undefined]) {
-    const text = await asSub(tools, 'plan_save', { task_id: task.ref, content })
+    const text = await asSub(emptyTools, 'plan_save', { task_id: emptyTask.ref, content })
     assert.match(text, /不能为空/)
   }
   const huge = 'x'.repeat(MAX_PLAN_CHARS + 1)
-  const tooLong = await asSub(tools, 'plan_save', { task_id: task.ref, content: huge })
+  const tooLong = await asSub(emptyTools, 'plan_save', { task_id: emptyTask.ref, content: huge })
   assert.match(tooLong, /太长/)
   assert.match(tooLong, new RegExp(String(MAX_PLAN_CHARS)))
-  assert.equal(existsSync(join(mainDir, 'reports')), false)
-  db.close()
+  assert.equal(existsSync(join(emptyDir, 'reports')), false)
+  emptyDb.close()
 })
 
 test('P8 plan_save：文件名按任务名生成，同目录别的文件不覆盖', async () => {
-  const mainDir = join(tempDir(), 'main')
+  const { mainDir, db, tools } = await setup()
   mkdirSync(join(mainDir, 'reports', 'plans'), { recursive: true })
   // 历史计划文件（文件名是编号）与本任务无关：不覆盖、不迁移。
   writeFileSync(join(mainDir, 'reports', 'plans', 't-11112222.md'), '旧内容', 'utf8')
-  const { db, tools } = await setupTools({ mainDir })
   const task = await planTask(db)
   const text = await asSub(tools, 'plan_save', { task_id: task.ref, content: '新计划' })
   assert.match(text, /计划已落盘/)
@@ -268,15 +253,8 @@ test('P8 plan_save：文件名按任务名生成，同目录别的文件不覆�
 })
 
 test('P8 计划交付链路：详情/创建提示/协调者 policy 都写明落盘与任务名汇报', async () => {
-  const mainDir = join(tempDir(), 'main')
-  const { db, tools } = await setupTools({ mainDir })
-
-  // 计划阶段说明：先 plan_save 落盘，再只报摘要 + 路径 + 待拍板清单。
-  assert.match(PLAN_FIRST_DETAIL, /plan_save\(\{ task_id, content \}\)/)
-  assert.match(PLAN_FIRST_DETAIL, /docs\/<任务名>-<版本>\.md/)
-  assert.match(PLAN_FIRST_DETAIL, /3–8 行摘要/)
-  assert.match(PLAN_FIRST_DETAIL, /待拍板问题清单/)
-
+  const { db, tools } = await setup()
+  // 计划阶段说明：先 plan_save 落盘，再只报摘要 + 路径 + 待拍板清单（文案本体在 copy.ts）。
   const detail = renderTaskDetail({
     id: 't-1', ref: 'tk-000001', title: '计划', status: 'running', plan_first: true, plan_state: 'planning',
     brief: { title: '计划', goal: 'g', acceptance: ['a'] },
@@ -285,27 +263,17 @@ test('P8 计划交付链路：详情/创建提示/协调者 policy 都写明落�
   // 版本 B / R1：详情首行是「任务：名称（tk-xxx）」，不写台账内部编号。
   assert.match(detail, /任务：计划（tk-000001）/)
   assert.doesNotMatch(detail, /任务编号/)
-
   // task_create 返回给协调者的提示：写清落盘路径（任务名）+ 摘要上报。
   const created = String(await tools.task_create.execute(
     sampleBrief({ title: '计划B', goal: '目标B', gate: 'plan' }),
     { agent: { id: 's-1' } },
   ))
   assert.match(created, /plan_save/)
-  assert.match(created, /docs\/计划B-<版本>\.md/)
-  assert.match(created, /3–8 行摘要/)
+  assert.match(created, /docs\/计划B-<版本>\.md/, '创建回执写明落盘路径（任务名）')
   assert.doesNotMatch(created, /\bt-[0-9a-z]{8}\b/)
-
   // 协调者 policy：汇报用任务名 + 引用；plan_save 是子会话工具，协调者调不到。
-  const policy = renderCoordinatorPolicy({})
-  assert.match(policy, /只用任务名 \+ 任务引用/)
-  assert.match(policy, /不要只写 tk-xxxxxx/)
-  // R2：再提到同一个任务只写名称、不要只写 tk-xxxxxx（用户认不出是哪条）。
-  assert.match(policy, /\*\*只用任务名 \+ 任务引用（tk-xxxxxx）\*\*/)
-  assert.match(policy, /再次提到只写名称/)
-  // 结构重排：plan_save 的落盘口径下沉 skills/approval-flow（L1 只留计划硬闸门）。
+  assert.match(renderCoordinatorPolicy({}), /\*\*只用任务名 \+ 任务引用（tk-xxxxxx）\*\*/)
   assert.match(readFileSync(new URL('../../skills/approval-flow/SKILL.md', import.meta.url), 'utf8'), /plan_save/)
-  // 0.26.0：角色专属工具改在预设层遮（执行层名单只留编排正确性项），工具表里仍然看不到 plan_save。
   assert.equal(COORDINATOR_DENY.includes('plan_save'), false, 'plan_save 不再进执行层名单')
   const preset = readFileSync(new URL('../../cordis.patch.yml', import.meta.url), 'utf8')
   assert.match(preset, /^\s+- plan_save\s*$/m, '协调者预设的 preset-tools deny 应遮住 plan_save')

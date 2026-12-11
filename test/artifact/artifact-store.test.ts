@@ -4,18 +4,15 @@ import { readFileSync, writeFileSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tempDir, sampleBrief, linkDirectory, DIRECTORY_LINK_SKIP_REASON } from '../helpers.ts'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
-import { ensureArtifactDirectory, saveArtifactDocument } from '../../src/artifact/store.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { ensureArtifactDirectory, saveArtifactDocument } from '../../packages/runtime/src/artifact/store.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 
-const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
-  assert.ok(value, message)
-  return value
-}
+const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
 
 /** SQLite 行按断言期望显式收窄（`get()` 在类型上是 unknown）。 */
 const rowOf = <T>(value: unknown): T => value as T

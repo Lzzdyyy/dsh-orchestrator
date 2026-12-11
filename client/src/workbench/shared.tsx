@@ -1,7 +1,7 @@
 /**
  * 工作台共用的小工具：拖拽载荷类型、看板空列文案、本地时间输入互转、完成率、状态 tone / 状态徽标。
  */
-import { pad } from '../../../src/util.ts'
+import { pad } from '../../../packages/kernel/src/util.ts'
 import { STATUS_LABEL, STATUS_TONE } from '../constants.ts'
 import { Badge } from '../ui.tsx'
 import { labelOf, toneOf } from '../views/labels.ts'

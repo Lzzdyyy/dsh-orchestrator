@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { artifactProtection } from '../../src/artifact/protection.ts'
-import { createDispatcher } from '../../src/dispatch.ts'
-import type { SubagentsService } from '../../src/dispatch/parent.ts'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
-import { saveArtifactDocument } from '../../src/artifact/store.ts'
+import { artifactProtection } from '../../packages/runtime/src/artifact/protection.ts'
+import { createDispatcher } from '../../packages/runtime/src/dispatch.ts'
+import type { SubagentsService } from '../../packages/runtime/src/dispatch/parent.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { saveArtifactDocument } from '../../packages/runtime/src/artifact/store.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,10 +15,7 @@ import { tempDir, sampleBrief, linkDirectory, DIRECTORY_LINK_SKIP_REASON } from 
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 
-const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
-  assert.ok(value, message)
-  return value
-}
+const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
 
 /** 部分实现收窄成完整依赖接口（同 asDispatcher：调用点仍受接口约束）。 */
 const asSubagents = (fake: object): SubagentsService => fake as SubagentsService

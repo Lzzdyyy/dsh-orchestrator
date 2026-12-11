@@ -1,5 +1,5 @@
 {
-  // 服务端类型检查配置：随包源码（index / preset-tools / src）全部是 `.ts`，严格检查。
+  // 服务端类型检查配置：随包源码（index / preset-tools / packages/*/src）全部是 `.ts`，严格检查。
   // scripts/ 是独立的 Node 工具脚本，由 tsconfig.scripts.json 单独检查。
   "compilerOptions": {
     "target": "ES2023",
@@ -28,7 +28,7 @@
   "include": [
     "index.ts",
     "preset-tools.ts",
-    "src/**/*.ts"
+    "packages/**/*.ts"
   ],
   "exclude": ["node_modules", "dist", "lib", "client", "test", "scripts", "packs"]
 }

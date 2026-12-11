@@ -7,11 +7,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { openLedger } from '../../src/ledger.ts'
-import { createTools } from '../../src/tools.ts'
-import { createQueue } from '../../src/queue.ts'
-import { REMOVED_TOOLS, REMOVED_TOOL_NAMES, legacyToolHint } from '../../src/tool-migrations.ts'
-import type { RemovedToolName } from '../../src/tool-migrations.ts'
+import { openLedger } from '../../packages/runtime/src/ledger.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { REMOVED_TOOLS, REMOVED_TOOL_NAMES, legacyToolHint } from '../../packages/kernel/src/tool-migrations.ts'
+import type { RemovedToolName } from '../../packages/kernel/src/tool-migrations.ts'
 import { asConfig, asDispatcher, tempDir } from '../helpers.ts'
 
 const EXPECTED_TOOLS = [

@@ -25,8 +25,8 @@
  */
 import { errorMessageOf } from './error-text.ts'
 import { useEffect, useMemo, useState } from 'react'
-import { FIELDS_BY_GROUP } from '../../src/config-fields.ts'
-import type { FieldSpec } from '../../src/config-fields.ts'
+import { FIELDS_BY_GROUP } from '../../packages/kernel/src/config-fields.ts'
+import type { FieldSpec } from '../../packages/kernel/src/config-fields.ts'
 import {
   buildOps, isDirty, parseInput, plainValues, overriddenKeys,
   COLLAPSED_BY_DEFAULT, CONFIG_ENTRY_ID, CONFIG_SLOT_KEY,

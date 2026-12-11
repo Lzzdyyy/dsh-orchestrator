@@ -7,35 +7,31 @@
 
 - Node `>= 22.18`（`package.json` 的 `engines`；测试与本地 dev 依赖原生 type stripping），包管理器是 **pnpm**（`packageManager` 固定版本，锁文件 `pnpm-lock.yaml` 入库）。
 - 唯一 devDependency 是 `vite`（构建 `client/src/**` → `dist/client.js`）。
-- 仓库约定：`*.js` 一律 LF（`.gitattributes`）；`dist/` **不入库**（`.gitignore` 忽略，单个 500 KB sourcemap 会拖慢本地 diff），由 `pnpm run build` 现建、不手改，发布时 `prepack` 自动重建。
+- 仓库约定：`*.ts` 一律 LF（`.gitattributes`）；`dist/` **不入库**（`.gitignore` 忽略，单个 500 KB sourcemap 会拖慢本地 diff），由 `pnpm run build` 现建、不手改，发布时 `prepack` 自动重建。
 
 ## 仓库结构
 
 ```text
 index.ts             插件入口：apply()、协调者系统提示（COORDINATOR_POLICY / worktree 策略）、
                      COORDINATOR_DENY、工具注册、派发/通知/队列/看门狗/结算的接线
-src/                 宿主侧逻辑（每个模块一个职责，见 docs/ARCHITECTURE.md）
-  ledger.js          台账（SQLite）：任务/消息/通知/记忆/设置
-  state.js           状态机（STATUSES / 迁移 / 文案）
-  status-facts.js    状态能力表（唯一真源，别在别处再写一份 Set）
-  copy.js            文案单一真源（计划/交付/完整访问的原子句）
-  tools.js           工具注册表（14 个工具的 schema + 文案 + 门控在 src/tools/<name>.js）
-  dispatch.js        派发（subagent）、沙箱/plan/guard 注入
-  acceptance.js      可执行验收（checks）runner
-  handoff.js         交接契约 v1（字段 + JSONL 事件）
-  team-board.js      官方 Team 板只读快照 + 确认反写（CAS）
-  delivered.js       两段式终态：确认交付 + 超时 sweeper
-  settlement.js      结算闭环（子会话结束 → 终态/交付）
-  notify.js          通知分级、合并、产物交付口径（present）
-  memory.ts          记忆分层（task-log / 事实层）
-  plan-mode.js       计划模式状态与文案
-  worktree.js        git worktree 隔离（宿主侧 git）
-  host-route.js      /api/orchestrator（面板只读 + 动作）
+packages/kernel/src/    零依赖内核（所有包单向依赖它）
+  state.ts            状态机（STATUSES / 迁移 / 文案）
+  status-facts.ts     状态能力表（唯一真源，别在别处再写一份 Set）
+  copy.ts             文案单一真源（计划/交付/完整访问的原子句）
+packages/pack/src/      能力包与随包技能（manifest、安装、注册器）
+packages/runtime/src/   宿主侧运行时（台账/派发/验收/队列/结算）
+  ledger.ts           台账（SQLite）：任务/消息/通知/记忆/设置
+  dispatch.ts         派发（subagent）、沙箱/plan/guard 注入
+  handoff.ts          交接契约 v1（字段 + JSONL 事件）
+packages/surfaces/src/  工具与面板表面（14 个工具、host-route、提示词层）
+  tools.ts            工具注册表（schema + 文案 + 门控在 tools/<name>.ts）
+  host-route.ts       /api/orchestrator（面板只读 + 动作）
+  prompt-layers.ts    提示词分层与处置策略渲染
 client/src/**        面板/入口/抽屉/工作台（vite 构建成 dist/client.js，≤228 KiB）
 scripts/             文档预算、客户端体积、版本口径、镜像同步、发版资产与离线验证（全部 .ts）
 tools/debug-preset/ orch-debug 预设生成器（维护者工具，不随 npm 包发货）
 cordis.patch.yml     随包预设：协调者 + worker
-test/                node:test，按模块分目录（test/<模块>/*.test.ts，镜像 src/；helpers.ts 在根）
+test/                node:test，按模块分目录（test/<模块>/*.test.ts，镜像 packages/*/src；helpers.ts 在根）
 docs/                ARCHITECTURE / LIMITATIONS / testing / compat / api-notes / probes
 ```
 
@@ -53,20 +49,14 @@ pnpm test                # pretest = typecheck + build + build:server + check:cl
 pnpm run build           # client/src/** --vite--> dist/client.js（+ .map，不入库；默认 esbuild minify）
 pnpm run check:client    # node --check dist/client.js
 pnpm run check:client-size  # dist/client.js ≤ 228 KiB 闸门
-pnpm run check:docs      # 文档行数预算（1,830）+ docs/CONFIG.md 配置表与 docs/TOOLS.md 工具表同源 + README 入口 + 内链
+pnpm run check:docs      # 文档行数预算（1,550）+ docs/CONFIG.md 配置表与 docs/TOOLS.md 工具表同源 + README 入口 + 内链
 pnpm run check:version   # package.json / README / CHANGELOG 版本口径
-node tools/debug-preset/cli.ts            # 把随包「创造模式」组合复制成可安装的 orch-debug 预设
-node tools/debug-preset/cli.ts --check    # 升级 DSH 后查预设漂移
-node --test tools/debug-preset/test/debug-preset.test.ts   # 外移工具的测试（不在 pnpm test 里）
-node scripts/verify-access-full.ts          # 离线核对 access:'full' 整条链
-node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 docs/probes/ 逐条重跑）
 ```
 
 - **没有 pnpm？** `corepack enable pnpm`（按 `packageManager` 取版本）或 `npm i -g pnpm@11`；CI 的 `pnpm/action-setup@v4` 也读同一字段，
   本地 / CI / 文档只有这一个版本真源。
 - **worktree 或新克隆里第一步先 `pnpm install`**：`node_modules/` 不入库，不装就直接 `pnpm test` 会 `vite: not found`，
   或读到别处留下的旧产物；pnpm 全局 store 跨目录共享，暖过的 store 下第二个 worktree 装依赖通常 1–2 秒。
-- 改面板/详情 = 改 `client/src/**` 再 `pnpm run build`；`dist/` 不入库，不用提交（`pretest` / `prepack` 会现建）。
 - **沙箱里跑不了完整构建**：`vite build` 要写 `dist/` 并 spawn 子进程，在 DSH 子会话的默认沙箱里可能被拒。
   用 `access:'full'` 的子任务跑构建，或交给 CI / 本地终端。
 - 装依赖报 `ERR_PNPM_IGNORED_BUILDS` 时：有包想跑构建脚本而没被审过。在 `pnpm-workspace.yaml` 的
@@ -83,7 +73,6 @@ node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 
 
 测试怎么写、门禁判据、已知 flaky 与真机矩阵都在 [testing.md](testing.md)（唯一入口）；这里只提醒两条容易踩的：
 
-- 新增/修改行为先补一条会红的用例；涉及台账的用例走临时 `DSH_HOME`（`test/helpers.ts`）。
 - 全量门槛：`pnpm test` 全绿 + `pnpm run check:client` + `check:client-size` + `check:version` + `check:docs`（`prepublishOnly` 同口径）。
 - **主次**：能自动化的一律 Web 测试 profile（[testing.md §7.0](testing.md#70-起一个-web-测试-profile自动化冒烟回归的固定入口)），
   Desktop 只做用户真实入口的手工冒烟（§7.1–§7.2）；测试结论优先引用 web profile 的自动化证据。
@@ -98,8 +87,7 @@ node docs/probes/api-probe.mjs               # 契约探针（升级 DSH 后按 
   本地发布必失败；直接 push `v*` tag 交给 `release.yml`（secret `NPM_TOKEN` + provenance），发版后按第 5、6 步用 `npm view` 与 npmmirror 两边都核实。
 
 1. 更新 `CHANGELOG.md`（新版本一节）与 `package.json` 的 `version`。
-2. 发版前清仓库：任务产物（`reports/`、`workspace/`、`.agents/`）不进提交；只提交代码/测试/文档/版本文件。
-   `dist/client.js` 不入库（`prepack` 发版时现建），不该出现在发版提交里。
+2. 发版前清仓库：任务产物（`reports/`、`workspace/`、`.agents/`）不进提交；只提交代码/测试/文档/版本文件（`dist/client.js` 不入库，`prepack` 现建）。
 3. 本地全绿后打 tag：
 
    ```powershell

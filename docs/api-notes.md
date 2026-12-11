@@ -55,13 +55,6 @@
 
 - 文件：`$DSH_HOME/state/orchestrator/handoff/handoff-YYYY-MM-DD.jsonl`（`$DSH_HOME` 默认 `~/.dsh`），与仓库无关、不随包发布。
 - 格式：一行一个 JSON；`event` 只有 `task.handoff.delivered`（进入待确认）与 `task.handoff.confirmed`（确认/超时收成 done）；`detail.contract` 是契约版本（v1 = 1），`detail.handoff` 是完整契约对象。
-- 追加写、按天分文件、单文件超 5 MiB 换新、保留 30 天（与运行日志共用 `src/log.ts` 的轮转实现）。
+- 追加写、按天分文件、单文件超 5 MiB 换新、保留 30 天（与运行日志共用 `packages/kernel/src/log.ts` 的轮转实现）。
 - 去重：文件只追加不改写，重复投递由读方按 `(event, taskId, deliveredAt)` 去重；`confirmed` 每次确认只写一条。
-- 消费示例（等 `confirmed` 后通知下游）：
-
-```bash
-tail -F "$DSH_HOME/state/orchestrator/handoff"/handoff-*.jsonl \
-  | jq -c 'select(.event=="task.handoff.confirmed") | {taskId, by: .detail.handoff.acceptedBy, at: .detail.handoff.acceptedAt}'
-```
-
 - 边界：v1 只提供文件级事件，**没有**进程内订阅 API / webhook（留 v2）；事件写入失败只 warn，不影响交付与确认。

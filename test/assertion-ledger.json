@@ -1,0 +1,675 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "removed": {
+        "file": "test/client/client-build.test.ts",
+        "line": 110,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/client/client.test.ts",
+          "line": 244
+        }
+      ],
+      "reason": "产物是 classic script（无顶层 import/export、可按 script 解析）已由 client.test.ts「经典脚本」用例经 vm 加载同一份 dist/client.js 覆盖；构建侧不再重复断言。"
+    },
+    {
+      "removed": {
+        "file": "test/client/client-build.test.ts",
+        "line": 124,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/client/client.test.ts",
+          "line": 248
+        }
+      ],
+      "reason": "__ModuleLoader__.load 只调用一次且 id 等于 package.json name 是同一公开契约；client.test.ts「模块 id 回归」对同一产物做了同样的加载与断言。"
+    },
+    {
+      "removed": {
+        "file": "test/client/client-build.test.ts",
+        "line": 131,
+        "count": 6,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/client/client.test.ts",
+          "line": 249
+        }
+      ],
+      "reason": "factory 的 inject/apply 形状与 apply 注册的槽位清单已由 client.test.ts 的经典脚本/apply 注册用例覆盖；构建侧重复同一份产物断言。"
+    },
+    {
+      "removed": {
+        "file": "test/client/client.test.ts",
+        "line": 1075,
+        "count": 7,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/client/client.test.ts",
+          "line": 749
+        }
+      ],
+      "reason": "「三段式布局」源码正则断言与上方 U2 首帧渲染（真实渲染出 orch-shell/topbar/drawer 等类与 data-open）及「样式注入」行为用例重复，同一行为不必要地在两处用不同 setup 断言。"
+    },
+    {
+      "removed": {
+        "file": "test/client/client.test.ts",
+        "line": 583,
+        "count": 4,
+        "kind": "implementation-lock"
+      },
+      "replacements": [],
+      "reason": "删除对面板内部标识符 runPanel/toggleArtifacts/openingMain/openedMain 的源码正则断言；这些是实现命名，不是日志事件名或返回字段契约，改内部命名不应让测试变红。"
+    },
+    {
+      "removed": {
+        "file": "test/client/client.test.ts",
+        "line": 1715,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/client/client.test.ts",
+          "line": 1199
+        }
+      ],
+      "reason": "「验收数据只读服务端下发的 task.acceptance」在 P2-1 验收区块用例已断言，P2-5 验收小标里重复同一源码断言。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 303,
+        "count": 1,
+        "kind": "implementation-lock"
+      },
+      "replacements": [],
+      "reason": "删除对派发 activation spec 内部私有键 request 的断言；activation spec 形状是实现细节，不是工具名/参数/日志事件/返回字段契约。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 529,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/tools/tool-migrations.test.ts",
+          "line": 34
+        }
+      ],
+      "reason": "工具数量 14 与工具名集合已在 tool-migrations「工具名集合精确相等」用例锁定；集成用例只保留 schema 形状断言，不再重复清点名单。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 594,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/brief.test.ts",
+          "line": 71
+        }
+      ],
+      "reason": "「目标 / 【用户原话】 / 【目标】不进 brief」已由 brief.test.ts 针对 renderBrief 的同一行为覆盖；集成用例保留 /> 原话/ 与 task_detail 指引即可。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 858,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/body-dedupe.test.ts",
+          "line": 172
+        }
+      ],
+      "reason": "宿主日志不可读时 task_status 降级为摘要 + host-log-missing 已由 body-dedupe 读侧降级用例覆盖（同口径且更完整）。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 876,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/body-dedupe.test.ts",
+          "line": 172
+        }
+      ],
+      "reason": "整个「include=full 宿主会话日志不可达降级」用例与 body-dedupe 读侧降级重复（同一 host-log-missing + 以下只是摘要），删除重复场景。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 1015,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/exit-gateway.test.ts",
+          "line": 99
+        }
+      ],
+      "reason": "创建回执零裸编号由 exit-gateway 出口用例（created 不含裸 t- 编号）覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 1022,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/exit-gateway.test.ts",
+          "line": 101
+        }
+      ],
+      "reason": "task_list 回执零裸编号由 exit-gateway 出口用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 1026,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/exit-gateway.test.ts",
+          "line": 178
+        }
+      ],
+      "reason": "剥掉产物路径白名单后正文无裸编号由 exit-gateway 通知正文用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 1034,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/exit-gateway.test.ts",
+          "line": 143
+        }
+      ],
+      "reason": "task_report 回执零裸编号由 exit-gateway「task_report 回执全部清洗」用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 1996,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/brief.test.ts",
+          "line": 102
+        }
+      ],
+      "reason": "brief 的行数 / 【任务名】 / 【任务详情】行结构由 brief.test.ts renderBrief 用例逐行锁定；集成用例保留引用行与 task_detail 指引。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 2081,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/tools/tools.test.ts",
+          "line": 2297
+        }
+      ],
+      "reason": ".env / SECRET 不读出已由 project 模式白名单用例覆盖；本用例重复同一泄漏守卫。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/tools.test.ts",
+        "line": 3118,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/tools/tools.test.ts",
+          "line": 1706
+        }
+      ],
+      "reason": "worker 单任务 3 条上限已由「子会话可写自己任务的项目记忆」用例（拒绝：本任务已经写过 3 条）覆盖；本用例只保留 TTL 口径。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/model-routes.test.ts",
+        "line": 111,
+        "count": 1,
+        "kind": "implementation-lock"
+      },
+      "replacements": [],
+      "reason": "删除对宿主 llm resolveModelInfo 调用次数/顺序的断言；调用次数是实现细节，路由与档位契约仍由同用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/model-routes.test.ts",
+        "line": 216,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/tools/tool-migrations.test.ts",
+          "line": 34
+        }
+      ],
+      "reason": "工具数 14 与 model_routes 在列已由 tool-migrations 名单精确相等覆盖；本用例保留 docs/TOOLS.md 文档一致性断言。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/prompt-layers.test.ts",
+        "line": 294,
+        "count": 7,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/brief.test.ts",
+          "line": 113
+        }
+      ],
+      "reason": "renderBrief 的 2 / 3 / 4 行结构（含任务名 +1、full +1）在 brief.test.ts 已逐行锁定；L2 行数整段重复同一行为。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/prompt-layers.test.ts",
+        "line": 370,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/brief.test.ts",
+          "line": 105
+        }
+      ],
+      "reason": "「矛盾 3 已修」里的实现侧 renderBrief 行数核对重复 brief 的行数用例；只保留文档 2–4 行口径断言。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/copy-consistency.test.ts",
+        "line": 107,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/copy-consistency.test.ts",
+          "line": 83
+        }
+      ],
+      "reason": "两条「重构类任务 → refactor / karpathy-guidelines」合并正则重复 policy 技能路由用例对两份 policy 的逐条断言。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/copy-consistency.test.ts",
+        "line": 169,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/interaction-policy.test.ts",
+          "line": 33
+        }
+      ],
+      "reason": "BLOCKER_RULE 在 L1 / W1 / brief 的三处同源断言由 interaction-policy「堵塞项四类与 W1 同源」用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/copy-consistency.test.ts",
+        "line": 281,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/tools/tool-migrations.test.ts",
+          "line": 70
+        }
+      ],
+      "reason": "README 迁移表覆盖 6 个旧名由 tool-migrations 映射表用例断言，避免同一文档事实两处校验。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/task-chain-policy.test.ts",
+        "line": 180,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/prompt-layers.test.ts",
+          "line": 102
+        }
+      ],
+      "reason": "任务链 L1 归层与 W1 / L2 / L3 不复述的层探针在 prompt-layers「任务链归 L1」用例已逐条断言；本文件保留 brief / task_detail 的具体内容断言。"
+    },
+    {
+      "removed": {
+        "file": "test/scenarios/decision-flow.test.ts",
+        "line": 117,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/scenarios/exit-gateway.test.ts",
+          "line": 106
+        }
+      ],
+      "reason": "「子会话」行保留会话 id 由 exit-gateway 出口用例断言；该用例连同 fakeDispatcher/setupTools 守卫整段删除，避免重复搭同一套 dispatcher。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 239,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/dispatch/dispatch.test.ts",
+          "line": 129
+        }
+      ],
+      "reason": "access:full 的 agent/created 首回合窗口幂等已由上方合并用例（readOnly / access:full 两种入口）用 callHookOnStart 断言只 append 一次；本用例重复同一 setup。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 309,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/dispatch/dispatch.test.ts",
+          "line": 162
+        }
+      ],
+      "reason": "缺 sandboxPolicy 服务不炸与 readOnly 缺服务用例走同一 guard，只改 access 标志；保留 readOnly 那条即可。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 778,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/dispatch/dispatch.test.ts",
+          "line": 652
+        }
+      ],
+      "reason": "默认 worker 预设已由 rc.3 扁平 spec 用例在不传 workerPreset 选项时断言 agentPreset=dsh-orchestrator-worker，重复。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 748,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/dispatch/dispatch.test.ts",
+          "line": 177
+        }
+      ],
+      "reason": "createDispatcher 默认走 subagent 派发已由 createDispatcher 接线用例（spawn 后 sandbox/mode 生效）覆盖；本 smoke 用例只断言 startActivation 被调。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 676,
+        "count": 1,
+        "kind": "implementation-lock"
+      },
+      "replacements": [],
+      "reason": "断言测试自身替身 service.startActivation 是函数，不涉及任何产品行为。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 790,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/dispatch/dispatch.test.ts",
+          "line": 655
+        }
+      ],
+      "reason": "扁平 spec 不含 request 包装已由 rc.3 扁平 spec 用例断言；fork 用例只需锁 agentPreset 缺失与 provider。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 166,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/dispatch/dispatch.test.ts",
+          "line": 207
+        }
+      ],
+      "reason": "普通任务钉 workspace-write 并注册可写根已由 access 变体循环（undefined/readOnly/true）逐项断言；readOnly 用例只需保留「投影已只读则跳过」分支。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-session.test.ts",
+        "line": 206,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-session.test.ts",
+          "line": 419
+        }
+      ],
+      "reason": "live 主会话（marker 未写、预设为协调者）复用不重建已由「live 主会话预设就是协调者时复用」用例完整断言 created/sessionId/零 create。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-session.test.ts",
+        "line": 477,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-session.test.ts",
+          "line": 151
+        }
+      ],
+      "reason": "resolveByPath 返回 Promise 且目录已存在时复用工作区与「已有指挥舱工作区时复用」用例同 setup 同断言。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-session.test.ts",
+        "line": 844,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-session.test.ts",
+          "line": 624
+        }
+      ],
+      "reason": "同一会话 adopt 幂等（unchanged）已由「已在名单里的会话再设一次什么都不改」用例断言，后者还校验不重排、不重复占名额。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-session.test.ts",
+        "line": 1142,
+        "count": 3,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-session.test.ts",
+          "line": 298
+        }
+      ],
+      "reason": "open 后触发 onOpened 已由 onOpened 契约用例对新建/复用两路断言 payload 与次数；本用例只重复 created 分支。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-nav.test.ts",
+        "line": 55,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-nav.test.ts",
+          "line": 23
+        }
+      ],
+      "reason": "navigateOf 帮手已断言 kind=navigate，重复断言 kind 不增加行为覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-nav.test.ts",
+        "line": 60,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-nav.test.ts",
+          "line": 27
+        }
+      ],
+      "reason": "noticeOf 帮手已断言 kind=notice，重复断言 kind 不增加行为覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/main/main-nav.test.ts",
+        "line": 66,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/main-nav.test.ts",
+          "line": 27
+        }
+      ],
+      "reason": "noticeOf 帮手已断言 kind=notice，重复断言 kind 不增加行为覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/main/coordinator-set.test.ts",
+        "line": 32,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/main/coordinator-set.test.ts",
+          "line": 30
+        }
+      ],
+      "reason": "normalizeCoordinatorIds(many).length 与上一行 deepEqual 的截断结果断言同一行为。"
+    },
+    {
+      "removed": {
+        "file": "test/panel/host-route.test.ts",
+        "line": 619,
+        "count": 4,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/panel/host-route.test.ts",
+          "line": 605
+        }
+      ],
+      "reason": "open-main 无 openMain / openMain 失败的状态与可读原因已由「open-main 失败路径都带错误码」用例（deepEqual 含 status/error）覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/panel/host-route.test.ts",
+        "line": 594,
+        "count": 1,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/panel/host-route.test.ts",
+          "line": 92
+        }
+      ],
+      "reason": "snapshot.mainSession 投影已由 snapshot 用例逐字 deepEqual；本用例只需覆盖 targetDir 与 open-main。"
+    },
+    {
+      "removed": {
+        "file": "test/panel/panel-actions.test.ts",
+        "line": 687,
+        "count": 2,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/panel/panel-actions.test.ts",
+          "line": 784
+        }
+      ],
+      "reason": "detail 不存在返回 TASK_NOT_FOUND 已由删除任务后查详情的同一断言覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/worktree/worktree.test.ts",
+        "line": 620,
+        "count": 4,
+        "kind": "duplicate-scenario"
+      },
+      "replacements": [
+        {
+          "file": "test/worktree/worktree.test.ts",
+          "line": 339
+        }
+      ],
+      "reason": "exclude 写不动仍建树成功、只记 worktree.exclude-failed 已由真 git 用例断言（更强：真实只读文件）。"
+    }
+  ]
+}

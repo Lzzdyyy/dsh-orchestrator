@@ -6,39 +6,31 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   addMessage, countTaskMessages, createTask as createTaskUnchecked, getTask as getTaskUnchecked, incrementResumeCount, openLedger, transitionDynamic as transitionUnchecked,
-} from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
-import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from '../../src/resume.ts'
-import type { ResumeGateResult, ResumeTaskLike } from '../../src/resume.ts'
-import { autoResumeGate } from '../../src/auto-resume.ts'
-import { STATUS_CAPS, canTransition, statusesWith } from '../../src/status-facts.ts'
-import { reconcileOrphans } from '../../src/reconcile.ts'
-import { createTools } from '../../src/tools.ts'
-import type { ToolDefinition, ToolExecContext } from '../../src/tool-kit.ts'
-import { createQueue } from '../../src/queue.ts'
-import { CLOSE_REASONS } from '../../src/delivered.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
+import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from '../../packages/runtime/src/resume.ts'
+import type { ResumeGateResult, ResumeTaskLike } from '../../packages/runtime/src/resume.ts'
+import { autoResumeGate } from '../../packages/runtime/src/auto-resume.ts'
+import { STATUS_CAPS, canTransition, statusesWith } from '../../packages/kernel/src/status-facts.ts'
+import { reconcileOrphans } from '../../packages/runtime/src/reconcile.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import type { ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { CLOSE_REASONS } from '../../packages/runtime/src/delivered.ts'
 import { asConfig, asDispatcher, sampleBrief, tempDir } from '../helpers.ts'
 
-// 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: TransitionPatch): Task => transitionUnchecked(db, id, to, patch)!
-
-type StringTool = Omit<ToolDefinition, 'execute'> & {
-  execute: (args?: object, exec?: ToolExecContext) => Promise<string>
-}
+type StringTool = Omit<ToolDefinition, 'execute'> & { execute: (args?: object, exec?: ToolExecContext) => Promise<string> }
 type ToolsByName = Record<string, StringTool>
-
 const toolsOf = (db: DatabaseSync, dispatcher: object): ToolsByName => Object.fromEntries(createTools({
   db, dispatcher: asDispatcher(dispatcher), queue: createQueue({ db, dispatcher: asDispatcher({}), config: asConfig({}) }), notifier: { push() {} },
-  defaultCwd: tempDir(),
-  config: asConfig({}), coordinatorStatus: () => ({ id: 's-1', live: true }), logger: { log() {} },
+  defaultCwd: tempDir(), config: asConfig({}), coordinatorStatus: () => ({ id: 's-1', live: true }), logger: { log() {} },
 }).map((tool): [string, StringTool] => [tool.name, tool as StringTool]))
-
 const TASK_COUNT = (db: DatabaseSync): number => (db.prepare('SELECT count(*) AS n FROM tasks').get() as { n: number }).n
 const UNREACHABLE = { code: 'CONTINUATION_UNAVAILABLE', message: '子会话不可达：not a direct child' }
-
 interface SetupOptions {
   stop?: TaskStatus
   reason?: string
@@ -46,7 +38,6 @@ interface SetupOptions {
   failWith?: { code: string; message: string } | null
   orphan?: boolean
 }
-
 interface SetupApi {
   dir: string
   db: DatabaseSync
@@ -54,10 +45,8 @@ interface SetupApi {
   sent: Array<{ target: string; message: string }>
   call: (args: object, exec?: ToolExecContext) => Promise<string>
 }
-
 /** `resumeGate` 的软阈值提示只在放行分支存在；拒绝分支按 undefined 读。 */
 const warnOf = (result: ResumeGateResult): unknown => result.ok ? result.warn : undefined
-
 /**
  * 建库 + 一条已收尾任务 + 投递探针。`sent` 记录每次冷恢复投递（target 必须是原来那个子会话）；
  * `failWith` 模拟平台错误；`orphan:true` 走真实启动对账把 running 标 orphaned（顺带验证落死因）。
@@ -86,13 +75,11 @@ async function setup({ stop = 'failed', reason = 'error', closeReason = null, fa
   const call = (args: object, exec: ToolExecContext = { agent: { id: 's-1' } }): Promise<string> => tools.task_message.execute(args, exec)
   return { dir, db, task: getTask(db, task.id), sent, call }
 }
-
 const resume = (call: SetupApi['call'], taskId: string): Promise<string> => call({ action: 'resume', task_id: taskId })
 
 test('状态事实与门控：可续跑的状态、done 行级白名单、无会话 / 检出已清理 / 软阈值', () => {
   assert.deepEqual(statusesWith('resume'), ['done', 'failed', 'orphaned'])
-  assert.equal(STATUS_CAPS.cancelled.resume, false, '用户主动停掉的任务不该被续跑复活')
-  assert.equal(STATUS_CAPS.running.resume, false, '在跑的任务用 message，不走 resume')
+  assert.deepEqual([STATUS_CAPS.cancelled.resume, STATUS_CAPS.running.resume], [false, false])
   for (const status of ['failed', 'orphaned']) assert.equal(canTransition(status, 'running'), true, `${status} 要有回 running 的边`)
   assert.deepEqual([canTransition('done', 'running'), canTransition('cancelled', 'running')], [true, false])
   const base = { status: 'failed', target: 'c-1' }
@@ -139,13 +126,10 @@ test('端到端：failed → resume 冷恢复同一个子会话，计数自增�
   assert.match(sent[0].message, /【续跑】/)
   assert.match(text, /冷恢复继续/)
   assert.equal(TASK_COUNT(db), 1, 'resume 不许新建任务')
-  // 台账消息：一条 kind='resume'（投递成功 → delivered），不是 followup。
   const row = db.prepare("SELECT meta_json FROM messages WHERE task_id = ? AND kind = 'resume'").get(task.id) as { meta_json: string }
   assert.equal(JSON.parse(row.meta_json).delivery, 'delivered')
-  // 重复 resume：状态已回 running，第二次被状态挡住——不投递、不新建、计数不涨（幂等）。
   assert.match(await resume(call, task.id), /只有失败 \/ 会话丢失/)
   assert.deepEqual([sent.length, getTask(db, task.id).resume_count, TASK_COUNT(db)], [1, 0, 1])
-  // 台账列：自增可读、消息条数可数；重开同一库值不丢（旧库 ALTER 补列且幂等）。
   incrementResumeCount(db, task.id)
   addMessage(db, task.id, { kind: 'resume', rendered: 'x' })
   assert.equal(countTaskMessages(db, task.id), 2, 'brief 在 brief 列，这里只数 messages 行')
@@ -180,7 +164,6 @@ test('失败回退：不可达 / 投递失败都只报错、不动状态、不�
     for (const pattern of [/不可达（不能冷恢复）/, /没有自动新建任务/, /action: 'retry'/]) assert.match(text, pattern)
     db.close()
   }
-  // 非不可达的投递错误（可重试）：不发「不可达」的口径，也不新建。
   const transient = await setup({ failWith: { code: 'E_SPAWN_FAILED', message: '派生失败：注入器未就绪' } })
   const text = await resume(transient.call, transient.task.id)
   assert.deepEqual([getTask(transient.db, transient.task.id).status, TASK_COUNT(transient.db)], ['failed', 1])

@@ -26,5 +26,5 @@
     "skipLibCheck": true
   },
   "include": ["client/src/**/*.ts", "client/src/**/*.tsx"],
-  "exclude": ["node_modules", "dist", "lib", "test", "scripts", "packs", "src"]
+  "exclude": ["node_modules", "dist", "lib", "test", "scripts", "packs"]
 }

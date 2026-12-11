@@ -1,19 +1,13 @@
-// Step 1 安全网（重构前先补网）：`task_create` 回执是协调者/用户看到的契约，但它由**两份顺序不同**的
-// note 列表拼出来（`waiting_dep` 一份、已派发一份，:2004 / :2021）。此前测试只断言首行句式
-// （contract-snapshot.test.js），note 的**成员与顺序**完全没有护栏——Step 4 要动的正是它。
-//
-// 这里对代表性组合做整段文本快照：回执里的引用（tk-）、子会话 id（c-N）是随机/自增的，只归一化这两处
-// 与临时目录，其余一个字都不许变（含标点、换行、重复行）。
+// Step 1 安全网：`task_create` 回执是协调者/用户看到的契约，但它由**两份顺序不同**的 note 列表拼出来 （`waiting_dep` 一份、已派发一份）。这里对代表性组合做整段文本快照：回执里的引用（tk-）、子会话 id（c-N）是随机/自增的，只归一化这两处与临时目录，其余一个字都不许变（含标点、换行、重复行）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, listTasks } from '../../src/ledger.ts'
-import { createTools } from '../../src/tools.ts'
-import { createQueue } from '../../src/queue.ts'
+import { openLedger, listTasks } from '../../packages/runtime/src/ledger.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
 import { asConfig, asDispatcher, sampleBrief, tempDir } from '../helpers.ts'
-import type { ConfigShape } from '../../src/config.ts'
-import type { ToolDefinition } from '../../src/tool-kit.ts'
-import type { RepoFacts } from '../../src/worktree.ts'
-
+import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
+import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
+import type { RepoFacts } from '../../packages/runtime/src/worktree.ts'
 function fakeDispatcher() {
   let counter = 0
   return {
@@ -24,7 +18,6 @@ function fakeDispatcher() {
     slug() { counter += 1; return `task-${counter}` },
   }
 }
-
 /** 只实现 task_create 会碰到的四个方法（建树/探测/基线/重名）。 */
 function fakeWorktree(facts: { isRepo?: boolean; repoRoot?: string } = {}) {
   return {
@@ -42,36 +35,31 @@ function fakeWorktree(facts: { isRepo?: boolean; repoRoot?: string } = {}) {
     async remove() { return { outcome: 'removed', checkout: true, branch: false, unmerged: 0 } },
   }
 }
-
 function fakeTeamBoard() {
   return { link: (agent: unknown, teamTaskId: string) => ({ ok: true, task: { id: teamTaskId, revision: 2, status: 'in_progress' }, note: '' }) }
 }
-
 const makeNotifier = () => ({ pushed: [] as unknown[], push(item: unknown) { this.pushed.push(item) } })
-
 interface ReceiptsOfOptions {
   config?: Partial<ConfigShape>
   worktree?: ReturnType<typeof fakeWorktree>
   teamBoard?: ReturnType<typeof fakeTeamBoard>
 }
-
-/**
- * 建一套工具、按顺序派任务，返回最后一条回执（已归一化随机值）。
- * @param briefs 依次派发的任务入参（最后一个的回执即被测对象）
- */
-async function receiptsOf(briefs: readonly Record<string, unknown>[], { config: overrides = {}, worktree, teamBoard }: ReceiptsOfOptions = {}): Promise<string[]> {
+/** 建一套工具（队列 + 假派发器 + 假工作树），回执测试与依赖测试共用。 */
+async function makeEnv({ config: overrides = {}, worktree, teamBoard }: ReceiptsOfOptions = {}) {
   const db = await openLedger(tempDir())
   const dispatcher = fakeDispatcher()
-  const notifier = makeNotifier()
   const config: Partial<ConfigShape> = { staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', ...overrides }
   const queue = createQueue({ db, dispatcher, config: asConfig(config) })
   const tools: Record<string, ToolDefinition> = Object.fromEntries(createTools({
-    db, dispatcher: asDispatcher(dispatcher), queue, notifier, config: asConfig(config),
-    worktree: worktree ?? fakeWorktree(),
-    teamBoard,
-    coordinatorStatus: () => ({ id: 's-1', live: true }),
-    defaultCwd: () => tempDir(),
+    db, dispatcher: asDispatcher(dispatcher), queue, notifier: makeNotifier(), config: asConfig(config),
+    worktree: worktree ?? fakeWorktree(), teamBoard,
+    coordinatorStatus: () => ({ id: 's-1', live: true }), defaultCwd: () => tempDir(),
   }).map(tool => [tool.name, tool]))
+  return { db, tools }
+}
+/** 按顺序派任务，返回每条回执（已归一化随机值）。@param briefs 依次派发的任务入参 */
+async function receiptsOf(briefs: readonly Record<string, unknown>[], options: ReceiptsOfOptions = {}): Promise<string[]> {
+  const { db, tools } = await makeEnv(options)
   const texts: string[] = []
   for (const brief of briefs) {
     texts.push(String(await tools.task_create.execute(sampleBrief(brief), { agent: { id: 's-1' } })))
@@ -79,26 +67,15 @@ async function receiptsOf(briefs: readonly Record<string, unknown>[], { config: 
   db.close()
   return texts
 }
-
 const normalize = (text: string, dirs: readonly string[] = []): string => {
   let out = text
   for (const dir of dirs) out = out.split(dir).join('<TMP>')
   return out.replace(/tk-[0-9a-z]{6}/g, 'tk-REF').replace(/c-\d+/g, 'c-N')
 }
-
 const only = (texts: readonly string[], dirs: readonly string[]): string => normalize(texts.at(-1) ?? '', dirs)
 
 test('回执全序：waiting_dep（带前置）', async () => {
-  const db = await openLedger(tempDir())
-  const dispatcher = fakeDispatcher()
-  const notifier = makeNotifier()
-  const config: Partial<ConfigShape> = { staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1' }
-  const queue = createQueue({ db, dispatcher, config: asConfig(config) })
-  const tools: Record<string, ToolDefinition> = Object.fromEntries(createTools({
-    db, dispatcher: asDispatcher(dispatcher), queue, notifier, config: asConfig(config),
-    coordinatorStatus: () => ({ id: 's-1', live: true }),
-    defaultCwd: () => tempDir(),
-  }).map(tool => [tool.name, tool]))
+  const { db, tools } = await makeEnv()
   const asMain = async (args: Record<string, unknown>): Promise<string> =>
     String(await tools.task_create.execute(sampleBrief(args), { agent: { id: 's-1' } }))
   await asMain({ title: '前置', goal: 'g' })

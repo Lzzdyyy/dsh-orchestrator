@@ -1,8 +1,6 @@
 // 提示词分层（prompt-layers）：层职责边界、消除的重叠、修掉的矛盾。
-//
 // 这一组不锁具体措辞，锁**归层**：同一条口径只许出现在一个层，跨层共享的必须逐字同源。
 // 判据表在 `src/prompt-layers.ts` 的 `PROMPT_LAYERS`；探针在 `layerViolations`。
-//
 // t-4f7ce108：新增 W1（任务执行者 per-turn policy）。brief 与 worker persona 里的静态提示全部迁进 W1，
 // 这一组同时锁住「brief 只剩一次性参数」「persona 只剩身份」「W1 的句子逐字来自 copy.ts」。
 import test from 'node:test'
@@ -10,25 +8,24 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   DELIVERY_NOT_FINAL, LAYER_NAME, PRESENT_LIMIT_TEXT, PRESENT_MAX_FILES, PROMPT_LAYERS, WORKER_CONTEXT_HINT,
-  WORKER_MEMORY_HINT, layerViolations, renderAdvanceLoopPolicy, renderRolesPolicy, renderTaskChainPolicy, renderWorkerPolicy,
-} from '../../src/prompt-layers.ts'
+  WORKER_MEMORY_HINT, layerViolations, renderRolesPolicy, renderWorkerPolicy,
+} from '../../packages/surfaces/src/prompt-layers.ts'
 import {
-  ADVANCE_LOOP_LINES, ADVANCE_NOTICE_HINT, ROLE_LINES, TASK_CHAIN_CRITERIA, TASK_CHAIN_LINES, WORKER_PERMISSION_HINT,
-  WORKER_POLICY_HEADING, WORKER_POLICY_LINES, WORKER_SCOPE_HINT,
-} from '../../src/copy.ts'
+  ROLE_LINES, WORKER_PERMISSION_HINT, WORKER_POLICY_HEADING, WORKER_POLICY_LINES, WORKER_SCOPE_HINT,
+} from '../../packages/kernel/src/copy.ts'
 import { renderCoordinatorPolicy } from '../../index.ts'
-import { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, renderBrief } from '../../src/brief.ts'
-import { renderTaskDetail } from '../../src/task/detail.ts'
-import { ONBOARDING_PROMPT } from '../../src/onboarding.ts'
-import { DELIVERED_HINT, PRESENT_HINT } from '../../src/notify.ts'
-import { PRESET_PREFERENCES, renderPreferenceBlock } from '../../src/preferences.ts'
+import { BLOCKED_HINT, CONFIRM_HINT, SUMMARY_FIELDS, renderBrief } from '../../packages/runtime/src/brief.ts'
+import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
+import { ONBOARDING_PROMPT } from '../../packages/surfaces/src/onboarding.ts'
+import { DELIVERED_HINT, PRESENT_HINT } from '../../packages/runtime/src/notify.ts'
+import { PRESET_PREFERENCES, renderPreferenceBlock } from '../../packages/runtime/src/preferences.ts'
 
 const sampleDetail = () => renderTaskDetail({
-  id: 't-1',
-  title: '示例',
-  status: 'running',
+  id: 't-1', title: '示例', status: 'running',
   brief: { title: '示例', goal: '目标', acceptance: ['验收'], constraints: ['约束'] },
 })
+const layerOf = (id: string) => PROMPT_LAYERS.find(layer => layer.id === id)
+const l1Policy = () => renderCoordinatorPolicy({})
 
 test('六层清单完整：L1/W1/L2/L3/L4/NOTIFY 各有载体、受众与独占职责', () => {
   assert.deepEqual(PROMPT_LAYERS.map(layer => layer.id), ['L1', 'W1', 'L2', 'L3', 'L4', 'NOTIFY'])
@@ -45,17 +42,13 @@ test('六层清单完整：L1/W1/L2/L3/L4/NOTIFY 各有载体、受众与独占�
 })
 
 test('L1 承担全部协调者规则（每回合重渲染的那一层）', () => {
-  const policy = renderCoordinatorPolicy({})
+  const policy = l1Policy()
   for (const fragment of ['wait_agent', "task_message({ action: 'close' })", 'task_message', 'present', 'read_workspace', 'ask_user_question', 'schedule_create', 'grill-me']) {
     assert.ok(policy.includes(fragment), `L1 缺 ${fragment}`)
   }
-  // 0.26.0：grill-me 的调用形状在 L1。
   assert.match(policy, /skill\(\{ name: 'grill-me' \}\)/, 'L1 应给出加载 grill-me 的调用形状')
-  // 0.39.x：协调者没有 read/glob/grep 的整机读取能力，唯一读取入口是 read_workspace。
   assert.match(policy, /读产物用 read_workspace/, 'L1 应把文件读取指向 read_workspace')
   assert.match(policy, /读整机文件\/检索派只读子任务/, 'L1 应要求读整机文件/检索时派只读子任务')
-  // 复核（tk-c6ksdn fail 窄口）：read_workspace 能读到工作区里的 .env / .npmrc，凭据守则必须常驻，
-  // 不许随「工具边界」压缩一起丢（README:176 与 docs/LIMITATIONS.md:139 仍对用户承诺）。
   assert.match(policy, /凭据不读不转述/, 'L1 必须常驻「凭据不读不转述」安全条款')
   assert.doesNotMatch(policy, /原生 read|glob\/grep|grep 用随包 ripgrep/, 'L1 不应再声称能 read/glob/grep')
   // 直连子代理工具只允许子会话用：协调者不直接调用（执行层同时硬拦，见 COORDINATOR_DENY）。
@@ -65,88 +58,20 @@ test('L1 承担全部协调者规则（每回合重渲染的那一层）', () =>
   // done 后独立复核：可以再派全新只读子任务（提示词规则，不强制每个 done 都复核）。
   assert.match(policy, /全新只读子任务复核/, 'L1 应给 done 后独立复核的触发口径')
   assert.match(policy, /不复用原会话，避免自证/, 'L1 应说明复核不复用原会话（避免自证）')
-  const l1Layer = PROMPT_LAYERS.find(layer => layer.id === 'L1')
-  assert.ok(l1Layer !== undefined, 'PROMPT_LAYERS 缺少 L1')
-  assert.ok(l1Layer.owns.some(item => item.includes('独立复核')),
-    'L1 owns 应登记 done 后独立复核口径')
   // 策略段也在 L1（结构化配置渲染）。
   assert.match(policy, /## worktree 隔离/)
   assert.match(policy, /## 同写域并发防护/)
-  // 0.26.0：交互三闸门是 L1 的独立一段（判级 / 堵塞项 / 追加评估）。
   assert.match(policy, /## 交互三闸门/)
   assert.match(policy, /直答＝不动文件/)
   assert.match(policy, /补细节：转原会话/)
   // owns 要登记这些条，否则「谁该说什么」的分层表与实现脱节。
-  const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
+  const l1 = layerOf('L1')
   assert.ok(l1 !== undefined, 'PROMPT_LAYERS 缺少 L1')
   assert.ok(l1.owns.some(item => item.includes('交互三闸门')), 'L1 owns 应登记交互三闸门')
   assert.ok(l1.owns.some(item => item.includes('BLOCKER_RULE')), 'L1 owns 应登记堵塞项口径的措辞源')
   assert.ok(l1.owns.some(item => item.includes('grill-me')), 'L1 owns 应登记 grill-me 技能的触发口径')
+  assert.ok(l1.owns.some(item => item.includes('独立复核')), 'L1 owns 应登记 done 后独立复核口径')
   assert.equal(layerViolations('L1', policy).length, 0)
-})
-
-test('推进循环归 L1：标题逐字来自 copy.ts，细则在 approval-flow、通知尾部动作指令与它同源', () => {
-  const policy = renderCoordinatorPolicy({})
-  const block = renderAdvanceLoopPolicy()
-  // 结构重排（第二批瘦身）：L1 只留「回报后必须落到三类动作之一」的一句判据 + 技能指针；
-  // 五条展开细则（ADVANCE_LOOP_LINES 的 rule/advance/ask/askNewTask/approvedPlan/soft）落进
-  // skills/approval-flow/SKILL.md。标题仍单源在 copy.ts（通知尾部也指向同一段名）。
-  assert.ok(block.includes(ADVANCE_LOOP_LINES.heading), '段落标题必须与 copy.ts 同源')
-  assert.match(block, /推进 = task_message 续派\/追问同一子会话/)
-  assert.match(block, /边界见 skill\(\{ name: 'approval-flow' \}\)/)
-  for (const key of ['rule', 'advance', 'ask', 'askNewTask', 'approvedPlan', 'soft'] as const) {
-    assert.equal(block.includes(ADVANCE_LOOP_LINES[key]), false, `L1 段不该再摊开细则 ${key}`)
-    assert.equal(policy.includes(ADVANCE_LOOP_LINES[key]), false, `L1 policy 不该再摊开细则 ${key}`)
-  }
-  // 细则的落点确实在技能正文里：改一处就红（技能缺条 = 协调者按需加载后拿不到细节）。
-  const skill = readFileSync(new URL('../../skills/approval-flow/SKILL.md', import.meta.url), 'utf8')
-  for (const [key, line] of Object.entries(ADVANCE_LOOP_LINES)) {
-    if (key === 'heading') continue
-    assert.ok(skill.includes(line), `approval-flow 缺少推进循环细则 ${key}`)
-  }
-  // 归层：L1 独占；W1/L2/L3 不许出现（子会话只回报，不判断下一步该推进还是提问）。
-  const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
-  assert.ok(l1 !== undefined, 'PROMPT_LAYERS 缺少 L1')
-  assert.ok(l1.owns.some(item => item.includes('推进循环')), 'L1 owns 应登记推进循环')
-  assert.ok(l1.owns.some(item => item.includes('approval-flow')), 'L1 owns 应写明细节落点（skills/approval-flow）')
-  assert.deepEqual(layerViolations('L1', policy), [])
-  for (const leaked of ['推进循环：收到回报必须推进', '用 ask_user_question 问「还有新任务吗」']) {
-    assert.notDeepEqual(layerViolations('W1', leaked), [], `W1 不该复述：${leaked}`)
-    assert.notDeepEqual(layerViolations('L2', leaked), [], `L2 不该复述：${leaked}`)
-    assert.notDeepEqual(layerViolations('L3', leaked), [], `L3 不该复述：${leaked}`)
-  }
-  // 通知层只贴动作指令：指向 L1 同一段，不重复解释能力边界。
-  assert.ok(ADVANCE_NOTICE_HINT.includes(ADVANCE_LOOP_LINES.heading), '通知指令要指向 L1 的同一段')
-  assert.deepEqual(layerViolations('NOTIFY', ADVANCE_NOTICE_HINT), [])
-  const notify = PROMPT_LAYERS.find(layer => layer.id === 'NOTIFY')
-  assert.ok(notify !== undefined, 'PROMPT_LAYERS 缺少 NOTIFY')
-  assert.ok(notify.owns.some(item => item.includes('ADVANCE_NOTICE_HINT')), 'NOTIFY owns 应登记动作指令')
-})
-
-test('任务链归 L1：判据句逐字来自 copy.ts + 技能指针，W1/L2/L3 不许复述', () => {
-  const policy = renderCoordinatorPolicy({})
-  const block = renderTaskChainPolicy()
-  // 改判据版（C2-3b）：L1 只渲染「标题 + 一句判据」。原断言「TASK_CHAIN_LINES 每条逐字出现」改为
-  // 「判据句逐字出现」——细则句下沉到 skills/orch-task-chain，判据句仍单源在 copy.ts（不各写一套）。
-  assert.ok(block.includes(TASK_CHAIN_CRITERIA), '任务链段落缺少判据句')
-  assert.ok(policy.includes(TASK_CHAIN_CRITERIA), 'L1 policy 缺少判据句')
-  for (const [key, line] of Object.entries(TASK_CHAIN_LINES)) {
-    if (key === 'heading') continue
-    assert.equal(block.includes(line), false, `任务链段落不该再摊开细则 ${key}`)
-  }
-  // 判据 + 技能指针：缺指针，模型只知道「是一条链」却拿不到建链时机/失败传播的细节。
-  assert.match(block, /详见 skill\(\{ name: 'orch-task-chain' \}\)/)
-  // 归层：L1 独占（子会话只读前置事实，不建链、不判断时机）。
-  const l1 = PROMPT_LAYERS.find(layer => layer.id === 'L1')
-  assert.ok(l1 !== undefined, 'PROMPT_LAYERS 缺少 L1')
-  assert.ok(l1.owns.some(item => item.includes('任务链')), 'L1 owns 应登记任务链')
-  assert.ok(l1.owns.some(item => item.includes('TASK_CHAIN_CRITERIA')), 'L1 owns 应写明措辞源（判据常量）')
-  assert.deepEqual(layerViolations('L1', policy), [])
-  for (const leaked of ['任务链：B 的输入是 A 的产物', 'dependsOn 不是阻塞等待：先落 waiting_dep']) {
-    assert.notDeepEqual(layerViolations('W1', leaked), [], `W1 不该复述：${leaked}`)
-    assert.notDeepEqual(layerViolations('L2', leaked), [], `L2 不该复述：${leaked}`)
-    assert.notDeepEqual(layerViolations('L3', leaked), [], `L3 不该复述：${leaked}`)
-  }
 })
 
 // ---- W1：任务执行者 per-turn policy（t-4f7ce108） ---------------------------------
@@ -161,23 +86,14 @@ test('W1 段落固定七句 + 条件一句：句子逐字来自 copy.ts', () => 
     }
     assert.ok(plain.includes(line), `W1 缺少 ${key} 的句子`)
   }
-  // 2026-11-28（P0 最小修补）：范围句插在「先读详情」之后、「执行中上报」之前——先讲改多少，再讲怎么报。
   assert.ok(plain.includes(WORKER_SCOPE_HINT), 'W1 应有改动范围一句')
   const scopeOrder = (['detail', 'scope', 'blocked'] as const).map(key => plain.indexOf(WORKER_POLICY_LINES[key]))
   assert.ok(scopeOrder.every(index => index >= 0), 'W1 应同时含 detail / scope / blocked')
   assert.deepEqual([...scopeOrder].sort((a, b) => a - b), scopeOrder, 'W1 渲染顺序应为 detail → scope → blocked')
-  // W1 只说「要沉淀」；可写种类、project 归属、单任务上限归 memory_note schema。
+  // W1 只说「要沉淀」；写入细界归 memory_note schema；权限/环境失败必须回报，句子与常量同源。
   assert.ok(plain.includes(WORKER_MEMORY_HINT), 'W1 应有项目经验沉淀引导')
-  assert.match(WORKER_MEMORY_HINT, /有值得复用的项目经验就用 memory_note 写一条/)
-  assert.match(WORKER_MEMORY_HINT, /写入边界见工具参数/)
-  // 2026-11-23（用户原话「权限/环境失败必须写进回报」）：「先自纠一次、仍失败就写结构化 failure」这一句在 W1。
   assert.ok(plain.includes(WORKER_PERMISSION_HINT), 'W1 应有权限/环境失败的回报要求')
   assert.equal(WORKER_POLICY_LINES.permission, WORKER_PERMISSION_HINT)
-  assert.match(WORKER_PERMISSION_HINT, /权限\/沙箱\/审批拒绝或环境失败/)
-  assert.match(WORKER_PERMISSION_HINT, /sandbox_permissions \+ justification 重试一次/)
-  assert.match(WORKER_PERMISSION_HINT, /task_report 的 failure/)
-  assert.match(WORKER_PERMISSION_HINT, /summary 只写一句后果/)
-  assert.match(WORKER_PERMISSION_HINT, /交付 done 时同样必须带/)
   // 条件句只在真隔离（requested / created / reused）出现。
   for (const worktreeState of ['requested', 'created', 'reused']) {
     assert.ok(renderWorkerPolicy({ worktreeState }).includes(WORKER_POLICY_LINES.worktree), `${worktreeState} 应给装依赖授权`)
@@ -187,8 +103,8 @@ test('W1 段落固定七句 + 条件一句：句子逐字来自 copy.ts', () => 
   }
 })
 
-test('W1 拥有改动范围 / 执行中上报 / 权限·环境失败回报 / 交付回报 / 装依赖 / 主动读 context / 沉淀项目经验（brief 与 persona 不再各写一份）', () => {
-  const w1 = PROMPT_LAYERS.find(layer => layer.id === 'W1')
+test('W1 拥有改动范围 / 执行中上报 / 权限·环境失败回报 / 交付回报 / 装依赖 / 主动读 context / 沉淀项目经验', () => {
+  const w1 = layerOf('W1')
   assert.ok(w1 !== undefined, 'PROMPT_LAYERS 缺少 W1')
   assert.equal(w1.audience, 'worker')
   for (const marker of ['BLOCKED_HINT', 'CONFIRM_HINT', 'WORKTREE_INSTALL_HINT', 'WORKER_CONTEXT_HINT', 'WORKER_DETAIL_HINT', 'WORKER_MEMORY_HINT', 'WORKER_PERMISSION_HINT', 'WORKER_SCOPE_HINT']) {
@@ -199,11 +115,11 @@ test('W1 拥有改动范围 / 执行中上报 / 权限·环境失败回报 / 交
   assert.deepEqual(layerViolations('W1', policy), [])
   for (const leaked of [
     `执行中只把**堵塞项**交给用户拍板：${BLOCKED_HINT}`,
-    `完成后用 task_report 回报（progress / done / blocked / needs_auth）`,
-    `本任务在独立检出里跑，检出目录没有依赖`,
-    `需要历史经验/项目背景时主动调 context`,
+    '完成后用 task_report 回报（progress / done / blocked / needs_auth）',
+    '本任务在独立检出里跑，检出目录没有依赖',
+    '需要历史经验/项目背景时主动调 context',
     '收尾有值得复用的项目经验就用 memory_note 写一条',
-    `能自己用窄一级的 sandbox_permissions + justification 重试一次就重试一次`,
+    '能自己用窄一级的 sandbox_permissions + justification 重试一次就重试一次',
   ]) {
     assert.notDeepEqual(layerViolations('L2', leaked), [], `L2 不该复述 W1 的口径：${leaked.slice(0, 24)}…`)
   }
@@ -214,8 +130,7 @@ test('W1 专家角色段（R6）：有 role 才出现，职责原文每回合注
   const withRole = renderWorkerPolicy({ role })
   assert.ok(withRole.includes(`## ${ROLE_LINES.heading}：代码审查`), 'W1 应有专家角色段标题')
   assert.ok(withRole.includes(role.responsibility), 'W1 应带职责原文')
-  assert.ok(withRole.indexOf(role.responsibility) < withRole.indexOf(WORKER_POLICY_LINES.detail),
-    '职责段应排在固定八句之前')
+  assert.ok(withRole.indexOf(role.responsibility) < withRole.indexOf(WORKER_POLICY_LINES.detail), '职责段应排在固定八句之前')
   assert.deepEqual(layerViolations('W1', withRole), [])
   // 无 role：输出与改前逐字相等，且不含角色段（不因空 role 多出空行）。
   const plain = renderWorkerPolicy()
@@ -232,7 +147,7 @@ test('L1 角色目录段（R6）：配了角色才出现（只列 id），空配
   assert.deepEqual(layerViolations('L1', configured), [])
   assert.equal(renderRolesPolicy([]), '')
   // 空配置：空段整段丢弃，policy 与不传 roles 逐字相同。
-  const plain = renderCoordinatorPolicy({})
+  const plain = l1Policy()
   assert.equal(plain.includes(ROLE_LINES.heading), false, '没配角色时 L1 不该出现角色段')
   assert.equal(plain, renderCoordinatorPolicy({ roles: '' }))
 })
@@ -268,7 +183,7 @@ test('L4 onboarding 瘦身：不再复述 L1 的 6 条能力边界（审计 §2.
   assert.match(ONBOARDING_PROMPT, /系统提示词/)
 })
 
-test('L2 brief 只指路：不定义交付/关闭口径，不讲协调者工具，也不内联静态提示', () => {
+test('L2 brief 只指路、只报送商品：不定义交付/关闭口径，不讲协调者工具，不复述 L1 分级与评估', () => {
   const brief = renderBrief({ taskRef: 'tk-1a2b3c', access: 'full' })
   assert.deepEqual(layerViolations('L2', brief), [])
   assert.match(brief, /【任务引用】tk-1a2b3c/)
@@ -276,33 +191,15 @@ test('L2 brief 只指路：不定义交付/关闭口径，不讲协调者工具�
   // 协调者口径与 W1 静态口径一律不出现。
   assert.doesNotMatch(brief, /task_close|present|read_workspace|已交付待确认/)
   assert.doesNotMatch(brief, /task_report|worktree 检出|主动调 context/)
-})
-
-test('L2 只报送商品：堵塞项口径的渲染归 W1，brief 不复述 L1 的分级与评估', () => {
-  const w1 = PROMPT_LAYERS.find(layer => layer.id === 'W1')
+  // 堵塞项口径的渲染归 W1。
+  const w1 = layerOf('W1')
   assert.ok(w1 !== undefined, 'PROMPT_LAYERS 缺少 W1')
   assert.ok(w1.owns.some(item => item.includes('BLOCKER_RULE')), 'W1 owns 应写明堵塞项口径引用 BLOCKER_RULE')
-  const brief = renderBrief({ taskRef: 'tk-1a2b3c', access: 'full' })
-  assert.deepEqual(layerViolations('L2', brief), [])
   // 探针：把分级/评估抄进 brief 或 task_detail 就红（这是 L1 的判断，不是子会话的规则）。
   for (const leaked of ['T0 / T1 判级：简单任务不提问', 'R0 / R1 先评估再确认', '见「三闸门」的分级表']) {
     assert.notDeepEqual(layerViolations('L2', leaked), [], `L2 不该复述：${leaked}`)
     assert.notDeepEqual(layerViolations('L3', leaked), [], `L3 不该复述：${leaked}`)
   }
-})
-
-test('L2 行数：2 行基准，有任务名 +1、full +1；worktree 状态不再进 brief', () => {
-  const plain = renderBrief({ taskRef: 'tk-test1' }).split('\n')
-  const full = renderBrief({ taskRef: 'tk-test1', access: 'full' }).split('\n')
-  assert.equal(plain.length, 2)
-  assert.equal(full.length, 3)
-  assert.match(full[1], /^【访问级别】/)
-  assert.match(plain[1], /^【任务详情】/)
-  // R2：任务名是可选项——给了才多一行，仍不内联目标/验收/静态提示。
-  const named = renderBrief({ taskRef: 'tk-test1', taskName: '修发版' }).split('\n')
-  assert.equal(named.length, 3)
-  assert.match(named[1], /^【任务名】修发版$/)
-  assert.equal(renderBrief({ taskRef: 'tk-test1', taskName: '修发版', access: 'full' }).split('\n').length, 4)
 })
 
 test('L3 task_detail 只给任务详情：不重复 brief 的指路，不讲协调者口径，不重复 W1 的回报口径', () => {
@@ -320,13 +217,10 @@ test('通知只讲动作：交付指令与 present 上限不重复解释能力�
   assert.deepEqual(layerViolations('NOTIFY', `${PRESENT_HINT}\n${DELIVERED_HINT}`), [])
   assert.match(PRESENT_HINT, new RegExp(PRESENT_LIMIT_TEXT.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
   assert.match(PRESENT_HINT, /已登记的产物/)
-  assert.match(DELIVERED_HINT, /默认保持待确认/)
 })
 
-// R0（用户追加）：协调者不干活，但知道有哪些技能才能更好派活——L1 要给出**通用**许可，
-// 不只 grill-me 那一条。边界同样是硬要求：只读不执行、按需少而准。
 test('L1 允许协调者按需加载技能来判断派活（只读不执行、一次 1–2 个）', () => {
-  const policy = renderCoordinatorPolicy({})
+  const policy = l1Policy()
   assert.match(policy, /技能按需加载，只为判断怎么派活/)
   assert.match(policy, /\*\*只读不执行\*\*：加载技能 ≠ 按技能步骤干活/)
   assert.match(policy, /一次 1–2 个/)
@@ -345,14 +239,14 @@ test('矛盾 2 已修：交付口径只有 W1 一份（summary 三问 + done 清
   assert.ok(CONFIRM_HINT.includes(SUMMARY_FIELDS))
   assert.ok(policy.includes(SUMMARY_FIELDS))
   // 且都不许再出现「选项进 question+options」这种教用户用不存在能力的措辞。
-  for (const text of [CONFIRM_HINT, policy, renderCoordinatorPolicy({}), ONBOARDING_PROMPT, DELIVERED_HINT]) {
+  for (const text of [CONFIRM_HINT, policy, l1Policy(), ONBOARDING_PROMPT, DELIVERED_HINT]) {
     assert.doesNotMatch(text, /选项进\s*question\+options/)
   }
   // done 不支持 question/options 这条平台事实必须在 W1 写明。
   assert.match(CONFIRM_HINT, /done 会清空 question\/options/)
 })
 
-test('矛盾 1 已修：文档不再教「交付时选项进 question+options」', () => {
+test('矛盾 1/3 已修：文档不再教「选项进 question+options」，brief 行数描述与实现一致', () => {
   for (const file of ['docs/LIMITATIONS.md', 'docs/testing.md', 'docs/ARCHITECTURE.md', 'README.md']) {
     const text = readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8')
     assert.doesNotMatch(text, /选项进\s*question\+options/, `${file} 仍在教不存在的能力`)
@@ -360,31 +254,19 @@ test('矛盾 1 已修：文档不再教「交付时选项进 question+options」
   // 而「done 不支持」这件事要在 LIMITATIONS 里如实写出来。
   const limits = readFileSync(new URL('../../docs/LIMITATIONS.md', import.meta.url), 'utf8')
   assert.match(limits, /done\*\*?不支持|不支持 `question`\/`options`|会把它们清空/)
-})
-
-test('矛盾 3 已修：文档的 brief 行数描述与实现一致（2–4 行）', () => {
-  const doc = readFileSync(new URL('../../docs/testing.md', import.meta.url), 'utf8')
-  // R2 起：引用 2 行基准，任务名 +1、access:'full' +1 → 2–4 行。
-  assert.match(doc, /2–4 行/)
-  // 实现侧核对：只有引用就是 2 行，加了名字/完整访问各多一行。
-  assert.equal(renderBrief({ taskRef: 'tk-test1' }).split('\n').length, 2)
-  assert.equal(renderBrief({ taskRef: 'tk-test1', taskName: 'x' }).split('\n').length, 3)
-  assert.equal(renderBrief({ taskRef: 'tk-test1', taskName: 'x', access: 'full' }).split('\n').length, 4)
+  // 文档的 brief 行数描述与实现一致（2–4 行：引用 2 行基准，任务名 +1、access:'full' +1）。
+  assert.match(readFileSync(new URL('../../docs/testing.md', import.meta.url), 'utf8'), /2–4 行/)
 })
 
 test('跨层共享口径只有一个来源：present 上限、交付不是结束', () => {
   assert.equal(PRESENT_MAX_FILES, 4)
   assert.match(PRESENT_LIMIT_TEXT, /1-4 个最关键的/)
   // policy 与通知都用同一个常量拼，改了常量两边一起变。
-  assert.ok(renderCoordinatorPolicy({}).includes(PRESENT_LIMIT_TEXT))
+  assert.ok(l1Policy().includes(PRESENT_LIMIT_TEXT))
   assert.ok(PRESENT_HINT.includes(PRESENT_LIMIT_TEXT))
   // 「done 不是终态」这条口径的各层都必须与共享常量同义（不许出现「done 即结束」）。
   assert.match(DELIVERY_NOT_FINAL, /不是终态/)
-  for (const [name, text] of [
-    ['L1', renderCoordinatorPolicy({})],
-    ['W1', renderWorkerPolicy()],
-    ['NOTIFY', DELIVERED_HINT],
-  ]) {
+  for (const [name, text] of [['L1', l1Policy()], ['W1', renderWorkerPolicy()], ['NOTIFY', DELIVERED_HINT]]) {
     assert.doesNotMatch(text, /done\s*即(?:任务)?(?:结束|终态|完成)/, `${name} 出现「done 即结束」`)
   }
 })

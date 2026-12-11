@@ -6,18 +6,17 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transitionDynamic as transitionUnchecked, addMessage, recentMessages,
   recordProgress, setTaskArtifacts, setTaskAcceptance, incrementAttempts,
-} from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
-import { createSettlementReporter, mapSettle, outputSummary, PAUSED_REASON } from '../../src/settlement.ts'
-import type { SettlementAutoResume, SettlementAutoResumeInput, SettlementReportResult } from '../../src/settlement.ts'
-import { assertNever } from '../../src/result.ts'
-import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../../src/last-message.ts'
-import { HOST_LOG_MISSING } from '../../src/session-body.ts'
-import { saveWorkspaceIndex } from '../../src/workspace/scan.ts'
-import { acquireWriteHold, isWriteHeld } from '../../src/write/hold.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
+import { createSettlementReporter, mapSettle, outputSummary, PAUSED_REASON } from '../../packages/runtime/src/settlement.ts'
+import type { SettlementAutoResume, SettlementAutoResumeInput, SettlementReportResult } from '../../packages/runtime/src/settlement.ts'
+import { assertNever } from '../../packages/kernel/src/result.ts'
+import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../../packages/runtime/src/last-message.ts'
+import { HOST_LOG_MISSING } from '../../packages/runtime/src/session-body.ts'
+import { saveWorkspaceIndex } from '../../packages/runtime/src/workspace/scan.ts'
+import { acquireWriteHold, isWriteHeld } from '../../packages/runtime/src/write/hold.ts'
 import { tempDir, sampleBrief, markDone, settledOf, autoSettledOf, skippedOf, failedOf } from '../helpers.ts'
-
 /** 只有 updated 与自动续跑成员带 `to`；读之前先把结局钉住。 */
 const toOf = (result: SettlementReportResult): TaskStatus => {
   switch (result.action) {
@@ -33,20 +32,16 @@ const toOf = (result: SettlementReportResult): TaskStatus => {
       return assertNever(result)
   }
 }
-
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: TransitionPatch): Task => transitionUnchecked(db, id, to, patch)!
-
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
-
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
   assert.ok(value, message)
   return value
 }
-
 interface SetupOptions {
   status?: TaskStatus
   sessionId?: string
@@ -54,7 +49,6 @@ interface SetupOptions {
   terminal?: string[]
   autoResume?: SettlementAutoResume
 }
-
 const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, terminal, autoResume }: SetupOptions = {}) => {
   const dir = tempDir()
   const db = await openLedger(dir)
@@ -95,7 +89,6 @@ const setup = async ({ status = 'running', sessionId = 'child-1', progress = 0, 
     kinds: (): unknown[] => db.prepare('SELECT kind FROM messages WHERE task_id = ? ORDER BY seq').all(task.id).map(row => (row as { kind: unknown }).kind),
   }
 }
-
 test('索引缺完整持久化时自然completed落failed；成功证据按任务保留', async () => {
   const db = await openLedger(tempDir())
   const entries = [{ id: 'ws', title: 'alias', path: '/work/repo' }]
@@ -119,40 +112,27 @@ test('索引缺完整持久化时自然completed落failed；成功证据按任�
   assert.deepEqual(pushed.map(item => item.status), ['failed', 'delivered'])
   db.close()
 })
-
 test('自动沉淀按配置 TTL：stateTtlDays 透传到 addMemory，stateTtlDays=0 不吃默认 7 天', async () => {
   const db = await openLedger(tempDir())
   const task = createTask(db, { brief: sampleBrief({ title: '自动沉淀' }), coordinatorSession: 's-1' })
   transition(db, task.id, 'running', { sessionId: 'child-1' })
   const reporter = createSettlementReporter({ db, notifier: { push() {} }, stateTtlDays: 0 })
-  const result = reporter.report({
-    taskId: task.id,
-    stopReason: 'completed',
-    output: '结论：当前版本 0.37.2 已完整发布（npm latest，带 provenance）',
-  })
+  const result = reporter.report({ taskId: task.id, stopReason: 'completed', output: '结论：当前版本 0.37.2 已完整发布（npm latest，带 provenance）' })
   assert.equal(toOf(result), 'delivered')
   const rows = db.prepare("SELECT text, expires_at FROM memories WHERE kind = 'lesson'").all()
   assert.equal(rows.length, 1, 'done 自动沉淀出一条 lesson')
   assert.equal(rows[0].expires_at, null, 'TTL=0 时自动沉淀同样不设 expires_at')
   db.close()
-
   // 默认口径：7 天（与 memory_note 共用同一读侧规则）。
   const db2 = await openLedger(tempDir())
   const task2 = createTask(db2, { brief: sampleBrief({ title: '自动沉淀2' }), coordinatorSession: 's-1' })
   transition(db2, task2.id, 'running', { sessionId: 'child-2' })
-  const reporter2 = createSettlementReporter({ db: db2, notifier: { push() {} } })
-  reporter2.report({
-    taskId: task2.id,
-    stopReason: 'completed',
-    output: '结论：当前版本 0.37.3 已完整发布（npm latest）',
-  })
+  createSettlementReporter({ db: db2, notifier: { push() {} } }).report({ taskId: task2.id, stopReason: 'completed', output: '结论：当前版本 0.37.3 已完整发布（npm latest）' })
   const row2 = db2.prepare("SELECT expires_at, created_at FROM memories WHERE kind = 'lesson'").get() as { expires_at: unknown; created_at: unknown }
   assert.equal(Math.round((Number(row2.expires_at) - Number(row2.created_at)) / 86_400_000), 7)
   db2.close()
 })
-
-test('mapSettle：平台五个 stopReason 的映射与死因', () => {
-  // 两段式终态：completed 先落「已交付待确认」，确认/超时才 done。
+test('mapSettle：平台五态映射、进度兜底与缺失/未知口径', () => {
   assert.deepEqual(mapSettle('completed'), { status: 'delivered', reason: null, stopReason: 'completed' })
   assert.equal(mapSettle('aborted').status, 'cancelled')
   assert.match(String(mapSettle('aborted').reason), /中断/)
@@ -162,16 +142,10 @@ test('mapSettle：平台五个 stopReason 的映射与死因', () => {
   assert.match(String(mapSettle('max-tokens').reason), /长度上限/)
   assert.equal(mapSettle('refusal').status, 'failed')
   assert.match(String(mapSettle('refusal').reason), /策略拒绝/)
-})
-
-test('mapSettle：只报过 progress 的 completed 落 orphaned，不假报完成', () => {
   const mapped = mapSettle('completed', { progressCount: 2 })
   assert.equal(mapped.status, 'orphaned')
   assert.equal(mapped.reason, PAUSED_REASON)
   assert.match(mapped.reason, /progress/)
-})
-
-test('mapSettle：未知/缺失 stopReason 按会话丢失处理（orphaned）', () => {
   assert.equal(mapSettle(undefined).status, 'orphaned')
   assert.match(String(mapSettle(undefined).reason), /stopReason=null/)
   assert.equal(mapSettle(null).status, 'orphaned')
@@ -180,23 +154,15 @@ test('mapSettle：未知/缺失 stopReason 按会话丢失处理（orphaned）',
   // 原型链上的键不能被当成合法取值。
   assert.equal(mapSettle('toString').status, 'orphaned')
 })
-
 test('outputSummary：只取 text 块、压空白、截断', () => {
   assert.equal(outputSummary([{ type: 'text', text: '  a\n b ' }, { type: 'image' }, { type: 'text', text: 'c' }]), 'a b c')
   assert.equal(outputSummary(undefined), '')
   assert.equal(outputSummary([{ type: 'toolCall' }]), '')
   assert.equal(outputSummary([{ type: 'text', text: 'x'.repeat(400) }]).length, 241)
 })
-
 test('completed → delivered：写 settle 消息、清空 error、发通知、交付即释放写根并唤醒队列', async () => {
   const f = await setup()
-  const outcome = f.reporter.report({
-    taskId: f.task.id,
-    sessionId: 'child-1',
-    stopReason: 'completed',
-    output: [{ type: 'text', text: '改完了，测试全绿' }],
-    source: 'dispatcher',
-  })
+  const outcome = f.reporter.report({ taskId: f.task.id, sessionId: 'child-1', stopReason: 'completed', output: [{ type: 'text', text: '改完了，测试全绿' }], source: 'dispatcher' })
   assert.equal(outcome.action, 'updated')
   assert.equal(outcome.from, 'running')
   assert.equal(toOf(outcome), 'delivered')
@@ -233,7 +199,6 @@ test('completed → delivered：写 settle 消息、清空 error、发通知、�
   })
   f.db.close()
 })
-
 test('真终态（cancelled/failed/orphaned）才释放可写根、清检出、强清写占位并收口 goal', async () => {
   for (const [stopReason, expected] of [['aborted', 'cancelled'], ['error', 'failed'], [undefined, 'orphaned']]) {
     const f = await setup({ terminal: [] })
@@ -246,58 +211,39 @@ test('真终态（cancelled/failed/orphaned）才释放可写根、清检出、�
     f.db.close()
   }
 })
-
 test('结算默认清写占位：没注入 releaseWriteHold 时也强清该任务的占位（与 closeDelivered 同口径）', async () => {
   const f = await setup({ terminal: [] })
   // 不注入 releaseWriteHold：走 write/hold.ts 的默认实例（与 closeDelivered 的默认同源）。
   const reporter = createSettlementReporter({ db: f.db })
   acquireWriteHold({ taskId: f.task.id, ownerToken: 'tool:c1', targetDir: '/work/repo' })
   assert.equal(isWriteHeld(f.task.id), true, '前置：投递期间占着写域')
-  const outcome = reporter.report({ taskId: f.task.id, stopReason: 'aborted' })
-  assert.equal(toOf(outcome), 'cancelled')
+  assert.equal(toOf(reporter.report({ taskId: f.task.id, stopReason: 'aborted' })), 'cancelled')
   assert.equal(isWriteHeld(f.task.id), false, '终态结算必须释放写占位，否则同目录新任务会被误拦')
   f.db.close()
 })
-
 // —— P0-1：配了 checks 的任务，自然结束不得绕过验收 ——
-
 interface AcceptanceSetupOptions {
   record?: Record<string, unknown>
   stopReason?: string
 }
-
 const acceptanceSetup = async ({ record, stopReason = 'completed' }: AcceptanceSetupOptions = {}) => {
   const db = await openLedger(tempDir())
-  const task = createTask(db, {
-    brief: sampleBrief({ title: '带检查', checks: [{ name: 'c1', command: ['node', '--test'] }] }),
-    coordinatorSession: 's-1',
-  })
+  const task = createTask(db, { brief: sampleBrief({ title: '带检查', checks: [{ name: 'c1', command: ['node', '--test'] }] }), coordinatorSession: 's-1' })
   transition(db, task.id, 'running', { sessionId: 'child-1' })
   if (record !== undefined) {
     setTaskAcceptance(db, task.id, {
       spec: [{ name: 'c1', command: ['node', '--test'], timeoutMs: 120000, skipIfMissing: false }],
-      ranAt: Date.now(),
-      cwd: '/w',
-      total: 1,
-      passed: 1,
-      skipped: 0,
-      failed: 0,
-      results: [],
+      ranAt: Date.now(), cwd: '/w', total: 1, passed: 1, skipped: 0, failed: 0, results: [],
       attempts: getTask(db, task.id).attempts,
       ...record,
     })
   }
   const released: Array<string | null> = []
   const pushed: Array<Record<string, unknown>> = []
-  const reporter = createSettlementReporter({
-    db,
-    notifier: { push: item => pushed.push(item) },
-    releaseSession: id => released.push(id),
-  })
+  const reporter = createSettlementReporter({ db, notifier: { push: item => pushed.push(item) }, releaseSession: id => released.push(id) })
   const outcome = reporter.report({ taskId: task.id, stopReason, output: [{ type: 'text', text: '做完了' }] })
   return { db, task, outcome, released, pushed, reporter }
 }
-
 test('P0-1：配了 checks 但本轮没跑过验收（子会话没报 done）→ failed，不落 delivered', async () => {
   const f = await acceptanceSetup()
   assert.equal(toOf(f.outcome), 'failed')
@@ -316,42 +262,29 @@ test('P0-1：配了 checks 但本轮没跑过验收（子会话没报 done）→
   assert.ok(recordOf(f.db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'settle'").get(f.task.id)).n === 1)
   f.db.close()
 })
-
-test('P0-1：本轮验收已失败后子会话再结束回合 → 仍 failed，死因写「本轮验收未通过」', async () => {
-  const f = await acceptanceSetup({ record: { ok: false, total: 1, passed: 0, failed: 1 } })
-  assert.equal(toOf(f.outcome), 'failed')
-  assert.match(String(getTask(f.db, f.task.id).error), /本轮验收未通过/)
-  assert.match(String(getTask(f.db, f.task.id).error), /验收：0\/1 通过/)
-  f.db.close()
+test('P0-1：本轮验收失败 / 通过 / 上一轮证据 / 非 completed 的闸门口径', async () => {
+  const failedRun = await acceptanceSetup({ record: { ok: false, total: 1, passed: 0, failed: 1 } })
+  assert.equal(toOf(failedRun.outcome), 'failed')
+  assert.match(String(getTask(failedRun.db, failedRun.task.id).error), /本轮验收未通过/)
+  assert.match(String(getTask(failedRun.db, failedRun.task.id).error), /验收：0\/1 通过/)
+  failedRun.db.close()
+  const passed = await acceptanceSetup({ record: { ok: true } })
+  assert.equal(toOf(passed.outcome), 'delivered')
+  assert.equal(getTask(passed.db, passed.task.id).error, null)
+  assert.deepEqual(passed.released, ['child-1'])
+  passed.db.close()
+  // 上一轮通过不算本轮：attempts +1 后旧记录失效，拉回 running 模拟新一轮结束。
+  const stale = await acceptanceSetup({ record: { ok: true } })
+  incrementAttempts(stale.db, stale.task.id)
+  transition(stale.db, stale.task.id, 'running')
+  const staleReporter = createSettlementReporter({ db: stale.db, notifier: { push() {} } })
+  assert.equal(toOf(staleReporter.report({ taskId: stale.task.id, stopReason: 'completed' })), 'failed')
+  assert.match(String(getTask(stale.db, stale.task.id).error), /没有通过验收的记录/)
+  stale.db.close()
+  const aborted = await acceptanceSetup({ stopReason: 'aborted' })
+  assert.equal(toOf(aborted.outcome), 'cancelled')
+  aborted.db.close()
 })
-
-test('P0-1：本轮有通过证据 → 照常 delivered（闸门放行，不误杀）', async () => {
-  const f = await acceptanceSetup({ record: { ok: true } })
-  assert.equal(toOf(f.outcome), 'delivered')
-  assert.equal(getTask(f.db, f.task.id).error, null)
-  assert.deepEqual(f.released, ['child-1'])
-  f.db.close()
-})
-
-test('P0-1：上一轮通过的证据不算本轮（attempts 变了）→ failed', async () => {
-  const f = await acceptanceSetup({ record: { ok: true } })
-  // 模拟「追问/续跑进入新一轮」：attempts +1，上一轮的验收记录随即失效。
-  incrementAttempts(f.db, f.task.id)
-  const reporter = createSettlementReporter({ db: f.db, notifier: { push() {} } })
-  // 上一轮已经 delivered，先把它拉回 running 模拟新一轮结束。
-  transition(f.db, f.task.id, 'running')
-  const outcome = reporter.report({ taskId: f.task.id, stopReason: 'completed' })
-  assert.equal(toOf(outcome), 'failed')
-  assert.match(String(getTask(f.db, f.task.id).error), /没有通过验收的记录/)
-  f.db.close()
-})
-
-test('P0-1 只对 completed 生效：配了 checks 的任务 aborted 仍按 cancelled（不改成 failed）', async () => {
-  const f = await acceptanceSetup({ stopReason: 'aborted' })
-  assert.equal(toOf(f.outcome), 'cancelled')
-  f.db.close()
-})
-
 test('lookup-failed / transition-failed：回执按失败成员收口（带 action/reason 判别键）', async () => {
   // 查台账就抛：lookup-failed（不进入迁移）。
   const lookup = await setup()
@@ -365,7 +298,6 @@ test('lookup-failed / transition-failed：回执按失败成员收口（带 acti
   assert.equal(skippedOf(skipped).reason, 'lookup-failed')
   assert.equal(getTask(lookup.db, lookup.task.id).status, 'running')
   lookup.db.close()
-
   // 查到了但迁移写库抛错：transition-failed（任务保持 running）。
   const move = await setup()
   const readonlyDb = new Proxy(move.db, {
@@ -382,7 +314,6 @@ test('lookup-failed / transition-failed：回执按失败成员收口（带 acti
   assert.equal(getTask(move.db, move.task.id).status, 'running')
   move.db.close()
 })
-
 test('D5：结算通知带台账里已有的产物（不用等收集）', async () => {
   const f = await setup()
   const report = join(tempDir(), 'report.md')
@@ -395,31 +326,24 @@ test('D5：结算通知带台账里已有的产物（不用等收集）', async 
   assert.equal(foundOf(artifacts[0]).label, '报告')
   f.db.close()
 })
-
-test('aborted → cancelled：死因写进 error 列并通知', async () => {
-  const f = await setup()
-  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'aborted', source: 'dispatcher' })
-  assert.equal(toOf(outcome), 'cancelled')
-  const task = getTask(f.db, f.task.id)
-  assert.equal(task.status, 'cancelled')
-  assert.match(String(task.error), /stopReason=aborted/)
-  assert.equal(f.pushed[0].status, 'cancelled')
-  f.db.close()
-})
-
-test('error / max-tokens / refusal → failed，死因可读', async () => {
-  for (const [stopReason, pattern] of [['error', /异常结束/], ['max-tokens', /长度上限/], ['refusal', /策略拒绝/]] as Array<[string, RegExp]>) {
+test('异常收场映射：aborted→cancelled、error/max-tokens/refusal→failed、缺失→orphaned，死因写进 error 列并通知', async () => {
+  for (const [stopReason, expected, pattern] of [
+    ['aborted', 'cancelled', /stopReason=aborted/],
+    ['error', 'failed', /异常结束/],
+    ['max-tokens', 'failed', /长度上限/],
+    ['refusal', 'failed', /策略拒绝/],
+    [undefined, 'orphaned', /stopReason=null/],
+  ] as Array<[string | undefined, TaskStatus, RegExp]>) {
     const f = await setup()
-    const outcome = f.reporter.report({ taskId: f.task.id, stopReason, output: [], source: 'lifecycle' })
-    assert.equal(toOf(outcome), 'failed', stopReason)
+    const outcome = f.reporter.report({ taskId: f.task.id, stopReason, output: [], source: 'dispatcher' })
+    assert.equal(toOf(outcome), expected, String(stopReason))
     const task = getTask(f.db, f.task.id)
-    assert.equal(task.status, 'failed')
+    assert.equal(task.status, expected)
     assert.match(String(task.error), pattern)
-    assert.equal(f.pushed[0].status, 'failed')
+    assert.equal(f.pushed[0].status, expected)
     f.db.close()
   }
 })
-
 test('settle 失败（activation.result 被拒）→ failed，死因带原始错误', async () => {
   const f = await setup()
   const outcome = f.reporter.fail({ taskId: f.task.id, error: 'teardown 炸了' })
@@ -427,17 +351,11 @@ test('settle 失败（activation.result 被拒）→ failed，死因带原始错
   assert.match(String(getTask(f.db, f.task.id).error), /teardown 炸了/)
   f.db.close()
 })
-
 test('B：注入 autoResume 时 stopReason=error 不再直接 failed（钩子说处理了就不迁移、不通知、不收口）', async () => {
   const seen: SettlementAutoResumeInput[] = []
   // 钉住结算器这一侧的契约：钩子收到上下文并说 handled → 不迁移、不发失败通知、不释放/收口。
   // 真实续跑（记账 + 后台投递 + 用尽落 waiting_user）由 test/recovery/auto-resume.test.js 覆盖。
-  const f = await setup({
-    autoResume: input => {
-      seen.push(input)
-      return { handled: true, action: 'auto-resumed', task: input.task }
-    },
-  })
+  const f = await setup({ autoResume: input => { seen.push(input); return { handled: true, action: 'auto-resumed', task: input.task } } })
   const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'error', output: '炸了', source: 'dispatcher' })
   assert.equal(autoSettledOf(outcome).action, 'auto-resumed')
   assert.equal(autoSettledOf(outcome).to, 'running')
@@ -452,29 +370,17 @@ test('B：注入 autoResume 时 stopReason=error 不再直接 failed（钩子说
   })
   f.db.close()
 })
-
 test('B：autoResume 说「不适用」时照旧 failed；max-tokens / refusal 不进自动续跑', async () => {
   const f = await setup({ autoResume: () => ({ handled: false, reason: 'no-session' }) })
-  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'error' })
-  assert.equal(toOf(outcome), 'failed', '钩子管不了（无会话）时保持旧行为')
+  assert.equal(toOf(f.reporter.report({ taskId: f.task.id, stopReason: 'error' })), 'failed', '钩子管不了（无会话）时保持旧行为')
   assert.equal(f.pushed[0].status, 'failed')
   f.db.close()
-
   let called = 0
   const g = await setup({ autoResume: input => { called += 1; return { handled: true, action: 'auto-resumed', task: input.task } } })
   assert.equal(toOf(g.reporter.report({ taskId: g.task.id, stopReason: 'max-tokens' })), 'failed')
   assert.equal(called, 0, '只覆盖 stopReason=error：长度上限/策略拒绝仍直接 failed')
   g.db.close()
 })
-
-test('未知 stopReason → orphaned（会话丢失口径）', async () => {
-  const f = await setup()
-  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: undefined })
-  assert.equal(toOf(outcome), 'orphaned')
-  assert.match(String(getTask(f.db, f.task.id).error), /stopReason=null/)
-  f.db.close()
-})
-
 test('只报过 progress 后回合结束 → orphaned，不误判完成', async () => {
   const f = await setup({ progress: 1 })
   const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'completed' })
@@ -483,7 +389,6 @@ test('只报过 progress 后回合结束 → orphaned，不误判完成', async 
   assert.match(String(getTask(f.db, f.task.id).error), /progress/)
   f.db.close()
 })
-
 test('按 sessionId 反查任务：会话没对上就跳过', async () => {
   const f = await setup({ sessionId: 'child-9' })
   const missing = f.reporter.report({ sessionId: 'child-unknown', stopReason: 'completed' })
@@ -494,7 +399,6 @@ test('按 sessionId 反查任务：会话没对上就跳过', async () => {
   assert.equal(getTask(f.db, f.task.id).status, 'delivered')
   f.db.close()
 })
-
 test('waiting_user / pending 等非 running 状态：结算不改状态、不发通知', async () => {
   const waiting = await setup({ status: 'waiting_user' })
   const outcome = waiting.reporter.report({ taskId: waiting.task.id, stopReason: 'completed' })
@@ -504,13 +408,11 @@ test('waiting_user / pending 等非 running 状态：结算不改状态、不发
   assert.equal(waiting.pushed.length, 0)
   assert.deepEqual(waiting.kinds(), [])
   waiting.db.close()
-
   const pending = await setup({ status: 'pending' })
   assert.equal(skippedOf(pending.reporter.report({ taskId: pending.task.id, stopReason: 'error' })).reason, 'not-running')
   assert.equal(getTask(pending.db, pending.task.id).status, 'pending')
   pending.db.close()
 })
-
 test('重复结算幂等：派发侧与生命周期事件同时到达只落一次终态', async () => {
   const f = await setup()
   const first = f.reporter.report({ taskId: f.task.id, stopReason: 'completed', source: 'lifecycle' })
@@ -522,7 +424,6 @@ test('重复结算幂等：派发侧与生命周期事件同时到达只落一�
   assert.deepEqual(f.kinds(), ['settle'])
   f.db.close()
 })
-
 test('通知/释放/补位抛错都不能打断结算落库', async () => {
   const db = await openLedger(tempDir())
   const task = createTask(db, { brief: sampleBrief({ title: '乙' }), coordinatorSession: 's-1' })
@@ -541,7 +442,6 @@ test('通知/释放/补位抛错都不能打断结算落库', async () => {
   assert.equal(getTask(db, task.id).status, 'cancelled')
   db.close()
 })
-
 test('交付后（delivered）再收到 aborted：保持 delivered，不再迁移', async () => {
   const f = await setup()
   f.reporter.report({ taskId: f.task.id, stopReason: 'completed' })
@@ -551,7 +451,6 @@ test('交付后（delivered）再收到 aborted：保持 delivered，不再迁�
   assert.deepEqual(f.kinds(), ['settle'])
   f.db.close()
 })
-
 test('结算消息不影响 task_report 的回报行顺序', async () => {
   const f = await setup()
   addMessage(f.db, f.task.id, { kind: 'report', rendered: '[progress] 做了一半' })
@@ -559,18 +458,11 @@ test('结算消息不影响 task_report 的回报行顺序', async () => {
   assert.deepEqual(f.kinds(), ['report', 'settle'])
   f.db.close()
 })
-
 // B1：结算把完整 lastAssistantMessage 的**借条**落进台账（P1：正文留在宿主会话日志）。
 test('B1：completed 落 lastAssistantMessage 借条（借条不含正文，摘要仍只 240 字）', async () => {
   const f = await setup()
   const full = '第一段：改完了。\n第二段：npm test 540/540 全绿。'
-  const outcome = f.reporter.report({
-    taskId: f.task.id,
-    sessionId: 'child-1',
-    stopReason: 'completed',
-    output: [{ type: 'text', text: full }],
-    source: 'lifecycle',
-  })
+  const outcome = f.reporter.report({ taskId: f.task.id, sessionId: 'child-1', stopReason: 'completed', output: [{ type: 'text', text: full }], source: 'lifecycle' })
   const record = foundOf(getTask(f.db, f.task.id).last_message)
   // P1：台账只存借条（stored='host'），不再有 text/path。
   assert.equal(record.stored, 'host')
@@ -597,48 +489,41 @@ test('B1：completed 落 lastAssistantMessage 借条（借条不含正文，摘�
   assert.equal(missing.unavailable, HOST_LOG_MISSING)
   f.db.close()
 })
-
-test('B1：超 64KB 也只存借条（不再写 reports 文件），正文由宿主会话日志提供', async () => {
-  const f = await setup()
+test('B1：超 64KB 与派发侧全文都只存借条（不再写 reports 文件），正文由宿主会话日志提供', async () => {
+  const big = await setup()
   const full = Array.from({ length: 400 }, (_, index) => `第 ${index} 段：${'细'.repeat(100)}`).join('\n')
   assert.ok(Buffer.byteLength(full) > MAX_INLINE_BYTES)
-  const outcome = f.reporter.report({ taskId: f.task.id, stopReason: 'completed', output: [{ type: 'text', text: full }] })
-  const record = foundOf(getTask(f.db, f.task.id).last_message)
+  const bigOutcome = big.reporter.report({ taskId: big.task.id, stopReason: 'completed', output: [{ type: 'text', text: full }] })
+  const record = foundOf(getTask(big.db, big.task.id).last_message)
   assert.equal(record.stored, 'host')
   assert.equal(record.text, undefined)
   assert.equal(record.path, undefined)
   assert.equal(record.bytes, Buffer.byteLength(full))
   assert.equal(String(record.summary).length, SUMMARY_CHARS + 1)
   assert.match(String(record.summary), /…$/)
-  assert.equal(recordOf(settledOf(outcome).lastMessage).path, null)
+  assert.equal(recordOf(settledOf(bigOutcome).lastMessage).path, null)
   // 大文本也不落盘：reports 目录根本不存在（正文真源是宿主会话日志）。
-  assert.equal(existsSync(f.reportsDir), false)
+  assert.equal(existsSync(big.reportsDir), false)
   const resolved = foundOf(await resolveLastMessage(record, { sessionId: 'child-1', body: { lastAssistant: async () => full } }))
   assert.equal(resolved.source, 'host')
   assert.equal(resolved.text.length, full.length)
-  f.db.close()
-})
-
-test('B1：派发侧只给全文 lastMessage 也落借条（日志摘要不参与持久化）', async () => {
-  const f = await setup()
-  const full = '改完了，测试全绿。\n（这里比 240 字摘要更长的部分也要留下）'
-  const outcome = f.reporter.report({
-    taskId: f.task.id,
-    stopReason: 'completed',
-    lastMessage: full,
-    output: [{ type: 'text', text: '改完了，测试全绿。' }],
-    source: 'dispatcher',
+  big.db.close()
+  // 派发侧只给全文 lastMessage 也落借条（日志摘要不参与持久化）。
+  const dispatched = await setup()
+  const dispatchedFull = '改完了，测试全绿。\n（这里比 240 字摘要更长的部分也要留下）'
+  const dispatchedOutcome = dispatched.reporter.report({
+    taskId: dispatched.task.id, stopReason: 'completed', lastMessage: dispatchedFull,
+    output: [{ type: 'text', text: '改完了，测试全绿。' }], source: 'dispatcher',
   })
-  const record = foundOf(getTask(f.db, f.task.id).last_message)
-  assert.equal(record.stored, 'host')
-  assert.equal(record.source, 'dispatcher')
-  assert.equal(record.chars, full.length)
+  const dispatchedRecord = foundOf(getTask(dispatched.db, dispatched.task.id).last_message)
+  assert.equal(dispatchedRecord.stored, 'host')
+  assert.equal(dispatchedRecord.source, 'dispatcher')
+  assert.equal(dispatchedRecord.chars, dispatchedFull.length)
   // 派发侧的全文优先于 output：digest 记的是 full 的摘要
-  assert.equal(record.summary, '改完了，测试全绿。 （这里比 240 字摘要更长的部分也要留下）')
-  assert.equal(settledOf(outcome).summary, '改完了，测试全绿。 （这里比 240 字摘要更长的部分也要留下）')
-  f.db.close()
+  assert.equal(dispatchedRecord.summary, '改完了，测试全绿。 （这里比 240 字摘要更长的部分也要留下）')
+  assert.equal(settledOf(dispatchedOutcome).summary, '改完了，测试全绿。 （这里比 240 字摘要更长的部分也要留下）')
+  dispatched.db.close()
 })
-
 test('B1：重复结算幂等——不改状态、同正文不重写返回消息、不再写文件', async () => {
   const f = await setup()
   const full = '长'.repeat(25_000)
@@ -662,32 +547,23 @@ test('B1：重复结算幂等——不改状态、同正文不重写返回消息
   assert.equal(getTask(f.db, f.task.id).status, 'delivered')
   f.db.close()
 })
-
 test('B1：空输出不覆盖已有返回消息（不回写空记录）', async () => {
   const f = await setup()
   f.reporter.report({ taskId: f.task.id, stopReason: 'completed', output: [{ type: 'text', text: '先有正文' }] })
-  const done = getTask(f.db, f.task.id)
-  assert.equal(foundOf(done.last_message).summary, '先有正文')
+  assert.equal(foundOf(getTask(f.db, f.task.id).last_message).summary, '先有正文')
   // 已完成任务再收到空输出：跳过，返回消息保持不动
   const later = f.reporter.report({ taskId: f.task.id, stopReason: 'aborted', output: [] })
   assert.equal(later.action, 'skipped')
   assert.equal(foundOf(getTask(f.db, f.task.id).last_message).summary, '先有正文')
   f.db.close()
 })
-
 // B1 时序修复：task_report done 会把任务先落到终态，回合真正结束后到达的 settlement
 // 之前被状态闸门整条丢掉，导致 done 任务的 last_message 永远为空（真实台账 104/104 全缺）。
 test('B1 时序修复：done 之后到达的 settlement 只补写最后消息，不改状态/不通知/不写 settle 行', async () => {
   const f = await setup()
   // 模拟 task_report done 已经在回合中途把任务推到终态
   markDone(f.db, f.task.id)
-  const outcome = f.reporter.report({
-    taskId: f.task.id,
-    sessionId: 'child-1',
-    stopReason: 'completed',
-    output: [{ type: 'text', text: '做完了，测试全绿。\n第二段也要留下。' }],
-    source: 'lifecycle',
-  })
+  const outcome = f.reporter.report({ taskId: f.task.id, sessionId: 'child-1', stopReason: 'completed', output: [{ type: 'text', text: '做完了，测试全绿。\n第二段也要留下。' }], source: 'lifecycle' })
   assert.equal(outcome.action, 'captured')
   assert.equal(outcome.from, 'done')
   assert.equal(outcome.changed, true)
@@ -701,18 +577,12 @@ test('B1 时序修复：done 之后到达的 settlement 只补写最后消息，
   assert.deepEqual(f.released, [])
   assert.equal(f.pumped(), 0)
   assert.ok(f.logs.some(([event]) => event === 'task.settle.late-message'))
-
   // 幂等：同一段正文再来一次不重写（digest 去重）
-  const again = f.reporter.report({
-    taskId: f.task.id,
-    stopReason: 'completed',
-    output: [{ type: 'text', text: '做完了，测试全绿。\n第二段也要留下。' }],
-  })
+  const again = f.reporter.report({ taskId: f.task.id, stopReason: 'completed', output: [{ type: 'text', text: '做完了，测试全绿。\n第二段也要留下。' }] })
   assert.equal(again.action, 'captured')
   assert.equal(again.changed, false)
   f.db.close()
 })
-
 test('B1 时序修复：终态上收到空输出不写、不报 captured（维持跳过）', async () => {
   const f = await setup()
   markDone(f.db, f.task.id)

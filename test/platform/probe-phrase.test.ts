@@ -2,7 +2,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { matchesPhrase } from '../../docs/probes/lib/phrase-match.mjs'
-
 // 取自 rc.1 与 rc.3 的真实源码原文（见 docs/probes/main-session-probe.md 的摘录）。
 const RC1 = 'composition: { agentPreset: request.agentPreset }'
 const RC3 = 'composition: { agentPreset: spec.agentPreset }'
@@ -18,8 +17,7 @@ test('双版本短语：两版都不在时判未命中（不能被数组绕过�
 })
 
 test('单字符串语义不变', () => {
-  assert.equal(matchesPhrase(RC3, RC3).hit, true)
-  assert.equal(matchesPhrase(RC1, RC3).hit, false)
+  assert.equal(matchesPhrase(RC3, RC3).hit, true); assert.equal(matchesPhrase(RC1, RC3).hit, false)
 })
 
 test('双版本短语：带名字的写法回报命中的是哪一版', () => {

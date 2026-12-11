@@ -3,15 +3,13 @@
 // 断言只看外部行为：拒绝文案与审计事件、台账是否建了任务、建出来的任务三列与 brief 快照。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, listTasks } from '../../src/ledger.ts'
-import { createTools } from '../../src/tools.ts'
-import { createQueue } from '../../src/queue.ts'
+import { openLedger, listTasks } from '../../packages/runtime/src/ledger.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
 import { tempDir, asConfig, asDispatcher } from '../helpers.ts'
-import type { ConfigShape } from '../../src/config.ts'
-import type { ToolDefinition } from '../../src/tool-kit.ts'
-
+import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
+import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
 type LogEvent = [string, { detail?: { reason?: string } } | undefined]
-
 function fakeDispatcher() {
   let counter = 0
   const calls: Array<Record<string, unknown>> = []
@@ -29,7 +27,6 @@ function fakeDispatcher() {
     async stop() {},
   }
 }
-
 async function setup() {
   const db = await openLedger(tempDir())
   const dispatcher = fakeDispatcher()
@@ -39,18 +36,12 @@ async function setup() {
   const pushed: unknown[] = []
   const notifier = { pushed, push(item: Record<string, unknown>): void { pushed.push(item) } }
   const tools = Object.fromEntries(createTools({
-    db,
-    dispatcher: asDispatcher(dispatcher),
-    queue,
-    notifier,
-    config: asConfig(config),
-    defaultCwd: tempDir(),
+    db, dispatcher: asDispatcher(dispatcher), queue, notifier, config: asConfig(config), defaultCwd: tempDir(),
     coordinatorStatus: () => ({ id: 's-1', live: true }),
     logger: { log: (event: string, fields?: LogEvent[1]) => events.push([event, fields]) },
   }).map(tool => [tool.name, tool]))
   return { db, dispatcher, queue, tools, events }
 }
-
 const call = (tools: Record<string, ToolDefinition>, name: string, args: Record<string, unknown>) => tools[name].execute(args, { agent: { id: 's-1' } })
 
 test('role 必填：省略 role 拒绝建任务，并提示继承要显式传 "inherit"', async () => {
@@ -58,8 +49,7 @@ test('role 必填：省略 role 拒绝建任务，并提示继承要显式传 "i
   const reply = String(await call(env.tools, 'task_create', {
     title: '无角色', goal: 'g', acceptance: ['a'], group: '测试',
   }))
-  assert.match(reply, /缺少 role/)
-  assert.match(reply, /inherit/)
+  assert.match(reply, /缺少 role/); assert.match(reply, /inherit/)
   assert.equal(listTasks(env.db).length, 0, '入参不合法时不能先建任务')
   assert.equal(env.dispatcher.calls.length, 0, '不能派发')
   const rejected = env.events.filter(([event]) => event === 'task.create.rejected')
@@ -76,9 +66,7 @@ test('role:"inherit"：显式继承协调者，按默认 write/none 创建，bri
   const task = listTasks(env.db).find(row => row.title === '继承协调者')
   assert.ok(task, '任务应当已创建')
   assert.equal(task.brief.role, undefined, '继承不是某个具体角色，brief 不写角色快照')
-  assert.equal(task.read_only, false)
-  assert.equal(task.plan_first, false)
-  assert.equal(task.access, null)
+  assert.equal(task.read_only, false); assert.equal(task.plan_first, false); assert.equal(task.access, null)
   assert.equal(env.dispatcher.calls.filter(item => item.kind === 'spawn').length, 1)
   env.db.close()
 })

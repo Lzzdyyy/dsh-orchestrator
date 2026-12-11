@@ -6,8 +6,8 @@
 import {
   CHIP_ACTIVE_STATUSES, CHIP_MAX, CHIP_RECENT_MS, CHIP_STATE_OF, CHIP_STATE_VIEW, STATUS_LABEL,
 } from './constants.ts'
-import { dayKeyOf as dateKeyOf } from '../../src/workbench/date.ts'
-import { asArray, pad, text as textOf } from '../../src/util.ts'
+import { dayKeyOf as dateKeyOf } from '../../packages/kernel/src/workbench/date.ts'
+import { asArray, pad, text as textOf } from '../../packages/kernel/src/util.ts'
 import type {
   ArtifactItem, AutomationRow, GraphNode, PanelSnapshot, PanelTask,
 } from './types.ts'

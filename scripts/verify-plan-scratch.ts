@@ -16,10 +16,10 @@ import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import { ROOT as REPO_ROOT, parseFlags } from './lib.ts'
-import { createSubagentDispatcher } from '../src/dispatch.ts'
-import type { ActivationSpec } from '../src/dispatch.ts'
-import type { ActivationHandle } from '../src/dispatch/activation.ts'
-import type { SandboxPolicyLike, SessionLike, SubagentsService } from '../src/dispatch/parent.ts'
+import { createSubagentDispatcher } from '../packages/runtime/src/dispatch.ts'
+import type { ActivationSpec } from '../packages/runtime/src/dispatch.ts'
+import type { ActivationHandle } from '../packages/runtime/src/dispatch/activation.ts'
+import type { SandboxPolicyLike, SessionLike, SubagentsService } from '../packages/runtime/src/dispatch/parent.ts'
 
 const ROOT = REPO_ROOT.replace(/[\\/]$/, '')
 // 只认 `--repo <path>`；其它参数一律忽略（脚本没有别的开关）。

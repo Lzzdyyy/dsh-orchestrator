@@ -3,10 +3,9 @@ import assert from 'node:assert/strict'
 import {
   BATCH_EXTENSIONS, DEFAULT_PATHEXT, RUNNABLE_EXTENSIONS, comspecPlan, escapeCmdArgument, looksLikePath,
   pathExtList, planCheckSpawn, resolveWindowsCommand, searchedText, unsafeCmdIndex,
-} from '../../src/check-command.ts'
+} from '../../packages/kernel/src/check-command.ts'
 
-// 这些用例都是纯函数：注入 platform/env/isFile 就能在 Linux CI 上稳定覆盖 Windows 分支，
-// 不依赖真的装了 pnpm，也不依赖跑测试的机器是 Windows。
+// 纯函数用例：注入 platform/env/isFile 即可在 Linux CI 覆盖 Windows 分支，不依赖 pnpm 或跑测试的机器是 Windows。
 
 const winEnv = (overrides: Record<string, string> = {}): Record<string, string> => ({
   ComSpec: 'C:\\Windows\\system32\\cmd.exe',
@@ -20,50 +19,40 @@ const files = (...paths: string[]): ((candidate: string) => boolean) => {
 }
 
 test('pathExtList：照 PATHEXT 原顺序、只留可执行扩展、缺的补在末尾', () => {
-  assert.deepEqual(pathExtList({ PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.PS1' }), ['.COM', '.EXE', '.BAT', '.CMD'])
-  // 自定义顺序要尊重（PATHEXT 是 Windows 的优先级声明）
-  assert.deepEqual(pathExtList({ PATHEXT: '.CMD;.EXE' }), ['.CMD', '.EXE', '.COM', '.BAT'])
-  // PATHEXT 缺失/为空/全是不可执行项：兜底成默认顺序，.cmd 仍然有机会被找到
-  assert.deepEqual(pathExtList({}), RUNNABLE_EXTENSIONS)
-  assert.deepEqual(pathExtList({ PATHEXT: '' }), RUNNABLE_EXTENSIONS)
-  assert.deepEqual(pathExtList({ PATHEXT: 'exe;.PS1;.VBS' }), RUNNABLE_EXTENSIONS)
+  const cases: Array<[Record<string, string>, readonly string[]]> = [
+    // 自定义顺序要尊重（PATHEXT 是 Windows 的优先级声明）
+    [{ PATHEXT: '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.PS1' }, ['.COM', '.EXE', '.BAT', '.CMD']],
+    [{ PATHEXT: '.CMD;.EXE' }, ['.CMD', '.EXE', '.COM', '.BAT']],
+    // PATHEXT 缺失/为空/全是不可执行项：兜底成默认顺序，.cmd 仍然有机会被找到
+    [{}, RUNNABLE_EXTENSIONS],
+    [{ PATHEXT: '' }, RUNNABLE_EXTENSIONS],
+    [{ PATHEXT: 'exe;.PS1;.VBS' }, RUNNABLE_EXTENSIONS],
+  ]
+  for (const [env, expected] of cases) assert.deepEqual(pathExtList(env), expected, JSON.stringify(env))
   assert.equal(DEFAULT_PATHEXT, '.COM;.EXE;.BAT;.CMD')
 })
 
 test('resolveWindowsCommand：按 PATH 顺序 × PATHEXT 顺序找入口，只认可执行扩展', () => {
-  const env = winEnv()
-  // 第一个目录里只有 bash shim（无扩展名）→ 不算命中，继续找下一个目录的 .cmd
-  const shimFirst = resolveWindowsCommand('pnpm', {
-    env,
-    isFile: files('C:\\tools\\pnpm', 'C:\\nodejs\\pnpm.cmd'),
-  })
-  assert.equal(shimFirst.found, true)
-  // 候选名里的扩展名按 PATHEXT 原样（大写），Windows 上大小写不敏感
-  assert.equal(shimFirst.command, 'C:\\nodejs\\pnpm.CMD')
+  const cases: Array<[Record<string, string>, string[], string]> = [
+    // 第一个目录里只有 bash shim（无扩展名）→ 不算命中，继续找下一个目录的 .cmd
+    [{}, ['C:\\tools\\pnpm', 'C:\\nodejs\\pnpm.cmd'], 'C:\\nodejs\\pnpm.CMD'],
+    // PATH 顺序优先：前面的目录命中就停，不再看后面的
+    [{ PATH: 'C:\\a;C:\\b' }, ['C:\\a\\pnpm.cmd', 'C:\\b\\pnpm.exe'], 'C:\\a\\pnpm.CMD'],
+    // 同一目录里 .EXE 在 PATHEXT 里排前面 → 优先 .exe（不是「.cmd 一定赢」）
+    [{ PATH: 'C:\\a' }, ['C:\\a\\pnpm.exe', 'C:\\a\\pnpm.cmd'], 'C:\\a\\pnpm.EXE'],
+    // 大小写不敏感（Windows 上实际存的是 pnpm.CMD）
+    [{ PATH: 'C:\\pnpm\\bin' }, ['C:\\pnpm\\bin\\pnpm.CMD'], 'C:\\pnpm\\bin\\pnpm.CMD'],
+  ]
+  for (const [overrides, hit, expected] of cases) {
+    const result = resolveWindowsCommand('pnpm', { env: winEnv(overrides), isFile: files(...hit) })
+    assert.equal(result.found, true, JSON.stringify(overrides))
+    assert.equal(result.command, expected)
+  }
+  // 候选名里的扩展名按 PATHEXT 原样（大写）
+  const shimFirst = resolveWindowsCommand('pnpm', { env: winEnv(), isFile: files('C:\\tools\\pnpm', 'C:\\nodejs\\pnpm.cmd') })
   assert.deepEqual(shimFirst.searched.slice(0, 4), [
     'C:\\tools\\pnpm.COM', 'C:\\tools\\pnpm.EXE', 'C:\\tools\\pnpm.BAT', 'C:\\tools\\pnpm.CMD',
   ])
-
-  // PATH 顺序优先：前面的目录命中就停，不再看后面的
-  const firstWins = resolveWindowsCommand('pnpm', {
-    env: winEnv({ PATH: 'C:\\a;C:\\b' }),
-    isFile: files('C:\\a\\pnpm.cmd', 'C:\\b\\pnpm.exe'),
-  })
-  assert.equal(firstWins.command, 'C:\\a\\pnpm.CMD')
-
-  // 同一目录里 .EXE 在 PATHEXT 里排前面 → 优先 .exe（不是「.cmd 一定赢」）
-  const exeFirst = resolveWindowsCommand('pnpm', {
-    env: winEnv({ PATH: 'C:\\a' }),
-    isFile: files('C:\\a\\pnpm.exe', 'C:\\a\\pnpm.cmd'),
-  })
-  assert.equal(exeFirst.command, 'C:\\a\\pnpm.EXE')
-
-  // 大小写不敏感（Windows 上实际存的是 pnpm.CMD）
-  const upper = resolveWindowsCommand('pnpm', {
-    env: winEnv({ PATH: 'C:\\pnpm\\bin' }),
-    isFile: files('C:\\pnpm\\bin\\pnpm.CMD'),
-  })
-  assert.equal(upper.found, true)
 })
 
 test('resolveWindowsCommand：没找到时把找过的候选路径按顺序交回来；坏 PATH 项不认', () => {
@@ -73,10 +62,8 @@ test('resolveWindowsCommand：没找到时把找过的候选路径按顺序交�
   assert.equal(result.command, null)
   // 相对 PATH 项按宿主 cwd 解析会和任务 cwd 错位：跳过，不列进候选
   assert.deepEqual(result.searched, [
-    'C:\\a\\pnpm.EXE', 'C:\\a\\pnpm.CMD',
-    'C:\\a\\pnpm.COM', 'C:\\a\\pnpm.BAT',
-    'C:\\b\\pnpm.EXE', 'C:\\b\\pnpm.CMD',
-    'C:\\b\\pnpm.COM', 'C:\\b\\pnpm.BAT',
+    'C:\\a\\pnpm.EXE', 'C:\\a\\pnpm.CMD', 'C:\\a\\pnpm.COM', 'C:\\a\\pnpm.BAT',
+    'C:\\b\\pnpm.EXE', 'C:\\b\\pnpm.CMD', 'C:\\b\\pnpm.COM', 'C:\\b\\pnpm.BAT',
   ])
   assert.match(searchedText(result.searched, 4), /C:\\a\\pnpm\.EXE、C:\\a\\pnpm\.CMD、C:\\a\\pnpm\.COM、C:\\a\\pnpm\.BAT …（共 8 个）/)
   assert.equal(searchedText([]), '')
@@ -103,18 +90,20 @@ test('looksLikePath：带目录分隔符或盘符就算路径（这些命令不�
 })
 
 test('escapeCmdArgument：反斜杠加倍 + 双引号包裹 + cmd 元字符 ^ 兜住', () => {
-  // 普通参数：就是一层引号
-  assert.equal(escapeCmdArgument('test'), '^"test^"')
-  // 含空格：被引号包住，空格 ^ 兜住（整项仍是一个参数）
-  assert.equal(escapeCmdArgument('a b'), '^"a^ b^"')
-  // 元字符全部 ^ 兜住：& | % < > ( ) ; , * ? ^ ` !
-  assert.equal(escapeCmdArgument('a&b|c'), '^"a^&b^|c^"')
-  assert.equal(escapeCmdArgument('%PATH%'), '^"^%PATH^%^"')
-  // 结尾反斜杠加倍，避免吃掉收尾引号；结尾两个反斜杠加两倍
-  assert.equal(escapeCmdArgument('C:\\a b\\'), '^"C:\\a^ b\\\\^"')
-  // 内嵌双引号按 CreateProcess 规则转义（能还原，但经 cmd 仍有边界，见 planCheckSpawn 的 fail-closed）
-  assert.equal(escapeCmdArgument('a"b'), '^"a\\^"b^"')
-  assert.equal(escapeCmdArgument(''), '^"^"')
+  const cases: Array<[string, string]> = [
+    // 普通参数：就是一层引号；含空格被引号包住、空格 ^ 兜住（整项仍是一个参数）
+    ['test', '^"test^"'],
+    ['a b', '^"a^ b^"'],
+    // 元字符全部 ^ 兜住：& | % < > ( ) ; , * ? ^ ` !
+    ['a&b|c', '^"a^&b^|c^"'],
+    ['%PATH%', '^"^%PATH^%^"'],
+    // 结尾反斜杠加倍，避免吃掉收尾引号；结尾两个反斜杠加两倍
+    ['C:\\a b\\', '^"C:\\a^ b\\\\^"'],
+    // 内嵌双引号按 CreateProcess 规则转义（能还原，但经 cmd 仍有边界，见 planCheckSpawn 的 fail-closed）
+    ['a"b', '^"a\\^"b^"'],
+    ['', '^"^"'],
+  ]
+  for (const [input, expected] of cases) assert.equal(escapeCmdArgument(input), expected, input)
 })
 
 test('comspecPlan：/d /s /c + 外层引号 + windowsVerbatimArguments', () => {
@@ -132,44 +121,26 @@ test('comspecPlan：/d /s /c + 外层引号 + windowsVerbatimArguments', () => {
   assert.equal(comspecPlan('a.cmd', [], {}).command, 'cmd.exe')
 })
 
-test('planCheckSpawn：非 Windows 原样 spawn（行为不变）', () => {
+test('planCheckSpawn：非 Windows 原样 spawn；Windows 解析到 .cmd 经 ComSpec，解析到 .exe 直接 spawn', () => {
   for (const platform of ['linux', 'darwin', 'freebsd']) {
     const plan = planCheckSpawn(['pnpm', 'test'], { platform, env: winEnv(), isFile: () => false })
-    assert.equal(plan.kind, 'spawn')
-    assert.equal(plan.command, 'pnpm')
-    assert.deepEqual(plan.args, ['test'])
-    assert.deepEqual(plan.options, {})
+    assert.deepEqual([plan.kind, plan.command, plan.args, plan.options], ['spawn', 'pnpm', ['test'], {}], platform)
   }
-})
-
-test('planCheckSpawn：Windows 无扩展名命令解析到 .cmd → 经 ComSpec', () => {
   const env = winEnv({ PATH: 'C:\\pnpm\\bin' })
-  const plan = planCheckSpawn(['pnpm', 'test'], {
-    platform: 'win32', env, isFile: files('C:\\pnpm\\bin\\pnpm.CMD'),
-  })
-  assert.equal(plan.kind, 'spawn')
-  assert.equal(plan.command, env.ComSpec)
-  assert.deepEqual(plan.args.slice(0, 3), ['/d', '/s', '/c'])
-  assert.ok(plan.args[3].includes('pnpm.CMD'))
-  assert.equal(plan.options.windowsVerbatimArguments, true)
+  const cmd = planCheckSpawn(['pnpm', 'test'], { platform: 'win32', env, isFile: files('C:\\pnpm\\bin\\pnpm.CMD') })
+  assert.deepEqual([cmd.kind, cmd.command, cmd.options.windowsVerbatimArguments], ['spawn', env.ComSpec, true])
+  assert.deepEqual(cmd.args.slice(0, 3), ['/d', '/s', '/c'])
+  assert.ok(cmd.args[3].includes('pnpm.CMD'))
+  const exe = planCheckSpawn(['node', '--test'], { platform: 'win32', env: winEnv(), isFile: files('C:\\nodejs\\node.exe') })
+  assert.deepEqual([exe.kind, exe.command], ['spawn', 'C:\\nodejs\\node.EXE'])
+  assert.deepEqual(exe.args, ['--test'])
+  assert.deepEqual(exe.options, {})
 })
 
-test('planCheckSpawn：Windows 解析到 .exe → 直接 spawn（不绕 ComSpec）', () => {
-  const plan = planCheckSpawn(['node', '--test'], {
-    platform: 'win32', env: winEnv(), isFile: files('C:\\nodejs\\node.exe'),
-  })
-  assert.equal(plan.kind, 'spawn')
-  assert.equal(plan.command, 'C:\\nodejs\\node.EXE')
-  assert.deepEqual(plan.args, ['--test'])
-  assert.deepEqual(plan.options, {})
-})
-
-test('planCheckSpawn：带路径 / 带扩展名的命令不再二次解析', () => {
+test('planCheckSpawn：带路径 / 带扩展名的命令不再二次解析；解析不到 → missing', () => {
   const isFile = () => { throw new Error('带路径/带扩展名的命令不该进 PATH 解析') }
   // 带路径的无扩展名命令：原样交给 spawn（和旧行为一致，找不到就 ENOENT）
-  const pathOnly = planCheckSpawn(['.\\node_modules\\.bin\\eslint', '.'], {
-    platform: 'win32', env: winEnv(), isFile,
-  })
+  const pathOnly = planCheckSpawn(['.\\node_modules\\.bin\\eslint', '.'], { platform: 'win32', env: winEnv(), isFile })
   assert.equal(pathOnly.kind, 'spawn')
   assert.equal(pathOnly.command, '.\\node_modules\\.bin\\eslint')
   assert.deepEqual(pathOnly.options, {})
@@ -182,16 +153,14 @@ test('planCheckSpawn：带路径 / 带扩展名的命令不再二次解析', () 
   assert.deepEqual(cmd.args.slice(0, 3), ['/d', '/s', '/c'])
   assert.ok(cmd.args[3].includes('build.cmd'))
   assert.ok(BATCH_EXTENSIONS.includes('.cmd'))
-})
-
-test('planCheckSpawn：Windows 上解析不到命令 → missing（带候选路径，交给 skipIfMissing 决定）', () => {
-  const plan = planCheckSpawn(['pnpm', 'test'], {
+  // Windows 上解析不到命令 → missing（带候选路径，交给 skipIfMissing 决定）
+  const missing = planCheckSpawn(['pnpm', 'test'], {
     platform: 'win32', env: winEnv({ PATH: 'C:\\tools', PATHEXT: '.EXE;.CMD' }), isFile: () => false,
   })
-  assert.equal(plan.kind, 'missing')
-  assert.equal(plan.command, 'pnpm')
-  assert.deepEqual(plan.args, ['test'])
-  assert.deepEqual(plan.searched, [
+  assert.equal(missing.kind, 'missing')
+  assert.equal(missing.command, 'pnpm')
+  assert.deepEqual(missing.args, ['test'])
+  assert.deepEqual(missing.searched, [
     'C:\\tools\\pnpm.EXE', 'C:\\tools\\pnpm.CMD', 'C:\\tools\\pnpm.COM', 'C:\\tools\\pnpm.BAT',
   ])
 })

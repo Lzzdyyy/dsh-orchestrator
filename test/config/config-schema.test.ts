@@ -11,7 +11,7 @@ import {
   configSchemaDiagnostics,
   loadSchemastery,
   schemaAnchors,
-} from '../../src/config-schema.ts'
+} from '../../packages/kernel/src/config-schema.ts'
 
 // 宿主侧 schemastery 解析：三条路径各自有独立后果，逐条锁死。
 // - 主路径命中：一切照旧（source='plugin'，不试兜底、不告警）。
@@ -38,110 +38,59 @@ const requireForStub = (handler: (spec: string, name: string) => unknown) => {
   return { calls, requireFor }
 }
 
-test('主路径命中：source=plugin，不试兜底、不告警', () => {
+/** 固定 primary + anchors，收集 warn 的 loadSchemastery 调用外壳。 */
+const load = (
+  requireFor: (spec: string) => (name: string) => unknown,
+  anchors = ['C:/host/dsh', 'C:/profile'],
+) => {
   const warned: string[] = []
-  const { calls, requireFor } = requireForStub(() => fakeFactory)
-  const result = loadSchemastery({
-    primary: 'C:/plugin/index.js',
-    anchors: ['C:/host/dsh', 'C:/profile'],
-    requireFor,
-    warn: message => warned.push(message),
-  })
+  const result = loadSchemastery({ primary: 'C:/plugin/index.js', anchors, requireFor, warn: message => warned.push(message) })
+  return { result, warned }
+}
 
-  assert.equal(result.source, 'plugin')
-  assert.equal(result.z, fakeFactory)
-  assert.equal(result.anchor, undefined)
-  assert.deepEqual(result.attempts, [])
-  assert.deepEqual(warned, [])
-  // 主路径命中就别再碰宿主目录：兜底是失败后的补救，不是每次都试。
-  assert.deepEqual(calls, [{ spec: 'C:/plugin/index.js', name: '@deepseek-ai/schemastery' }])
-})
-
-test('主路径失败 + 宿主目录兜底成功：source=host，记下命中锚点并保留失败证据', () => {
-  const warned: string[] = []
-  const { calls, requireFor } = requireForStub(spec => {
+test('三条解析路径：主路径命中不兜底、宿主兜底记锚点、全失败只告警一次', () => {
+  // 主路径命中：一切照旧，不再碰宿主目录（兜底是失败后的补救，不是每次都试）。
+  const hit = requireForStub(() => fakeFactory)
+  const primary = load(hit.requireFor)
+  assert.deepEqual([primary.result.source, primary.result.z, primary.result.anchor, primary.result.attempts, primary.warned],
+    ['plugin', fakeFactory, undefined, [], []])
+  assert.deepEqual(hit.calls, [{ spec: 'C:/plugin/index.js', name: '@deepseek-ai/schemastery' }])
+  // 主路径失败 + 宿主目录兜底成功：卡片还在，不该吓用户；失败证据保留。
+  const fallback = requireForStub(spec => {
     if (spec === 'C:/plugin/index.js') throw new Error('ERR_MODULE_NOT_FOUND: 插件自身找不到 schemastery')
     if (spec === join('C:/host/dsh', '__host-module-resolve__.cjs')) throw new Error('ERR_MODULE_NOT_FOUND: 这份目录也没有')
     return fakeFactory
   })
-
-  const result = loadSchemastery({
-    primary: 'C:/plugin/index.js',
-    anchors: ['C:/host/dsh', 'C:/profile'],
-    requireFor,
-    warn: message => warned.push(message),
-  })
-
-  assert.equal(result.source, 'host')
-  assert.equal(result.z, fakeFactory)
-  assert.equal(result.anchor, 'C:/profile')
+  const host = load(fallback.requireFor)
+  assert.deepEqual([host.result.source, host.result.z, host.result.anchor, host.warned], ['host', fakeFactory, 'C:/profile', []])
   // 目录锚点要补假文件名再交给 createRequire，否则它会把目录当文件解析。
-  assert.equal(calls.length, 3)
-  assert.equal(calls[2].spec, join('C:/profile', '__host-module-resolve__.cjs'))
-  assert.equal(result.attempts.length, 2)
-  assert.match(result.attempts[0].reason, /插件自身找不到 schemastery/)
-  assert.match(result.attempts[1].reason, /这份目录也没有/)
-  // 兜底成功 = 卡片还在，不该吓用户。
-  assert.deepEqual(warned, [])
-})
-
-test('全失败：Config 降级为 undefined 语义 + 只告警一次且信息够排查', () => {
-  const warned: string[] = []
-  const { requireFor } = requireForStub(() => {
-    throw new Error('ERR_MODULE_NOT_FOUND: Cannot find package')
-  })
-  const result = loadSchemastery({
-    primary: 'C:/plugin/index.js',
-    anchors: ['C:/host/dsh', 'C:/profile'],
-    requireFor,
-    warn: message => warned.push(message),
-  })
-
-  assert.equal(result.z, undefined)
-  assert.equal(result.source, 'unavailable')
-  assert.equal(result.anchor, undefined)
-  assert.equal(result.attempts.length, 3, '主路径 + 两个兜底锚点各记一条失败证据')
-
+  assert.equal(fallback.calls.length, 3)
+  assert.equal(fallback.calls[2].spec, join('C:/profile', '__host-module-resolve__.cjs'))
+  assert.equal(host.result.attempts.length, 2)
+  assert.match(host.result.attempts[0].reason, /插件自身找不到 schemastery/)
+  assert.match(host.result.attempts[1].reason, /这份目录也没有/)
+  // 全失败：Config 降级为 undefined 语义 + 只告警一次且信息够排查。
+  const none = requireForStub(() => { throw new Error('ERR_MODULE_NOT_FOUND: Cannot find package') })
+  const fail = load(none.requireFor)
+  assert.deepEqual([fail.result.z, fail.result.source, fail.result.anchor, fail.result.attempts.length], [undefined, 'unavailable', undefined, 3],
+    '主路径 + 两个兜底锚点各记一条失败证据')
   // 告警必须恰好一次（模块加载期只解析一次，重复告警只会刷屏）。
-  assert.equal(warned.length, 1)
-  const message = warned[0]
-  assert.match(message, /^\[dsh-orchestrator\]/)
-  assert.match(message, /配置卡片将不显示/) // 用户能看到的后果
-  assert.match(message, /插件照常工作/) // 别让人以为插件坏了
-  assert.match(message, /@deepseek-ai\/schemastery/) // 缺的是哪个包
-  assert.match(message, /已尝试 3 个位置/) // 试过几个位置
-  assert.match(message, /插件自身/) // 试过哪些位置
-  assert.match(message, /C:\/host\/dsh/) // 包含兜底锚点
-  assert.match(message, /ERR_MODULE_NOT_FOUND/) // 首个错误原因
-})
-
-test('坏包形状按失败处理：没有 object() 工厂不算命中，default 互操作算命中', () => {
-  const warned: string[] = []
-  // 包能加载但导出形状不对 → 不能当成功（否则后面 z.object() 直接 TypeError）。
-  const broken = loadSchemastery({
-    primary: 'C:/plugin/index.js',
-    anchors: [],
-    requireFor: requireForStub(() => ({ default: { object: 1 } })).requireFor,
-    warn: message => warned.push(message),
-  })
-  assert.equal(broken.z, undefined)
-  assert.equal(broken.source, 'unavailable')
-  assert.match(warned[0], /取不到 schemastery 工厂/)
-
+  assert.equal(fail.warned.length, 1)
+  for (const pattern of [/^\[dsh-orchestrator\]/, /配置卡片将不显示/, /插件照常工作/, /@deepseek-ai\/schemastery/, /已尝试 3 个位置/, /插件自身/, /C:\/host\/dsh/, /ERR_MODULE_NOT_FOUND/]) {
+    assert.match(fail.warned[0], pattern)
+  }
+  // 坏包形状按失败处理：能加载但导出形状不对 → 不能当成功（否则后面 z.object() 直接 TypeError）。
+  const broken = load(requireForStub(() => ({ default: { object: 1 } })).requireFor, [])
+  assert.deepEqual([broken.result.z, broken.result.source], [undefined, 'unavailable'])
+  assert.match(broken.warned[0], /取不到 schemastery 工厂/)
   // ESM 互操作：工厂挂在 default 上（require 拿到的 module.exports 形状）→ 命中。
-  const interop = loadSchemastery({
-    primary: 'C:/plugin/index.js',
-    anchors: [],
-    requireFor: requireForStub(() => ({ default: fakeFactory })).requireFor,
-    warn: () => assert.fail('互操作命中时不该告警'),
-  })
-  assert.equal(interop.z, fakeFactory)
-  assert.equal(interop.source, 'plugin')
+  const interop = load(requireForStub(() => ({ default: fakeFactory })).requireFor, [])
+  assert.deepEqual([interop.result.z, interop.result.source, interop.warned], [fakeFactory, 'plugin', []], '互操作命中时不该告警')
 })
 
 test('schemaAnchors：只留真实存在候选、按来源保序、去重（DSH_* / argv / Electron 布局）', () => {
   // 夹具路径一律用 `join` 造：源码里 Electron 布局是 `join(dirname(execPath), 'resources', …)` 推出来的，
-  // 硬写 `C:\\…\\app.asar\\dsh` 这种反斜杠字面量在 POSIX（Linux CI）上会被 `dirname` 当成没有分隔符的名字，
+  // 硬写 `C:\\…\\app.asar\\dsh` 这类反斜杠字面量在 POSIX（Linux CI）上会被 `dirname` 当成没有分隔符的名字，
   // 派生结果变成 `resources/app.asar/dsh`，断言就随平台漂移（2026-11-20 CI 首跑 1 fail 即此）。
   const base = join(process.cwd(), 'schema-anchors-fixture')
   const profile = join(base, 'profile')
@@ -163,7 +112,6 @@ test('schemaAnchors：只留真实存在候选、按来源保序、去重（DSH_
     resourcesPath: resources,
     exists: path => existing.has(path),
   })
-
   assert.deepEqual(anchors, [
     profile, // env（去重后一份）
     hostDsh, // argv 里的 dsh 目录
@@ -180,11 +128,10 @@ test('本环境正常安装：Config 非空，诊断快照与运行时一致且�
   // devDependencies 里有 schemastery，正常 pnpm install 的检出目录必须走到主路径。
   assert.equal(configSchemaAvailable, true, '正常安装环境下 Config 不该为空')
   assert.equal(Config !== undefined, true)
-  assert.equal(configSchemaDiagnostics.available, true)
-  assert.equal(configSchemaDiagnostics.packageName, '@deepseek-ai/schemastery')
-  assert.equal(configSchemaDiagnostics.source, 'plugin')
-  assert.equal(configSchemaDiagnostics.anchor, undefined)
-  assert.deepEqual(configSchemaDiagnostics.attempts, [])
+  assert.deepEqual([
+    configSchemaDiagnostics.available, configSchemaDiagnostics.packageName,
+    configSchemaDiagnostics.source, configSchemaDiagnostics.anchor, configSchemaDiagnostics.attempts,
+  ], [true, '@deepseek-ai/schemastery', 'plugin', undefined, []])
   // 冻结：日志/测试不该能改掉这份证据。
   assert.ok(Object.isFrozen(configSchemaDiagnostics))
   assert.ok(Object.isFrozen(configSchemaDiagnostics.attempts))
@@ -202,15 +149,16 @@ test('真实模块加载：无 schemastery、无可用锚点 → Config=undefine
   // 走的是**真实模块加载**代码，不是注入替身——证明 warn 真的会出现在进程输出里。
   const dir = tempDir('orch-config-schema-')
   try {
-    copyFileSync(new URL('../../src/config-schema.ts', import.meta.url), join(dir, 'config-schema.ts'))
-    copyFileSync(new URL('../../src/config-fields.ts', import.meta.url), join(dir, 'config-fields.ts'))
+    // config-schema 的 assertNever 收口来自 result.ts（零依赖），副本必须带齐模块图。
+    for (const file of ['config-schema.ts', 'config-fields.ts', 'result.ts']) {
+      copyFileSync(new URL(`../../packages/kernel/src/${file}`, import.meta.url), join(dir, file))
+    }
     const entry = join(dir, 'probe.mjs')
     const moduleUrl = pathToFileURL(join(dir, 'config-schema.ts')).href
     writeFileSync(entry, [
       `const mod = await import(${JSON.stringify(moduleUrl)})`,
       "process.stdout.write('CONFIG=' + (mod.Config === undefined ? 'undefined' : 'defined'))",
     ].join('\n'))
-
     const env = {
       ...process.env,
       DSH_PROFILE_DIR: '',
@@ -219,7 +167,6 @@ test('真实模块加载：无 schemastery、无可用锚点 → Config=undefine
       DSH_NODE_EXECUTABLE: '',
     }
     const child = spawnSync(process.execPath, [entry], { cwd: dir, env, encoding: 'utf8' })
-
     assert.equal(child.status, 0, child.stderr)
     assert.equal(child.stdout.trim(), 'CONFIG=undefined')
     // 关键：降级不能让插件崩，但必须喊出来。

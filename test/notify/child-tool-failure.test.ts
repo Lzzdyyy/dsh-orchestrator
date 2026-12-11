@@ -1,32 +1,24 @@
 // 子会话工具失败监听的判定矩阵（纯函数 + 内存去重 + 文案）。
-//
-// 两个真实样本的夹具逐字来自真机会话日志（`~/.dsh/sessions/…/session.v4.jsonl.zstd` 的
-// `tool/result` 事件，中文部分按原始文本写回——查看时的控制台回显乱码不算内容）：
-//   - 样本 A：`seq 816`，pwsh 写 `.tmp-stage/p03.patch` 被沙箱拒：`isError:false`、带
-//     `[sandbox: file access denied under workspace-write mode]` 与 `[exit code: 1]`；
-//   - 样本 B：`seq 824`，pwsh `git add` 撞 `.git/index.lock`：`isError:false`、**无**沙箱标记、
-//     **无**退出码标记（末尾 `git status` 成功使退出码归零）——这条专门锁住「不许要求 exitCode !== 0」。
-//
-// 这一组不碰文件系统（纯函数 + 内存去重），所以只读沙箱里也能跑；装配级用例在 test/plugin/index.test.js。
+// 两个真实样本的夹具逐字来自真机会话日志（`~/.dsh/sessions/…/session.v4.jsonl.zstd` 的 `tool/result` 事件）：
+//   - 样本 A：`seq 816`，pwsh 写 `.tmp-stage/p03.patch` 被沙箱拒：`isError:false`、带沙箱标记与 `[exit code: 1]`；
+//   - 样本 B：`seq 824`，pwsh `git add` 撞 `.git/index.lock`：`isError:false`、**无**沙箱标记、**无**退出码标记
+//     （末尾 `git status` 成功使退出码归零）——专门锁住「不许要求 exitCode !== 0」。
+// 这一组不碰文件系统（纯函数 + 内存去重），只读沙箱里也能跑；装配级用例在 test/plugin/index.test.js。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DENIED_CODES, ENV_CODES, FAILURE_ACTIONS, INTERRUPT_CODES, TOOL_FAILURE_DEDUPE_MS, TOOL_FAILURE_HEAD_MAX,
   classifyToolFailure, createChildToolFailureWatcher, failureHead, redactHomePath, toolFailureDedupeMs,
-} from '../../src/child-tool-failure.ts'
-import type { ToolFailureHit } from '../../src/child-tool-failure.ts'
-import { toolFailureNotice } from '../../src/copy.ts'
-
+} from '../../packages/runtime/src/child-tool-failure.ts'
+import type { ToolFailureHit } from '../../packages/runtime/src/child-tool-failure.ts'
+import { toolFailureNotice } from '../../packages/kernel/src/copy.ts'
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
-
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
   assert.ok(value, message)
   return value
 }
-
 // ---- 真实样本夹具 -----------------------------------------------------------------
-
 const SAMPLE_A_STDERR = [
   "fatal: could not open '.tmp-stage/p03.patch' for writing: Permission denied",
   'node:fs:440',
@@ -42,7 +34,6 @@ const SAMPLE_A_STDERR = [
   'Node.js v22.23.2',
   'Select-String : 找不到路径“C:\\Users\\72489\\Documents\\dsh-orchestrator\\.tmp-stage\\p03-filtered.patch”，因为该路径不存在。',
 ].join('\n')
-
 const SAMPLE_A_CONTENT = [
   '[stderr]',
   SAMPLE_A_STDERR,
@@ -50,7 +41,6 @@ const SAMPLE_A_CONTENT = [
   '[sandbox: escalation available — retry this exact command once with sandbox_permissions (the narrowest wider mode that suffices) + justification; the approval prompt asks the user]',
   '[exit code: 1]',
 ].join('\n')
-
 const SAMPLE_B_STDERR = [
   "git : fatal: Unable to create 'C:/Users/72489/Documents/dsh-orchestrator/.git/index.lock': Permission denied",
   '所在位置 行:1 字符: 129',
@@ -59,57 +49,35 @@ const SAMPLE_B_STDERR = [
   '    + CategoryInfo          : NotSpecified: (fatal: Unable t...rmission denied:String) [], RemoteException',
   '    + FullyQualifiedErrorId : NativeCommandError',
 ].join('\n')
-
 const SAMPLE_B_CONTENT = [' M test/action-errors.test.js', '[stderr]', SAMPLE_B_STDERR].join('\n')
-
+const HOME = 'C:\\Users\\72489\\Documents\\dsh-orchestrator'
 const execOf = (name: string, agentId: string) => ({ name, agent: { id: agentId, session: { id: agentId } }, callId: `c-${name}`, arguments: {} })
-
 const sampleAExec = () => execOf('pwsh', 'm-a')
-const sampleAResult = () => ({
-  isError: false,
-  content: [{ type: 'text', text: SAMPLE_A_CONTENT }],
-  meta: { cwd: 'C:\\Users\\72489\\Documents\\dsh-orchestrator' },
-  value: {
-    cwd: 'C:\\Users\\72489\\Documents\\dsh-orchestrator',
-    kind: 'foreground',
-    exitCode: 1,
-    signal: null,
-    timedOut: false,
-    aborted: false,
-    timeoutMs: 120000,
-    stdout: { text: '', truncated: false },
-    stderr: { text: SAMPLE_A_STDERR, truncated: false },
-    sandbox: { mode: 'workspace-write', denied: true, enforcement: 'restricted-token' },
-  },
-})
-
 const sampleBExec = () => execOf('pwsh', 'm-b')
-const sampleBResult = () => ({
+/** 真机 shell 结果的公共外壳；各样本只覆盖差异字段。 */
+const realResult = (content: string, value: Record<string, unknown>) => ({
   isError: false,
-  content: [{ type: 'text', text: SAMPLE_B_CONTENT }],
-  meta: { cwd: 'C:\\Users\\72489\\Documents\\dsh-orchestrator' },
-  value: {
-    cwd: 'C:\\Users\\72489\\Documents\\dsh-orchestrator',
-    kind: 'foreground',
-    exitCode: 0, // ← 真机事实：git status 成功，退出码是 0
-    signal: null,
-    timedOut: false,
-    aborted: false,
-    timeoutMs: 120000,
-    stdout: { text: ' M test/action-errors.test.js\n', truncated: false },
-    stderr: { text: SAMPLE_B_STDERR, truncated: false },
-  },
+  content: [{ type: 'text', text: content }],
+  meta: { cwd: HOME },
+  value: { cwd: HOME, kind: 'foreground', signal: null, timedOut: false, aborted: false, timeoutMs: 120000, ...value },
 })
-
+const sampleAResult = () => realResult(SAMPLE_A_CONTENT, {
+  exitCode: 1,
+  stdout: { text: '', truncated: false },
+  stderr: { text: SAMPLE_A_STDERR, truncated: false },
+  sandbox: { mode: 'workspace-write', denied: true, enforcement: 'restricted-token' },
+})
+const sampleBResult = () => realResult(SAMPLE_B_CONTENT, {
+  exitCode: 0, // ← 真机事实：git status 成功，退出码是 0
+  stdout: { text: ' M test/action-errors.test.js\n', truncated: false },
+  stderr: { text: SAMPLE_B_STDERR, truncated: false },
+})
 /** 构造一次「结构化失败」结果（形状见 dsh-tools/src/contracts.ts:279-284：`error.info` 才有 code）。 */
 const failedResult = (code: string | undefined, text = '') => ({
   isError: true,
-  error: code === undefined
-    ? { message: 'denied' }
-    : { message: 'denied', info: { name: 'HarnessError', code } },
+  error: code === undefined ? { message: 'denied' } : { message: 'denied', info: { name: 'HarnessError', code } },
   content: text === '' ? [] : [{ type: 'text', text }],
 })
-
 interface ShellResultOptions {
   exitCode?: number
   stderr?: string
@@ -119,17 +87,12 @@ interface ShellResultOptions {
   aborted?: boolean
   stopped?: string
 }
-
 /** 构造一次成功形状的命令结果。 */
 const shellResult = ({ exitCode = 0, stderr = '', sandbox, signal = null, timedOut = false, aborted = false, stopped }: ShellResultOptions = {}) => ({
   isError: false,
   content: [{ type: 'text', text: '' }],
   value: {
-    kind: 'foreground',
-    exitCode,
-    signal,
-    timedOut,
-    aborted,
+    kind: 'foreground', exitCode, signal, timedOut, aborted,
     ...(stopped === undefined ? {} : { stopped }),
     timeoutMs: 120000,
     stdout: { text: '', truncated: false },
@@ -137,9 +100,7 @@ const shellResult = ({ exitCode = 0, stderr = '', sandbox, signal = null, timedO
     ...(sandbox === undefined ? {} : { sandbox }),
   },
 })
-
 // ---- 两个真实样本（各 1 条） -------------------------------------------------------
-
 test('真实样本 A（seq 816）：sandbox.denied → denied/SANDBOX_DENIED，带 mode 与 exitCode', () => {
   const hit = foundOf(classifyToolFailure(sampleAExec(), sampleAResult()))
   assert.equal(hit.kind, 'denied')
@@ -149,7 +110,6 @@ test('真实样本 A（seq 816）：sandbox.denied → denied/SANDBOX_DENIED，�
   assert.equal(hit.sandboxMode, 'workspace-write')
   assert.match(hit.head, /Permission denied/)
 })
-
 test('真实样本 B（seq 824）：Permission denied 归为 git_index_write_denied，不按并发锁重试', () => {
   const hit = foundOf(classifyToolFailure(sampleBExec(), sampleBResult()))
   assert.equal(hit.kind, 'denied')
@@ -165,7 +125,6 @@ test('真实样本 B（seq 824）：Permission denied 归为 git_index_write_den
   assert.ok(hit.head.includes('~/Documents/dsh-orchestrator/.git/index.lock'), hit.head)
   assert.equal(hit.head.includes('72489'), false, '通知/日志里的家目录必须脱敏')
 })
-
 test('git 并发锁：index.lock File exists → GIT_INDEX_LOCKED，可等待/确认后清理', () => {
   const stderr = [
     "fatal: Unable to create 'C:/work/repo/.git/index.lock': File exists.",
@@ -182,25 +141,17 @@ test('git 并发锁：index.lock File exists → GIT_INDEX_LOCKED，可等待/�
   assert.equal(hit.action, FAILURE_ACTIONS.WAIT_FOR_GIT_WRITER)
   assert.match(hit.head, /index\.lock/)
 })
-
 // ---- 判定矩阵（#3–#13） ------------------------------------------------------------
-
 interface MatrixCase {
   name: string
   exec: unknown
   result: unknown
   expected?: { kind: string; code: string }
 }
-
 test('判定矩阵：结构化 code / 文本兜底 / 沙箱事实 / 中断 / 无关失败各归其位', () => {
   const cases: MatrixCase[] = [
     // #3 fs 写入被只读/工作区沙箱拒：结构化 code 优先。
-    {
-      name: 'FS_SANDBOX_DENIED → denied',
-      exec: execOf('write', 'm-a'),
-      result: failedResult('FS_SANDBOX_DENIED', 'cannot write "C:\\x": file access denied under read-only mode'),
-      expected: { kind: 'denied', code: 'FS_SANDBOX_DENIED' },
-    },
+    { name: 'FS_SANDBOX_DENIED → denied', exec: execOf('write', 'm-a'), result: failedResult('FS_SANDBOX_DENIED', 'cannot write "C:\\x": file access denied under read-only mode'), expected: { kind: 'denied', code: 'FS_SANDBOX_DENIED' } },
     // #4 审批被拒 / 沙箱升级被拒：同样是 denied。
     { name: 'APPROVAL_REJECTED → denied', exec: execOf('pwsh', 'm-a'), result: failedResult('APPROVAL_REJECTED'), expected: { kind: 'denied', code: 'APPROVAL_REJECTED' } },
     { name: 'APPROVAL_UNAVAILABLE → denied', exec: execOf('pwsh', 'm-a'), result: failedResult('APPROVAL_UNAVAILABLE'), expected: { kind: 'denied', code: 'APPROVAL_UNAVAILABLE' } },
@@ -219,12 +170,7 @@ test('判定矩阵：结构化 code / 文本兜底 / 沙箱事实 / 中断 / 无
     // #8 非零退出但没有权限/环境语义（grep 无匹配、测试红）：不算失败。
     { name: 'exit 1 + 无权限词 → 丢弃', exec: execOf('pwsh', 'm-a'), result: shellResult({ exitCode: 1, stderr: '1 failing test (2 passed)' }), expected: undefined },
     // #9 非 shell 工具读到含 Permission denied 的正文：不参与文本通道。
-    {
-      name: 'read 正文含 Permission denied → 丢弃',
-      exec: execOf('read', 'm-a'),
-      result: { isError: false, content: [{ type: 'text', text: 'Permission denied' }], value: { text: 'Permission denied' } },
-      expected: undefined,
-    },
+    { name: 'read 正文含 Permission denied → 丢弃', exec: execOf('read', 'm-a'), result: { isError: false, content: [{ type: 'text', text: 'Permission denied' }], value: { text: 'Permission denied' } }, expected: undefined },
     // #10 被超时/取消/外部停止：中断不是失败。
     { name: 'timedOut → 丢弃', exec: execOf('pwsh', 'm-a'), result: shellResult({ exitCode: 1, stderr: 'Permission denied', timedOut: true }), expected: undefined },
     { name: 'aborted → 丢弃', exec: execOf('pwsh', 'm-a'), result: shellResult({ exitCode: 1, stderr: 'Permission denied', aborted: true }), expected: undefined },
@@ -251,14 +197,12 @@ test('判定矩阵：结构化 code / 文本兜底 / 沙箱事实 / 中断 / 无
     assert.equal(hit.code, expected.code, item.name)
   }
 })
-
 test('判定矩阵：code 清单按宿主实现分组，且互不重叠', () => {
   for (const code of DENIED_CODES) assert.equal(ENV_CODES.has(code), false, `${code} 不能同时是 denied 与 env`)
   for (const code of INTERRUPT_CODES) assert.equal(DENIED_CODES.has(code), false, `${code} 是中断，不是 denied`)
   assert.equal(DENIED_CODES.has('SANDBOX_UNAVAILABLE'), false)
   assert.equal(ENV_CODES.has('SANDBOX_UNAVAILABLE'), true)
 })
-
 // #13 防御：畸形输入不抛、不产 hit。
 test('防御：null / 缺 name / 非对象 value 一律 undefined，不抛', () => {
   assert.equal(classifyToolFailure(undefined, undefined), undefined)
@@ -268,9 +212,7 @@ test('防御：null / 缺 name / 非对象 value 一律 undefined，不抛', () 
   assert.equal(classifyToolFailure({ name: 'pwsh' }, { isError: false, value: 'oops' }), undefined)
   assert.equal(classifyToolFailure({ name: 'pwsh' }, { isError: false, value: { stderr: { text: '' } } }), undefined)
 })
-
 // ---- 证据首行：脱敏与截断 ----------------------------------------------------------
-
 test('failureHead：优先命中行、家目录脱敏、限长 240', () => {
   assert.equal(redactHomePath("'C:\\Users\\72489\\a\\b'"), "'~\\a\\b'")
   assert.equal(redactHomePath("'C:/Users/72489/a/b'"), "'~/a/b'")
@@ -284,9 +226,7 @@ test('failureHead：优先命中行、家目录脱敏、限长 240', () => {
   const long = failureHead('x'.repeat(1000), /permission denied/i)
   assert.equal(long.length, TOOL_FAILURE_HEAD_MAX)
 })
-
 // ---- 去重 / 三档告警 ---------------------------------------------------------------
-
 interface FailureTask {
   id: string
   ref: string
@@ -295,37 +235,24 @@ interface FailureTask {
   read_only: boolean
   access: null
 }
-
-const TASK: FailureTask = {
-  id: 't-1a2b3c4d',
-  ref: 'tk-abc123',
-  title: '失败监听冒烟',
-  status: 'running',
-  read_only: false,
-  access: null,
-}
-
+const TASK: FailureTask = { id: 't-1a2b3c4d', ref: 'tk-abc123', title: '失败监听冒烟', status: 'running', read_only: false, access: null }
 interface RuntimeOptions {
   now?: () => number
   task?: FailureTask
   coordinatorId?: () => string | undefined
 }
-
 interface LogEntry {
   event: string
   fields?: Record<string, unknown>
 }
-
 interface Notice {
   items: Array<Record<string, unknown>>
   text: string
 }
-
 interface RecordedFailure {
   task: unknown
   hit: ToolFailureHit
 }
-
 function runtime({ now = () => 1_000, task = TASK, coordinatorId = () => 's-1' }: RuntimeOptions = {}) {
   const logs: LogEntry[] = []
   const notices: Notice[] = []
@@ -343,10 +270,8 @@ function runtime({ now = () => 1_000, task = TASK, coordinatorId = () => 's-1' }
   const events = (name: string) => logs.filter(entry => entry.event === name)
   return { logs, notices, records, watcher, events }
 }
-
 /** 日志行的 detail 袋（`fields` 可选）。 */
 const detailOf = (entry: LogEntry): Record<string, unknown> => recordOf(entry.fields?.detail)
-
 test('去重：同 (taskId, tool, category) 10 分钟内只通知一次，被压住的留 suppressed 审计行', () => {
   let clock = 1_000
   const r = runtime({ now: () => clock })
@@ -364,7 +289,6 @@ test('去重：同 (taskId, tool, category) 10 分钟内只通知一次，被压
   r.watcher.handle(sampleBExec(), sampleBResult())
   assert.equal(r.notices.length, 3)
 })
-
 test('去重窗口可用 DSH_ORCH_TOOL_FAILURE_MS 旁路（只调窗口、不改语义）', () => {
   assert.equal(toolFailureDedupeMs({}), TOOL_FAILURE_DEDUPE_MS)
   assert.equal(toolFailureDedupeMs({ DSH_ORCH_TOOL_FAILURE_MS: '0' }), 0)
@@ -385,7 +309,6 @@ test('去重窗口可用 DSH_ORCH_TOOL_FAILURE_MS 旁路（只调窗口、不改
   quick.handle(sampleBExec(), sampleBResult())
   assert.equal(r.notices.length, 2, '窗口 0 = 每次都能报（测试旁路）')
 })
-
 test('env 类只写日志、不发通知；终态任务的迟到事件也只写日志', () => {
   const r = runtime()
   r.watcher.handle(execOf('pwsh', 'm-b'), failedResult('SANDBOX_UNAVAILABLE', 'no sandbox backend'))
@@ -394,14 +317,12 @@ test('env 类只写日志、不发通知；终态任务的迟到事件也只写�
   assert.equal(r.notices.length, 0, 'env 不进通知档')
   assert.equal(r.records.length, 1, 'env 也要落最近一次结构化失败')
   assert.equal(r.records[0].hit.category, 'environment')
-
   const done = runtime({ task: { ...TASK, status: 'done' } })
   done.watcher.handle(sampleBExec(), sampleBResult())
   assert.equal(done.events('subagent.tool.failure').length, 1, '终态任务的失败仍留日志')
   assert.equal(done.notices.length, 0, '终态任务不再打扰协调者')
   assert.equal(done.records.length, 1, '终态迟到失败同样保留观测快照')
 })
-
 test('归属过滤：协调者自身调用与非任务子会话都不进日志/通知', () => {
   const r = runtime()
   r.watcher.handle(execOf('pwsh', 's-1'), sampleBResult())       // 协调者自己
@@ -411,8 +332,7 @@ test('归属过滤：协调者自身调用与非任务子会话都不进日志/�
   assert.equal(r.notices.length, 0)
   assert.equal(r.records.length, 0)
 })
-
-test('落库异常不外溢：persist 失败只 warn，判定与通知照常', () => {
+test('落库/内部异常不外溢：persist、logger、notifier 抛错都只 warn，判定与通知照常', () => {
   const warnings: string[] = []
   const notices: Notice[] = []
   const events: LogEntry[] = []
@@ -431,8 +351,21 @@ test('落库异常不外溢：persist 失败只 warn，判定与通知照常', (
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /落库失败/)
   assert.equal(events.filter(entry => entry.event === 'subagent.tool.failure.persist.failed').length, 1)
+  // logger/notifier 抛错：观察者绝不能反过来打断工具链路，判定照常返回，异常走 onWarn。
+  const warnings2: string[] = []
+  const brokenWatcher = createChildToolFailureWatcher({
+    logger: { log() { throw new Error('log boom') } },
+    notifier: { summary() { throw new Error('notify boom') } },
+    taskOfAgent: () => TASK,
+    coordinatorId: () => undefined,
+    labelFor: () => 'x',
+    onWarn: message => warnings2.push(message),
+  })
+  const brokenHit = foundOf(brokenWatcher.handle(sampleBExec(), sampleBResult()))
+  assert.equal(brokenHit.kind, 'denied')
+  assert.equal(warnings2.length, 1)
+  assert.match(warnings2[0], /通知失败/)
 })
-
 test('通知文案：任务名 + tk- 引用 + code + 工具名，不出现台账内部编号', () => {
   const r = runtime()
   r.watcher.handle(sampleBExec(), sampleBResult())
@@ -450,21 +383,4 @@ test('通知文案：任务名 + tk- 引用 + code + 工具名，不出现台账
   assert.equal(text.includes('72489'), false, '通知里的家目录已脱敏')
   // 文案本体来自 copy.ts（工具名/code 缺失时也有可读兜底）。
   assert.match(toolFailureNotice({ label: 'x', ref: '', tool: 'pwsh', code: 'C' }), /子会话被权限\/沙箱拒绝/)
-})
-
-test('内部异常不外溢：logger/notifier 抛错只 warn 一次，handle 不抛', () => {
-  const warnings: string[] = []
-  const watcher = createChildToolFailureWatcher({
-    logger: { log() { throw new Error('log boom') } },
-    notifier: { summary() { throw new Error('notify boom') } },
-    taskOfAgent: () => TASK,
-    coordinatorId: () => undefined,
-    labelFor: () => 'x',
-    onWarn: message => warnings.push(message),
-  })
-  // 观察者绝不能反过来打断工具链路：判定结果照常返回，异常走 onWarn（log 失败已被 log() 吞掉）。
-  const hit = foundOf(watcher.handle(sampleBExec(), sampleBResult()))
-  assert.equal(hit.kind, 'denied')
-  assert.equal(warnings.length, 1)
-  assert.match(warnings[0], /通知失败/)
 })

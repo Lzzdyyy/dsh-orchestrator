@@ -3,29 +3,25 @@ import assert from 'node:assert/strict'
 import { writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { createArtifactDelivery } from '../../src/artifact/delivery.ts'
-import type { StageSnapshot } from '../../src/artifact/stage.ts'
-import { createSettlementReporter } from '../../src/settlement.ts'
-import { createTools } from '../../src/tools.ts'
-import type { ToolQueue } from '../../src/tools/deps.ts'
-import type { ToolDefinition } from '../../src/tool-kit.ts'
+import { createArtifactDelivery } from '../../packages/runtime/src/artifact/delivery.ts'
+import type { StageSnapshot } from '../../packages/runtime/src/artifact/stage.ts'
+import { createSettlementReporter } from '../../packages/runtime/src/settlement.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import type { ToolQueue } from '../../packages/surfaces/src/tools/deps.ts'
+import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
 import {
   createTask as createTaskUnchecked, getTask as getTaskUnchecked, openLedger, transition as transitionUnchecked,
-} from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
-const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: TransitionPatch): Task =>
-  transitionUnchecked(db, id, to, patch)!
+const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: TransitionPatch): Task => transitionUnchecked(db, id, to, patch)!
 
-const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
-  assert.ok(value, message)
-  return value
-}
+const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
 
 /** 部分实现收窄成完整依赖接口（同 asDispatcher：调用点仍受接口约束）。 */
 const asToolQueue = (fake: object): ToolQueue => fake as ToolQueue
@@ -34,10 +30,8 @@ const asToolQueue = (fake: object): ToolQueue => fake as ToolQueue
 const stageOf = (task: Task) => {
   const stage = foundOf(task.artifact_stage)
   return {
-    complete: stage.complete,
-    documentsOmitted: stage.documentsOmitted,
-    files: stage.files as Array<{ path: string }>,
-    path: stage.path as string,
+    complete: stage.complete, documentsOmitted: stage.documentsOmitted,
+    files: stage.files as Array<{ path: string }>, path: stage.path as string,
   }
 }
 
@@ -55,8 +49,7 @@ test('done 请求保持目录占用；当前回合摘要保存完成后才交付
   const notices: Array<Record<string, unknown>> = []
   const dispatcher = asDispatcher({ freezeWork: (id: string) => { assert.equal(id, 'child'); return { ok: true } } })
   const tools = toolsOf({
-    db, dispatcher, queue: asToolQueue({ pump() {} }), notifier: { push() {} }, config: asConfig({}),
-    defaultCwd: () => cwd,
+    db, dispatcher, queue: asToolQueue({ pump() {} }), notifier: { push() {} }, config: asConfig({}), defaultCwd: () => cwd,
   })
   const response = await tools.task_report.execute({ task_id: task.id, status: 'done', summary: 'finished', changedFiles: ['out.txt'] }, { agent: { id: 'child' } })
   assert.match(String(response), /交付请求已记录/)

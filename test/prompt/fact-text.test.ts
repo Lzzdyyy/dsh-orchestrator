@@ -6,20 +6,17 @@ import assert from 'node:assert/strict'
 import {
   NEAR_DUP_JACCARD, assessDuplicate, exactDuplicateKey, isNearDuplicate, numericTokensOf, overlapOfTokenSets,
   sameNumericTokens, topicTokens,
-} from '../../src/fact-text.ts'
+} from '../../packages/kernel/src/fact-text.ts'
 
 // 与 test/memory/preferences.test.js 同一对近重复文本（同一份口径，两处都锁）。
 const NEAR_RULE = '派发子任务时如果验收包含装依赖或跑构建或跑 pnpm 脚本，必须带 access full，'
   + '因为检出目录没有 node_modules 而装依赖要写用户级 HOME 缓存，纯改代码或只读分析不要带'
 const NEAR_VARIANT = NEAR_RULE.replace('不要带', '不要传')
+const nearTokens = { leftTokens: new Set(topicTokens(NEAR_RULE)), rightTokens: new Set(topicTokens(NEAR_VARIANT)) }
 
 test('topicTokens：CJK 二元组 + ASCII 词（长度 ≥2）、去重且不截断', () => {
   const tokens = topicTokens('派发任务时传 access:full；派发前先 context 查经验')
-  assert.ok(tokens.includes('派发'))
-  assert.ok(tokens.includes('任务'))
-  assert.ok(tokens.includes('access'))
-  assert.ok(tokens.includes('full'))
-  assert.ok(tokens.includes('context'))
+  for (const token of ['派发', '任务', 'access', 'full', 'context']) assert.ok(tokens.includes(token))
   assert.equal(tokens.includes('a'), false, '单字符 ASCII 不算 token')
   // 检索用的 memoryTokens 只取前 12 个；主题相似度需要完整词集，不能截断。
   const long = Array.from({ length: 40 }, (_, index) => String.fromCharCode(0x4e00 + index)).join('')
@@ -41,13 +38,10 @@ test('数字守卫：版本/计数不同就不是同一条；无数字文本视�
 })
 
 test('isNearDuplicate：Jaccard ≥ 阈值且数字全等才算；预分词集合可复用', () => {
-  assert.ok(overlapOfTokenSets(new Set(topicTokens(NEAR_RULE)), new Set(topicTokens(NEAR_VARIANT))).jaccard >= NEAR_DUP_JACCARD)
+  assert.ok(overlapOfTokenSets(nearTokens.leftTokens, nearTokens.rightTokens).jaccard >= NEAR_DUP_JACCARD)
   assert.equal(isNearDuplicate(NEAR_RULE, NEAR_VARIANT), true)
   // 预分词（记忆写时对账 / 启动整理会缓存 token 集合）。
-  assert.equal(isNearDuplicate(NEAR_RULE, NEAR_VARIANT, {
-    leftTokens: new Set(topicTokens(NEAR_RULE)),
-    rightTokens: new Set(topicTokens(NEAR_VARIANT)),
-  }), true)
+  assert.equal(isNearDuplicate(NEAR_RULE, NEAR_VARIANT, nearTokens), true)
   // 数字守卫优先于相似度：主题词几乎全同、版本不同 → 不是近重复。
   assert.equal(isNearDuplicate('当前版本 0.43.3 已发布到 npm', '当前版本 0.43.4 已发布到 npm'), false)
   assert.equal(isNearDuplicate(NEAR_RULE, '完全无关的另一条规则'), false)
@@ -63,10 +57,7 @@ test('exactDuplicateKey：NFKC + 小写 + 去标点空白（只用于比较，�
 })
 
 test('assessDuplicate：exact 优先、near 取 Jaccard 最高一条、不命中与空候选返回 null', () => {
-  interface PoolEntry {
-    id: string
-    rule: string
-  }
+  interface PoolEntry { id: string; rule: string }
   const pool: PoolEntry[] = [
     { id: 'p-1', rule: '派发任务时优先用 worktree 隔离' },
     { id: 'p-2', rule: NEAR_RULE },

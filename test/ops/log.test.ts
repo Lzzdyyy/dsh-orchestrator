@@ -2,18 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createLogger } from '../../src/log.ts'
+import { createLogger } from '../../packages/kernel/src/log.ts'
 import { tempDir } from '../helpers.ts'
 
-interface LogLine {
-  at: string
-  event: string
-  agentId?: string
-  detail: Record<string, unknown>
-}
+interface LogLine { at: string; event: string; agentId?: string; detail: Record<string, unknown> }
 
-const lines = (file: string): LogLine[] => readFileSync(file, 'utf8').trim().split('\n').filter(Boolean)
-  .map(line => JSON.parse(line) as LogLine)
+const lines = (file: string): LogLine[] => readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line) as LogLine)
 
 test('按天写 jsonl，字段齐全，goal/summary 截断，不落 user_verbatim', () => {
   const dir = tempDir()

@@ -5,7 +5,7 @@
 - 对象：本机已安装 DeepSeek Harness（asar，203.3 MB / 22102 files）
 - 方法：`docs/probes/main-session-probe.mjs` 解析 asar 文件表、按包路径取源码取证（不启动 app），本机 `结果：40/40 PASS`；`docs/probes/preset-scope-restrict.mjs` 解出 `cordis`/`dsh-tools`/`dsh-scope` 跑真实 `ToolsService`，`结果：7/7 PASS`
 - 用途：给「协调者主会话（预设开启）」的 Task 1–10 提供平台契约依据；静态探针不能证明的项列在 §8，留 Task 10 真机/单测
-- rc.3 复跑：同一脚本在 0.2.2-rc.3 上 `40/40 PASS`。三处形状变化（`composition.agentPreset`、沙箱 `workspaceRoot`、`resolveDirectory` 入参）改成「两版形状分别断言」：每条断言保留 rc.3 与 rc.1 的精确原文、命中哪版打印在结论行，两版都不在才红（`docs/probes/lib/phrase-match.mjs`，单测 `test/probe-phrase.test.js`）。
+- rc.3 复跑：同一脚本在 0.2.2-rc.3 上 `40/40 PASS`。三处形状变化（`composition.agentPreset`、沙箱 `workspaceRoot`、`resolveDirectory` 入参）改成「两版形状分别断言」：每条断言保留 rc.3 与 rc.1 的精确原文、命中哪版打印在结论行，两版都不在才红（`docs/probes/lib/phrase-match.mjs`，单测 `test/platform/probe-phrase.test.ts`）。
 
 ## 结论摘要
 
@@ -16,7 +16,7 @@
 5. 工作区：`workspaceRegistry.create(path, title?)` / `resolveByPath(path)` / `get(id)` / `list()`；实体有 `setTitle` / `attachSession`。指挥舱 = mkdir 目录 → `resolveByPath` → 没有就 `create(path, '指挥舱')`。
 6. 子会话 `cwd`：**session cwd 就是 workspace-write 边界**（`sandboxPolicy.resolve` 用 `header.cwd` 作 `workspaceRoot`），`startActivation.request.cwd` 直接采用；目录必须存在（`workingDirectory.set` 先 `fs.stat` 查 directory）。不要求 cwd 在已注册工作区内；target 不存在会 spawn 失败。沙箱模式从父会话的显式 override 继承（approval 固定 `never`）。
 7. `session/created` 载荷是整个 **Session**（`id`/`header`/`seq`/`firstLiveSeq`），不是 `{sessionId}`；事件完成前不能 append。主会话 id 直接用 `create` 返回值，不要依赖事件。
-8. **⚠ 预设 scope 里 `restrict({allow})` 有陷阱**（实验见 §1.5、`docs/probes/preset-scope-restrict.mjs` 7/7 PASS）：它会把**同一 scope 注册的工具**（协调者预设里的 `ask_user_question`）一起遮给 agent；而 allow 里写这个名字又直接抛 `unknown global tool`。所以协调者的「只留 allow」在预设层要用 **deny 补集**（`preset-tools.js`：deny 掉不在 allow 里的已注册全局工具），预设自有工具不受影响。
+8. **⚠ 预设 scope 里 `restrict({allow})` 有陷阱**（实验见 §1.5、`docs/probes/preset-scope-restrict.mjs` 7/7 PASS）：它会把**同一 scope 注册的工具**（协调者预设里的 `ask_user_question`）一起遮给 agent；而 allow 里写这个名字又直接抛 `unknown global tool`。所以协调者的「只留 allow」在预设层要用 **deny 补集**（`preset-tools.ts`：deny 掉不在 allow 里的已注册全局工具），预设自有工具不受影响。
 9. 工具名是 `ask_user_question`（`tool-ask-user` 源码），不是 `ask_user`；`show_view` 与 memory 在 base asar 未证实，**协调者默认不带**，Task 10 再按需补。
 
 ## 1. 预设工具集：`toolFilter` 字段与嵌套
@@ -40,9 +40,9 @@
 | `restrict({ deny: ['read'] })`（deny 补集） | agent 视图 = `ask_user_question` + `task_create`，`read` 被遮 |
 | 之后全局注册 `show_view` | `tools/change` 监听补 deny，agent 视图随即不含 `show_view` |
 
-- 结论：预设层的「allow 名单」只能用 **deny 补集**实现，见根目录 `preset-tools.js`：`allow` 是显式保留名单；mount 时一次性 deny 掉所有已注册、不在 allow 里的全局工具，之后每次 `tools/change` 只 deny 新出现的同类工具（按「不在 allow 的全局工具」判定，不写死工具名）。每批实际被 deny 的工具都写 `preset-tools: deny …` 进日志，便于审计。`run_code`（PTC 保留传输）平台禁止 deny，跳过并在文档标注。
+- 结论：预设层的「allow 名单」只能用 **deny 补集**实现，见根目录 `preset-tools.ts`：`allow` 是显式保留名单；mount 时一次性 deny 掉所有已注册、不在 allow 里的全局工具，之后每次 `tools/change` 只 deny 新出现的同类工具（按「不在 allow 的全局工具」判定，不写死工具名）。每批实际被 deny 的工具都写 `preset-tools: deny …` 进日志，便于审计。`run_code`（PTC 保留传输）平台禁止 deny，跳过并在文档标注。
 - 时序：预设是 eager 挂载，`task_*` 可能还没注册；deny 补集天然处理顺序——只 deny 已出现的全局工具，allow 名单里的工具后注册也不会被 deny，不硬抛、不把协调者削成空表。
-- 覆盖用例（`test/preset-tools.test.js`，8/8 PASS）：`mount 后动态注册的全局工具被 deny，协调者工具表不增加`、`mount 时一次性 deny 已存在的全部非 allow 全局工具，并写审计日志`、`后注册的全局工具在 tools/change 后补 deny，且不重复`。
+- 覆盖用例（`test/platform/preset-tools.test.ts`，8/8 PASS）：`mount 后动态注册的全局工具被 deny，协调者工具表不增加`、`mount 时一次性 deny 已存在的全部非 allow 全局工具，并写审计日志`、`后注册的全局工具在 tools/change 后补 deny，且不重复`。
 - `ask_user_question` 由预设行 `tool-ask-user` 自己注册，**不放进 `restrict({ allow })`**（放进去会 `unknown global tool` 抛错）。注意 preset-tools 的 `allow` 是另一回事：它只用于过滤 deny、不交给 `restrict`，列 own 名字是幂等的（当前为 `present` 作跨 profile 保底）。
 
 **退化方案（若 worker 栈复制不可接受）**：不把 restrict 放进 preset scope，只在**主会话自己的 agent scope** 装 `agent.ctx.tools.restrict`（创建后 / `agent/created`）。子会话 scope 链是「child agent → preset scope」，不含父 agent 自己的 layer，所以不会漏给子会话；代价是退回「运行期收窄」，不是预设层。
@@ -221,11 +221,11 @@ plugins:
 
 1. **子会话工具表**：协调者 preset 建主会话 → 派一个子会话 → 断言子会话有 `read/write/bash/task_report`、无 `wait_agent`/`spawn_teammate`；主会话有 `task_*` + `ask_user_question`、无 `read/write/bash/wait_agent`。
 2. **worker preset 生效**：子会话 header/日志记录 `agentPreset === 'dsh-orchestrator-worker'`，且不叠加协调者的 deny。
-3. **loader 子路径**：`dsh-orchestrator/preset-tools` 能解析（`package.json` `exports['./preset-tools']` + `files` 含 `preset-tools.js`）。
+3. **loader 子路径**：`dsh-orchestrator/preset-tools` 能解析（`package.json` `exports['./preset-tools']` + `files` 含 `preset-tools.ts`）。
 4. **deny 时序**：主会话 mount 时 `task_*` 可能未注册；确认 `preset-tools` 不抛错、`tools/change` 后协调者工具表 = allow + `ask_user_question`，`read/write/bash` 与 ds-bot 全局工具被 deny。
 5. **`task_report` 子会话可见**：Task 10 在真机子会话里确认；看不到就做专用轻量工具模块，不塞整个 `dsh-orchestrator`。
 6. **`show_view` / memory 决策**：Task 10 在 ds-bot 环境确认工具名后再决定是否补进协调者 allow；默认不带。
-7. **spawnProvider**：配置 `spawnProvider !== 'spawn'`（如 fork）时，打开主会话给可读错误、不创建；`main-session.js` 装配时校验，不改用户配置。
+7. **spawnProvider**：配置 `spawnProvider !== 'spawn'`（如 fork）时，打开主会话给可读错误、不创建；`packages/surfaces/src/main-session.ts` 装配时校验，不改用户配置。
 8. **rename 服务**：desktop 真机 `sessionController.rename({sessionId, title:'主会话'})` 成功（`sessionTitle` 已挂）。
 9. **target 目录**：`cwd=target` 时 `sandboxPolicy.resolve` 的 `workspaceRoot === target`，writes 成功、越界 writes 被拒。
 10. **预设 broken 排查**：`agentPreset` 创建失败时错误信息能看到 `agent preset …: …`（`diagnostic`），Task 10 记录一次。
@@ -235,7 +235,7 @@ plugins:
 ## 9. 证据位置
 
 - 探测脚本：`docs/probes/main-session-probe.mjs`（解析 asar 文件表；`结果：40/40 PASS`）
-- 预设收窄实验：`docs/probes/preset-scope-restrict.mjs`（解出 `cordis`/`dsh-tools`/`dsh-scope` 跑真实 `ToolsService`；`结果：7/7 PASS`）；实现 `preset-tools.js`、单测 `test/preset-tools.test.js`
+- 预设收窄实验：`docs/probes/preset-scope-restrict.mjs`（解出 `cordis`/`dsh-tools`/`dsh-scope` 跑真实 `ToolsService`；`结果：7/7 PASS`）；实现 `preset-tools.ts`、单测 `test/platform/preset-tools.test.ts`
 - 预设：`dsh/node_modules/@deepseek-ai/dsh-agent-preset/lib/index.js`（Config/plugins）；`.../dsh-agent-preset-registry/lib/index.js`（`mountPreset` @20724、`createScope` @20430、`bindScopeParent`、`entryListProblem` @865）
 - 工具限制：`.../dsh-tools/lib/index.js`（`restrict` @17800：`restrictableNames` 校验、own 豁免；`view` @19006 的 scope 链交集；README「masks intersect, scoped registrations stay visible」）
 - 工具名：`.../dsh-tool-ask-user/lib/index.js`（`name: "ask_user_question"`）；`.../dsh-tool-present/package.json`（`@deepseek-ai/dsh-tool-present`）

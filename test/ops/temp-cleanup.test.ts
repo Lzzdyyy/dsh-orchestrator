@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON, waitUntil } from '../helpers.ts'
 
 const helpersUrl = new URL('../helpers.ts', import.meta.url).href
-const ledgerUrl = new URL('../../src/ledger.ts', import.meta.url).href
+const ledgerUrl = new URL('../../packages/runtime/src/ledger.ts', import.meta.url).href
 
 test('测试造的临时目录在进程退出后不留垃圾（含仍被台账句柄占用的）', async t => {
   if (!canSpawnWithPipes()) return t.skip(PIPE_SPAWN_SKIP_REASON)

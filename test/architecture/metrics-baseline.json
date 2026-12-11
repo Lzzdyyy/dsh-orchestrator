@@ -1,0 +1,954 @@
+{
+  "version": 1,
+  "frozenAt": "2026-12-11",
+  "definition": {
+    "codeLines": "src/** 与 packages/** 非空且行首不以 //、/*、* 开头",
+    "assertions": "test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减",
+    "deadExports": "导出名未被任何 repo 文件 import（src/skill-bundled.ts 与包入口除外）"
+  },
+  "code": {
+    "files": 163,
+    "totalLines": 40965,
+    "codeLines": 30393,
+    "commentLines": 7845,
+    "blankLines": 2727,
+    "astStatements": 20260
+  },
+  "type": {
+    "asExpressions": 346,
+    "asConst": 70,
+    "questionTokens": 4195,
+    "conditionalExpressions": 1699,
+    "catchClauses": 475,
+    "anyKeywords": 0,
+    "tsIgnore": 0,
+    "longFunctionCount": 50,
+    "longFunctions": [
+      {
+        "file": "packages/runtime/src/auto-resume.ts",
+        "name": "createAutoResumer",
+        "line": 192,
+        "lines": 219
+      },
+      {
+        "file": "packages/runtime/src/child-tool-failure.ts",
+        "name": "createChildToolFailureWatcher",
+        "line": 380,
+        "lines": 163
+      },
+      {
+        "file": "packages/runtime/src/dispatch.ts",
+        "name": "createSubagentDispatcher",
+        "line": 241,
+        "lines": 502
+      },
+      {
+        "file": "packages/runtime/src/dispatch.ts",
+        "name": "spawn",
+        "line": 377,
+        "lines": 133
+      },
+      {
+        "file": "packages/runtime/src/dispatch/plan-mode.ts",
+        "name": "createPlanModeControl",
+        "line": 34,
+        "lines": 151
+      },
+      {
+        "file": "packages/runtime/src/dispatch/write-grant.ts",
+        "name": "createWriteGrant",
+        "line": 143,
+        "lines": 379
+      },
+      {
+        "file": "packages/runtime/src/goal.ts",
+        "name": "createGoalBridge",
+        "line": 144,
+        "lines": 217
+      },
+      {
+        "file": "packages/surfaces/src/host-route.ts",
+        "name": "createHostRoute",
+        "line": 270,
+        "lines": 404
+      },
+      {
+        "file": "packages/surfaces/src/host-route.ts",
+        "name": "snapshot",
+        "line": 298,
+        "lines": 137
+      },
+      {
+        "file": "packages/surfaces/src/host-route.ts",
+        "name": "fetch",
+        "line": 436,
+        "lines": 237
+      },
+      {
+        "file": "packages/runtime/src/ledger/db.ts",
+        "name": "openLedger",
+        "line": 91,
+        "lines": 130
+      },
+      {
+        "file": "packages/surfaces/src/main-context/observer.ts",
+        "name": "createContextObserver",
+        "line": 160,
+        "lines": 328
+      },
+      {
+        "file": "packages/surfaces/src/main-context/observer.ts",
+        "name": "remind",
+        "line": 333,
+        "lines": 140
+      },
+      {
+        "file": "packages/surfaces/src/main-session.ts",
+        "name": "createMainSession",
+        "line": 226,
+        "lines": 574
+      },
+      {
+        "file": "packages/surfaces/src/main-session.ts",
+        "name": "openOnce",
+        "line": 644,
+        "lines": 137
+      },
+      {
+        "file": "packages/runtime/src/notify.ts",
+        "name": "createNotifier",
+        "line": 476,
+        "lines": 311
+      },
+      {
+        "file": "packages/pack/src/install.ts",
+        "name": "createInstaller",
+        "line": 407,
+        "lines": 232
+      },
+      {
+        "file": "packages/pack/src/install.ts",
+        "name": "install",
+        "line": 480,
+        "lines": 143
+      },
+      {
+        "file": "packages/pack/src/manifest.ts",
+        "name": "validateManifest",
+        "line": 270,
+        "lines": 217
+      },
+      {
+        "file": "packages/pack/src/service.ts",
+        "name": "createPackService",
+        "line": 349,
+        "lines": 545
+      },
+      {
+        "file": "packages/pack/src/store.ts",
+        "name": "createPackStore",
+        "line": 193,
+        "lines": 341
+      },
+      {
+        "file": "packages/surfaces/src/panel-actions.ts",
+        "name": "createPanelActions",
+        "line": 188,
+        "lines": 599
+      },
+      {
+        "file": "packages/surfaces/src/panel-actions.ts",
+        "name": "message",
+        "line": 567,
+        "lines": 160
+      },
+      {
+        "file": "packages/runtime/src/queue.ts",
+        "name": "createQueue",
+        "line": 129,
+        "lines": 437
+      },
+      {
+        "file": "packages/runtime/src/queue.ts",
+        "name": "runPump",
+        "line": 321,
+        "lines": 211
+      },
+      {
+        "file": "packages/runtime/src/reconcile.ts",
+        "name": "reconcileOrphans",
+        "line": 93,
+        "lines": 124
+      },
+      {
+        "file": "packages/runtime/src/session-body.ts",
+        "name": "createBodySource",
+        "line": 173,
+        "lines": 123
+      },
+      {
+        "file": "packages/runtime/src/settlement.ts",
+        "name": "createSettlementReporter",
+        "line": 203,
+        "lines": 361
+      },
+      {
+        "file": "packages/runtime/src/settlement.ts",
+        "name": "report",
+        "line": 294,
+        "lines": 258
+      },
+      {
+        "file": "packages/runtime/src/task/create-args.ts",
+        "name": "normalizeTaskCreate",
+        "line": 284,
+        "lines": 176
+      },
+      {
+        "file": "packages/surfaces/src/tools/context.ts",
+        "name": "createContextTool",
+        "line": 43,
+        "lines": 301
+      },
+      {
+        "file": "packages/surfaces/src/tools/deps.ts",
+        "name": "createToolDeps",
+        "line": 289,
+        "lines": 161
+      },
+      {
+        "file": "packages/surfaces/src/tools/memory-note.ts",
+        "name": "createMemoryNoteTool",
+        "line": 45,
+        "lines": 329
+      },
+      {
+        "file": "packages/surfaces/src/tools/memory-note.ts",
+        "name": "<arrow@165>",
+        "line": 165,
+        "lines": 207
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-create.ts",
+        "name": "createTaskCreateTool",
+        "line": 72,
+        "lines": 417
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-create.ts",
+        "name": "<arrow@106>",
+        "line": 106,
+        "lines": 381
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-message.ts",
+        "name": "createTaskMessageTool",
+        "line": 91,
+        "lines": 623
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-message.ts",
+        "name": "messageTask",
+        "line": 187,
+        "lines": 175
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-report.ts",
+        "name": "createTaskReportTool",
+        "line": 40,
+        "lines": 358
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-report.ts",
+        "name": "<arrow@144>",
+        "line": 144,
+        "lines": 252
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-status.ts",
+        "name": "createTaskStatusTool",
+        "line": 67,
+        "lines": 129
+      },
+      {
+        "file": "packages/surfaces/src/tools/task-status.ts",
+        "name": "<arrow@74>",
+        "line": 74,
+        "lines": 120
+      },
+      {
+        "file": "packages/runtime/src/watchdog.ts",
+        "name": "createIdleWatchdog",
+        "line": 185,
+        "lines": 137
+      },
+      {
+        "file": "packages/surfaces/src/wiring/lifecycle.ts",
+        "name": "createLifecycle",
+        "line": 108,
+        "lines": 142
+      },
+      {
+        "file": "packages/surfaces/src/wiring/panel.ts",
+        "name": "wirePanel",
+        "line": 104,
+        "lines": 134
+      },
+      {
+        "file": "packages/surfaces/src/workbench.ts",
+        "name": "createWorkbench",
+        "line": 121,
+        "lines": 139
+      },
+      {
+        "file": "packages/surfaces/src/workbench/actions.ts",
+        "name": "createWorkbenchActions",
+        "line": 37,
+        "lines": 268
+      },
+      {
+        "file": "packages/surfaces/src/workbench/readonly.ts",
+        "name": "createWorkbenchReads",
+        "line": 40,
+        "lines": 183
+      },
+      {
+        "file": "packages/runtime/src/worktree/service.ts",
+        "name": "createWorktreeService",
+        "line": 314,
+        "lines": 253
+      },
+      {
+        "file": "packages/runtime/src/write/hold.ts",
+        "name": "createWriteHolds",
+        "line": 203,
+        "lines": 215
+      }
+    ]
+  },
+  "jsonParse": {
+    "sites": [
+      {
+        "file": "packages/kernel/src/coordinator-set.ts",
+        "line": 98,
+        "classification": "validated",
+        "reason": "normalizeCoordinatorIds 归一化并过滤非法项"
+      },
+      {
+        "file": "packages/kernel/src/role-facts.ts",
+        "line": 71,
+        "classification": "validated",
+        "reason": "parseRoles 对解析结果做角色表校验"
+      },
+      {
+        "file": "packages/kernel/src/util.ts",
+        "line": 49,
+        "classification": "best-effort",
+        "reason": "parseJsonValue：坏 JSON 回落 undefined，读取路径不抛错"
+      },
+      {
+        "file": "packages/pack/src/install.ts",
+        "line": 420,
+        "classification": "checked-cast",
+        "reason": "只读取 version/bin，并立即校验锁定版本"
+      },
+      {
+        "file": "packages/pack/src/preset-registry.ts",
+        "line": 54,
+        "classification": "validated",
+        "reason": "读取后走 pack manifest 校验"
+      },
+      {
+        "file": "packages/pack/src/store.ts",
+        "line": 218,
+        "classification": "validated",
+        "reason": "normalizeRegistry 对 registry 做归一化"
+      },
+      {
+        "file": "packages/pack/src/store.ts",
+        "line": 288,
+        "classification": "validated",
+        "reason": "读取后走 manifest/registry 校验"
+      },
+      {
+        "file": "packages/pack/src/store.ts",
+        "line": 482,
+        "classification": "checked-cast",
+        "reason": "StateRead.value 保持 unknown，由调用方收窄"
+      },
+      {
+        "file": "packages/pack/src/wenyan.ts",
+        "line": 412,
+        "classification": "checked-cast",
+        "reason": "草稿记录保持 unknown，由调用方解释"
+      },
+      {
+        "file": "packages/runtime/src/artifact/store.ts",
+        "line": 31,
+        "classification": "checked-cast",
+        "reason": "回放记录只校验 digest 与 path 安全，其余字段信任自写值"
+      },
+      {
+        "file": "packages/runtime/src/failure-record.ts",
+        "line": 134,
+        "classification": "validated",
+        "reason": "先按 unknown 解析，再走形状守卫"
+      },
+      {
+        "file": "packages/runtime/src/ledger/automations.ts",
+        "line": 58,
+        "classification": "checked-cast",
+        "reason": "先确认是普通对象，再作为 timing 记录使用"
+      },
+      {
+        "file": "packages/runtime/src/ledger/messages.ts",
+        "line": 74,
+        "classification": "checked-cast",
+        "reason": "先确认是普通对象，再断言为 MessageMeta"
+      },
+      {
+        "file": "packages/surfaces/src/main-context/coerce.ts",
+        "line": 23,
+        "classification": "validated",
+        "reason": "按 unknown 解析后做类型归一化"
+      },
+      {
+        "file": "packages/surfaces/src/tools/context.ts",
+        "line": 23,
+        "classification": "best-effort",
+        "reason": "技术栈探测；坏 package.json 静默忽略"
+      }
+    ],
+    "unvalidatedCount": 0
+  },
+  "helpers": {
+    "recordOf": {
+      "declarations": 18,
+      "calls": 130
+    },
+    "messageOf": {
+      "declarations": 6,
+      "calls": 20
+    },
+    "errorText": {
+      "declarations": 3,
+      "calls": 37
+    },
+    "errorTextOf": {
+      "declarations": 21,
+      "calls": 111
+    },
+    "labelOf": {
+      "declarations": 4,
+      "calls": 25
+    }
+  },
+  "roleId": {
+    "identifierOccurrences": 6,
+    "regexLiterals": [
+      {
+        "file": "packages/runtime/src/preferences.ts",
+        "line": 82,
+        "text": "/^[a-z0-9][a-z0-9-]{0,39}$/"
+      }
+    ]
+  },
+  "deadExports": [
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "PLAN_SAVE_DIR",
+      "line": 16,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "PLAN_APPROVAL_OPTIONS",
+      "line": 28,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "PLAN_REQUIRED_SECTIONS",
+      "line": 112,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "PLAN_OPTIONAL_SECTIONS",
+      "line": 113,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "PLAN_EVIDENCE_NAME",
+      "line": 116,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "PLAN_CONCISE_RULE",
+      "line": 124,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "WORKER_DETAIL_HINT",
+      "line": 427,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/copy.ts",
+      "name": "WORKER_SKILL_HINT",
+      "line": 439,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/team-board.ts",
+      "name": "TEAM_BOARD_UNLINKED",
+      "line": 30,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/unreachable.ts",
+      "name": "UNREACHABLE_CODES",
+      "line": 6,
+      "kind": "value"
+    },
+    {
+      "file": "packages/kernel/src/worker-authorizer.ts",
+      "name": "POLICY_KINDS",
+      "line": 139,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/delivered.ts",
+      "name": "sessionIdOf",
+      "line": 28,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/dispatch.ts",
+      "name": "sameDirectory",
+      "line": 230,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/handoff.ts",
+      "name": "HANDOFF_LOG_SUBDIR",
+      "line": 63,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/handoff.ts",
+      "name": "HANDOFF_LOG_PREFIX",
+      "line": 64,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/handoff.ts",
+      "name": "HANDOFF_LOG_KEEP_DAYS",
+      "line": 66,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/handoff.ts",
+      "name": "HANDOFF_LOG_MAX_BYTES",
+      "line": 67,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "HOST_DEFAULT_THRESHOLD_RATIO",
+      "line": 31,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "readCompactionStats",
+      "line": 31,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "readLogSize",
+      "line": 31,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "ALERT_BAND_STEP",
+      "line": 34,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "ALERT_HYSTERESIS",
+      "line": 34,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "writeAlertState",
+      "line": 36,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "LEGACY_ROTATION_KEYS",
+      "line": 38,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "MAIN_LOG_HINT_KEY",
+      "line": 39,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-context.ts",
+      "name": "MAIN_LOG_HINT_MIB",
+      "line": 39,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/main-session.ts",
+      "name": "MAIN_PERMISSION_PRESET",
+      "line": 48,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "MARKER_SUPERSEDE_JACCARD",
+      "line": 20,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "MARKER_SUPERSEDE_SHARED",
+      "line": 20,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "MAX_MEMORY_BLOCK",
+      "line": 21,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "MEMORY_LAYERS",
+      "line": 22,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "STATE_ANCHOR_PATTERN",
+      "line": 23,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "STATE_FACT_PATTERN",
+      "line": 23,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "STATE_SUPERSEDE_JACCARD",
+      "line": 24,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "STATE_SUPERSEDE_SHARED",
+      "line": 24,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "distillFact",
+      "line": 24,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "isInjectableKind",
+      "line": 25,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "memoryHash",
+      "line": 25,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "memoryKindLabel",
+      "line": 25,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "normalizeStateTtlDays",
+      "line": 26,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "stateExpiryAt",
+      "line": 26,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/memory.ts",
+      "name": "supersedeRule",
+      "line": 26,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/notify.ts",
+      "name": "ADVANCE_NOTICE_HINT",
+      "line": 20,
+      "kind": "value"
+    },
+    {
+      "file": "packages/pack/src/env.ts",
+      "name": "ENV_REF",
+      "line": 20,
+      "kind": "value"
+    },
+    {
+      "file": "packages/pack/src/install.ts",
+      "name": "readTail",
+      "line": 326,
+      "kind": "value"
+    },
+    {
+      "file": "packages/pack/src/manifest.ts",
+      "name": "PRESET_ID",
+      "line": 25,
+      "kind": "value"
+    },
+    {
+      "file": "packages/pack/src/manifest.ts",
+      "name": "SKILL_NAME",
+      "line": 26,
+      "kind": "value"
+    },
+    {
+      "file": "packages/pack/src/manifest.ts",
+      "name": "ENV_REF",
+      "line": 27,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/panel-actions.ts",
+      "name": "isDeliveryPending",
+      "line": 136,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/panel-gates.ts",
+      "name": "STATUSES",
+      "line": 188,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/panel-gates.ts",
+      "name": "sourcesOf",
+      "line": 188,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/prompt-layers.ts",
+      "name": "ADVANCE_LOOP_LINES",
+      "line": 58,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/prompt-layers.ts",
+      "name": "DECISION_FLOW_HEADING",
+      "line": 58,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/prompt-layers.ts",
+      "name": "PARALLEL_LINES",
+      "line": 58,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/prompt-layers.ts",
+      "name": "TASK_CHAIN_LINES",
+      "line": 58,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/prompt-layers.ts",
+      "name": "POLICY_PROFILES",
+      "line": 88,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/read-workspace.ts",
+      "name": "isInside",
+      "line": 139,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/roles.ts",
+      "name": "serializeRoles",
+      "line": 65,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/settlement.ts",
+      "name": "SETTLE_MAP",
+      "line": 49,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/task/create-args.ts",
+      "name": "ROLE_INHERIT",
+      "line": 34,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/task/resources.ts",
+      "name": "RESOURCE_KINDS",
+      "line": 22,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/workbench.ts",
+      "name": "AUTOMATION_PROMPT_MAX",
+      "line": 21,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/workbench.ts",
+      "name": "AUTOMATION_TITLE_MAX",
+      "line": 21,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/workbench.ts",
+      "name": "normalizeTime",
+      "line": 24,
+      "kind": "value"
+    },
+    {
+      "file": "packages/surfaces/src/workbench.ts",
+      "name": "UNGROUPED_KEY",
+      "line": 27,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "WORKTREE_STATE_CAPS",
+      "line": 13,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "WORKTREE_CAP_KEYS",
+      "line": 13,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "WORKTREE_TRANSITIONS",
+      "line": 13,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "canWorktreeTransition",
+      "line": 14,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "nextWorktreeState",
+      "line": 14,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "worktreeStatesWith",
+      "line": 14,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "worktreeStatesWithout",
+      "line": 14,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/worktree/request.ts",
+      "name": "WORKTREE_STATE_LABEL",
+      "line": 82,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/gate.ts",
+      "name": "WRITE_DOMAIN_DENIED",
+      "line": 21,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/gate.ts",
+      "name": "isWriteHeld",
+      "line": 21,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/guard.ts",
+      "name": "readOnlyTask",
+      "line": 178,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/guard.ts",
+      "name": "targetConflicts",
+      "line": 267,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/guard.ts",
+      "name": "scopeConflicts",
+      "line": 293,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/guard.ts",
+      "name": "checkoutPath",
+      "line": 328,
+      "kind": "value"
+    },
+    {
+      "file": "packages/runtime/src/write/hold.ts",
+      "name": "HOLD_HEARTBEAT_MS",
+      "line": 29,
+      "kind": "value"
+    }
+  ],
+  "assertions": {
+    "raw": 9461,
+    "adjusted": 9360,
+    "implementationLock": 7,
+    "duplicateScenario": 94,
+    "ledgerEntries": 46,
+    "skipped": 0
+  },
+  "tests": {
+    "files": 119,
+    "lines": 35573
+  },
+  "docs": {
+    "files": 9,
+    "lines": 1830
+  }
+}

@@ -3,26 +3,22 @@ import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { addMessage, createTask, getTask, openLedger, setTaskArtifacts, setTaskLastFailure, transition } from '../../src/ledger.ts'
-import type { Task } from '../../src/ledger.ts'
-import type { TaskStatus } from '../../src/status-facts.ts'
-import { renderTaskDetail } from '../../src/task/detail.ts'
-import { createTools } from '../../src/tools.ts'
-import { addMemory, projectKeyOf } from '../../src/memory.ts'
-import { upsertPreference } from '../../src/preferences.ts'
+import { addMessage, createTask, getTask, openLedger, setTaskArtifacts, setTaskLastFailure, transition } from '../../packages/runtime/src/ledger.ts'
+import type { Task } from '../../packages/runtime/src/ledger.ts'
+import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
+import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { addMemory, projectKeyOf } from '../../packages/runtime/src/memory.ts'
+import { upsertPreference } from '../../packages/runtime/src/preferences.ts'
 import { asConfig, asDispatcher, tempDir, markDone } from '../helpers.ts'
-import type { ToolDefinition } from '../../src/tool-kit.ts'
-
+import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
 const WRITE_HINT = '所有产出只写到该目录内，不要写到父会话目录或其他绝对路径；完成后汇报时把文件路径落到该目录下。'
 const READ_ONLY_HINT = '只读任务：读与回报正常，但不要写文件、不要执行写操作的 shell；产物把路径写进回报正文（或给绝对路径），不要尝试创建文件。'
-
 /** 工具 execute 的返回值在类型上是 unknown；测试统一按文本消费（与生产 render 行为一致）。 */
 type StringTool = Omit<ToolDefinition, 'execute'> & {
   execute: (args?: Parameters<ToolDefinition['execute']>[0], exec?: Parameters<ToolDefinition['execute']>[1]) => Promise<string>
 }
-
 const rowOf = <T>(value: unknown): T => value as T
-
 const briefOf = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   title: '登录修复',
   goal: '让登录失败时给出明确提示\n第二行也要保留',
@@ -32,17 +28,13 @@ const briefOf = (overrides: Record<string, unknown> = {}): Record<string, unknow
   user_verbatim: '登录挂了\n日志在附件里',
   ...overrides,
 })
-
 async function setup(): Promise<{ db: DatabaseSync; tools: Record<string, StringTool> }> {
   const db = await openLedger(tempDir())
   const definitions = createTools({
     db,
     dispatcher: asDispatcher({}),
     queue: {
-      pendingCount: () => 0,
-      position: () => 0,
-      remove() {},
-      pump() {},
+      pendingCount: () => 0, position: () => 0, remove() {}, pump() {},
       async enqueueAndPump() { return { task: undefined, position: 0 } },
     },
     notifier: { push() {} },
@@ -56,14 +48,12 @@ async function setup(): Promise<{ db: DatabaseSync; tools: Record<string, String
   }
   return { db, tools }
 }
-
 interface SeedOptions {
   status?: TaskStatus
   sessionId?: string
   brief?: Record<string, unknown>
   extra?: Record<string, unknown>
 }
-
 function seed(db: DatabaseSync, { status = 'running', sessionId = 'c-1', brief = briefOf(), extra = {} }: SeedOptions = {}): Task {
   const task = createTask(db, { brief, coordinatorSession: 'm-1', ...extra })!
   if (status === 'running') transition(db, task.id, 'running', { sessionId, target: sessionId })
@@ -75,44 +65,29 @@ function seed(db: DatabaseSync, { status = 'running', sessionId = 'c-1', brief =
 
 test('renderTaskDetail：目标全文/验收/约束/背景/用户原话/工作目录与写提示都在', () => {
   const task = {
-    id: 't-1a2b3c4d',
-    ref: 'tk-1a2b3c',
-    status: 'running',
-    brief: briefOf({ target: 'C:/work/login' }),
-    artifacts: [],
-    depends_on: [],
-    group_id: null,
-    priority: 0,
-    write_scopes: [],
-    read_only: false,
+    id: 't-1a2b3c4d', ref: 'tk-1a2b3c', status: 'running', brief: briefOf({ target: 'C:/work/login' }),
+    artifacts: [], depends_on: [], group_id: null, priority: 0, write_scopes: [], read_only: false,
   }
   const text = renderTaskDetail(task)
-  // R1：首行是「任务：名称（tk-xxx）」合一行（人类友好展示），不再单列任务引用行。
-  assert.match(text, /^任务：登录修复（tk-1a2b3c）$/m)
-  assert.match(text, /状态：进行中/)
+  assert.match(text, /^任务：登录修复（tk-1a2b3c）$/m); assert.match(text, /状态：进行中/)
   // 目标保留换行（全文，不压成一行）。
   assert.match(text, /目标：让登录失败时给出明确提示\n第二行也要保留/)
-  assert.match(text, /工作目录：C:\/work\/login/)
-  assert.match(text, /权限：可写/)
+  assert.match(text, /工作目录：C:\/work\/login/); assert.match(text, /权限：可写/)
   assert.equal(text.includes(WRITE_HINT), true)
   assert.match(text, /【验收标准】\n- 失败提示明确\n- npm test 全绿/)
-  assert.match(text, /【约束】- 只改 src\/login\.js/)
-  assert.match(text, /【背景资料】- src\/login\.js:66/)
+  assert.match(text, /【约束】- 只改 src\/login\.js/); assert.match(text, /【背景资料】- src\/login\.js:66/)
   assert.match(text, /【用户原话】\n> 登录挂了\n> 日志在附件里/)
   // 完成口径不再由详情给（t-4f7ce108：归 W1 per-turn policy，同一句只在一层出现）。
   assert.doesNotMatch(text, /完成后用 task_report 回报/)
   // 不是 JSON、不含 schema 字段名。
-  assert.equal(text.includes('acceptance'), false)
-  assert.throws(() => JSON.parse(text))
+  assert.equal(text.includes('acceptance'), false); assert.throws(() => JSON.parse(text))
 })
 
 test('renderTaskDetail：只读任务给只读权限 + 禁写提示，且允许无工作目录', () => {
   const task = { id: 't-1', status: 'running', brief: briefOf({ readOnly: true }), read_only: true, artifacts: [], depends_on: [] }
   const text = renderTaskDetail(task)
-  assert.match(text, /权限：只读/)
-  assert.equal(text.includes(READ_ONLY_HINT), true)
-  assert.equal(text.includes(WRITE_HINT), false)
-  assert.equal(text.includes('工作目录：'), false)
+  assert.match(text, /权限：只读/); assert.equal(text.includes(READ_ONLY_HINT), true)
+  assert.equal(text.includes(WRITE_HINT), false); assert.equal(text.includes('工作目录：'), false)
 })
 
 test('renderTaskDetail：编排字段只在非默认值时出现', () => {
@@ -140,10 +115,8 @@ test('renderTaskDetail：完整访问任务给「访问级别：完整」+ 任�
     access: 'full', artifacts: [], depends_on: [],
   }
   const text = renderTaskDetail(task)
-  assert.match(text, /状态：进行中｜完整访问/)
-  assert.match(text, /权限：可写/)
-  assert.match(text, /访问级别：完整（danger-full-access/)
-  assert.match(text, /仍按任务边界只改这个目录/)
+  assert.match(text, /状态：进行中｜完整访问/); assert.match(text, /权限：可写/)
+  assert.match(text, /访问级别：完整（danger-full-access/); assert.match(text, /仍按任务边界只改这个目录/)
   assert.equal(text.includes(READ_ONLY_HINT), false)
   // 台账列（brief 丢了也能从 tasks.access 读出来）。
   const fromColumn = renderTaskDetail({ ...task, brief: briefOf(), access: 'full' })
@@ -158,8 +131,7 @@ test('renderTaskDetail：只读/计划阶段压过 access:full（运行期事实
     read_only: true, access: 'full', artifacts: [], depends_on: [],
   }
   const text = renderTaskDetail(readOnlyTask)
-  assert.match(text, /权限：只读/)
-  assert.equal(text.includes('访问级别：完整'), false)
+  assert.match(text, /权限：只读/); assert.equal(text.includes('访问级别：完整'), false)
 })
 
 test('结构化失败：task_status 与 task_detail 都展示最近一次工具失败（含建议动作）', async () => {
@@ -178,14 +150,13 @@ test('结构化失败：task_status 与 task_detail 都展示最近一次工具�
   assert.match(status, /上次工具失败：pwsh｜git_index_write_denied（COMMAND_PERMISSION_DENIED）｜不可重试｜检查 ACL\/沙箱/)
   assert.match(status, /证据：git : fatal: Unable to create '~\/x\/\.git\/index\.lock': Permission denied/)
   assert.equal(status.includes('72489'), false)
-
   const detail = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
-  assert.match(detail, /上次工具失败：pwsh｜git_index_write_denied/)
-  assert.match(detail, /不可重试｜检查 ACL\/沙箱/)
+  assert.match(detail, /上次工具失败：pwsh｜git_index_write_denied/); assert.match(detail, /不可重试｜检查 ACL\/沙箱/)
   db.close()
 })
 
-test('renderTaskDetail：前置任务块原样接入，经验文件区分「可读」与「已丢失」', () => {  const dir = tempDir()
+test('renderTaskDetail：前置任务块原样接入，经验文件区分「可读」与「已丢失」', () => {
+  const dir = tempDir()
   const lesson = join(dir, 'lesson.md')
   writeFileSync(lesson, '# 经验', 'utf8')
   const base = { id: 't-1', status: 'running', brief: briefOf(), artifacts: [], depends_on: ['t-0'] }
@@ -226,8 +197,7 @@ test('task_detail：任务自己的子会话能读到创建详情（含依赖与
   setTaskArtifacts(db, task.id, [{ path: join(tempDir(), 'out.md'), label: '产物' }])
   const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   assert.match(text, new RegExp(`任务：登录修复（${task.ref}）`))
-  assert.match(text, /【验收标准】/)
-  assert.match(text, /【已有产物】/)
+  assert.match(text, /【验收标准】/); assert.match(text, /【已有产物】/)
   db.close()
 })
 
@@ -241,11 +211,9 @@ test('task_detail：真实派发只注入项目偏好（派发时快照），全
   })
   const task = seed(db, { extra: { targetDir: target }, brief: briefOf({ target }) })
   const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
-  assert.match(text, /【项目偏好】派发时快照/)
-  assert.match(text, /- \[项目\] 本项目测试用 vitest 不用 jest/)
+  assert.match(text, /【项目偏好】派发时快照/); assert.match(text, /- \[项目\] 本项目测试用 vitest 不用 jest/)
   // 全局偏好只进协调者 L1：不进子会话快照（含出厂种子也不兜底）。
-  assert.equal(text.includes('- [全局]'), false)
-  assert.equal(text.includes('派任务优先 worktree 隔离'), false)
+  assert.equal(text.includes('- [全局]'), false); assert.equal(text.includes('派任务优先 worktree 隔离'), false)
   assert.match(text, /需要完整\/最新偏好可用 context/)
   // 紧接在约束之后（行为口径与约束同处一段）。
   assert.match(text, /【约束】- 只改 src\/login\.js\n【项目偏好】/)
@@ -257,8 +225,7 @@ test('task_detail：没有项目偏好时整段不出现（全局偏好不再兜
   const task = seed(db, { extra: { targetDir: tempDir() }, brief: briefOf({ target: tempDir() }) })
   const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: task.session_id ?? undefined } })
   // 出厂种子是全局偏好：只进 L1，该项目一条项目偏好都没有时整段都不出现。
-  assert.equal(text.includes('【项目偏好】'), false)
-  assert.equal(text.includes('- [项目]'), false)
+  assert.equal(text.includes('【项目偏好】'), false); assert.equal(text.includes('- [项目]'), false)
   db.close()
 })
 
@@ -275,16 +242,13 @@ test('task_detail：越权拒绝——主会话与别的子会话都读不到，
   const task = seed(db)
   const before = rowOf<{ n: number }>(db.prepare('SELECT count(*) AS n FROM messages WHERE task_id = ?').get(task.id)).n
   const byMain = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: 'm-1' } })
-  assert.match(byMain, /读取被拒绝/)
-  assert.match(byMain, /主会话查任务用 task_status/)
+  assert.match(byMain, /读取被拒绝/); assert.match(byMain, /主会话查任务用 task_status/)
   const byOther = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: 'c-other' } })
-  assert.match(byOther, /读取被拒绝/)
-  assert.match(byOther, new RegExp(`属于子会话 ${task.session_id}`))
+  assert.match(byOther, /读取被拒绝/); assert.match(byOther, new RegExp(`属于子会话 ${task.session_id}`))
   const byNobody = await tools.task_detail.execute({ task_id: task.id })
   assert.match(byNobody, /读取被拒绝/)
   const after = rowOf<{ n: number }>(db.prepare('SELECT count(*) AS n FROM messages WHERE task_id = ?').get(task.id)).n
-  assert.equal(after, before)
-  assert.equal(getTask(db, task.id)!.status, 'running')
+  assert.equal(after, before); assert.equal(getTask(db, task.id)!.status, 'running')
   db.close()
 })
 
@@ -292,8 +256,7 @@ test('task_detail：还没派发的任务（没有 session_id）对任何调用�
   const { db, tools } = await setup()
   const task = seed(db, { status: 'pending' })
   const text = await tools.task_detail.execute({ task_id: task.id }, { agent: { id: 'c-1' } })
-  assert.match(text, /读取被拒绝/)
-  assert.match(text, /尚未派发/)
+  assert.match(text, /读取被拒绝/); assert.match(text, /尚未派发/)
   db.close()
 })
 
@@ -302,8 +265,7 @@ test('task_detail：缺 task_id / 抄错引用给可读提示（不回声、不�
   const missing = await tools.task_detail.execute({}, { agent: { id: 'c-1' } })
   assert.match(missing, /缺少任务引用/)
   const unknown = await tools.task_detail.execute({ task_id: 't-nope' }, { agent: { id: 'c-1' } })
-  assert.match(unknown, /找不到这个任务引用/)
-  assert.doesNotMatch(unknown, /t-nope/)
+  assert.match(unknown, /找不到这个任务引用/); assert.doesNotMatch(unknown, /t-nope/)
   // 版本 B：接受 tk- 引用（task_list / 回执里给的就是它）。
   const seeded = seed(db)
   const byRef = await tools.task_detail.execute({ task_id: seeded.ref }, { agent: { id: seeded.session_id ?? undefined } })
@@ -333,8 +295,7 @@ test('task_detail：前置任务按当前台账现读（创建时还没完成的
   const dep = seed(db, { brief: briefOf({ title: '前置', goal: '先把前置做完' }) })
   const downstream = seed(db, { sessionId: 'c-2', extra: { dependsOn: [dep.id] }, brief: briefOf({ title: '下游' }) })
   const before = await tools.task_detail.execute({ task_id: downstream.id }, { agent: { id: downstream.session_id ?? undefined } })
-  assert.match(before, /【前置任务】/)
-  assert.match(before, /当前进行中/)
+  assert.match(before, /【前置任务】/); assert.match(before, /当前进行中/)
   // 前置完成后同一个调用方再读：摘要变成已完成 + 最近回报。
   addMessage(db, dep.id, { kind: 'report', rendered: '[done] 前置做完' })
   markDone(db, dep.id)

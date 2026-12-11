@@ -4,38 +4,40 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask, transition, getTask, setTaskPlannedAt, listGroupMeta, getGroupMeta,
   backfillGroups, setSetting, deleteSetting, GROUPS_BACKFILLED_KEY, listAutomations, addMessage,
-} from '../../src/ledger.ts'
-import type { Automation, GroupMeta, Task } from '../../src/ledger.ts'
+} from '../../packages/runtime/src/ledger.ts'
+import type { Automation, GroupMeta, Task } from '../../packages/runtime/src/ledger.ts'
 import {
   createWorkbench, groupRollups, calendarWindow, normalizeTiming, timingText, dayKeyOf, localZone,
   nextPlanned, defaultPrompt, WORKBENCH_LIMITS, reviewStats, failureReasonOf, artifactKindOf,
-} from '../../src/workbench.ts'
-import type { AutomationRowView, Workbench } from '../../src/workbench.ts'
-import type { CalendarAutomationInput } from '../../src/workbench/projection.ts'
-import type { PanelFailure } from '../../src/action-errors.ts'
-import { planSetGate, groupSaveGate, groupArchiveGate, automationGate } from '../../src/panel-gates.ts'
+} from '../../packages/surfaces/src/workbench.ts'
+import type { AutomationRowView, Workbench } from '../../packages/surfaces/src/workbench.ts'
+import type { CalendarAutomationInput } from '../../packages/surfaces/src/workbench/projection.ts'
+import type { PanelFailure } from '../../packages/kernel/src/action-errors.ts'
+import { planSetGate, groupSaveGate, groupArchiveGate, automationGate } from '../../packages/surfaces/src/panel-gates.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
-
 const HOUR = 60 * 60 * 1000
-
 /** 台账读取（缺失即测试失败）。 */
 const taskOf = (db: DatabaseSync, id: string): Task => {
   const found = getTask(db, id)
   if (found === undefined) throw new Error(`找不到任务：${id}`)
   return found
 }
-
 const groupMetaOf = (db: DatabaseSync, id: string): GroupMeta => {
   const found = getGroupMeta(db, id)
   if (found === undefined) throw new Error(`找不到组元数据：${id}`)
   return found
 }
-
 /** 纯投影夹具：只填被测函数真正读到的字段，其余由台账形状兜底。 */
 const taskRow = (row: Partial<Task> & Pick<Task, 'id' | 'status'>): Task => row as Task
 const groupMetaRow = (row: Partial<GroupMeta> & Pick<GroupMeta, 'id' | 'name'>): GroupMeta => row as GroupMeta
 const automationRow = (row: Partial<Automation> & Pick<Automation, 'id' | 'kind' | 'ref_id'> & { nextFireAt?: number | null }): Automation => row as Automation
-
+/** 面板结果里的对象字段（缺失即测试失败）。 */
+const objectOf = (result: unknown, field: string): unknown => {
+  if (result === null || typeof result !== 'object') throw new Error('面板结果不是对象')
+  const value = (result as Record<string, unknown>)[field]
+  if (value === null || value === undefined || typeof value !== 'object') throw new Error(`面板结果缺少 ${field}`)
+  return value
+}
 /** 失败结果的稳定错误码（缺失即测试失败）。 */
 const codeOf = (result: unknown): string => {
   if (result === null || typeof result !== 'object') throw new Error('面板结果不是对象')
@@ -43,59 +45,30 @@ const codeOf = (result: unknown): string => {
   if (typeof code !== 'string') throw new Error(`面板结果缺少错误码：${JSON.stringify(result)}`)
   return code
 }
-
-const groupOf = (result: unknown): GroupMeta => {
-  if (result === null || typeof result !== 'object') throw new Error('面板结果不是对象')
-  const group = (result as { group?: unknown }).group
-  if (group === null || group === undefined || typeof group !== 'object') throw new Error('面板结果缺少 group')
-  return group as GroupMeta
-}
-
-const automationOf = (result: unknown): AutomationRowView => {
-  if (result === null || typeof result !== 'object') throw new Error('面板结果不是对象')
-  const automation = (result as { automation?: unknown }).automation
-  if (automation === null || automation === undefined || typeof automation !== 'object') throw new Error('面板结果缺少 automation')
-  return automation as AutomationRowView
-}
-
+const groupOf = (result: unknown): GroupMeta => objectOf(result, 'group') as GroupMeta
+const automationOf = (result: unknown): AutomationRowView => objectOf(result, 'automation') as AutomationRowView
 /** 组详情成功分支（从工作台自己的返回类型里剔除失败分支，避免手抄字段）。 */
 type GroupDetailOk = Exclude<ReturnType<Workbench['group']>, PanelFailure>
-
 const groupDetailOf = (bench: Workbench, id: string): GroupDetailOk => {
   const detail = bench.group(id)
   if (detail.ok !== true || !('tasks' in detail)) throw new Error(`组详情失败：${JSON.stringify(detail)}`)
   return detail as GroupDetailOk
 }
-
 interface MakeTaskOptions {
   group?: string | null
   title?: string
   status?: Task['status']
   dependsOn?: string[]
 }
-
 const makeTask = (db: DatabaseSync, { group = null, title = 't', status = 'pending', dependsOn = [] }: MakeTaskOptions = {}): Task => {
-  const task = createTask(db, {
-    brief: sampleBrief({ title }),
-    coordinatorSession: 's-1',
-    groupId: group,
-    dependsOn,
-    status: 'pending',
-  })
+  const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1', groupId: group, dependsOn, status: 'pending' })
   if (task === undefined) throw new Error('创建任务失败')
-  if (status === 'running') transition(db, task.id, 'running', { sessionId: `c-${task.id}`, target: `c-${task.id}` })
-  if (status === 'delivered') {
-    transition(db, task.id, 'running', { sessionId: `c-${task.id}`, target: `c-${task.id}` })
-    transition(db, task.id, 'delivered')
-  }
-  if (status === 'done') {
-    transition(db, task.id, 'running', { sessionId: `c-${task.id}`, target: `c-${task.id}` })
-    transition(db, task.id, 'delivered')
-    transition(db, task.id, 'done')
-  }
+  const start = (): void => { transition(db, task.id, 'running', { sessionId: `c-${task.id}`, target: `c-${task.id}` }) }
+  if (status !== 'pending') start()
+  if (status === 'delivered' || status === 'done') transition(db, task.id, 'delivered')
+  if (status === 'done') transition(db, task.id, 'done')
   return taskOf(db, task.id)
 }
-
 interface ScheduleRequest {
   id?: unknown
   action?: unknown
@@ -107,7 +80,6 @@ interface ScheduleRequest {
   title?: unknown
   [key: string]: unknown
 }
-
 interface ScheduleRow {
   id: string
   status: string
@@ -116,30 +88,23 @@ interface ScheduleRow {
   updatedAt: string
   [key: string]: unknown
 }
-
 interface ScheduleCall {
   op: string
   request: ScheduleRequest
 }
-
 /** 假宿主 schedule 服务：形状对齐 @deepseek-ai/dsh-schedule（create/view/edit + record.scheduledAt）。 */
 const fakeSchedule = ({ now = Date.now }: { now?: () => number } = {}) => {
   const calls: ScheduleCall[] = []
   const rows = new Map<string, ScheduleRow>()
   let seq = 0
   return {
-    calls,
-    rows,
+    calls, rows,
     async create(request: ScheduleRequest): Promise<ScheduleRow> {
       calls.push({ op: 'create', request })
       const id = `schedule-${++seq}`
       const row = {
-        id,
-        ...request,
-        status: 'active',
-        scheduledAt: new Date(now() + HOUR).toISOString(),
-        createdAt: '2026-01-01T00:00:00.000Z',
-        updatedAt: `u${seq}`,
+        id, ...request, status: 'active', scheduledAt: new Date(now() + HOUR).toISOString(),
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: `u${seq}`,
       } as ScheduleRow
       rows.set(id, row)
       return row
@@ -166,7 +131,6 @@ const fakeSchedule = ({ now = Date.now }: { now?: () => number } = {}) => {
     },
   }
 }
-
 /** 取一条 create 调用（缺失即测试失败）。 */
 const createCallOf = (schedule: ReturnType<typeof fakeSchedule>): ScheduleCall => {
   const found = schedule.calls.find(call => call.op === 'create')
@@ -176,31 +140,19 @@ const createCallOf = (schedule: ReturnType<typeof fakeSchedule>): ScheduleCall =
 
 test('normalizeTiming：只放行 daily / weekly / cron / rrule，形状对齐宿主 ScheduleTiming', () => {
   const zone = localZone()
-  assert.deepEqual(normalizeTiming({ kind: 'daily', time: '9:5' }), {
-    ok: true,
-    timing: { kind: 'daily', daily: { time: '09:05:00.000', time_zone: zone } },
-  })
-  assert.deepEqual(normalizeTiming({ kind: 'weekly', time: '08:00', weekdays: [5, 1, 1] }), {
-    ok: true,
-    timing: { kind: 'weekly', weekly: { time: '08:00:00.000', time_zone: zone, weekdays: [1, 5] } },
-  })
-  assert.deepEqual(normalizeTiming({ kind: 'cron', expression: '0  9 * * 1-5', time_zone: 'Asia/Shanghai' }), {
-    ok: true,
-    timing: { kind: 'cron', cron: { expression: '0 9 * * 1-5', time_zone: 'Asia/Shanghai' } },
-  })
-  assert.deepEqual(normalizeTiming({ kind: 'rrule', rrule: 'FREQ=DAILY;BYHOUR=9' }), {
-    ok: true,
-    timing: { kind: 'rrule', rrule: 'FREQ=DAILY;BYHOUR=9' },
-  })
+  assert.deepEqual(normalizeTiming({ kind: 'daily', time: '9:5' }), { ok: true, timing: { kind: 'daily', daily: { time: '09:05:00.000', time_zone: zone } } })
+  assert.deepEqual(normalizeTiming({ kind: 'weekly', time: '08:00', weekdays: [5, 1, 1] }), { ok: true, timing: { kind: 'weekly', weekly: { time: '08:00:00.000', time_zone: zone, weekdays: [1, 5] } } })
+  assert.deepEqual(normalizeTiming({ kind: 'cron', expression: '0  9 * * 1-5', time_zone: 'Asia/Shanghai' }), { ok: true, timing: { kind: 'cron', cron: { expression: '0 9 * * 1-5', time_zone: 'Asia/Shanghai' } } })
+  assert.deepEqual(normalizeTiming({ kind: 'rrule', rrule: 'FREQ=DAILY;BYHOUR=9' }), { ok: true, timing: { kind: 'rrule', rrule: 'FREQ=DAILY;BYHOUR=9' } })
   // 拒绝：时间非法 / 每周没选天 / cron 不是 5 段 / rrule 不以 FREQ= 开头 / 未知 kind。
-  assert.equal(normalizeTiming({ kind: 'daily', time: '24:00' }).ok, false)
-  assert.equal(normalizeTiming({ kind: 'weekly', time: '08:00', weekdays: [] }).ok, false)
-  assert.equal(normalizeTiming({ kind: 'cron', expression: '0 9 * *' }).ok, false)
-  assert.equal(normalizeTiming({ kind: 'rrule', rrule: 'every day' }).ok, false)
-  assert.equal(normalizeTiming({ kind: 'every', every_seconds: 60 }).ok, false)
-})
-
-test('timingText：人类可读（面板与工具同一口径）', () => {
+  for (const bad of [
+    { kind: 'daily', time: '24:00' },
+    { kind: 'weekly', time: '08:00', weekdays: [] },
+    { kind: 'cron', expression: '0 9 * *' },
+    { kind: 'rrule', rrule: 'every day' },
+    { kind: 'every', every_seconds: 60 },
+  ]) assert.equal(normalizeTiming(bad).ok, false)
+  // timingText：人类可读（面板与工具同一口径）。
   assert.equal(timingText({ kind: 'daily', daily: { time: '09:00:00.000' } }), '每天 09:00')
   assert.equal(timingText({ kind: 'weekly', weekly: { time: '08:30:00.000', weekdays: [1, 3] } }), '每周一、周三 08:30')
   assert.equal(timingText({ kind: 'cron', cron: { expression: '0 9 * * 1-5' } }), 'cron 0 9 * * 1-5')
@@ -218,14 +170,11 @@ test('groupRollups：组卡统计（活跃/待确认/完成/失败、产物数�
     taskRow({ id: 't-5', group_id: 'gzh', status: 'pending', artifacts: [], last_event_at: now - 4 * HOUR, planned_at: now + 2 * HOUR }),
     taskRow({ id: 't-6', group_id: null, status: 'running', artifacts: [], last_event_at: now, planned_at: null }),
   ]
-  const counts = new Map([
-    ['gzh', { total: 5, running: 1, delivered: 1, done: 1, failed: 1, pending: 1 }],
-  ])
+  const counts = new Map([['gzh', { total: 5, running: 1, delivered: 1, done: 1, failed: 1, pending: 1 }]])
   const rows = groupRollups({
     keys: ['gzh'],
     meta: [groupMetaRow({ id: 'gzh', name: '公众号文章组', goal: '每周三篇', color: 'blue', archived: false, updated_at: 1 })],
-    counts,
-    tasks,
+    counts, tasks,
     automations: [
       automationRow({ id: 'a-1', kind: 'group', ref_id: 'gzh', active: true, deleted_at: null }),
       automationRow({ id: 'a-2', kind: 'group', ref_id: 'gzh', active: false, deleted_at: null }),
@@ -236,32 +185,19 @@ test('groupRollups：组卡统计（活跃/待确认/完成/失败、产物数�
   })
   assert.equal(rows.length, 1)
   const row = rows[0]
-  assert.equal(row.id, 'gzh')
-  assert.equal(row.name, '公众号文章组')
-  assert.equal(row.virtual, false)
+  assert.deepEqual([row.id, row.name, row.virtual], ['gzh', '公众号文章组', false])
   assert.deepEqual(row.counts, { total: 5, active: 2, delivered: 1, done: 1, failed: 1 })
-  assert.equal(row.artifactCount, 2)
-  assert.equal(row.lastEventAt, now)
+  assert.deepEqual([row.artifactCount, row.lastEventAt], [2, now])
   assert.equal(row.nextPlannedAt, now + HOUR, '取最近的一条未来排期')
-  assert.equal(row.automationCount, 2, '已删除的镜像不算')
-  assert.equal(row.automationActiveCount, 1)
-  assert.equal(row.canRename, true)
+  assert.deepEqual([row.automationCount, row.automationActiveCount, row.canRename], [2, 1, true], '已删除的镜像不算')
   // 没有元数据行的组是「虚拟组」：名字回落到 id，允许第一次改名（会补元数据）。
   const virtual = groupRollups({ keys: ['tmp'], meta: [], counts: new Map(), tasks: [], automations: [], now })[0]
-  assert.equal(virtual.virtual, true)
-  assert.equal(virtual.name, 'tmp')
-  assert.equal(virtual.canRename, true)
+  assert.deepEqual([virtual.virtual, virtual.name, virtual.canRename], [true, 'tmp', true])
   // 归档组排到最后，且不能改名（归档先取消归档再改）。
   const sorted = groupRollups({
     keys: ['a', 'b'],
-    meta: [
-      groupMetaRow({ id: 'a', name: 'A', archived: true, updated_at: 1 }),
-      groupMetaRow({ id: 'b', name: 'B', archived: false, updated_at: 1 }),
-    ],
-    counts: new Map(),
-    tasks: [],
-    automations: [],
-    now,
+    meta: [groupMetaRow({ id: 'a', name: 'A', archived: true, updated_at: 1 }), groupMetaRow({ id: 'b', name: 'B', archived: false, updated_at: 1 })],
+    counts: new Map(), tasks: [], automations: [], now,
   })
   assert.deepEqual(sorted.map(item => item.id), ['b', 'a'])
   assert.equal(sorted[1].canRename, false)
@@ -292,17 +228,15 @@ test('calendarWindow：按本地日聚合并排序（任务 + 自动化触发点
   assert.equal(window.days[1].date, dayKeyOf(day2))
   assert.deepEqual(window.days[1].automations.map(row => row.id), ['a-1'])
   assert.equal(window.days[1].automations[0].timingText, '每天 09:00')
-})
-
-test('nextPlanned / defaultPrompt：排期取最近未来一条，话术只描述意图', () => {
-  const now = 1000
-  assert.equal(nextPlanned([], now), null)
-  assert.equal(nextPlanned([taskRow({ id: 'a', status: 'pending', planned_at: null })], now), null)
+  // nextPlanned / defaultPrompt：排期取最近未来一条，话术只描述意图。
+  const t0 = 1000
+  assert.equal(nextPlanned([], t0), null)
+  assert.equal(nextPlanned([taskRow({ id: 'a', status: 'pending', planned_at: null })], t0), null)
   const next = nextPlanned([
     taskRow({ id: 'a', status: 'pending', planned_at: 5000 }),
     taskRow({ id: 'b', status: 'pending', planned_at: 3000 }),
     taskRow({ id: 'c', status: 'pending', planned_at: 500 }),
-  ], now)
+  ], t0)
   assert.ok(next !== null, '应有下一条排期')
   assert.equal(next.id, 'b')
   const prompt = defaultPrompt({ kind: 'group', refId: '公众号文章组' })
@@ -341,11 +275,9 @@ test('createWorkbench.groups：并集组键 + 未分组计数（不需要组表�
   const body = bench.groups()
   assert.equal(body.ok, true)
   assert.equal(body.groups.length, 1)
-  assert.equal(body.groups[0].id, 'gzh')
-  assert.equal(body.groups[0].virtual, true)
+  assert.deepEqual([body.groups[0].id, body.groups[0].virtual], ['gzh', true])
   assert.deepEqual(body.groups[0].counts, { total: 2, active: 1, delivered: 1, done: 0, failed: 0 })
   assert.deepEqual(body.ungrouped, { total: 1, active: 1, delivered: 0, failed: 0 })
-  // 单组详情：任务精简行 + 产物 + 计划统计。
   const detail = groupDetailOf(bench, 'gzh')
   assert.equal(detail.tasks.length, 2)
   assert.equal(detail.tasks[0].canPlan, true)
@@ -361,14 +293,10 @@ test('createWorkbench.groups：并集组键 + 未分组计数（不需要组表�
   assert.equal(row.dependencies, 1, '依赖计数仍与 dependsOn 同源')
   assert.equal(withGraph.graph.external.length, 1)
   const ghost = withGraph.graph.external[0]
-  assert.equal(ghost.id, upstream.id)
-  assert.equal(ghost.title, '跨组前置')
-  assert.equal(ghost.status, 'running')
-  assert.equal(ghost.groupId, 'other')
-  assert.equal(ghost.groupName, 'other', '没有组元数据时回落组键')
+  assert.deepEqual([ghost.id, ghost.title, ghost.status, ghost.groupId, ghost.groupName], [upstream.id, '跨组前置', 'running', 'other', 'other'], '没有组元数据时回落组键')
   assert.equal(withGraph.graph.truncated, false)
   // 关系图数据仍保留毫秒时间戳与进度回报次数；progressCount 不是主会话交互轮次，客户端关系图已不展示。
-  const g5Fields = withGraph.tasks.find(task => task.id === downstream.id)
+  const g5Fields = row
   assert.ok(g5Fields !== undefined, '详情应包含下游任务')
   assert.ok(Number.isFinite(g5Fields.createdAt), 'createdAt 应是毫秒时间戳')
   assert.equal(g5Fields.progressCount, 0, 'progress_count 台账默认 0，不再显示为「步数」')
@@ -387,15 +315,10 @@ test('createWorkbench.saveGroup / archiveGroup：改名只改 name、组键不�
   assert.equal(groupOf(saved).name, '公众号文章组')
   assert.equal(groupOf(saved).id, 'gzh')
   assert.equal(taskOf(db, task.id).group_id, 'gzh', '组键不可变（worktree 复用与 task_list 依赖它）')
-  // 重名拒绝（大小写/空白归一）。
   makeTask(db, { group: 'other' })
   await bench.saveGroup({ id: 'other', name: '视频组' })
-  const taken = await bench.saveGroup({ id: 'other', name: '公众号文章组' })
-  assert.equal(codeOf(taken), 'GROUP_NAME_TAKEN')
-  // 幂等：同值再提交 already。
-  const again = await bench.saveGroup({ id: 'gzh', name: '公众号文章组', goal: '每周三篇' })
-  assert.equal(again.already, true)
-  // 空名 / 超长名。
+  assert.equal(codeOf(await bench.saveGroup({ id: 'other', name: '公众号文章组' })), 'GROUP_NAME_TAKEN')
+  assert.equal((await bench.saveGroup({ id: 'gzh', name: '公众号文章组', goal: '每周三篇' })).already, true)
   assert.equal(codeOf(await bench.saveGroup({ id: 'gzh', name: '  ' })), 'GROUP_NAME_INVALID')
   assert.equal(codeOf(await bench.saveGroup({ id: 'gzh', name: 'x'.repeat(41) })), 'GROUP_NAME_INVALID')
   // 归档需要二次确认；归档后再改名被拒；取消归档恢复。
@@ -404,11 +327,9 @@ test('createWorkbench.saveGroup / archiveGroup：改名只改 name、组键不�
   assert.equal(archived.ok, true)
   assert.equal(groupOf(archived).archived, true)
   assert.equal(codeOf(await bench.saveGroup({ id: 'gzh', name: '再改' })), 'GROUP_ARCHIVED')
-  const restored = await bench.archiveGroup({ id: 'gzh', archived: false })
-  assert.equal(groupOf(restored).archived, false)
+  assert.equal(groupOf(await bench.archiveGroup({ id: 'gzh', archived: false })).archived, false)
   // 归档一个虚拟组（没有元数据行）会先补行再归档。
-  const virtual = await bench.archiveGroup({ id: 'other', archived: true, confirm: true })
-  assert.equal(groupOf(virtual).archived, true)
+  assert.equal(groupOf(await bench.archiveGroup({ id: 'other', archived: true, confirm: true })).archived, true)
   assert.equal(codeOf(await bench.archiveGroup({ id: 'ghost', archived: true, confirm: true })), 'GROUP_NOT_FOUND')
   db.close()
 })
@@ -423,17 +344,14 @@ test('createWorkbench.setPlan：写/清 planned_at，终态拒绝，超出两年
   assert.equal(set.ok, true)
   assert.equal(set.plannedAt, when)
   assert.equal(taskOf(db, task.id).planned_at, when)
-  const again = await bench.setPlan({ taskId: task.id, plannedAt: when })
-  assert.equal(again.already, true)
+  assert.equal((await bench.setPlan({ taskId: task.id, plannedAt: when })).already, true)
   const cleared = await bench.setPlan({ taskId: task.id, plannedAt: null })
   assert.equal(cleared.ok, true)
   assert.equal(taskOf(db, task.id).planned_at, null)
   assert.equal(codeOf(await bench.setPlan({ taskId: done.id, plannedAt: when })), 'PLAN_TASK_ENDED')
   assert.equal(codeOf(await bench.setPlan({ taskId: 't-nope', plannedAt: when })), 'PLAN_TASK_NOT_FOUND')
   assert.equal(codeOf(await bench.setPlan({ taskId: task.id, plannedAt: '不是时间' })), 'PLAN_TIME_INVALID')
-  const far = Date.now() + 3 * 366 * 24 * HOUR
-  assert.equal(codeOf(await bench.setPlan({ taskId: task.id, plannedAt: far })), 'PLAN_TIME_INVALID')
-  // 门控纯函数：终态不可排期、非法时间不可排期。
+  assert.equal(codeOf(await bench.setPlan({ taskId: task.id, plannedAt: Date.now() + 3 * 366 * 24 * HOUR })), 'PLAN_TIME_INVALID')
   assert.equal(planSetGate(taskOf(db, done.id)).reason, 'ended')
   assert.equal(planSetGate(taskOf(db, task.id), { plannedAt: 1 }).ok, true)
   assert.equal(planSetGate(undefined).reason, 'not_found')
@@ -449,13 +367,11 @@ test('createWorkbench.calendar：窗口收窄到 62 天，只返回有内容的�
   const body = bench.calendar({ from: new Date(Date.now() - 10 * 24 * HOUR).toISOString(), to: new Date(Date.now() + 400 * 24 * HOUR).toISOString() })
   assert.equal(body.ok, true)
   assert.ok(body.to - body.from <= WORKBENCH_LIMITS.calendarWindowDays * 24 * HOUR + 1, '窗口最多 62 天')
-  assert.equal(body.upcoming[0].id, task.id)
-  assert.equal(body.upcoming[0].groupId, 'gzh')
+  assert.deepEqual([body.upcoming[0].id, body.upcoming[0].groupId], [task.id, 'gzh'])
   assert.deepEqual(body.days.map(day => day.date), [dayKeyOf(planned)])
   assert.equal(body.days[0].tasks[0].plannedAt, planned)
   // 无排期：days 空、upcoming 空（面板走空态，不报错）。
-  const empty = createWorkbench({ db, mainSessionId: () => 's-1' }).calendar({})
-  assert.equal(Array.isArray(empty.days), true)
+  assert.equal(Array.isArray(createWorkbench({ db, mainSessionId: () => 's-1' }).calendar({}).days), true)
   db.close()
 })
 
@@ -478,46 +394,33 @@ test('createWorkbench 自动化全链路：授权确认 → 宿主创建 → 暂
   makeTask(db, { group: 'gzh', status: 'running' })
   const schedule = fakeSchedule()
   const bench = createWorkbench({ db, schedule: () => schedule, mainSessionId: () => 's-main' })
-  // 没有明确授权（confirm）一律拒绝。
+  // 没有明确授权（confirm）一律拒绝；没有主会话时也拒绝（只有唯一主会话能 task_create）。
   assert.equal(codeOf(await bench.saveAutomation({ kind: 'group', refId: 'gzh', timing: { kind: 'daily', time: '09:00' } })), 'AUTOMATION_NOT_CONFIRMED')
-  // 没有主会话时拒绝（只有唯一主会话能 task_create）。
   const noMain = createWorkbench({ db, schedule: () => schedule, mainSessionId: () => undefined })
   assert.equal(codeOf(await noMain.saveAutomation({ kind: 'group', refId: 'gzh', timing: { kind: 'daily', time: '09:00' }, confirm: true })), 'AUTOMATION_TARGET_INVALID')
-  const created = await bench.saveAutomation({
-    kind: 'group', refId: 'gzh', title: '公众号早班', timing: { kind: 'daily', time: '09:00' }, confirm: true,
-  })
+  const created = await bench.saveAutomation({ kind: 'group', refId: 'gzh', title: '公众号早班', timing: { kind: 'daily', time: '09:00' }, confirm: true })
   assert.equal(created.ok, true)
   const createdAutomation = automationOf(created)
-  assert.equal(createdAutomation.kind, 'group')
-  assert.equal(createdAutomation.timingText, '每天 09:00')
-  assert.equal(createdAutomation.targetSession, 's-main')
+  assert.deepEqual([createdAutomation.kind, createdAutomation.timingText, createdAutomation.targetSession], ['group', '每天 09:00', 's-main'])
   const createCall = createCallOf(schedule)
   assert.deepEqual(createCall.request.target, { kind: 'session', sessionId: 's-main' }, '只投递唯一主会话，不做 new/new_once')
   assert.equal(createCall.request.timing?.kind, 'daily')
   // 话术默认模板：先核对再派单，不重复派。
   assert.match(String(createCall.request.prompt), /task_list\(\{ group: 'gzh' \}\)/)
-  // 清单：下次触发来自宿主 record.scheduledAt。
   const list = await bench.automations()
   assert.equal(list.available, true)
   assert.equal(list.rows.length, 1)
   assert.ok(Number.isFinite(list.rows[0].nextFireAt))
-  assert.equal(list.rows[0].hostStatus, 'active')
-  assert.equal(list.canCreate, true)
+  assert.deepEqual([list.rows[0].hostStatus, list.canCreate], ['active', true])
   const id = createdAutomation.id
-  // 暂停 → 镜像与宿主同步。
   const paused = await bench.toggleAutomation({ id, active: false, confirm: true })
   assert.equal(paused.ok, true)
   assert.equal(automationOf(paused).active, false)
   const hostRow = createdAutomation.scheduleId === null ? undefined : schedule.rows.get(createdAutomation.scheduleId)
   assert.equal(hostRow?.status, 'active', '暂停走 patch.active，不改宿主 status 字段')
   assert.equal((await bench.toggleAutomation({ id, active: false, confirm: true })).already, true)
-  // 恢复。
-  const resumed = await bench.toggleAutomation({ id, active: true, confirm: true })
-  assert.equal(automationOf(resumed).active, true)
-  // 编辑：冲突保护。
-  const conflict = await bench.saveAutomation({ id, title: '改名', timing: { kind: 'daily', time: '10:00' }, confirm: true, expectedUpdatedAt: 'stale' })
-  assert.equal(conflict.ok, true, 'expectedUpdatedAt 由镜像里的宿主版本提供，客户端传的不参与（不静默覆盖）')
-  // 删除：宿主侧删 + 镜像标记 + 文案如实。
+  assert.equal(automationOf(await bench.toggleAutomation({ id, active: true, confirm: true })).active, true)
+  assert.equal((await bench.saveAutomation({ id, title: '改名', timing: { kind: 'daily', time: '10:00' }, confirm: true, expectedUpdatedAt: 'stale' })).ok, true, '客户端期望值不参与，不静默覆盖')
   const deleted = await bench.deleteAutomation({ id, confirm: true })
   assert.equal(deleted.ok, true)
   assert.equal('deleted' in deleted ? deleted.deleted : undefined, true)
@@ -534,21 +437,15 @@ test('createWorkbench.automations：绑定任务的自动化显示「任务名 +
   const task = makeTask(db, { title: '跟进中的活', status: 'running' })
   const schedule = fakeSchedule()
   const bench = createWorkbench({ db, schedule: () => schedule, mainSessionId: () => 's-main' })
-  const created = await bench.saveAutomation({
-    kind: 'task', refId: task.id, title: '每日跟进', timing: { kind: 'daily', time: '09:00' }, confirm: true,
-  })
+  const created = await bench.saveAutomation({ kind: 'task', refId: task.id, title: '每日跟进', timing: { kind: 'daily', time: '09:00' }, confirm: true })
   assert.equal(created.ok, true)
   const row = (await bench.automations()).rows[0]
-  // R1：refLabel 是「名称（tk-xxx）」，ref 单独给前端做 chip；refId 仍留作动作键。
-  assert.equal(row.refLabel, `跟进中的活（${task.ref}）`)
-  assert.equal(row.ref, task.ref)
-  assert.equal(row.refId, task.id)
+  assert.deepEqual([row.refLabel, row.ref, row.refId], [`跟进中的活（${task.ref}）`, task.ref, task.id])
   // 任务被删掉：引用置墓碑 → 标签回落到那条引用（不再回落 t-xxxx）。
-const { deleteTask } = await import('../../src/ledger.ts')
+  const { deleteTask } = await import('../../packages/runtime/src/ledger.ts')
   deleteTask(db, task.id)
   const gone = (await bench.automations()).rows[0]
-  assert.equal(gone.refLabel, task.ref)
-  assert.equal(gone.ref, task.ref)
+  assert.deepEqual([gone.refLabel, gone.ref], [task.ref, task.ref])
   db.close()
 })
 
@@ -566,13 +463,9 @@ test('门控纯函数：组改名 / 归档 / 自动化（与端点下发的布�
   assert.equal(automationGate({ exists: false }).reason, 'not_found')
 })
 
-// ---------------------------------------------------------------------------
-// 复盘（P11 阶段 3）：只用台账既有时间戳 + error 首行 + 产物路径 + messages 计数
-// ---------------------------------------------------------------------------
-
 test('failureReasonOf / artifactKindOf：错误取首行、产物只看扩展名（不读文件内容）', () => {
   assert.equal(failureReasonOf({ error: 'TypeError: boom\n  at x.js:1:1' }), 'TypeError: boom')
-  assert.equal(failureReasonOf({ error: '   ' , status: 'orphaned' }), '会话丢失（没有错误信息）')
+  assert.equal(failureReasonOf({ error: '   ', status: 'orphaned' }), '会话丢失（没有错误信息）')
   assert.equal(failureReasonOf({ error: null, status: 'failed' }), '失败（没有错误信息）')
   assert.equal(failureReasonOf({ error: 'x'.repeat(200) }).length, 60, '首行截到 60 字')
   assert.equal(artifactKindOf('/w/reports/a.md'), 'md')
@@ -580,9 +473,7 @@ test('failureReasonOf / artifactKindOf：错误取首行、产物只看扩展名
   assert.equal(artifactKindOf('/w/Makefile'), '无扩展名')
   assert.equal(artifactKindOf('/w/archive.tar.gz'), 'gz')
   assert.equal(artifactKindOf('/w/a.verylongext'), '其他')
-})
-
-test('reviewStats：交付/确认/平均时长/失败归因/产物类型/组排行 + 窗口口径', () => {
+  // reviewStats：交付/确认/平均时长/失败归因/产物类型/组排行 + 窗口口径。
   const now = Date.parse('2026-11-21T12:00:00+08:00')
   const DAY = 24 * HOUR
   const row = (id: string, patch: Partial<Task> = {}): Task => taskRow({
@@ -602,33 +493,27 @@ test('reviewStats：交付/确认/平均时长/失败归因/产物类型/组排�
   ]
   const stats = reviewStats({ tasks, groups: [groupMetaRow({ id: 'gzh', name: '公众号' })], messages: 12, days: 7, now })
   assert.equal(stats.ok, true)
-  assert.equal(stats.days, 7)
-  assert.equal(stats.from, now - 7 * DAY)
-  assert.equal(stats.to, now)
+  assert.deepEqual([stats.days, stats.from, stats.to], [7, now - 7 * DAY, now])
   // 交付只算窗口内 delivered_at；t-old 的 9 天前交付与 t-out 的 40 天前都不算。
   assert.equal(stats.delivered, 1)
   assert.equal(stats.accepted, 0, 't-old 的确认在窗口外')
   assert.equal(stats.avgDeliverMs, 10 * DAY, '平均创建→交付只统计窗口内交付的行')
   // 失败 = 窗口内 updated_at 且 failed/orphaned；按 error 首行归类。
   assert.equal(stats.failed, 3)
-  assert.deepEqual(stats.failures, [
-    { reason: 'TypeError: boom', count: 2 },
-    { reason: '会话丢失（没有错误信息）', count: 1 },
-  ])
+  assert.deepEqual(stats.failures, [{ reason: 'TypeError: boom', count: 2 }, { reason: '会话丢失（没有错误信息）', count: 1 }])
   // 产物：只统计窗口内「创建或交付」的任务；t-old 的 9 天前交付 → 它的 md 不计。
   assert.deepEqual(stats.artifacts, [{ ext: 'js', count: 1 }, { ext: 'md', count: 1 }])
-  // 组排行：交付数优先，其次失败数；未分组用固定行（id 为空）。
   assert.deepEqual(stats.groups.map(item => [item.id, item.name, item.delivered, item.failed, item.total]), [
-    ['gzh', '公众号', 1, 0, 1],
-    ['skills', 'skills', 0, 2, 2],
-    ['', '未分组', 0, 1, 1],
+    ['gzh', '公众号', 1, 0, 1], ['skills', 'skills', 0, 2, 2], ['', '未分组', 0, 1, 1],
   ])
   assert.equal(stats.messages, 12)
-  // 窗口口径：days 非法回落 7，上限 62，下限 1。
-  assert.equal(reviewStats({ tasks: [], days: 'x', now }).days, 7)
-  assert.equal(reviewStats({ tasks: [], days: 0, now }).days, 7)
-  assert.equal(reviewStats({ tasks: [], days: 500, now }).days, 62)
-  assert.equal(reviewStats({ tasks: [], now }).avgDeliverMs, null, '没有交付时平均时长为 null（面板显示 —）')
+  // 窗口口径：days 非法回落 7，上限 62，下限 1；没有交付时平均时长为 null（面板显示 —）。
+  assert.deepEqual([
+    reviewStats({ tasks: [], days: 'x', now }).days,
+    reviewStats({ tasks: [], days: 0, now }).days,
+    reviewStats({ tasks: [], days: 500, now }).days,
+  ], [7, 7, 62])
+  assert.equal(reviewStats({ tasks: [], now }).avgDeliverMs, null)
   assert.equal(reviewStats({ tasks: [], days: 7, now }).failures.length, 0)
 })
 
@@ -646,22 +531,14 @@ test('createWorkbench.stats：窗口内交付/确认/失败与 messages 计数�
   db.prepare('UPDATE messages SET at = ? WHERE task_id = ?').run(at - 2 * HOUR, done.id)
   const stats = bench.stats({ days: 7 })
   assert.equal(stats.ok, true)
-  assert.equal(stats.days, 7)
-  assert.equal(stats.delivered, 1)
-  assert.equal(stats.accepted, 1)
-  assert.equal(stats.avgDeliverMs, 24 * HOUR)
-  assert.equal(stats.messages, 1, '窗口内 messages 条数')
+  assert.deepEqual([stats.days, stats.delivered, stats.accepted, stats.avgDeliverMs, stats.messages], [7, 1, 1, 24 * HOUR, 1], '窗口内 messages 条数')
   assert.deepEqual(stats.failures, [{ reason: 'boom: 命令失败', count: 1 }])
-  assert.equal(stats.groups[0].id, 'gzh')
-  assert.equal(stats.groups[0].delivered, 1)
-  assert.equal(stats.groups[0].failed, 1)
-  // 只读：换窗口再读一次，台账行与状态都不动。
+  assert.deepEqual([stats.groups[0].id, stats.groups[0].delivered, stats.groups[0].failed], ['gzh', 1, 1])
   const before = db.prepare('SELECT count(*) AS n FROM tasks').get()?.n
   const wide = bench.stats({ days: 30 })
   assert.equal(wide.days, 30)
   assert.equal(db.prepare('SELECT count(*) AS n FROM tasks').get()?.n, before)
   assert.equal(db.prepare('SELECT status FROM tasks WHERE id = ?').get(failed.id)?.status, 'failed')
-  // 缺省 / 上限。
   assert.equal(bench.stats({}).days, 7)
   assert.equal(bench.stats({ days: 1000 }).days, 62)
   db.close()
@@ -672,36 +549,20 @@ test('0.36.0 多协调者：自动化绑创建它的协调者（sessionId 必须
   makeTask(db, { group: 'gzh', status: 'running' })
   const schedule = fakeSchedule()
   const list = ['s-main', 's-side']
-  const bench = createWorkbench({
-    db,
-    schedule: () => schedule,
-    mainSessionId: () => list[0],
-    coordinatorIds: () => [...list],
-  })
+  const bench = createWorkbench({ db, schedule: () => schedule, mainSessionId: () => list[0], coordinatorIds: () => [...list] })
   // 副协调者创建 → 宿主 schedule 与镜像都指向它（不是固定主协调者）。
-  const created = await bench.saveAutomation({
-    kind: 'group', refId: 'gzh', title: '副协调者早班', timing: { kind: 'daily', time: '10:00' }, confirm: true, sessionId: 's-side',
-  })
+  const created = await bench.saveAutomation({ kind: 'group', refId: 'gzh', title: '副协调者早班', timing: { kind: 'daily', time: '10:00' }, confirm: true, sessionId: 's-side' })
   assert.equal(created.ok, true)
-  assert.equal(automationOf(created).targetSession, 's-side')
-  assert.equal(automationOf(created).targetMissing, false)
-  const createCall = createCallOf(schedule)
-  assert.deepEqual(createCall.request.target, { kind: 'session', sessionId: 's-side' })
-
+  assert.deepEqual([automationOf(created).targetSession, automationOf(created).targetMissing], ['s-side', false])
+  assert.deepEqual(createCallOf(schedule).request.target, { kind: 'session', sessionId: 's-side' })
   // 不在名单的 sessionId → 可读拒绝，不建 schedule。
-  const invalid = await bench.saveAutomation({
-    kind: 'group', refId: 'gzh', title: 'x', timing: { kind: 'daily', time: '10:00' }, confirm: true, sessionId: 's-zz',
-  })
+  const invalid = await bench.saveAutomation({ kind: 'group', refId: 'gzh', title: 'x', timing: { kind: 'daily', time: '10:00' }, confirm: true, sessionId: 's-zz' })
   assert.equal(invalid.ok, false)
   assert.equal(codeOf(invalid), 'AUTOMATION_TARGET_INVALID')
-
   // 未传 sessionId（旧客户端）→ 回落主协调者。
-  const fallback = await bench.saveAutomation({
-    kind: 'group', refId: 'gzh', title: '老客户端', timing: { kind: 'daily', time: '10:00' }, confirm: true,
-  })
+  const fallback = await bench.saveAutomation({ kind: 'group', refId: 'gzh', title: '老客户端', timing: { kind: 'daily', time: '10:00' }, confirm: true })
   assert.equal(fallback.ok, true)
   assert.equal(automationOf(fallback).targetSession, 's-main')
-
   // 目标会话退出名单 → 列表里该行标 targetMissing（其余行不受影响）。
   list.splice(1, 1)
   const listed = await bench.automations()
@@ -714,4 +575,3 @@ test('0.36.0 多协调者：自动化绑创建它的协调者（sessionId 必须
   assert.equal(main.targetMissing, false)
   db.close()
 })
-

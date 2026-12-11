@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {
   BLOCKED_HINT, CONFIRM_HINT, DETAIL_POINTER_TEXT, SUMMARY_FIELDS, WORKTREE_INSTALL_HINT,
   renderBrief, renderBriefForTask, validateBrief, validateTargetDir,
-} from '../../src/brief.ts'
-import { BLOCKER_RULE } from '../../src/copy.ts'
-import type { BriefTask } from '../../src/brief.ts'
+} from '../../packages/runtime/src/brief.ts'
+import { BLOCKER_RULE } from '../../packages/kernel/src/copy.ts'
+import type { BriefInput, BriefTask } from '../../packages/runtime/src/brief.ts'
 
 const valid = {
   title: '修复空数据文案',
@@ -16,27 +16,24 @@ const valid = {
   user_verbatim: '你看这个空数据啥也没显示',
 }
 
-test('合法 brief 通过校验', () => {
-  assert.deepEqual(validateBrief(valid), [])
-})
-
-test('缺必填项报错', () => {
-  assert.match(validateBrief({}).join('\n'), /title/)
-  assert.match(validateBrief({ title: 'x' }).join('\n'), /goal/)
-  assert.match(validateBrief({ title: 'x', goal: 'y' }).join('\n'), /acceptance/)
-})
-
-test('空白视为空', () => {
-  assert.match(validateBrief({ title: '  ', goal: 'g', acceptance: ['a'] }).join('\n'), /title/)
-  assert.match(validateBrief({ title: 't', goal: '', acceptance: ['a'] }).join('\n'), /goal/)
-})
-
-test('类型容错：非数组按空处理，数组里的非法项被过滤', () => {
-  assert.match(validateBrief({ title: 't', goal: 'g', acceptance: 'x' }).join('\n'), /acceptance/)
-  assert.deepEqual(validateBrief({ title: 't', goal: 'g', acceptance: ['a', 1, null, ''] }), [])
+test('brief 校验：必填项、空白、类型容错', () => {
   // constraints 是台账侧字段，不在 BriefInput 声明里；用变量传入以保住「多余字段被忽略」的原断言。
   const extraFields = { title: 't', goal: 'g', acceptance: ['a'], constraints: 'x' }
-  assert.deepEqual(validateBrief(extraFields), [])
+  const cases: Array<[BriefInput, RegExp | null]> = [
+    [valid, null],
+    [{}, /title/],
+    [{ title: 'x' }, /goal/],
+    [{ title: 'x', goal: 'y' }, /acceptance/],
+    [{ title: '  ', goal: 'g', acceptance: ['a'] }, /title/],
+    [{ title: 't', goal: '', acceptance: ['a'] }, /goal/],
+    [{ title: 't', goal: 'g', acceptance: 'x' }, /acceptance/],
+    [{ title: 't', goal: 'g', acceptance: ['a', 1, null, ''] }, null],
+    [extraFields, null],
+  ]
+  for (const [input, expected] of cases) {
+    if (expected === null) assert.deepEqual(validateBrief(input), [], JSON.stringify(input))
+    else assert.match(validateBrief(input).join('\n'), expected, JSON.stringify(input))
+  }
 })
 
 // ---- t-4f7ce108：brief 只留一次性参数（任务引用 / 访问级别 / 一行详情指针） ----------------
@@ -111,7 +108,6 @@ test('完整访问任务：任务引用后多一行【访问级别】，其余�
   assert.equal(renderBrief({ taskRef: 'tk-test1', access: 'read-only' }).includes('访问级别'), false)
 })
 
-// R2：brief 补任务名——子会话第一句就能用名字称呼任务（L1 的口径是「只用任务名 + 引用」）。
 test('brief 有任务名时多一行【任务名】，位置在引用之后、访问级别之前', () => {
   const plain = renderBrief({ taskRef: 'tk-1a2b3c', taskName: '计划落盘工具' }).split('\n')
   assert.deepEqual(plain, ['【任务引用】tk-1a2b3c', '【任务名】计划落盘工具', `【任务详情】${DETAIL_POINTER_TEXT}`])
@@ -161,7 +157,6 @@ test('renderBriefForTask：只从台账行取 access / ref / title，worktree_st
   // 默认任务：不传 access → 无访问级别。
   const plain = renderBriefForTask(ledgerRow({ id: 't-1', ref: 'tk-test1', title: '小活', access: null, worktree_state: 'none' }))
   assert.equal(plain.includes('【访问级别】'), false)
-  // R2：名字来自台账 title（面板/通知/task_detail 同一来源）。
   assert.equal(plain.includes('【任务名】小活'), true)
   // 版本 B：brief 只写引用（tk-），绝不写台账内部编号。
   assert.equal(renderBriefForTask(ledgerRow({ id: 't-1a2b3c4d', ref: 'tk-1a2b3c', title: 'x' })).includes('t-1a2b3c4d'), false)

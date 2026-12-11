@@ -1,20 +1,16 @@
 // 写域门面（write-gate）静态断言 + 派发层判定行为（S1–S12，v6 §5.7.3 / v7 §1.1 §3）。
-//
-// 为什么既有静态断言也有行为用例：
-// - 静态断言锁的是**结构性事实**（唯一 register 点、动作层不许直接 import 判定入口、post-send 全段保护、
-//   无 token 释放只允许终态、已删符号零出现）——这些靠 review 会漏，靠测试才不漂；
-// - 行为用例锁的是 `decideDispatchGrant` 的派发口径（isolated 只看检出、无 target 归一父 cwd、
-//   hold 并列视图不误拦）。
+// 静态断言锁结构性事实（唯一 register 点、动作层不直接 import 判定入口、post-send 全段保护、无 token 释放只允许终态）；
+// 行为用例锁 `decideDispatchGrant` 的派发口径（isolated 只看检出、无 target 归一父 cwd、hold 并列视图不误拦）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { openLedger, createTask as createTaskUnchecked, setTaskWorktree, transition as transitionUnchecked } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
-import { decideCreate, decideDispatchGrant } from '../../src/write/gate.ts'
-import { acquireWriteHold, __resetHolds, createWriteHolds } from '../../src/write/hold.ts'
+import { openLedger, createTask as createTaskUnchecked, setTaskWorktree, transition as transitionUnchecked } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { decideCreate, decideDispatchGrant } from '../../packages/runtime/src/write/gate.ts'
+import { acquireWriteHold, __resetHolds, createWriteHolds } from '../../packages/runtime/src/write/hold.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功（运行时行为不变）。
@@ -24,37 +20,25 @@ const transition = (db: DatabaseSync, id: string, to: Parameters<typeof transiti
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const read = (relative: string): string => readFileSync(join(root, relative), 'utf8')
-const sourceFiles = (): string[] => readdirSync(join(root, 'src'), { recursive: true })
-  .filter(name => String(name).endsWith('.js') || String(name).endsWith('.ts'))
-  .map(name => String(name).replace(/\\/g, '/'))
+const sourceFiles = (): string[] => ['packages/runtime/src', 'packages/surfaces/src'].flatMap(base =>
+  readdirSync(join(root, base), { recursive: true })
+    .filter(name => String(name).endsWith('.js') || String(name).endsWith('.ts'))
+    .map(name => `${base}/${String(name).replace(/\\/g, '/')}`))
 
 // —— 静态断言 ——
-// S1（唯一 register 点）已由行为覆盖：同 session+目录重复投递只注册一次、只读/计划未批准不注册、
-// resume 后按新 session 对象补注册、终态释放新旧 disposer，见 test/dispatch/dispatch.test.js 与 test/plan/plan-mode.test.js。
-// 拆 dispatch.ts 不应要求测试跟着改文件名或函数名。
-
-// S2/S5（源码文本断言，审计后删）：原用例靠 `WRITE_GRANT_ACTIONS` 登记表 + `fnBody` 断言「六个写权限动作的函数体里
-// 命中了判定调用」，与实现写法强绑定（提取共享函数 / 拆文件就红），且只能证明「写了调用」而不是「真的拦得住」。
-// 现在改用行为断言——写域被占就拒绝、投递窗口内真的占住写域：
-//   - test/write/write-guard.test.js：'重派也过写域判定：同 target 被另一条活跃任务占着 → 拒绝，台账不新增任务、不派发'、
-//     '投递窗口占位：追问在 await 投递期间占住写域，同目录并发 task_create 被拒；投递结束后释放'；
-//   - test/panel/panel-actions.test.js：'面板重派也过写域判定：… → RETRY_WRITE_CONFLICT，不建新任务、不排队'、
-//     '面板追问在投递窗口占住写域：窗口内同目录的重派被拒（RETRY_WRITE_CONFLICT），投递结束后释放占位'。
-// 「批准（approve）只记账、不授予写权限」同理改由行为守住：test/plan/plan-mode.test.js 的
-// 'P0-4 approve：首批准 = 纯记账（plan_state=approved + accepted_kind=plan，不投递、不调 dispatcher）'，
-// 以及本文件 decideDispatchGrant 的派发 chokepoint 用例（真正授予发生在 post-send，那里再判一次写域）。
+// S1（唯一 register 点）/ S6（stop/close/终态释放）已由行为覆盖：重复投递只注册一次、只读/计划未批准不注册、
+// resume 后按新 session 补注册、终态释放新旧 disposer、stop 后同目录可重建、close 幂等——见 dispatch/plan/tools/settlement 测试。
+// S2/S5/S8'/S12（源码文本断言，审计后删）：原用例靠登记表/函数体/全仓字符串扫描，与实现写法强绑定且会假绿，已改为行为断言：
+// 写域被占即拒绝、投递窗口真占住写域、send 成功后抛错不重发——见 write-guard / panel-actions / dispatch / plan-mode 测试
+// （approve 只记账、不授予写权限亦由 plan-mode 的 P0-4 与下方 decideDispatchGrant chokepoint 覆盖）。
 
 test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFollowupGuard/decideRegrantGuard）", () => {
   const banned = ['decideWriteGuard', 'decideFollowupGuard', 'decideRegrantGuard']
   // 工具层拆成每工具一个文件后，动作层 = 注册表 + src/tools/** + 面板动作，判定入口的禁令对整层成立。
-  const actionFiles = [
-    'src/tools.ts',
-    'src/panel-actions.ts',
-    ...sourceFiles().filter(file => file.startsWith('tools/')).map(file => `src/${file}`),
-  ]
+  const actionFiles = ['packages/surfaces/src/tools.ts', 'packages/surfaces/src/panel-actions.ts', ...sourceFiles().filter(file => file.includes('/src/tools/'))]
   for (const file of actionFiles) {
     const source = read(file)
-    const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'\.\.?\/write\/guard\.(?:js|ts)'/g)]
+    const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'[^']*write\/guard\.(?:js|ts)'/g)]
       .map(match => match[1])
       .join(',')
     for (const name of banned) {
@@ -69,26 +53,22 @@ test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFoll
 })
 
 test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 isWriteHeld）', () => {
-  const hits = sourceFiles().filter(file => read(`src/${file}`).includes('activeWriteHolds('))
+  const hits = sourceFiles()
+    .filter(file => file.startsWith('packages/runtime/src/') && read(file).includes('activeWriteHolds('))
+    .map(file => file.slice('packages/runtime/src/'.length))
   assert.deepEqual(hits.sort(), ['write/gate.ts', 'write/hold.ts'])
-  const hold = read('src/write/hold.ts')
+  const hold = read('packages/runtime/src/write/hold.ts')
   assert.equal(hold.includes('export function activeWriteHolds('), true)
-  for (const file of ['src/tools.ts', 'src/panel-actions.ts', 'src/queue.ts', 'index.ts',
-    ...sourceFiles().filter(name => name.startsWith('tools/')).map(name => `src/${name}`)]) {
+  for (const file of ['packages/surfaces/src/tools.ts', 'packages/surfaces/src/panel-actions.ts', 'packages/runtime/src/queue.ts', 'index.ts',
+    ...sourceFiles().filter(name => name.includes('/src/tools/'))]) {
     assert.equal(read(file).includes('activeWriteHolds('), false, `${file} 不该直接取 holds 数组`)
   }
 })
 
-// S6（stop/close/终态释放）已由行为覆盖：stop 后同目录可重建、close 幂等、真终态释放可写根，
-// 见 test/tools/tools.test.js、test/settlement/delivered.test.js、test/settlement/settlement.test.js。
-
-// S8'（源码文本断言，审计后删）：原用例扫描 src/** 与 test/** 确认已删符号零出现，属于一次性迁移护栏。
-// 符号已不存在；若将来重新引入，应靠设计评审而不是全仓字符串扫描拦住。
-
 test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finally 一律带 token", () => {
   const singleArg = (source: string): RegExpMatchArray[] => [...source.matchAll(/releaseWriteHold\(\s*([^,)]*)\)/g)]
-  const toolFiles = sourceFiles().filter(name => name.startsWith('tools/')).map(name => `src/${name}`)
-  for (const file of ['src/tools.ts', ...toolFiles, 'src/panel-actions.ts', 'src/delivered.ts', 'index.ts']) {
+  const toolFiles = sourceFiles().filter(name => name.includes('/src/tools/'))
+  for (const file of ['packages/surfaces/src/tools.ts', ...toolFiles, 'packages/surfaces/src/panel-actions.ts', 'packages/runtime/src/delivered.ts', 'index.ts']) {
     const source = read(file)
     const lines = source.split('\n')
     for (const match of singleArg(source)) {
@@ -99,23 +79,29 @@ test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finall
     }
   }
   // 工具/面板的投递 finally 必须是双参数（带自己的 owner token）。
-  const tools = read('src/tools/task-message.ts')
-  assert.equal(tools.includes('releaseWriteHold(task.id, ownerToken)'), true)
-  const panel = read('src/panel-actions.ts')
-  assert.equal(panel.includes('releaseWriteHold(task.id, holdToken)'), true)
+  assert.equal(read('packages/surfaces/src/tools/task-message.ts').includes('releaseWriteHold(task.id, ownerToken)'), true)
+  assert.equal(read('packages/surfaces/src/panel-actions.ts').includes('releaseWriteHold(task.id, holdToken)'), true)
 })
-
-// S12（源码文本断言，审计后删）：原用例靠 `dispatch.includes('delivered = true')` 这类文本断言，
-// 与实现写法强绑定、且真的「假绿」过（标记在 await send 之后才置位，catch 永远读不到）。
-// 现在改用行为断言，见 test/dispatch/dispatch.test.js：
-//   - 'sendReliable：send 在投递成功之后抛错时不得重发（已投递标记真的生效）'；
-//   - 'G1b：post-send 段抛错不影响已投递（send 仍 resolve、sendReliable 不重投）'。
 
 // —— 行为：派发 chokepoint ——
 
 const runningTask = async (db: DatabaseSync, { title, targetDir }: { title: string, targetDir: string }): Promise<Task> => {
   const task = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1', targetDir })
   return transition(db, task.id, 'running', { sessionId: `c-${title}`, target: `c-${title}` })
+}
+
+// 共享检出：holder 已建检出；reusedOn 把新任务挂到同一份检出（dependsOn 可选）。
+const holderInCheckout = async (db: DatabaseSync): Promise<Task> => {
+  const holder = await runningTask(db, { title: 'holder', targetDir: 'C:/ws' })
+  setTaskWorktree(db, holder.id, { state: 'requested' })
+  setTaskWorktree(db, holder.id, { state: 'created', branch: 'orch/a', path: 'C:/wt/shared' })
+  return holder
+}
+const reusedOn = (db: DatabaseSync, { title = '复用', dependsOn }: { title?: string, dependsOn?: string[] } = {}): Task => {
+  const reuse = createTask(db, { brief: sampleBrief({ title }), coordinatorSession: 's-1', dependsOn })
+  setTaskWorktree(db, reuse.id, { state: 'requested' })
+  setTaskWorktree(db, reuse.id, { state: 'reused', branch: 'orch/a', path: 'C:/wt/shared' })
+  return reuse
 }
 
 test('decideDispatchGrant：台账外/只读/allowConcurrent 放行', async () => {
@@ -143,13 +129,8 @@ test('decideDispatchGrant：isolated 只看 worktree_path（原 target 被占也
 
 test('decideDispatchGrant：复用检出被活跃任务占着 → 拒绝（带检出拒绝文案）', async () => {
   const db = await openLedger(tempDir())
-  const holder = await runningTask(db, { title: 'holder', targetDir: 'C:/ws' })
-  setTaskWorktree(db, holder.id, { state: 'requested' })
-  setTaskWorktree(db, holder.id, { state: 'created', branch: 'orch/a', path: 'C:/wt/shared' })
-  const reuse = createTask(db, { brief: sampleBrief({ title: '复用' }), coordinatorSession: 's-1' })
-  setTaskWorktree(db, reuse.id, { state: 'requested' })
-  setTaskWorktree(db, reuse.id, { state: 'reused', branch: 'orch/a', path: 'C:/wt/shared' })
-  const verdict = decideDispatchGrant({ db, taskId: reuse.id, directory: 'C:/ws' })
+  await holderInCheckout(db)
+  const verdict = decideDispatchGrant({ db, taskId: reusedOn(db).id, directory: 'C:/ws' })
   if (verdict.ok) assert.fail('复用检出被活跃任务占着时应拒绝')
   assert.equal(verdict.code, 'WRITE_DOMAIN_DENIED')
   assert.match(verdict.text, /检出/)
@@ -158,13 +139,9 @@ test('decideDispatchGrant：复用检出被活跃任务占着 → 拒绝（带�
 
 test('decideDispatchGrant：dependsOn 串行共享检出 → 放行（serializedIds）', async () => {
   const db = await openLedger(tempDir())
-  const holder = await runningTask(db, { title: 'holder', targetDir: 'C:/ws' })
-  setTaskWorktree(db, holder.id, { state: 'requested' })
-  setTaskWorktree(db, holder.id, { state: 'created', branch: 'orch/a', path: 'C:/wt/shared' })
-  const reuse = createTask(db, { brief: sampleBrief({ title: '复用' }), coordinatorSession: 's-1', dependsOn: [holder.id] })
-  setTaskWorktree(db, reuse.id, { state: 'requested' })
-  setTaskWorktree(db, reuse.id, { state: 'reused', branch: 'orch/a', path: 'C:/wt/shared' })
-  assert.deepEqual(decideDispatchGrant({ db, taskId: reuse.id, directory: 'C:/ws' }), { ok: true })
+  const holder = await holderInCheckout(db)
+  const serial = reusedOn(db, { title: '串行复用', dependsOn: [holder.id] })
+  assert.deepEqual(decideDispatchGrant({ db, taskId: serial.id, directory: 'C:/ws' }), { ok: true })
   db.close()
 })
 
@@ -195,7 +172,7 @@ test('decideDispatchGrant：内存 hold 参与判定（delivered 追问挂起期
   db.close()
 })
 
-test('decideCreate：hold 并列视图不误拦（C:\\a\\b + C:\\a\\c 并行时 C:\\a\\d 仍可建）', async () => {
+test('decideCreate：hold 并列视图不误拦；判定只认默认 hold 实例，隔离实例不参与', async () => {
   __resetHolds()
   const db = await openLedger(tempDir())
   acquireWriteHold({ taskId: 't-held', ownerToken: 'tool:a', targetDir: 'C:/a/b' })
@@ -204,12 +181,6 @@ test('decideCreate：hold 并列视图不误拦（C:\\a\\b + C:\\a\\c 并行时 
   assert.equal(decideCreate({ db, target: 'C:/a/b' }).action, 'reject')
   assert.equal(decideCreate({ db, target: 'C:/a/c' }).action, 'reject')
   __resetHolds()
-  db.close()
-})
-
-test('decideCreate：判定只认默认 hold 实例，隔离实例不参与（生产路径不变）', async () => {
-  __resetHolds()
-  const db = await openLedger(tempDir())
   const isolated = createWriteHolds()
   isolated.acquire({ taskId: 't-iso', ownerToken: 'tool:a', targetDir: 'C:/iso' })
   assert.equal(decideCreate({ db, target: 'C:/iso' }).action, 'pass', '隔离实例的 hold 不拦真实派发')

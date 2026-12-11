@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, getSetting, setSetting } from '../../src/ledger.ts'
-import { ensureDigest, DIGEST_SCHEDULE_KEY, DIGEST_SPEC_KEY } from '../../src/digest.ts'
+import { openLedger, getSetting, setSetting } from '../../packages/runtime/src/ledger.ts'
+import { ensureDigest, DIGEST_SCHEDULE_KEY, DIGEST_SPEC_KEY } from '../../packages/runtime/src/digest.ts'
 import { tempDir } from '../helpers.ts'
 
 /** 一次 create 的入参（schedule 服务按契约收宽，这里按用到的字段显式收窄便于断言）。 */
@@ -11,13 +11,9 @@ interface ScheduleRequest {
   timing?: { kind?: string; daily?: { time?: string; time_zone?: string } }
 }
 
-interface ScheduleEntry {
-  id: string
-  status: string
-  target?: ScheduleRequest['target']
-  timing?: ScheduleRequest['timing']
-  title?: string
-}
+interface ScheduleEntry { id: string; status: string; target?: ScheduleRequest['target']; timing?: ScheduleRequest['timing']; title?: string }
+
+const CONFIG = { digestAt: '09:00', digestTimeZone: 'Asia/Shanghai' }
 
 function fakeSchedule() {
   const entries = new Map<string, ScheduleEntry>()
@@ -25,21 +21,16 @@ function fakeSchedule() {
   const editCalls: Array<{ id: string; action: string }> = []
   let next = 0
   return {
-    entries,
-    createCalls,
-    editCalls,
+    entries, createCalls, editCalls,
     async create(request: Record<string, unknown>, actorSessionId?: string) {
-      next += 1
-      const id = `sch-${next}`
       const req = request as ScheduleRequest
+      const id = `sch-${++next}`
       const entry: ScheduleEntry = { id, status: 'active', target: req.target, timing: req.timing, title: req.title }
       entries.set(id, entry)
       createCalls.push({ request: req, actor: actorSessionId })
       return entry
     },
-    async view({ id }: { id: string }) {
-      return entries.get(id) ?? { id, code: 'schedule_not_found' }
-    },
+    view: ({ id }: { id: string }) => entries.get(id) ?? { id, code: 'schedule_not_found' },
     async edit({ id, action }: { id: string; action: string }) {
       editCalls.push({ id, action })
       entries.delete(id)
@@ -53,7 +44,6 @@ test('digestAt 未配置：不创建，且清掉已有 schedule', async () => {
   const schedule = fakeSchedule()
   schedule.entries.set('old', { id: 'old', status: 'active', target: { kind: 'session', sessionId: 's-1' } })
   setSetting(db, DIGEST_SCHEDULE_KEY, 'old')
-  setSetting(db, DIGEST_SPEC_KEY, 'old-spec')
   const first = await ensureDigest({ schedule, db, mainSessionId: 's-1', config: { digestAt: '' } })
   assert.equal(first.ok, false)
   assert.equal(first.reason, 'disabled')
@@ -65,7 +55,7 @@ test('digestAt 未配置：不创建，且清掉已有 schedule', async () => {
 test('配置 digestAt：创建一条 daily schedule，重复调用复用', async () => {
   const db = await openLedger(tempDir())
   const schedule = fakeSchedule()
-  const config = { digestAt: '09:00', digestTimeZone: 'Asia/Shanghai' }
+  const config = CONFIG
   const first = await ensureDigest({ schedule, db, mainSessionId: 's-1', config })
   assert.equal(first.ok, true)
   assert.equal(first.created, true)
@@ -78,20 +68,12 @@ test('配置 digestAt：创建一条 daily schedule，重复调用复用', async
   assert.equal(create.actor, 's-1')
   assert.equal(getSetting(db, DIGEST_SCHEDULE_KEY), 'sch-1')
   assert.match(getSetting(db, DIGEST_SPEC_KEY) ?? '', /s-1\|09:00\|Asia\/Shanghai/)
-
   const second = await ensureDigest({ schedule, db, mainSessionId: 's-1', config })
   assert.equal(second.ok, true)
   assert.equal(second.created, false)
   assert.equal(second.id, 'sch-1')
   assert.equal(schedule.createCalls.length, 1)
-  db.close()
-})
-
-test('主会话变化：删除旧 schedule，为目标重建', async () => {
-  const db = await openLedger(tempDir())
-  const schedule = fakeSchedule()
-  const config = { digestAt: '09:00', digestTimeZone: 'Asia/Shanghai' }
-  await ensureDigest({ schedule, db, mainSessionId: 's-1', config })
+  // 主会话变化：删除旧 schedule，为目标重建。
   const next = await ensureDigest({ schedule, db, mainSessionId: 's-2', config })
   assert.equal(next.ok, true)
   assert.equal(next.created, true)

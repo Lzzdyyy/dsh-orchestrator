@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
 import {
   GOAL_CAPABILITY_METHODS, createGoalBridge, goalStateOf, missingGoalMethods, normalizeGoalRounds, objectiveForMessage,
-} from '../../src/goal.ts'
-import type { AgentLike, GoalBridge, GoalBridgeOptions, GoalRef, GoalView } from '../../src/goal.ts'
+} from '../../packages/runtime/src/goal.ts'
+import type { AgentLike, GoalBridge, GoalBridgeOptions, GoalRef, GoalView } from '../../packages/runtime/src/goal.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
@@ -20,26 +20,15 @@ const recordOf = (value: unknown): Record<string, unknown> => {
   assert.ok(value !== null && value !== undefined, '期望 goal 状态存在')
   return value as Record<string, unknown>
 }
-
 const revisionOf = (value: unknown): number => typeof value === 'number' ? value : 0
-
-interface GoalCreateRequest {
-  objective: string
-  maxGoalRounds?: number
-}
-
-interface GoalEditRequest {
-  objective?: string
-  maxGoalRounds?: number
-}
 
 interface FakeGoals {
   calls: Call[]
   state: { view: GoalView | undefined }
   get(agent: AgentLike): GoalView | undefined
-  create(agent: AgentLike, request: GoalCreateRequest): GoalView
+  create(agent: AgentLike, request: { objective: string; maxGoalRounds?: number }): GoalView
   disarm(agent: AgentLike): GoalView
-  edit(agent: AgentLike, ref: GoalRef, request: GoalEditRequest): GoalView
+  edit(agent: AgentLike, ref: GoalRef, request: { objective?: string; maxGoalRounds?: number }): GoalView
   complete(agent: AgentLike, ref: GoalRef): GoalView
   clear(agent: AgentLike, ref: GoalRef): { id: unknown; revision: number }
 }
@@ -52,7 +41,7 @@ function fakeGoals(): FakeGoals {
     if (state.view === undefined) throw new Error('goal 尚未创建')
     return state.view
   }
-  const goals: FakeGoals = {
+  return {
     calls,
     state,
     get(agent) {
@@ -60,7 +49,6 @@ function fakeGoals(): FakeGoals {
       return state.view
     },
     create(agent, request) {
-      // P2-2：goalRounds>0 时桥会带 maxGoalRounds；记下来断言「续跑委托宿主 driver」。
       calls.push(['create', agent.id, request.objective, request.maxGoalRounds ?? null])
       state.view = {
         id: 'goal-1', revision: 1, objective: request.objective, phase: 'active',
@@ -95,20 +83,9 @@ function fakeGoals(): FakeGoals {
       return { id: ref.id, revision: revisionOf(ref.revision) + 1 }
     },
   }
-  return goals
 }
 
-interface FakeAgent {
-  id: string
-}
-
-interface FakeAgents {
-  live: Map<string, FakeAgent>
-  get(id: string): FakeAgent | undefined
-  add(id: string): FakeAgent
-}
-
-function fakeAgents(initial: string[] = []): FakeAgents {
+function fakeAgents(initial: string[] = []) {
   const live = new Map(initial.map(id => [id, { id }]))
   return {
     live,
@@ -120,6 +97,7 @@ function fakeAgents(initial: string[] = []): FakeAgents {
     },
   }
 }
+type FakeAgents = ReturnType<typeof fakeAgents>
 
 interface SetupOptions {
   goals?: unknown
@@ -157,8 +135,7 @@ async function setup({
 test('能力探测：缺方法即视为不可用（服务缺失返回全部）', () => {
   assert.deepEqual(missingGoalMethods(undefined), GOAL_CAPABILITY_METHODS)
   assert.deepEqual(missingGoalMethods({ get() {}, create() {}, disarm() {}, edit() {}, complete() {} }), ['clear'])
-  const goals = fakeGoals()
-  assert.deepEqual(missingGoalMethods(goals), [])
+  assert.deepEqual(missingGoalMethods(fakeGoals()), [])
 })
 
 test('objectiveForMessage：把续派消息并成「最新指示」，重复消息文本稳定', () => {
@@ -171,44 +148,31 @@ test('objectiveForMessage：把续派消息并成「最新指示」，重复消�
   assert.equal(long.endsWith('…'), true)
 })
 
-test('attach：create 后立刻 disarm（顺序固定），并把只读镜像写进台账', async () => {
-  const { db, task, bridge, goals } = await setup()
-  const state = recordOf(await bridge.attach(task.id, 's-1', '完成目标'))
-  assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'create', 'disarm'])
-  // goalRounds=0（默认）：create 不带 maxGoalRounds —— 与 P2-2 之前逐字一致。
-  assert.equal(goals.calls[1][3], null)
-  assert.equal(state.phase, 'active')
-  assert.equal(state.activation, 'disarmed')
-  const stored = recordOf(getTask(db, task.id).goal_state)
-  assert.equal(stored.phase, 'active')
-  assert.equal(stored.activation, 'disarmed')
-  assert.equal(stored.objective, '完成目标')
-  db.close()
-})
-
-test('P2-2 normalizeGoalRounds：只认 0–50 的整数，其余返回 undefined（不静默降级成 0）', () => {
-  assert.equal(normalizeGoalRounds(undefined), 0)
-  assert.equal(normalizeGoalRounds(null), 0)
-  assert.equal(normalizeGoalRounds(0), 0)
-  assert.equal(normalizeGoalRounds(1), 1)
-  assert.equal(normalizeGoalRounds(50), 50)
-  for (const bad of [-1, 51, 1.5, '3', Number.NaN, Infinity, {}, []]) {
-    assert.equal(normalizeGoalRounds(bad), undefined, `${JSON.stringify(bad)} 应被拒绝`)
+test('attach：create 后按 goalRounds 决定 disarm 或保持 armed，并把只读镜像写进台账', async () => {
+  const cases = [
+    // goalRounds=0（默认）：create 不带 maxGoalRounds —— 与 P2-2 之前逐字一致。
+    { goalRounds: undefined, expectedCalls: ['get', 'create', 'disarm'], activation: 'disarmed', maxGoalRounds: null },
+    // goalRounds>0：不 disarm（arm 着才轮得到 dsh-goal-round-driver），create 入参 maxGoalRounds。
+    { goalRounds: 3, expectedCalls: ['get', 'create'], activation: 'armed', maxGoalRounds: 3 },
+  ] as const
+  for (const { goalRounds, expectedCalls, activation, maxGoalRounds } of cases) {
+    const { db, task, bridge, goals } = await setup(goalRounds === undefined ? {} : { goalRounds })
+    const state = recordOf(await bridge.attach(task.id, 's-1', '完成目标'))
+    assert.deepEqual(goals.calls.map(call => call[0]), expectedCalls)
+    assert.equal(goals.calls[1][3], maxGoalRounds)
+    assert.deepEqual([state.phase, state.activation], ['active', activation])
+    const stored = recordOf(getTask(db, task.id).goal_state)
+    if (activation === 'armed') assert.deepEqual([stored.activation, stored.maxGoalRounds], ['armed', 3])
+    else assert.deepEqual([stored.phase, stored.activation, stored.objective], ['active', 'disarmed', '完成目标'])
+    db.close()
   }
 })
 
-test('P2-2 attach：goalRounds=3 时 create 带 maxGoalRounds 并保持 armed（续跑交给宿主 driver）', async () => {
-  const { db, task, bridge, goals } = await setup({ goalRounds: 3 })
-  const state = recordOf(await bridge.attach(task.id, 's-1', '完成目标'))
-  // 关键断言：不 disarm（arm 着才轮得到 dsh-goal-round-driver），create 入参 maxGoalRounds=3。
-  assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'create'])
-  assert.equal(goals.calls[1][3], 3)
-  assert.equal(state.activation, 'armed')
-  assert.equal(state.maxGoalRounds, 3)
-  const stored = recordOf(getTask(db, task.id).goal_state)
-  assert.equal(stored.activation, 'armed')
-  assert.equal(stored.maxGoalRounds, 3)
-  db.close()
+test('P2-2 normalizeGoalRounds：只认 0–50 的整数，其余返回 undefined（不静默降级成 0）', () => {
+  assert.deepEqual([undefined, null, 0, 1, 50].map(normalizeGoalRounds), [0, 0, 0, 1, 50])
+  for (const bad of [-1, 51, 1.5, '3', Number.NaN, Infinity, {}, []]) {
+    assert.equal(normalizeGoalRounds(bad), undefined, `${JSON.stringify(bad)} 应被拒绝`)
+  }
 })
 
 test('P2-2 attach：goalRounds>0 但平台只给 disarmed → 记 goal.degraded，不假装续跑', async () => {
@@ -221,8 +185,7 @@ test('P2-2 attach：goalRounds>0 但平台只给 disarmed → 记 goal.degraded�
   assert.equal(state.activation, 'disarmed')
   const degraded = events.find(([event]) => event === 'goal.degraded')
   assert.ok(degraded !== undefined, '缺 armed 时必须留一条降级事件')
-  assert.equal(recordOf(degraded[1].detail).reason, 'not-armed')
-  assert.equal(recordOf(degraded[1].detail).goalRounds, 4)
+  assert.deepEqual([recordOf(degraded[1].detail).reason, recordOf(degraded[1].detail).goalRounds], ['not-armed', 4])
   // 平台没 arm ≠ 插件注入消息：台账镜像如实写 disarmed，task_status 会显示「不自动续轮」。
   assert.equal(recordOf(getTask(db, task.id).goal_state).activation, 'disarmed')
   db.close()
@@ -239,7 +202,6 @@ test('P2-2 update：goalRounds>0 保留 armed 并同步 maxGoalRounds；goalRoun
   assert.equal(armed.activation, 'armed')
   assert.match(String(armed.objective), /换方向/)
   rounds.db.close()
-
   const plain = await setup()
   await plain.bridge.attach(plain.task.id, 's-1', '原目标')
   plain.goals.state.view = { ...(plain.goals.state.view ?? {}), activation: 'armed' }
@@ -258,9 +220,9 @@ test('attach：目标已存在时只 edit（文本变化）+ 保持 disarmed，�
   }
   await bridge.attach(task.id, 's-1', '新目标')
   assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'edit', 'disarm'])
-  assert.equal(recordOf(goals.state.view).objective, '新目标')
-  assert.equal(recordOf(goals.state.view).activation, 'disarmed')
-  assert.equal(agents.live.size, 1)
+  assert.deepEqual([
+    recordOf(goals.state.view).objective, recordOf(goals.state.view).activation, agents.live.size,
+  ], ['新目标', 'disarmed', 1])
   db.close()
 })
 
@@ -282,9 +244,12 @@ test('attach：子 agent 晚于派发出现时等 agent/created，再 create+dis
   db.close()
 })
 
-test('update：目标文本变了才 edit；同一文本只确保 disarmed', async () => {
+test('update：目标缺失时补 create+disarm；目标文本变了才 edit，同一文本只确保 disarmed', async () => {
   const { db, task, bridge, goals } = await setup()
-  await bridge.attach(task.id, 's-1', '原目标')
+  // 能力晚挂载/旧任务：目标缺失时补建。
+  const created = recordOf(await bridge.update(task.id, 's-1', '原目标'))
+  assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'create', 'disarm'])
+  assert.deepEqual([created.phase, recordOf(getTask(db, task.id).goal_state).activation], ['active', 'disarmed'])
   // 模拟外部把 goal 重新 arm（例如宿主 /goal resume）：桥必须把它压回 disarmed。
   goals.state.view = { ...(goals.state.view ?? {}), activation: 'armed' }
   goals.calls.length = 0
@@ -299,31 +264,17 @@ test('update：目标文本变了才 edit；同一文本只确保 disarmed', asy
   db.close()
 })
 
-test('update：目标缺失时补 create+disarm（能力晚挂载/旧任务）', async () => {
-  const { db, task, bridge, goals } = await setup()
-  const state = recordOf(await bridge.update(task.id, 's-1', '补建目标'))
-  assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'create', 'disarm'])
-  assert.equal(state.phase, 'active')
-  assert.equal(recordOf(getTask(db, task.id).goal_state).activation, 'disarmed')
-  db.close()
-})
-
-test('complete：done 收敛为 complete；已 complete 不重复调用', async () => {
-  const { db, task, bridge, goals } = await setup()
+test('complete/clear：done 收敛为 complete、stop/retry 收敛为 cleared；各自幂等，孤儿直接收口镜像', async () => {
+  const { db, task, bridge, goals, agents } = await setup()
   await bridge.attach(task.id, 's-1', '完成目标')
   goals.calls.length = 0
   await bridge.complete(task.id, 's-1')
   assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'complete'])
   assert.equal(recordOf(getTask(db, task.id).goal_state).phase, 'complete')
+  // 已 complete 不重复调用平台。
   goals.calls.length = 0
   await bridge.complete(task.id, 's-1')
   assert.deepEqual(goals.calls.map(call => call[0]), ['get'])
-  db.close()
-})
-
-test('clear：stop/retry/orphaned 收敛为 cleared；无 live agent 时只收口台账镜像', async () => {
-  const { db, task, bridge, goals, agents } = await setup()
-  await bridge.attach(task.id, 's-1', '完成目标')
   goals.calls.length = 0
   await bridge.clear(task.id, 's-1')
   assert.deepEqual(goals.calls.map(call => call[0]), ['get', 'clear'])
@@ -337,47 +288,27 @@ test('clear：stop/retry/orphaned 收敛为 cleared；无 live agent 时只收�
   db.close()
 })
 
-test('能力缺失：所有钩子静默 no-op（不抛、不写镜像、不 warn）', async () => {
-  const warnings: string[] = []
-  const goals = {} // 没有 GoalService
-  const { db, task, bridge } = await setup({ goals, onWarn: message => warnings.push(message) })
-  assert.equal(bridge.available(), false)
-  assert.equal(await bridge.attach(task.id, 's-1', '目标'), undefined)
-  assert.equal(await bridge.update(task.id, 's-1', '目标2'), undefined)
-  assert.equal(await bridge.complete(task.id, 's-1'), undefined)
-  assert.equal(await bridge.clear(task.id, 's-1'), undefined)
-  assert.equal(getTask(db, task.id).goal_state, null)
-  assert.deepEqual(warnings, [])
-  db.close()
-})
-
-test('服务访问器本身抛错（cordis 未 inject 读属性 / host.goals() 抛）：同样整段降级、不崩', async () => {
-  const warnings: string[] = []
-  const { db, task, bridge } = await setup({
-    goalsAccessor: () => { throw new Error('cannot get property "goals" without inject') },
-    onWarn: message => warnings.push(message),
-  })
-  assert.equal(bridge.available(), false)
-  assert.equal(bridge.missing().length, GOAL_CAPABILITY_METHODS.length)
-  assert.equal(await bridge.attach(task.id, 's-1', '目标'), undefined)
-  assert.equal(await bridge.update(task.id, 's-1', '目标2'), undefined)
-  assert.equal(await bridge.complete(task.id, 's-1'), undefined)
-  assert.equal(await bridge.clear(task.id, 's-1'), undefined)
-  assert.equal(bridge.stateOf(task.id, 's-1'), null)
-  assert.equal(getTask(db, task.id).goal_state, null)
-  assert.deepEqual(warnings, [], '能力缺失不打扰用户')
-  db.close()
-})
-
-test('服务访问器返回 undefined（宿主没注册 goals）：与缺方法同口径降级', async () => {
-  const warnings: string[] = []
-  const { db, task, bridge } = await setup({ goalsAccessor: () => undefined, onWarn: message => warnings.push(message) })
-  assert.equal(bridge.available(), false)
-  assert.deepEqual(bridge.missing(), GOAL_CAPABILITY_METHODS)
-  assert.equal(await bridge.attach(task.id, 's-1', '目标'), undefined)
-  assert.equal(getTask(db, task.id).goal_state, null)
-  assert.deepEqual(warnings, [])
-  db.close()
+test('能力缺失/访问器异常：所有钩子静默降级（不抛、不写镜像、不 warn）', async () => {
+  const cases: Array<[string, Omit<SetupOptions, 'onWarn'>, 'missing-all' | 'missing-deep']> = [
+    ['没有 GoalService', { goals: {} }, 'missing-deep'],
+    ['访问器本身抛错', { goalsAccessor: () => { throw new Error('cannot get property "goals" without inject') } }, 'missing-deep'],
+    ['访问器返回 undefined（宿主没注册 goals）', { goalsAccessor: () => undefined }, 'missing-all'],
+  ]
+  for (const [label, options, mode] of cases) {
+    const warnings: string[] = []
+    const { db, task, bridge } = await setup({ ...options, onWarn: message => warnings.push(message) })
+    assert.equal(bridge.available(), false, label)
+    if (mode === 'missing-all') assert.deepEqual(bridge.missing(), GOAL_CAPABILITY_METHODS, label)
+    else assert.equal(bridge.missing().length, GOAL_CAPABILITY_METHODS.length, label)
+    assert.equal(await bridge.attach(task.id, 's-1', '目标'), undefined, label)
+    assert.equal(await bridge.update(task.id, 's-1', '目标2'), undefined, label)
+    assert.equal(await bridge.complete(task.id, 's-1'), undefined, label)
+    assert.equal(await bridge.clear(task.id, 's-1'), undefined, label)
+    if (mode === 'missing-deep') assert.equal(bridge.stateOf(task.id, 's-1'), null, label)
+    assert.equal(getTask(db, task.id).goal_state, null, label)
+    assert.deepEqual(warnings, [], `${label}：能力缺失不打扰用户`)
+    db.close()
+  }
 })
 
 test('平台调用抛错：不冒泡，同类错误只 warn 一次', async () => {
@@ -397,7 +328,7 @@ test('平台调用抛错：不冒泡，同类错误只 warn 一次', async () =>
   db.close()
 })
 
-test('stateOf：live 视图优先；无 live 时读台账镜像', async () => {
+test('stateOf / goalStateOf / 台账镜像：live 优先、无 live 读镜像、字段裁剪、坏 JSON 按无镜像', async () => {
   const { db, task, bridge, goals, agents } = await setup()
   await bridge.attach(task.id, 's-1', '目标')
   assert.equal(recordOf(bridge.stateOf(task.id, 's-1')).objective, '目标')
@@ -406,26 +337,19 @@ test('stateOf：live 视图优先；无 live 时读台账镜像', async () => {
   goals.state.view = undefined
   agents.live.set('s-1', { id: 's-1' })
   assert.equal(recordOf(bridge.stateOf(task.id, 's-1')).phase, 'active')
-  db.close()
-})
-
-test('goalStateOf：字段裁剪且不携带内部结构', () => {
-  const state = goalStateOf({
+  // goalStateOf 字段裁剪，不携带内部结构。
+  assert.deepEqual(goalStateOf({
     id: 'goal-1', revision: 2, objective: 'o', phase: 'active', activation: 'disarmed',
     roundsStarted: 1, maxGoalRounds: 256, updatedAt: 3, createdAt: 1, secret: 'x',
-  })
-  assert.deepEqual(state, {
+  }), {
     id: 'goal-1', revision: 2, objective: 'o', phase: 'active', activation: 'disarmed',
     roundsStarted: 1, maxGoalRounds: 256, updatedAt: 3,
   })
-})
-
-test('setTaskGoalState：坏 JSON 在读取时按无镜像处理', async () => {
-  const db = await openLedger(tempDir())
-  const task = createTask(db, { brief: sampleBrief(), coordinatorSession: 'c-1' })
-  db.prepare('UPDATE tasks SET goal_state_json = ? WHERE id = ?').run('{bad', task.id)
-  assert.equal(getTask(db, task.id).goal_state, null)
-  setTaskGoalState(db, task.id, { phase: 'active' })
-  assert.equal(recordOf(getTask(db, task.id).goal_state).phase, 'active')
+  // 坏 JSON 在读取时按无镜像处理。
+  const broken = createTask(db, { brief: sampleBrief(), coordinatorSession: 'c-1' })
+  db.prepare('UPDATE tasks SET goal_state_json = ? WHERE id = ?').run('{bad', broken.id)
+  assert.equal(getTask(db, broken.id).goal_state, null)
+  setTaskGoalState(db, broken.id, { phase: 'active' })
+  assert.equal(recordOf(getTask(db, broken.id).goal_state).phase, 'active')
   db.close()
 })

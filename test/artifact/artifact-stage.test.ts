@@ -4,25 +4,25 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
-import { collectArtifactStage, inspectGit } from '../../src/artifact/stage.ts'
-import type { GitRunner, GitRunResult } from '../../src/worktree/service.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { collectArtifactStage, inspectGit } from '../../packages/runtime/src/artifact/stage.ts'
+import type { GitRunner, GitRunResult } from '../../packages/runtime/src/worktree/service.ts'
 import { tempDir, sampleBrief, linkDirectory, canCreateDirectoryLink, DIRECTORY_LINK_SKIP_REASON } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!
 const getTask = (db: DatabaseSync, id: string): Task => getTaskUnchecked(db, id)!
 
-const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
-  assert.ok(value, message)
-  return value
-}
+const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
 
 /** git 命令结果的统一默认值（用例只覆盖关心的字段）。 */
 const gitResult = (overrides: Partial<GitRunResult> = {}): GitRunResult => ({
   ok: false, stdout: '', stderr: '', exitCode: 0, spawnError: null, killed: false, ...overrides,
 })
+
+/** 非 Git 工作目录的探测结果。 */
+const nonGit: GitRunner = async () => gitResult({ stderr: 'not a git repository' })
 
 test('历史摘要不能替代本轮摘要，显式交付截断记录为不完整', async () => {
   const cwd = tempDir()
@@ -32,7 +32,7 @@ test('历史摘要不能替代本轮摘要，显式交付截断记录为不完�
   const input = {
     db, task, cwd, session: { id: 'child', events: [{ type: 'workspace/changes', seq: 1 }, { type: 'workspace/changes', seq: 2 }] },
     workspaceChanges: { summary: (_id: string | undefined, seq: number) => seq === 1 ? { cwd, files: [{ path: 'old.txt' }] } : undefined },
-    run: async () => gitResult({ stderr: 'not a git repository' }),
+    run: nonGit,
   }
   const missing = await collectArtifactStage({ ...input, key: 'missing-current', eventSeq: 2 })
   assert.equal(missing.complete, false)
@@ -47,24 +47,48 @@ test('历史摘要不能替代本轮摘要，显式交付截断记录为不完�
   db.close()
 })
 
-test('非 Git 快照保持相对路径、拒绝逃逸，源文件后续改变不影响副本', async () => {
+test('非 Git / unknown 分支：路径与副本语义、replay 幂等，清单损坏明确报错且不做 git 视野核验', async () => {
   const cwd = tempDir()
   mkdirSync(join(cwd, 'nested'))
   writeFileSync(join(cwd, 'a.txt'), 'a')
   writeFileSync(join(cwd, 'nested/a.txt'), 'b')
   const db = await openLedger(tempDir())
   const task = createTask(db, { brief: sampleBrief(), targetDir: cwd, artifactRoot: tempDir() })
-  const git: GitRunner = async () => gitResult({ stderr: 'not a git repository' })
-  const stage = await collectArtifactStage({ db, task, cwd, changedFiles: ['a.txt', 'nested/a.txt', '../outside'], key: 'final-0', run: git })
+  const stage = await collectArtifactStage({ db, task, cwd, changedFiles: ['a.txt', 'nested/a.txt', '../outside'], key: 'final-0', run: nonGit })
   assert.equal(stage.mode, 'non-git')
   assert.equal(stage.complete, false)
   assert.equal(stage.files.filter(f => f.status === 'saved').length, 2)
   assert.equal(foundOf(stage.files.find(f => f.source.endsWith('outside'))).status, 'rejected')
   writeFileSync(join(cwd, 'a.txt'), 'next task')
   assert.equal(readFileSync(stage.files[0].path ?? '', 'utf8'), 'a')
-  const replay = await collectArtifactStage({ db, task, cwd, changedFiles: [], key: 'final-0', run: git })
+  const replay = await collectArtifactStage({ db, task, cwd, changedFiles: [], key: 'final-0', run: nonGit })
   assert.equal(replay.path, stage.path)
   assert.equal(getTask(db, task.id).artifacts.some(a => a.path === stage.path), true)
+  // 非 Git 与 unknown 分支不调用 git 视野核验，也不写 excluded 字段。
+  const nonGitCalls: string[][] = []
+  const unchanged = await collectArtifactStage({
+    db, task, cwd, changedFiles: ['a.txt'], key: 'non-git-unchanged',
+    run: async args => { nonGitCalls.push(args); return gitResult({ stderr: 'not a git repository' }) },
+  })
+  assert.equal(unchanged.mode, 'non-git')
+  assert.equal(unchanged.files[0].status, 'saved')
+  assert.equal(nonGitCalls.some(args => args[0] === 'ls-files' || args.includes('--ignored')), false)
+  assert.equal('excluded' in unchanged, false)
+  assert.equal('ignoreProbe' in unchanged.git, false)
+  const unknownCalls: string[][] = []
+  const unknown = await collectArtifactStage({
+    db, task, cwd, changedFiles: ['a.txt'], key: 'unknown-unchanged',
+    run: async args => { unknownCalls.push(args); return gitResult({ spawnError: 'ENOENT' }) },
+  })
+  assert.equal(unknown.mode, 'unknown')
+  assert.equal(unknown.files[0].status, 'unknown')
+  assert.equal(unknownCalls.some(args => args[0] === 'ls-files'), false)
+  assert.equal('excluded' in unknown, false)
+  // 清单损坏时 replay 明确报错，不把坏快照写进台账（坏 JSON 与形状不符都拒绝）。
+  writeFileSync(stage.path, '{bad')
+  await assert.rejects(collectArtifactStage({ db, task, cwd, changedFiles: [], key: 'final-0', run: nonGit }), /invalid-stage-manifest/)
+  writeFileSync(stage.path, JSON.stringify({ title: '缺 path/artifacts' }))
+  await assert.rejects(collectArtifactStage({ db, task, cwd, changedFiles: [], key: 'final-0', run: nonGit }), /invalid-stage-manifest/)
   db.close()
 })
 
@@ -81,10 +105,7 @@ test('显式文件超过面板容量仍全部保存到清单，软链接和目�
   writeFileSync(join(outside, 'secret'), 'secret')
   linkDirectory(outside, join(cwd, 'link'))
   mkdirSync(join(cwd, 'directory'))
-  const stage = await collectArtifactStage({
-    db, task, cwd, key: 'many', changedFiles: [...files, 'link/secret', 'directory'],
-    run: async () => gitResult({ stderr: 'not a git repository' }),
-  })
+  const stage = await collectArtifactStage({ db, task, cwd, key: 'many', changedFiles: [...files, 'link/secret', 'directory'], run: nonGit })
   assert.equal(stage.files.filter(f => f.status === 'saved').length, 60)
   assert.equal(stage.files.filter(f => f.status === 'rejected').length, 2)
   assert.equal(getTask(db, task.id).artifacts.length, 50)
@@ -93,26 +114,19 @@ test('显式文件超过面板容量仍全部保存到清单，软链接和目�
   db.close()
 })
 
-test('Git 状态核验失败不能显示阶段收集完整', async () => {
-  const cwd = tempDir()
-  const db = await openLedger(tempDir())
-  const task = createTask(db, { brief: sampleBrief(), artifactRoot: tempDir(), targetDir: cwd })
-  const run: GitRunner = async args => args[0] === 'status'
-    ? gitResult({ stderr: 'permission denied' })
-    : gitResult({ ok: true, stdout: args.includes('--show-toplevel') ? cwd : 'head' })
-  assert.equal((await inspectGit(cwd, run)).unarchived, true)
-  const stage = await collectArtifactStage({ db, task, cwd, key: 'failed-status', run })
-  assert.equal(stage.mode, 'git')
-  assert.equal(stage.complete, false)
-  db.close()
-})
-
-test('Git 工作代码不复制，显式文档仍保存，探测失败不是非 Git', async () => {
+test('Git 分支：status 失败不显示完整；工作代码不复制、显式文档保存、探测失败不是非 Git', async () => {
   const cwd = tempDir()
   writeFileSync(join(cwd, 'code.js'), 'code')
   writeFileSync(join(cwd, 'report.md'), 'report')
   const db = await openLedger(tempDir())
   const task = createTask(db, { brief: sampleBrief(), targetDir: cwd, artifactRoot: tempDir() })
+  const denyStatus: GitRunner = async args => args[0] === 'status'
+    ? gitResult({ stderr: 'permission denied' })
+    : gitResult({ ok: true, stdout: args.includes('--show-toplevel') ? cwd : 'head' })
+  assert.equal((await inspectGit(cwd, denyStatus)).unarchived, true)
+  const failed = await collectArtifactStage({ db, task, cwd, key: 'failed-status', run: denyStatus })
+  assert.equal(failed.mode, 'git')
+  assert.equal(failed.complete, false)
   const git: GitRunner = async args => gitResult({
     ok: true,
     stdout: args[0] === 'status' ? '?? code.js\0' : args[0] === 'ls-files' ? 'code.js\0' : args.includes('--show-toplevel') ? cwd : 'head',
@@ -180,33 +194,6 @@ test('Git 模式只记录 tracked 与未跟踪未忽略的路径，ignored/.git 
   assert.equal(JSON.stringify(manifest.files).includes('node_modules'), false)
   assert.equal(manifest.excluded.length, 3)
   assert.deepEqual(manifest.excluded.map((item: { reason: string }) => item.reason), ['ignored', 'inside-git-dir', 'outside-repo'])
-  db.close()
-})
-
-test('非 Git 与 unknown 分支不调用 git 视野核验，也不写 excluded 字段', async () => {
-  const cwd = tempDir()
-  writeFileSync(join(cwd, 'a.txt'), 'a')
-  const db = await openLedger(tempDir())
-  const task = createTask(db, { brief: sampleBrief(), targetDir: cwd, artifactRoot: tempDir() })
-  const nonGitCalls: string[][] = []
-  const nonGit = await collectArtifactStage({
-    db, task, cwd, changedFiles: ['a.txt'], key: 'non-git-unchanged',
-    run: async args => { nonGitCalls.push(args); return gitResult({ stderr: 'not a git repository' }) },
-  })
-  assert.equal(nonGit.mode, 'non-git')
-  assert.equal(nonGit.files[0].status, 'saved')
-  assert.equal(nonGitCalls.some(args => args[0] === 'ls-files' || args.includes('--ignored')), false)
-  assert.equal('excluded' in nonGit, false)
-  assert.equal('ignoreProbe' in nonGit.git, false)
-  const unknownCalls: string[][] = []
-  const unknown = await collectArtifactStage({
-    db, task, cwd, changedFiles: ['a.txt'], key: 'unknown-unchanged',
-    run: async args => { unknownCalls.push(args); return gitResult({ spawnError: 'ENOENT' }) },
-  })
-  assert.equal(unknown.mode, 'unknown')
-  assert.equal(unknown.files[0].status, 'unknown')
-  assert.equal(unknownCalls.some(args => args[0] === 'ls-files'), false)
-  assert.equal('excluded' in unknown, false)
   db.close()
 })
 

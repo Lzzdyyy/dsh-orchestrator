@@ -61,13 +61,13 @@ export interface SubagentStopReasonMap {
 
 | 关注点 | 落点 |
 | --- | --- |
-| 派发侧事件 | `src/dispatch.js:292`（`subagent.settled`，带 `taskId`/`stopReason`/`output` 摘要）、`src/dispatch.js:303`（`subagent.failed`） |
-| 续派/冷恢复事件 | `index.js:332`（`ctx.on('subagent/end')`，只认 `local === true`） |
-| 映射规则 | `src/settlement.js:10`（`SETTLE_MAP`）、`src/settlement.js:23`（`mapSettle`，含 progress 停顿与未知值兜底） |
-| 状态回写 | `src/settlement.js:54`（`createSettlementReporter`）：只动 `running`，落 `settle` 消息 + 死因 + 通知 + 释放可写根 + 队列补位 |
-| 通知分级 | `src/notify.js:3`（cancelled/orphaned 走 notify 合并窗口） |
+| 派发侧事件 | `src/dispatch/activation.ts:59`（`subagent.settled`，带 `taskId`/`stopReason`/`output` 摘要）、`src/dispatch/activation.ts:76`（`subagent.failed`） |
+| 续派/冷恢复事件 | `index.ts:906`（`ctx.on('subagent/end')`，只认 `local === true`） |
+| 映射规则 | `src/settlement.ts:49`（`SETTLE_MAP`）、`src/settlement.ts:70`（`mapSettle`，含 progress 停顿与未知值兜底） |
+| 状态回写 | `src/settlement.ts:203`（`createSettlementReporter`）：只动 `running`，落 `settle` 消息 + 死因 + 通知 + 释放可写根 + 队列补位 |
+| 通知分级 | `src/notify.ts:96`（cancelled/orphaned 走 notify 合并窗口） |
 
-映射（与 `src/settlement.js` 一致）：
+映射（与 `src/settlement.ts` 一致）：
 
 | stopReason | 台账状态 | 死因（写 `tasks.error`） |
 | --- | --- | --- |

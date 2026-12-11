@@ -8,7 +8,7 @@
 | `coordinatorSession` | — | 显式覆盖协调者名单（覆盖成单个会话）；不配则读 `settings.main_session_ids`（名单，首位是主协调者；缺失时回落 `settings.main_session_id`）。**页面只读**：运维兜底通道，仅手改 profile YAML；填错会让协调者指向不存在的会话 |
 | `spawnProvider` | `spawn` | 本地 fresh 子会话 provider（只支持 `spawn`） |
 | `workerPreset` | `dsh-orchestrator-worker` | 子会话预设；调试可切 `orch-debug`（生成器与说明已移出主包，见 [tools/debug-preset/README.md](../tools/debug-preset/README.md)，不随 npm 包发货） |
-| `roles` | `''` | 专家角色库（JSON 数组字符串）：每项 `{id, name?, responsibility, worker?}`；`worker` 只认 `provider`/`model`/`reasoningEffort`，`task_create.role` 按 id 引用（显式 `worker` 覆盖角色默认路由）；留空 = 只有六个**内置角色** `plan` / `research` / `implement` / `fix` / `refactor` / `review`（同 id 的配置行是覆盖，删除 = 恢复默认，未改动的内置不占配置）。没钉路由的内置角色在 `task_create` 时**动态继承协调者当前 provider/model**，effort 取该角色偏好序列里模型支持的第一个档位。**页面只读**：用侧栏「专家角色」面板维护——保存走 `roles-save` → `roles.js#saveRoles`，校验 id 形状、职责非空、worker 形状，以及 `provider`/`model`/`reasoningEffort` **在宿主模型目录里存在**（角色库是跨会话资产，不看本会话白名单；本会话能不能派由列表的 `dispatchable` 标出，`task_create` 创建期早拒、派发期硬拒）；整表保存按 `roles-snapshot` 下发的 `revision` 做乐观并发校验，不一致返回 409 `ROLES_CONFLICT`；写入后本进程读不回新值时回 `reload-required` 并挡住后续写入（409 `ROLES_RELOAD_REQUIRED`）直到重载插件；手改走 profile YAML。整串解析不出角色（非字符串、JSON 坏、数组为空或全部项非法）→ 按「只有内置角色」运行 + warn 一次；单个角色的 `worker` 形状非法 → 保留职责、只丢默认路由、逐角色 warn 一次（带角色名与原因） |
+| `roles` | `''` | 专家角色库（JSON 数组字符串）：每项 `{id, name?, responsibility, worker?}`；`worker` 只认 `provider`/`model`/`reasoningEffort`，`task_create.role` 按 id 引用（显式 `worker` 覆盖角色默认路由）；留空 = 只有六个**内置角色** `plan` / `research` / `implement` / `fix` / `refactor` / `review`（同 id 的配置行是覆盖，删除 = 恢复默认，未改动的内置不占配置）。没钉路由的内置角色在 `task_create` 时**动态继承协调者当前 provider/model**，effort 取该角色偏好序列里模型支持的第一个档位。**页面只读**：用侧栏「专家角色」面板维护——保存走 `roles-save` → `packages/runtime/src/roles.ts#saveRoles`，校验 id 形状、职责非空、worker 形状，以及 `provider`/`model`/`reasoningEffort` **在宿主模型目录里存在**（角色库是跨会话资产，不看本会话白名单；本会话能不能派由列表的 `dispatchable` 标出，`task_create` 创建期早拒、派发期硬拒）；整表保存按 `roles-snapshot` 下发的 `revision` 做乐观并发校验，不一致返回 409 `ROLES_CONFLICT`；写入后本进程读不回新值时回 `reload-required` 并挡住后续写入（409 `ROLES_RELOAD_REQUIRED`）直到重载插件；手改走 profile YAML。整串解析不出角色（非字符串、JSON 坏、数组为空或全部项非法）→ 按「只有内置角色」运行 + warn 一次；单个角色的 `worker` 形状非法 → 保留职责、只丢默认路由、逐角色 warn 一次（带角色名与原因） |
 | `staleMinutes` | `30` | 多久无动静标陈旧 / 卡住提醒间隔 |
 | `deliveredTimeoutMinutes` | `60` | 「已交付待确认」多久没确认就自动 `done`（1–1440） |
 | `idleWatchdog` | `true` | 空闲看门狗，只告警 |
@@ -34,9 +34,9 @@
 | `capabilityPacksPanel` | `true` | 显示能力包面板（入口 + 包列表）；关掉不影响已注册的预设与会话 |
 | `capabilityPacksAllowOnWeb` | `false` | Desktop-only 默认：Web 下不注册预设、工具返回 `PLATFORM_UNSUPPORTED`；打开后按 Desktop 处理（自担风险） |
 
-字段规格的单一事实源是 [`src/config-fields.ts`](../src/config-fields.ts)，schema 投影在 [`src/config-schema.ts`](../src/config-schema.ts)，页面在 [`client/src/config-form.tsx`](../client/src/config-form.tsx)——三处都只投影 `loadConfig()` 真实存在的键。
+字段规格的单一事实源是 [`packages/kernel/src/config-fields.ts`](../packages/kernel/src/config-fields.ts)，schema 投影在 [`packages/kernel/src/config-schema.ts`](../packages/kernel/src/config-schema.ts)，页面在 [`client/src/config-form.tsx`](../client/src/config-form.tsx)——三处都只投影 `loadConfig()` 真实存在的键。
 
-**出厂预制偏好清单**（`PRESET_PREFERENCES`，[`src/preferences.ts`](../src/preferences.ts)；不是配置项——装好即带，同 id 的用户条目整体覆盖，单条 ≤120 字）：`cli-access-full`（要跑包管理器/写仓库外用户级缓存/`--global` 安装才传 `sandbox:'full'`）、`worktree-build-access-full`（worktree 验收含装依赖/跑测试/跑构建时带 `sandbox:'full'`）、`review-on-evidence`（交付报告自证充分时**默认不派独立复核**，只有自证不足、安全·权限·审批·迁移、同处上轮复核发现过真问题才派）。
+**出厂预制偏好清单**（`PRESET_PREFERENCES`，[`packages/runtime/src/preferences.ts`](../packages/runtime/src/preferences.ts)；不是配置项——装好即带，同 id 的用户条目整体覆盖，单条 ≤120 字）：`cli-access-full`（要跑包管理器/写仓库外用户级缓存/`--global` 安装才传 `sandbox:'full'`）、`worktree-build-access-full`（worktree 验收含装依赖/跑测试/跑构建时带 `sandbox:'full'`）、`review-on-evidence`（交付报告自证充分时**默认不派独立复核**，只有自证不足、安全·权限·审批·迁移、同处上轮复核发现过真问题才派）。
 
 ## 保存与生效
 
@@ -44,8 +44,6 @@
 |---|---|
 | 保存位置 | **当前 profile** 的 `cordis.patch.yml`，不是插件目录 |
 | 生效方式 | **重载插件或重启 DSH 后生效**：保存只把值写进当前 profile 的 `cordis.patch.yml`，运行中的插件不热重载（判定与计时器仍按启动时那份配置；台账在 SQLite 不受影响） |
-| 优先级 | 表单写 profile 层；若 home patch 或命令行 overlay 覆盖同一字段，保存被**拒绝**并提示原因 |
-| 非法值 | 一律**回落默认**，不会让插件起不来（schema 用 `.loose()` 兜底，运行时再由 `loadConfig` 二次归一化） |
 | 可编辑范围 | 除 `coordinatorSession` 外全部可编辑（含 `contextPressureThreshold`）；**`coordinatorSession` 只读**（运维兜底通道，仅在运维场景手改 profile YAML） |
 
 ## 已删除的键

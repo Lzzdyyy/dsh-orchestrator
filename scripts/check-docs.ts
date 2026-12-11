@@ -18,20 +18,20 @@ import type { DatabaseSync } from 'node:sqlite'
 import { dirname, join, resolve } from 'node:path'
 
 import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
-import { loadConfig } from '../src/config.ts'
-import { createTools } from '../src/tools.ts'
+import { loadConfig } from '../packages/surfaces/src/config.ts'
+import { createTools } from '../packages/surfaces/src/tools.ts'
 // P2-3 交接契约 v1：文档里的字段表 / 事件名必须与代码同源（防止「发布即契约」的字段漂移）。
-import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../src/handoff.ts'
+import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../packages/runtime/src/handoff.ts'
 
 /**
- * 文档总行数预算（P2-6 从 2,250 收到 1,800）。
+ * 文档总行数预算（P2-6 从 2,250 收到 1,800；减码重构收尾再收到 1,550）。
  *
- * 为什么再收一次：2,250 是 P1 合并后的上限，实际很快被「每片顺手加几段」吃掉。
- * 1,800 是「用户要看的 + 维护者必须查的」真实体量，再多就该先删重复或下沉到 docs/superpowers/。
+ * 为什么再收：1,800 是「用户要看的 + 维护者必须查的」真实体量；减码重构收尾删掉
+ * 重复段落、过期重构流水与过时说明后，实际基线降到 1,550。再多就该先删重复或下沉到 docs/superpowers/。
  *
- * 2026-12-05：1800 → 1830（R6 配置键 roles 让 CONFIG 表 +1 行 → 基线 1801；余量 29 行给后续小改，不再靠擦边删空行）。
+ * 2026-12-11：1830 → 1550（减码重构收尾，基线见 docs/testing.md §3.3）。
  */
-const DOC_LINE_BUDGET = 1830
+const DOC_LINE_BUDGET = 1550
 
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
 const README_FIRST_SCREEN_LINES = 60

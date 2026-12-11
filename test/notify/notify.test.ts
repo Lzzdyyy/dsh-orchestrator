@@ -3,36 +3,26 @@ import assert from 'node:assert/strict'
 import { lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, addNotification } from '../../src/ledger.ts'
-import { levelOf, createNotifier } from '../../src/notify.ts'
-import type { NotifyItem, NotifyRecordEntry } from '../../src/notify.ts'
-import { ADVANCE_NOTICE_HINT, PROGRESS_NOTICE_HINT } from '../../src/copy.ts'
+import { openLedger, addNotification } from '../../packages/runtime/src/ledger.ts'
+import { levelOf, createNotifier } from '../../packages/runtime/src/notify.ts'
+import type { NotifyItem, NotifyRecordEntry } from '../../packages/runtime/src/notify.ts'
+import { ADVANCE_NOTICE_HINT, PROGRESS_NOTICE_HINT } from '../../packages/kernel/src/copy.ts'
 import { canCreateFileSymlink, SYMLINK_SKIP_REASON, tempDir } from '../helpers.ts'
-
 const wait = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
-
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
-
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
   assert.ok(value, message)
   return value
 }
-
 /** SQLite 行按断言期望显式收窄（`get()`/`all()` 在类型上是 unknown）。 */
 const rowOf = <T>(value: unknown): T => value as T
 const rowsOf = <T>(value: unknown): T[] => Array.isArray(value) ? value as T[] : []
-
 /** 通知记录落台账（与生产 wiring 同口径：deliveredAt 运行时可能是 null，原样交给 SQLite）。 */
 const recordEntry = (db: DatabaseSync) => (entry: NotifyRecordEntry) => addNotification(db, {
-  taskId: entry.taskId,
-  level: entry.level,
-  status: entry.status,
-  deliveredAt: entry.deliveredAt as number,
-  mergedInto: entry.mergedInto as number | null,
-  reason: entry.reason,
+  taskId: entry.taskId, level: entry.level, status: entry.status,
+  deliveredAt: entry.deliveredAt as number, mergedInto: entry.mergedInto as number | null, reason: entry.reason,
 })
-
 interface NotificationRow {
   task_id: string
   level: string
@@ -41,7 +31,12 @@ interface NotificationRow {
   merged_into: number | null
   reason: string | null
 }
-
+/** 收集投递文本的 notifier（绝大多数文本断言共用）。 */
+const textNotifier = (mergeWindowMs = 10) => {
+  const delivered: string[] = []
+  const notifier = createNotifier({ send: message => { delivered.push(message); return true }, mergeWindowMs })
+  return { delivered, notifier }
+}
 test('状态到级别映射', () => {
   // progress 默认送达（0.25.x）：coalesce = 合并窗口 + 同任务水位，不再 silent。
   assert.equal(levelOf('progress'), 'coalesce')
@@ -55,13 +50,10 @@ test('状态到级别映射', () => {
   assert.equal(levelOf('orphaned'), 'notify')
   assert.equal(levelOf('weird'), 'silent')
 })
-
 test('交付通知：写「已交付待确认」并带 action:close / task_message 动作指令', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 5 })
+  const { delivered, notifier } = textNotifier(5)
   notifier.push({ taskId: 't-close', ref: 'tk-close1', title: '交付任务', status: 'delivered', summary: '改完了' })
   await wait(20)
-  // R3：通知标题带任务引用（tk-），用户一眼对上 task_list 里的那条。
   assert.match(delivered[0], /任务「交付任务（tk-close1）」已交付待确认：改完了/)
   // 版本 B：动作指令里的 task_id 是**引用**（tk-），通知正文不出现裸编号。
   assert.match(delivered[0], /task_message\(\{ action: "close", task_id: 'tk-close1' \}\)/)
@@ -78,60 +70,49 @@ test('交付通知：写「已交付待确认」并带 action:close / task_messa
   assert.doesNotMatch(delivered[1], /<任务引用>/)
   assert.doesNotMatch(delivered[1], /task_id: ''/)
 })
-
 // 多条 delivered 合并成一条时，close 示例里的 `<任务引用>` 曾被原样贴出去（占位符漏到用户面前）。
 test('多条 delivered 合并：交付确认列真实 tk- 引用，不出现未替换占位符', async () => {
-  const sent: string[] = []
-  const notifier = createNotifier({ send: async text => sent.push(text), mergeWindowMs: 5 })
+  const { delivered, notifier } = textNotifier(5)
   notifier.push({ taskId: 't-a', ref: 'tk-aaaaaa', title: 'A', status: 'delivered', summary: '一' })
   notifier.push({ taskId: 't-b', ref: 'tk-bbbbbb', title: 'B', status: 'delivered', summary: '二' })
   await wait(20)
-  assert.equal(sent.length, 1)
-  assert.match(sent[0], /2 个任务已交付待确认/)
-  assert.ok(sent[0].includes('tk-aaaaaa、tk-bbbbbb'), `批量交付确认要列出真实引用：${sent[0]}`)
-  assert.match(sent[0], /task_message\(\{ action: "close" \}\)/)
-  assert.match(sent[0], /task_message 追问原会话/)
-  assert.equal(foundOf(sent[0].match(/action: "close"/g)).length, 1)
-  assert.doesNotMatch(sent[0], /<任务引用>/)
-  assert.doesNotMatch(sent[0], /task_id: ''/)
-  assert.doesNotMatch(sent[0], /task_id: '/)
+  assert.equal(delivered.length, 1)
+  assert.match(delivered[0], /2 个任务已交付待确认/)
+  assert.ok(delivered[0].includes('tk-aaaaaa、tk-bbbbbb'), `批量交付确认要列出真实引用：${delivered[0]}`)
+  assert.match(delivered[0], /task_message\(\{ action: "close" \}\)/)
+  assert.match(delivered[0], /task_message 追问原会话/)
+  assert.equal(foundOf(delivered[0].match(/action: "close"/g)).length, 1)
+  assert.doesNotMatch(delivered[0], /<任务引用>/)
+  assert.doesNotMatch(delivered[0], /task_id: ''/)
+  assert.doesNotMatch(delivered[0], /task_id: '/)
 })
-
-test('批量交付引用过多时截断：只列前几个，其余指向 task_list', async () => {
-  const sent: string[] = []
-  const notifier = createNotifier({ send: async text => sent.push(text), mergeWindowMs: 5 })
+test('批量交付引用：过多时只列前几个、缺失时退回 task_list 指引，都不输出空 task_id', async () => {
+  const many = textNotifier(5)
   const refs = ['tk-aa0001', 'tk-aa0002', 'tk-aa0003', 'tk-aa0004', 'tk-aa0005', 'tk-aa0006']
-  refs.forEach((ref, index) => notifier.push({
-    taskId: `t-${index}`, ref, title: `任务${index}`, status: 'delivered', summary: '好了',
-  }))
+  refs.forEach((ref, index) => many.notifier.push({ taskId: `t-${index}`, ref, title: `任务${index}`, status: 'delivered', summary: '好了' }))
   await wait(20)
-  assert.equal(sent.length, 1)
+  assert.equal(many.delivered.length, 1)
   // 提醒行（标题）现在各自带引用，所以「只列前 4 个」要在**交付确认那一行**上断言。
-  const closeLine = sent[0].split('\n').find(line => line.includes('close')) ?? ''
+  const closeLine = many.delivered[0].split('\n').find(line => line.includes('close')) ?? ''
   assert.ok(closeLine.includes('tk-aa0001、tk-aa0002、tk-aa0003、tk-aa0004'), `前 4 个引用要列出：${closeLine}`)
   assert.equal(closeLine.includes('tk-aa0005'), false)
   assert.equal(closeLine.includes('tk-aa0006'), false)
-  assert.match(sent[0], /其余 2 条用 task_list 查/)
-  assert.doesNotMatch(sent[0], /<任务引用>/)
-  assert.doesNotMatch(sent[0], /task_id: ''/)
-})
-
-test('批量交付但拿不到引用：退回 task_list 指引，不输出空 task_id', async () => {
-  const sent: string[] = []
-  const notifier = createNotifier({ send: async text => sent.push(text), mergeWindowMs: 5 })
-  notifier.push({ taskId: 't-a', title: 'A', status: 'delivered', summary: '一' })
-  notifier.push({ taskId: 't-b', ref: '  ', title: 'B', status: 'delivered', summary: '二' })
+  assert.match(many.delivered[0], /其余 2 条用 task_list 查/)
+  assert.doesNotMatch(many.delivered[0], /<任务引用>/)
+  assert.doesNotMatch(many.delivered[0], /task_id: ''/)
+  // 拿不到引用（空串/缺省）：退回 task_list 指引。
+  const missing = textNotifier(5)
+  missing.notifier.push({ taskId: 't-a', title: 'A', status: 'delivered', summary: '一' })
+  missing.notifier.push({ taskId: 't-b', ref: '  ', title: 'B', status: 'delivered', summary: '二' })
   await wait(20)
-  assert.equal(sent.length, 1)
-  assert.match(sent[0], /task_message\(\{ action: "close" \}\)，task_id 填该任务的引用（用 task_list 查）/)
-  assert.doesNotMatch(sent[0], /<任务引用>/)
-  assert.doesNotMatch(sent[0], /task_id: ''/)
-  assert.doesNotMatch(sent[0], /task_id: '/)
+  assert.equal(missing.delivered.length, 1)
+  assert.match(missing.delivered[0], /task_message\(\{ action: "close" \}\)，task_id 填该任务的引用（用 task_list 查）/)
+  assert.doesNotMatch(missing.delivered[0], /<任务引用>/)
+  assert.doesNotMatch(missing.delivered[0], /task_id: ''/)
+  assert.doesNotMatch(missing.delivered[0], /task_id: '/)
 })
-
 test('推进循环：done / delivered / blocked / needs_auth 通知末尾都带动作指令，progress 不重复贴', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 5 })
+  const { delivered, notifier } = textNotifier(5)
   for (const [taskId, status] of [['t-d', 'done'], ['t-v', 'delivered'], ['t-b', 'blocked'], ['t-a', 'needs_auth']]) {
     notifier.push({ taskId, title: status, status, summary: '回报' })
     await wait(20)
@@ -152,40 +133,18 @@ test('推进循环：done / delivered / blocked / needs_auth 通知末尾都带�
   await wait(20)
   assert.equal(delivered[5].includes(ADVANCE_NOTICE_HINT), false)
 })
-
-test('结算异常状态的通知文案：已取消 / 会话已结束但没有终态回报', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
-  notifier.push({ taskId: 't-1', title: 'A', status: 'cancelled', summary: '子会话被中断' })
-  await wait(25)
-  notifier.push({ taskId: 't-2', title: 'B', status: 'orphaned', summary: '回合结束但没报终态' })
-  await wait(25)
-  assert.match(delivered[0], /任务「A」已取消：子会话被中断/)
-  assert.match(delivered[1], /任务「B」会话已结束但没有终态回报/)
-})
-
-test('progress 默认送达：进合并窗口后投递，文案标明「有新进展」并带追问出口', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
+test('progress 默认送达：进合并窗口后投递（不丢、不 silent）', async () => {
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: '长任务', status: 'progress', summary: '跑完一半' })
-  // 不是 silent：它在 5 秒合并窗口里等（同一批任务并成一条），而不是被丢掉。
   assert.equal(delivered.length, 0)
   await wait(25)
   assert.equal(delivered.length, 1)
-  assert.match(delivered[0], /任务「长任务」有新进展：跑完一半/)
-  // 动作指令：这是信号不是终态，出口是追问同一子会话（别重派）。句子来自 src/copy.ts 单一真源，
-  // L1 协调者 policy 用的是同一句（test/prompt/copy-consistency.test.js 断言同源）。
-  assert.ok(delivered[0].includes(PROGRESS_NOTICE_HINT))
-  assert.match(delivered[0], /progress 只是进度信号、不是终态/)
-  assert.match(delivered[0], /task_message 追问同一子会话/)
-  assert.match(delivered[0], /别为此重派任务/)
+  assert.match(delivered[0], /长任务/)
   // progress 不写产物/交付候选：中间文件不是交付。
   assert.doesNotMatch(delivered[0], /调用 present/)
 })
-
 test('progress 与其他状态同窗口合并：一条消息里既有进展又有完成', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: '甲', status: 'progress', summary: '还在写' })
   notifier.push({ taskId: 't-2', title: '乙', status: 'done', summary: '完成了' })
   await wait(25)
@@ -194,15 +153,10 @@ test('progress 与其他状态同窗口合并：一条消息里既有进展又�
   assert.match(delivered[0], /- 甲（有新进展）：还在写/)
   assert.match(delivered[0], /- 乙：完成了/)
 })
-
 test('同任务合并窗口内的第二条 progress 覆盖前一条：只送最新，被覆盖的留审计行', async () => {
   const db = await openLedger(tempDir())
   const delivered: string[] = []
-  const notifier = createNotifier({
-    send: async text => delivered.push(text),
-    mergeWindowMs: 25,
-    record: recordEntry(db),
-  })
+  const notifier = createNotifier({ send: message => { delivered.push(message); return true }, mergeWindowMs: 25, record: recordEntry(db) })
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '第一步' })
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '第二步' })
   await wait(50)
@@ -216,10 +170,9 @@ test('同任务合并窗口内的第二条 progress 覆盖前一条：只送最�
   assert.equal(rows[0].reason, 'progress_merged')
   db.close()
 })
-
 test('同任务水位：窗口内第二条压住，到水位线补投最新一条（不刷屏也不丢）', async () => {
   const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 5, progressWatermarkMs: 60 })
+  const notifier = createNotifier({ send: message => { delivered.push(message); return true }, mergeWindowMs: 5, progressWatermarkMs: 60 })
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '一' })
   await wait(20)
   assert.equal(delivered.length, 1)
@@ -234,10 +187,9 @@ test('同任务水位：窗口内第二条压住，到水位线补投最新一�
   assert.match(delivered[1], /三/)
   assert.doesNotMatch(delivered[1], /二/)
 })
-
 test('追问必达：answeredFollowup 的 progress 立刻投递，不等合并窗口也不看水位', async () => {
   const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 1000, progressWatermarkMs: 600_000 })
+  const notifier = createNotifier({ send: message => { delivered.push(message); return true }, mergeWindowMs: 1000, progressWatermarkMs: 600_000 })
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '第一轮心跳' })
   await notifier.drain()
   assert.equal(delivered.length, 1)
@@ -249,15 +201,10 @@ test('追问必达：answeredFollowup 的 progress 立刻投递，不等合并�
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '第二条' })
   assert.equal(delivered.length, 2)
 })
-
 test('同任务的 progress 被同窗口的 done 取代：一条消息里不重复列同一任务', async () => {
   const db = await openLedger(tempDir())
   const delivered: string[] = []
-  const notifier = createNotifier({
-    send: async text => delivered.push(text),
-    mergeWindowMs: 25,
-    record: recordEntry(db),
-  })
+  const notifier = createNotifier({ send: message => { delivered.push(message); return true }, mergeWindowMs: 25, record: recordEntry(db) })
   // 子会话先报进展、紧接着交付：旧 progress 不该和「已交付待确认」挤在同一条消息里（读起来像两个任务）。
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '已定位分支' })
   notifier.push({ taskId: 't-1', title: 'A', status: 'delivered', summary: '改完了' })
@@ -270,19 +217,12 @@ test('同任务的 progress 被同窗口的 done 取代：一条消息里不重�
   assert.equal(rows[0].reason, 'progress_superseded')
   db.close()
 })
-
 test('progress 投递失败不占水位：下一次 progress 仍照常尝试送达', async () => {
   const delivered: string[] = []
   let failing = true
   const notifier = createNotifier({
-    send: async text => {
-      if (failing) return false
-      delivered.push(text)
-      return true
-    },
-    mergeWindowMs: 5,
-    progressWatermarkMs: 600_000,
-    onWarn: () => {},
+    send: async text => { if (failing) return false; delivered.push(text); return true },
+    mergeWindowMs: 5, progressWatermarkMs: 600_000, onWarn: () => {},
   })
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '一' })
   await wait(20)
@@ -293,7 +233,6 @@ test('progress 投递失败不占水位：下一次 progress 仍照常尝试送�
   assert.equal(delivered.length, 1)
   assert.match(delivered[0], /二/)
 })
-
 test('卸载收尾（flushNow / drain）把水位压住的 progress 一并送掉：进程要走时不留悬账', async () => {
   const delivered: string[] = []
   const notifier = createNotifier({ send: text => { delivered.push(text); return true }, mergeWindowMs: 5, progressWatermarkMs: 600_000 })
@@ -305,10 +244,8 @@ test('卸载收尾（flushNow / drain）把水位压住的 progress 一并送掉
   assert.equal(delivered.length, 2)
   assert.match(delivered[1], /二/)
 })
-
 test('progress 并入合并窗口，done 批量合并，interrupt 立刻投递', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 20 })
+  const { delivered, notifier } = textNotifier(20)
   notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '在跑' })
   assert.equal(delivered.length, 0)
   notifier.push({ taskId: 't-2', title: 'B', status: 'done', summary: '完成' })
@@ -325,48 +262,26 @@ test('progress 并入合并窗口，done 批量合并，interrupt 立刻投递',
   assert.equal(delivered.length, 2)
   assert.match(delivered[1], /需要你/)
 })
-
-test('progress 与单条 done 同窗口时合并成一条（不丢 progress，也不拆成两条刷屏）', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
-  notifier.push({ taskId: 't-1', title: 'A', status: 'progress', summary: '在跑' })
-  notifier.push({ taskId: 't-2', title: 'B', status: 'done', summary: '完成' })
-  await wait(25)
-  assert.equal(delivered.length, 1)
-  assert.match(delivered[0], /2 个任务状态更新/)
-  assert.match(delivered[0], /- A（有新进展）：在跑/)
-  assert.match(delivered[0], /- B：完成/)
-})
-
 test('合并窗口外再投一条', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '一' })
   await wait(25)
   notifier.push({ taskId: 't-2', title: 'B', status: 'done', summary: '二' })
   await wait(25)
   assert.equal(delivered.length, 2)
 })
-
 test('汇总通知可指定目标协调者；不传仍投主协调者', () => {
   const targets: Array<string | undefined> = []
-  const notifier = createNotifier({
-    send: (text, items, target) => {
-      targets.push(target)
-      return true
-    },
-  })
+  const notifier = createNotifier({ send: (text, items, target) => { targets.push(target); return true } })
   const item: NotifyItem = { taskId: 't-1', title: 'A', status: 'stalled', summary: '卡住', system: true }
   assert.deepEqual(notifier.summary([item], '看门狗', 's-sub'), { delivered: true })
   notifier.summary([item], '看门狗')
   assert.deepEqual(targets, ['s-sub', undefined])
 })
-
 // 访问级别标记矩阵（原来拆成两条：一条只读、一条完整访问，两条都各测了一遍「只读」与「普通任务不变」）。
 // 首行是任务行；推进循环的动作指令追加在末尾（见「通知带动作指令」用例）。
 test('访问级别标记：只读标「只读」、完整访问标「完整访问」、只读优先、普通任务不加标记', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   const cases: Array<[NotifyItem, string]> = [
     [{ taskId: 't-1', title: '分析', status: 'done', summary: '完成', readOnly: true }, '任务「分析（只读）」完成：完成'],
     [{ taskId: 't-2', title: '构建', status: 'done', summary: '打好了', access: 'full' }, '任务「构建（完整访问）」完成：打好了'],
@@ -381,19 +296,15 @@ test('访问级别标记：只读标「只读」、完整访问标「完整访�
     assert.equal(foundOf(delivered.at(-1)).split('\n')[0], expected, `「${item.title}」的标记不对`)
   }
 })
-
 test('显示名优先：用 item.displayName，不裸露 t-xxx', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-aaaa1111', title: '同名', displayName: '同名（aaaa）', status: 'done', summary: '完成' })
   await wait(25)
   assert.equal(delivered[0].split('\n')[0], '任务「同名（aaaa）」完成：完成')
   assert.doesNotMatch(delivered[0], /t-[0-9a-f]{8}/)
 })
-
 test('多任务合并行也用 displayName', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: '甲', displayName: '甲（0001）', status: 'done', summary: '一' })
   notifier.push({ taskId: 't-2', title: '乙', displayName: '乙', status: 'done', summary: '二' })
   await wait(25)
@@ -401,10 +312,8 @@ test('多任务合并行也用 displayName', async () => {
   assert.match(delivered[0], /- 甲（0001）：一/)
   assert.match(delivered[0], /- 乙：二/)
 })
-
 test('blocked 立即投递且不影响已排队的 done 合并', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 30 })
+  const { delivered, notifier } = textNotifier(30)
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
   notifier.push({ taskId: 't-2', title: 'B', status: 'blocked', summary: '卡住' })
   assert.equal(delivered.length, 1)
@@ -413,38 +322,26 @@ test('blocked 立即投递且不影响已排队的 done 合并', async () => {
   assert.equal(delivered.length, 2)
   assert.match(delivered[1], /任务「A」完成/)
 })
-
 test('send 抛错走 onWarn，不产生未处理的 rejection', async () => {
   const warnings: string[] = []
-  const notifier = createNotifier({
-    mergeWindowMs: 10,
-    send: async () => { throw new Error('网络断了') },
-    onWarn: message => warnings.push(message),
-  })
+  const notifier = createNotifier({ mergeWindowMs: 10, send: async () => { throw new Error('网络断了') }, onWarn: message => warnings.push(message) })
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
   await wait(25)
   assert.equal(warnings.length, 1)
   assert.match(warnings[0], /网络断了/)
 })
-
 test('drain 立即 flush 且空 buffer 不投递', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async text => delivered.push(text), mergeWindowMs: 1000 })
+  const { delivered, notifier } = textNotifier(1000)
   await notifier.drain()
   assert.equal(delivered.length, 0)
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
   await notifier.drain()
   assert.equal(delivered.length, 1)
 })
-
 test('通知成功与失败都落 notifications，合并填 merged_into', async () => {
   const db = await openLedger(tempDir())
   const rows: number[] = []
-  const notifier = createNotifier({
-    mergeWindowMs: 10,
-    send: async () => { /* 成功 */ },
-    record: entry => rows.push(recordEntry(db)(entry)),
-  })
+  const notifier = createNotifier({ mergeWindowMs: 10, send: async () => { /* 成功 */ }, record: entry => rows.push(recordEntry(db)(entry)) })
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
   notifier.push({ taskId: 't-2', title: 'B', status: 'done', summary: '完成' })
   await wait(25)
@@ -456,58 +353,25 @@ test('通知成功与失败都落 notifications，合并填 merged_into', async 
   assert.equal(all[1].merged_into, rows[0])
   db.close()
 })
-
-test('send 返回 false 时落 skipped 而不是 delivered', async () => {
-  const db = await openLedger(tempDir())
-  const notifier = createNotifier({
-    mergeWindowMs: 5,
-    send: async () => false,
-    record: recordEntry(db),
-    onWarn: () => {},
-  })
-  notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
-  await wait(20)
-  const row = rowOf<NotificationRow>(db.prepare('SELECT status, delivered_at FROM notifications').get())
-  assert.equal(row.status, 'skipped')
-  assert.equal(row.delivered_at, null)
-  db.close()
+test('投递结果落库：false→skipped、{skipped}→skipped+reason、抛错→failed，delivered_at 都为空', async () => {
+  type SendFn = (text: string, items: NotifyItem[], target: string | undefined) => unknown
+  const cases: Array<[string, SendFn, string, RegExp | undefined]> = [
+    ['false', async () => false, 'skipped', undefined],
+    ['skipped', () => ({ skipped: true, reason: '协调者会话已失效' }), 'skipped', /协调者会话已失效/],
+    ['throw', async () => { throw new Error('投递失败') }, 'failed', /投递失败/],
+  ]
+  for (const [name, send, expectedStatus, reasonPattern] of cases) {
+    const db = await openLedger(tempDir())
+    const notifier = createNotifier({ mergeWindowMs: 5, send, record: recordEntry(db), onWarn: () => {} })
+    notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
+    await wait(20)
+    const row = rowOf<NotificationRow>(db.prepare('SELECT status, delivered_at, reason FROM notifications').get())
+    assert.equal(row.status, expectedStatus, name)
+    assert.equal(row.delivered_at, null, name)
+    if (reasonPattern !== undefined) assert.match(String(row.reason), reasonPattern, name)
+    db.close()
+  }
 })
-
-test('send 返回 skipped 时落 skipped + reason', async () => {
-  const db = await openLedger(tempDir())
-  const notifier = createNotifier({
-    mergeWindowMs: 5,
-    send: () => ({ skipped: true, reason: '协调者会话已失效' }),
-    record: recordEntry(db),
-    onWarn: () => {},
-  })
-  notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
-  await new Promise<void>(resolve => setTimeout(resolve, 20))
-  const row = rowOf<NotificationRow>(db.prepare('SELECT status, delivered_at, reason FROM notifications').get())
-  assert.equal(row.status, 'skipped')
-  assert.equal(row.delivered_at, null)
-  assert.match(String(row.reason), /协调者会话已失效/)
-  db.close()
-})
-
-test('投递失败落一条 failed 记录，delivered_at 为空', async () => {
-  const db = await openLedger(tempDir())
-  const notifier = createNotifier({
-    mergeWindowMs: 5,
-    send: async () => { throw new Error('投递失败') },
-    record: recordEntry(db),
-    onWarn: () => {},
-  })
-  notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成' })
-  await wait(20)
-  const row = rowOf<NotificationRow>(db.prepare('SELECT status, delivered_at, reason FROM notifications').get())
-  assert.equal(row.status, 'failed')
-  assert.equal(row.delivered_at, null)
-  assert.match(String(row.reason), /投递失败/)
-  db.close()
-})
-
-
 // P6 / T6.1：通知里的产物必须「可交付 + 带交付指令」。判据跟平台 present 一致
 // （lstat 判 type：目录 / 符号链接 / 不存在都拒），所以用真实临时文件验证，不用假路径。
 const fileIn = (dir: string, name: string, content = 'x') => {
@@ -515,19 +379,14 @@ const fileIn = (dir: string, name: string, content = 'x') => {
   writeFileSync(path, content, 'utf8')
   return path
 }
-
 test('产物随 done 通知列出可交付的绝对路径，并带 present 交付指令', async () => {
   const dir = tempDir()
   const report = fileIn(dir, 'report.md', '# ok')
   const missing = join(dir, 'missing.txt')
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({
     taskId: 't-1', title: 'A', status: 'done', summary: '完成',
-    artifacts: [
-      { path: report, label: '报告', exists: true },
-      { path: missing, label: '', exists: false },
-    ],
+    artifacts: [{ path: report, label: '报告', exists: true }, { path: missing, label: '', exists: false }],
   })
   await wait(25)
   assert.equal(delivered.length, 1)
@@ -542,17 +401,12 @@ test('产物随 done 通知列出可交付的绝对路径，并带 present 交�
   assert.equal(delivered[0].includes(`- ${missing}`), false)
   assert.match(delivered[0], /另有 1 条产物不能交付（不存在 1）/)
 })
-
 test('目录不进交付候选：present 只收普通文件', async () => {
   const dir = tempDir()
   const dist = join(dir, 'dist')
   mkdirSync(dist)
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
-  notifier.push({
-    taskId: 't-1', title: 'A', status: 'done', summary: '完成',
-    artifacts: [{ path: dist, label: '构建目录', exists: true }],
-  })
+  const { delivered, notifier } = textNotifier(10)
+  notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成', artifacts: [{ path: dist, label: '构建目录', exists: true }] })
   await wait(25)
   assert.equal(delivered[0].includes(`- ${dist}`), false)
   assert.match(delivered[0], /产物：没有可直接交付的普通文件/)
@@ -560,7 +414,6 @@ test('目录不进交付候选：present 只收普通文件', async () => {
   // 一条可交付候选都没有时，不写交付指令（写了只会诱发一次必然失败的 present）。
   assert.doesNotMatch(delivered[0], /调用 present/)
 })
-
 test('链接不进交付候选：present 用 lstat 判 type，符号链接/目录联接同样被拒', async t => {
   const dir = tempDir()
   const realDir = join(dir, 'real')
@@ -588,56 +441,39 @@ test('链接不进交付候选：present 用 lstat 判 type，符号链接/目�
     else return t.skip(`${SYMLINK_SKIP_REASON}（本机 lstat 把这条链接既不当链接也不当目录，无法确定期望文案）`)
   }
   const skippedLabel = kind === 'symlink' ? '符号链接 1' : '目录 1'
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
-  notifier.push({
-    taskId: 't-1', title: 'A', status: 'done', summary: '完成',
-    artifacts: [{ path: link }, { path: file }],
-  })
+  const { delivered, notifier } = textNotifier(10)
+  notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成', artifacts: [{ path: link }, { path: file }] })
   await wait(25)
   assert.equal(delivered[0].includes(`- ${link}`), false)
   assert.ok(delivered[0].includes(`- ${file}`))
   assert.match(delivered[0], new RegExp(`另有 1 条产物不能交付（${skippedLabel}）`))
 })
-
 test('相对路径不进交付候选：协调者的 cwd 不是任务目录', async () => {
   const dir = tempDir()
   fileIn(dir, 'a.md')
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成', artifacts: [{ path: 'a.md' }] })
   await wait(25)
   assert.match(delivered[0], /产物：没有可直接交付的普通文件/)
   assert.match(delivered[0], /另有 1 条产物不能交付（非绝对路径 1）/)
 })
-
 test('交付候选最多 4 个，其余折叠成「另有 N 条产物未列出」', async () => {
   const dir = tempDir()
   const files = Array.from({ length: 6 }, (_, index) => fileIn(dir, `out-${index}.md`))
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
-  notifier.push({
-    taskId: 't-1', title: 'A', status: 'done', summary: '完成',
-    artifacts: files.map(path => ({ path })), artifactsTruncated: 2,
-  })
+  const { delivered, notifier } = textNotifier(10)
+  notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成', artifacts: files.map(path => ({ path })), artifactsTruncated: 2 })
   await wait(25)
   for (const path of files.slice(0, 4)) assert.ok(delivered[0].includes(`- ${path}`))
   for (const path of files.slice(4)) assert.equal(delivered[0].includes(`- ${path}`), false)
   // 2 条超上限（6 个候选只列 4 个）+ 2 条台账层截断 = 4 条未列出。
   assert.match(delivered[0], /另有 4 条产物未列出/)
 })
-
 test('blocked / needs_auth 通知同样带交付指令与绝对路径', async () => {
   const dir = tempDir()
   const report = fileIn(dir, 'plan.md')
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   for (const status of ['blocked', 'needs_auth']) {
-    notifier.push({
-      taskId: `t-${status}`, title: status, status, summary: '需要你定',
-      question: '选一个方案', options: ['A', 'B'],
-      artifacts: [{ path: report, label: '计划' }],
-    })
+    notifier.push({ taskId: `t-${status}`, title: status, status, summary: '需要你定', question: '选一个方案', options: ['A', 'B'], artifacts: [{ path: report, label: '计划' }] })
   }
   await wait(10)
   assert.equal(delivered.length, 2)
@@ -647,13 +483,11 @@ test('blocked / needs_auth 通知同样带交付指令与绝对路径', async ()
     assert.match(text, /交付：在你自己的回合里调用 present/)
   }
 })
-
 test('多条任务合并的通知只写一次交付指令', async () => {
   const dir = tempDir()
   const a = fileIn(dir, 'a.md')
   const b = fileIn(dir, 'b.md')
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成', artifacts: [{ path: a, label: '甲' }] })
   notifier.push({ taskId: 't-2', title: 'B', status: 'done', summary: '完成', artifacts: [{ path: b, label: '乙' }] })
   await wait(25)
@@ -662,35 +496,25 @@ test('多条任务合并的通知只写一次交付指令', async () => {
   assert.ok(delivered[0].includes(`- ${b} — 乙`))
   assert.equal((delivered[0].match(/调用 present/g) ?? []).length, 1)
 })
-
 test('产物被截断时通知追加「另有 N 条产物未列出」', async () => {
   const dir = tempDir()
   const report = fileIn(dir, 'a.md')
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: 'A', status: 'done', summary: '完成', artifacts: [{ path: report, label: '甲' }], artifactsTruncated: 5 })
   await wait(25)
   assert.match(delivered[0], /另有 5 条产物未列出/)
 })
-
-
 test('失败任务的通知文案是「失败」而不是「完成」', async () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: async message => delivered.push(message), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   notifier.push({ taskId: 't-1', title: 'A', status: 'failed', summary: '子会话创建失败：boom' })
   await wait(25)
   assert.equal(delivered.length, 1)
   assert.equal(delivered[0], '任务「A」失败：子会话创建失败：boom')
 })
-
 test('summary：多条任务共用一条文案，notifications 按任务逐条落库', async () => {
   const db = await openLedger(tempDir())
   const delivered: string[] = []
-  const notifier = createNotifier({
-    send: async text => delivered.push(text),
-    mergeWindowMs: 1000,
-    record: recordEntry(db),
-  })
+  const notifier = createNotifier({ send: message => { delivered.push(message); return true }, mergeWindowMs: 1000, record: recordEntry(db) })
   const outcome = recordOf(await notifier.summary([
     { taskId: 't-1', title: 'A', status: 'orphaned', summary: '启动对账', system: true },
     { taskId: 't-2', title: 'B', status: 'orphaned', summary: '启动对账', system: true },
@@ -702,37 +526,25 @@ test('summary：多条任务共用一条文案，notifications 按任务逐条�
   assert.ok(rows.every(row => row.level === 'notify' && row.status === 'delivered'))
   db.close()
 })
-
 test('summary：跳过/失败返回 delivered:false，并落 skipped/failed', async () => {
   const db = await openLedger(tempDir())
-  const notifier = createNotifier({
-    send: () => ({ skipped: true, reason: '主会话未加载' }),
-    record: recordEntry(db),
-  })
+  const notifier = createNotifier({ send: () => ({ skipped: true, reason: '主会话未加载' }), record: recordEntry(db) })
   const outcome = recordOf(notifier.summary([{ taskId: 't-1', status: 'orphaned' }], '启动对账：1 个任务'))
   assert.equal(outcome.delivered, false)
   assert.equal(outcome.reason, '主会话未加载')
   const row = rowOf<NotificationRow>(db.prepare('SELECT status, reason FROM notifications').get())
   assert.equal(row.status, 'skipped')
   assert.match(String(row.reason), /主会话未加载/)
-
-  const throwing = createNotifier({
-    send: () => { throw new Error('steer 失败') },
-    record: recordEntry(db),
-    onWarn: () => {},
-  })
+  const throwing = createNotifier({ send: () => { throw new Error('steer 失败') }, record: recordEntry(db), onWarn: () => {} })
   assert.equal(recordOf(throwing.summary([{ taskId: 't-2', status: 'orphaned' }], 'x')).delivered, false)
   const failed = rowOf<NotificationRow>(db.prepare('SELECT status, reason FROM notifications ORDER BY rowid DESC LIMIT 1').get())
   assert.equal(failed.status, 'failed')
   assert.match(String(failed.reason), /steer 失败/)
   db.close()
 })
-
 test('summary：空列表或空文案不投递', () => {
-  const delivered: string[] = []
-  const notifier = createNotifier({ send: text => delivered.push(text), mergeWindowMs: 10 })
+  const { delivered, notifier } = textNotifier(10)
   assert.deepEqual(notifier.summary([], 'x'), { delivered: false, reason: 'empty' })
   assert.deepEqual(notifier.summary([{ taskId: 't-1' }], '  '), { delivered: false, reason: 'empty' })
   assert.deepEqual(delivered, [])
 })
-

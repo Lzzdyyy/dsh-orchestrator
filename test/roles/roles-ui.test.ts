@@ -1,56 +1,35 @@
-// 侧栏「专家角色」面板的两条护栏（B1 / B2）：
-//   1. UI 保存载荷只许四键（快照行带着 dispatchable / note / reason / worker:null 的只读投影）；
-//   2. 端点端到端：snapshot → 改 → save → 再 snapshot 可见，且整表 revision 不一致回 409。
+// 侧栏「专家角色」面板的两条护栏（B1 / B2）：1. UI 保存载荷只许四键（快照行带着 dispatchable / note / reason / worker:null 的只读投影）；2. 端点端到端：snapshot → 改 → save → 再 snapshot 可见，且整表 revision 不一致回 409。
 // 载荷一律由 client/src/role-payload.ts（编辑器真正用的构建函数）算出，所以 B1 回归时这里会红。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger } from '../../src/ledger.ts'
-import { completeRoleTable } from '../../src/builtin-roles.ts'
-import type { RoleRow } from '../../src/builtin-roles.ts'
-import { createHostRoute } from '../../src/host-route.ts'
-import { createRoleWriteGuard, listRoles, roleCatalog, saveRoleTable } from '../../src/role-service.ts'
-import type { RoleViewRole } from '../../src/role-service.ts'
+import { openLedger } from '../../packages/runtime/src/ledger.ts'
+import { completeRoleTable } from '../../packages/runtime/src/builtin-roles.ts'
+import type { RoleRow } from '../../packages/runtime/src/builtin-roles.ts'
+import { createHostRoute } from '../../packages/surfaces/src/host-route.ts'
+import { createRoleWriteGuard, listRoles, roleCatalog, saveRoleTable } from '../../packages/runtime/src/role-service.ts'
+import type { RoleViewRole } from '../../packages/runtime/src/role-service.ts'
 import { editableRoleOf, tableWithRole, tableWithoutRole } from '../../client/src/role-payload.ts'
 import type { EditableRoleRow } from '../../client/src/role-payload.ts'
 import { clientModuleSource, clientStyles, pluginSource, tempDir } from '../helpers.ts'
-
 const POLICY_EVENT = 'subagent/model-selection-policy'
 const ROUTE = ['deepseek-account', 'deepseek-v4-pro'] as const
 const BUILTIN_IDS = ['plan', 'research', 'implement', 'fix', 'refactor', 'review']
-
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {
   assert.ok(value, message)
   return value
 }
-
 /** 快照里的一行：可编辑六键 + 只读投影（带索引签名，可直接进编辑器的载荷构建）。 */
-interface SnapshotRow extends RoleViewRole {
-  [key: string]: unknown
-}
-
+interface SnapshotRow extends RoleViewRole { [key: string]: unknown }
 interface CatalogGroupView {
-  id: string
-  name?: string
+  id: string; name?: string
   models: Array<{ id: string, name?: string, reasoning: { efforts: Array<{ id: string, name?: string }> } }>
 }
-
 interface RouteBody {
-  ok?: boolean
-  count?: number
-  revision?: string
-  code?: string
-  error?: string
-  roles?: SnapshotRow[]
-  groups?: CatalogGroupView[]
+  ok?: boolean; count?: number; revision?: string; code?: string; error?: string
+  roles?: SnapshotRow[]; groups?: CatalogGroupView[]
 }
-
-interface PostResult {
-  status: number
-  body: RouteBody
-}
-
+interface PostResult { status: number; body: RouteBody }
 type Post = (body: Record<string, unknown>) => Promise<PostResult>
-
 /** 宿主 llm 目录假对象（与宿主 llm 服务同形）：目录里只有 deepseek-account/deepseek-v4-pro。 */
 const llmOf = () => ({
   async listProviders() { return [{ id: ROUTE[0], name: ROUTE[0] }] },
@@ -63,7 +42,6 @@ const llmOf = () => ({
     return { provider, id: model, reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }
   },
 })
-
 /** 协调者 agent：带冻结策略事件 + 父路由 header（与 role-tool.test.ts 同形）。 */
 const coordinator = () => ({
   id: 's-main',
@@ -73,18 +51,9 @@ const coordinator = () => ({
     requestHeader: () => ({ config: { provider: ROUTE[0], model: ROUTE[1] } }),
   },
 })
-
-interface SetupState {
-  roles: RoleRow[]
-  saves: string[][]
-}
-
-interface Setup {
-  state: SetupState
-  post: Post
-}
-
-/** 与 index.js 同款接线：rolesRead = 读投影，rolesSave = 校验 + 唯一写入口（这里换成内存表）。 */
+interface SetupState { roles: RoleRow[]; saves: string[][] }
+interface Setup { state: SetupState; post: Post }
+/** 与 index.ts 同款接线：rolesRead = 读投影，rolesSave = 校验 + 唯一写入口（这里换成内存表）。 */
 const setup = async (seed: readonly RoleRow[] = []): Promise<Setup> => {
   const db = await openLedger(tempDir())
   const agent = coordinator()
@@ -96,31 +65,23 @@ const setup = async (seed: readonly RoleRow[] = []): Promise<Setup> => {
     coordinatorStatus: () => ({ id: 's-main', live: true }),
     rolesRead: () => listRoles(current, agent, { guard }),
     rolesSave: ({ roles, revision }) => saveRoleTable({
-      roles: current,
-      nextRoles: roles,
-      revision,
+      roles: current, nextRoles: roles, revision, agent, guard, llm: llmOf(),
       persistRoles: async next => {
         state.saves.push(next.map(role => role.id))
         state.roles = next.map(role => ({ ...role }))
         return { ok: true }
       },
-      llm: llmOf(),
-      agent,
-      guard,
     }),
     rolesCatalog: () => roleCatalog(llmOf()),
   })
   const post = async (body: Record<string, unknown>): Promise<PostResult> => {
     const response = await route(new Request('http://localhost/api/orchestrator', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
     }))
     return { status: response.status, body: await response.json() as RouteBody }
   }
   return { state, post }
 }
-
 const snapshot = async (post: Post): Promise<{ revision: string, roles: SnapshotRow[] }> => {
   const result = await post({ endpoint: 'roles-snapshot' })
   assert.equal(result.status, 200)
@@ -130,16 +91,9 @@ const snapshot = async (post: Post): Promise<{ revision: string, roles: Snapshot
     ['allowedRoutes', 'count', 'ok', 'policy', 'reloadRequired', 'revision', 'roles', 'writable'])
   return { revision: foundOf(result.body.revision), roles: foundOf(result.body.roles) }
 }
-
 const saveRoles = (
-  post: Post,
-  roles: readonly (RoleRow | EditableRoleRow)[],
-  revision: string | undefined,
-  clientRequestId: string,
-): Promise<PostResult> => post({
-  endpoint: 'roles-save', roles, revision, clientRequestId,
-})
-
+  post: Post, roles: readonly (RoleRow | EditableRoleRow)[], revision: string | undefined, clientRequestId: string,
+): Promise<PostResult> => post({ endpoint: 'roles-save', roles, revision, clientRequestId })
 /** 两个自定义角色的起点（一个钉路由、一个不钉）：B1 的复现前提是「已有 ≥2 个角色」。 */
 const SEED: RoleRow[] = [
   { id: 'arch', name: '架构', responsibility: '定方案' },
@@ -152,8 +106,7 @@ test('UI 载荷：只保留 id/name/responsibility/worker/sandbox/gate 六键，
     'worker:null 与 dispatchable/note 都不该进载荷')
   const pinned: EditableRoleRow = {
     id: 'review', name: '评审', responsibility: '复核', worker: { provider: ROUTE[0], model: ROUTE[1] },
-    sandbox: 'readonly', gate: 'none',
-    dispatchable: false, reason: '不在本会话白名单',
+    sandbox: 'readonly', gate: 'none', dispatchable: false, reason: '不在本会话白名单',
   }
   assert.deepEqual(Object.keys(editableRoleOf(pinned)).sort(), ['gate', 'id', 'name', 'responsibility', 'sandbox', 'worker'])
   // 编辑只改名字时，原行的 sandbox / gate 不能被表单（还没有这两个下拉）静默丢掉。
@@ -188,8 +141,7 @@ test('端点端到端：已有 2 个角色时新增第二个 → 200，再 snaps
     ['allowedRoutes', 'applied', 'count', 'note', 'ok', 'policy', 'reloadRequired', 'revision', 'roles'])
   assert.equal(saved.body.count, 9)
   const after = await snapshot(post)
-  assert.deepEqual(after.roles.map(role => role.id), [...BUILTIN_IDS, 'arch', 'ops', 'audit'])
-})
+  assert.deepEqual(after.roles.map(role => role.id), [...BUILTIN_IDS, 'arch', 'ops', 'audit'])})
 
 test('端点端到端：编辑其中一个角色 → 200，其余行不受影响', async () => {
   const { post } = await setup(SEED)
@@ -199,8 +151,7 @@ test('端点端到端：编辑其中一个角色 → 200，其余行不受影响
   const saved = await saveRoles(post, next, before.revision, 'edit-arch')
   assert.equal(saved.status, 200, JSON.stringify(saved.body))
   const after = await snapshot(post)
-  assert.equal(after.roles.length, 8)
-  assert.equal(foundOf(after.roles.find(role => role.id === 'arch')).responsibility, '定方案并评审')
+  assert.equal(after.roles.length, 8); assert.equal(foundOf(after.roles.find(role => role.id === 'arch')).responsibility, '定方案并评审')
   assert.equal(foundOf(foundOf(after.roles.find(role => role.id === 'ops')).worker).model, ROUTE[1])
 })
 
@@ -211,13 +162,11 @@ test('端点端到端：删除自定义角色 → 200，剩下一行仍在；删
   assert.equal(saved.status, 200, JSON.stringify(saved.body))
   const after = await snapshot(post)
   assert.deepEqual(after.roles.map(role => role.id), [...BUILTIN_IDS, 'arch'])
-
   // 内置角色删不掉：删掉覆盖行后服务端把默认行补回来（未改动过的内置删了不写配置）。
   const reset = await saveRoles(post, tableWithoutRole(after.roles, 'review'), after.revision, 'reset-review')
   assert.equal(reset.status, 200, JSON.stringify(reset.body))
   const afterReset = await snapshot(post)
-  assert.equal(foundOf(afterReset.roles.find(role => role.id === 'review')).overridden, false)
-})
+  assert.equal(foundOf(afterReset.roles.find(role => role.id === 'review')).overridden, false)})
 
 test('端点：非协调者会话 → 403 ROLES_MAIN_ONLY（角色库只对协调者开放）', async () => {
   const db = await openLedger(tempDir())
@@ -228,15 +177,13 @@ test('端点：非协调者会话 → 403 ROLES_MAIN_ONLY（角色库只对协�
     rolesSave: () => ({ ok: false, code: 'ROLES_MAIN_ONLY', error: '只对协调者开放' }),
   })
   const response = await route(new Request('http://localhost/api/orchestrator', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ endpoint: 'roles-snapshot', sessionId: 's-other' }),
   }))
   assert.equal(response.status, 403)
   // 改类型前的基线：roles 失败 body 的 key 集合。
   const body = await response.json() as RouteBody
-  assert.deepEqual(Object.keys(body).sort(), ['code', 'error', 'ok'])
-  assert.equal(body.code, 'ROLES_MAIN_ONLY')
+  assert.deepEqual(Object.keys(body).sort(), ['code', 'error', 'ok']); assert.equal(body.code, 'ROLES_MAIN_ONLY')
 })
 
 test('目录端点：roles-catalog 给出 provider → model → reasoning 档位（表单下拉的数据源）', async () => {
@@ -248,8 +195,7 @@ test('目录端点：roles-catalog 给出 provider → model → reasoning 档�
   const groups = foundOf(result.body.groups)
   assert.deepEqual(groups.map(group => group.id), [ROUTE[0]])
   const [group] = groups
-  assert.deepEqual(group.models.map(model => model.id), [ROUTE[1]])
-  assert.deepEqual(group.models[0].reasoning.efforts.map(effort => effort.id), ['low', 'high'])
+  assert.deepEqual(group.models.map(model => model.id), [ROUTE[1]]); assert.deepEqual(group.models[0].reasoning.efforts.map(effort => effort.id), ['low', 'high'])
 })
 
 test('目录端点：llm 服务缺 listProviders → 503 ROLES_CATALOG_UNAVAILABLE（页面降级手填）', async () => {
@@ -260,12 +206,9 @@ test('目录端点：llm 服务缺 listProviders → 503 ROLES_CATALOG_UNAVAILAB
     rolesCatalog: () => roleCatalog({}),
   })
   const response = await route(new Request('http://localhost/api/orchestrator', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'roles-catalog' }),
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'roles-catalog' }),
   }))
-  assert.equal(response.status, 503)
-  assert.equal((await response.json() as RouteBody).code, 'ROLES_CATALOG_UNAVAILABLE')
+  assert.equal(response.status, 503); assert.equal((await response.json() as RouteBody).code, 'ROLES_CATALOG_UNAVAILABLE')
 })
 
 test('乐观并发：两个客户端各读同一份表并发保存，第二个 409 且不覆盖第一个（B2）', async () => {
@@ -275,13 +218,10 @@ test('乐观并发：两个客户端各读同一份表并发保存，第二个 4
   assert.equal(clientA.revision, clientB.revision, '两个页面读到同一版本')
   const first = await saveRoles(post, tableWithRole(clientA.roles, -1,
     { id: 'a-role', name: 'A', responsibility: 'A 的职责' }), clientA.revision, 'a-1')
-  assert.equal(first.status, 200, JSON.stringify(first.body))
-  assert.notEqual(first.body.revision, clientA.revision, '保存后整表版本必须变化')
+  assert.equal(first.status, 200, JSON.stringify(first.body)); assert.notEqual(first.body.revision, clientA.revision, '保存后整表版本必须变化')
   const second = await saveRoles(post, tableWithRole(clientB.roles, -1,
     { id: 'b-role', name: 'B', responsibility: 'B 的职责' }), clientB.revision, 'b-1')
-  assert.equal(second.status, 409, JSON.stringify(second.body))
-  assert.equal(second.body.code, 'ROLES_CONFLICT')
-  assert.match(String(second.body.error), /revision/)
+  assert.equal(second.status, 409, JSON.stringify(second.body)); assert.equal(second.body.code, 'ROLES_CONFLICT'); assert.match(String(second.body.error), /revision/)
   assert.deepEqual(state.roles.map(role => role.id), ['arch', 'ops', 'a-role'], 'B 的整表覆盖必须被拒')
   assert.deepEqual((await snapshot(post)).roles.map(role => role.id), [...BUILTIN_IDS, 'arch', 'ops', 'a-role'])
 })
@@ -289,8 +229,7 @@ test('乐观并发：两个客户端各读同一份表并发保存，第二个 4
 test('乐观并发：保存不带 revision → 400 ROLES_REVISION_REQUIRED，不写入', async () => {
   const { state, post } = await setup(SEED)
   const result = await saveRoles(post, SEED, undefined, 'no-revision')
-  assert.equal(result.status, 400, JSON.stringify(result.body))
-  assert.equal(result.body.code, 'ROLES_REVISION_REQUIRED')
+  assert.equal(result.status, 400, JSON.stringify(result.body)); assert.equal(result.body.code, 'ROLES_REVISION_REQUIRED')
   assert.deepEqual(state.roles.map(role => role.id), ['arch', 'ops'])
 })
 
@@ -301,17 +240,14 @@ test('B2 闭环：保存响应回 revision，同一页面用响应里的版本�
     { id: 'audit', name: '审计', responsibility: '查日志' }), before.revision, 'b2-first')
   assert.equal(first.status, 200, JSON.stringify(first.body))
   // 响应必须带新的整表版本：UI 保存成功后拿它更新本地状态（缺了就是空串，第二次保存必 400）。
-  assert.match(String(first.body.revision), /^[0-9a-f]{16}$/, '保存响应必须回新的 revision')
-  assert.notEqual(first.body.revision, before.revision, '写入后版本必须变化')
+  assert.match(String(first.body.revision), /^[0-9a-f]{16}$/, '保存响应必须回新的 revision'); assert.notEqual(first.body.revision, before.revision, '写入后版本必须变化')
   // 同一页面：直接用响应里的 rows + revision 继续保存，不重读快照（这就是 B2 的回归路径）。
   const second = await saveRoles(post, tableWithRole(foundOf(first.body.roles), -1,
     { id: 'sec', name: '安全', responsibility: '查权限' }), foundOf(first.body.revision), 'b2-second')
   assert.equal(second.status, 200, JSON.stringify(second.body))
   assert.deepEqual(state.roles.map(role => role.id), ['arch', 'ops', 'audit', 'sec'])
 })
-
-// 下面两条读源码（.tsx 里的 JSX 只有 vite 能编译，node --test 不能 import）：守的是「UI 侧契约」。
-// 断言按**模块**取源码（角色编辑器模块 = `roles-editor.tsx` + `roles-editor/**`，不钉具体文件）：
+// 下面两条读源码（.tsx 里的 JSX 只有 vite 能编译，node --test 不能 import）：守的是「UI 侧契约」。断言按**模块**取源码（角色编辑器模块 = `roles-editor.tsx` + `roles-editor/**`，不钉具体文件）：
 // 别的模块（配置卡等）各自增减 role="alert" 不会误伤这条「角色页只留一个告警播报面」的契约。
 const editorSource = clientModuleSource('roles-editor')
 const stylesSource = clientStyles()
@@ -322,8 +258,7 @@ test('reload-required：UI 不重读快照（服务端已留住待生效表）�
     'applied=reload-required 时不能重读：本进程读回的是旧表，重读会把刚保存的结果显示回旧值')
   assert.match(editorSource, /const editable = writable && !reloadRequired/,
     '待重载时控件必须禁用（服务端写闸门已挡住后续写入）')
-  assert.match(editorSource, /ROLES_RELOAD_REQUIRED/,
-    '服务端挡写入的错误码要在页面上落到禁用态，而不是只弹一句错')
+  assert.match(editorSource, /ROLES_RELOAD_REQUIRED/, '服务端挡写入的错误码要在页面上落到禁用态，而不是只弹一句错')
 })
 
 test('内置角色：列表标 builtin / overridden，删除按钮对内置是「恢复默认」', () => {

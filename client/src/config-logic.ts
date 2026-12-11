@@ -5,7 +5,7 @@
  * 而「保存时到底发什么操作」「什么算有改动」是这张卡片最容易出错、也最该被测试钉住的部分，
  * 不能因为文件里有 JSX 就只靠「渲染冒烟」间接覆盖。所以纯决策逻辑放这里。
  */
-import { EDITABLE_KEYS, FIELD_BY_KEY, type FieldSpec } from '../../src/config-fields.ts'
+import { EDITABLE_KEYS, FIELD_BY_KEY, type FieldSpec } from '../../packages/kernel/src/config-fields.ts'
 
 /** 可编辑字段键（只读视图，用于 `includes` 判断不把键类型收窄到联合）。 */
 const EDITABLE: readonly string[] = EDITABLE_KEYS

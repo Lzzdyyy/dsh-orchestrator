@@ -16,21 +16,24 @@ test('开包会话跳转：unknown session 重试到会话目录就绪', async (
     attempts += 1
     if (attempts < 3) throw unknownSession(sessionId)
   }, 'session-abc', { wait: async ms => { waits.push(ms) } })
-  assert.deepEqual(result, { ok: true })
-  assert.equal(attempts, 3, '第 3 次才成功：前两次都是 unknown session')
+  assert.deepEqual(result, { ok: true }); assert.equal(attempts, 3, '第 3 次才成功：前两次都是 unknown session')
   assert.deepEqual(waits, [120, 240], '退避是 n × 120ms，且成功那次不再等待')
 })
 
 test('开包会话跳转：其它错误立即失败，不重试也不掩盖原因', async () => {
-  let attempts = 0
-  const result = await openSessionWhenReady(() => {
-    attempts += 1
-    throw new Error('宿主没有 uiWorkspace.openSession（旧宿主或裁剪 profile）')
-  }, 'session-abc', { wait: async () => { throw new Error('不该等待') } })
-  assert.equal(attempts, 1)
-  assert.equal(result.ok, false)
-  if (result.ok) throw new Error('应当失败')
-  assert.match(result.reason, /openSession/)
+  // 旧宿主的 uiWorkspace.openSession 不存在时原样调用会抛 TypeError；两种形态都必须立刻失败。
+  for (const fail of [
+    () => new Error('宿主没有 uiWorkspace.openSession（旧宿主或裁剪 profile）'),
+    () => new TypeError('openSession is not a function'),
+  ]) {
+    let attempts = 0
+    const result = await openSessionWhenReady(() => { attempts += 1; throw fail() }, 'session-abc', {
+      wait: async () => { throw new Error('不该等待') },
+    })
+    assert.equal(attempts, 1); assert.equal(result.ok, false)
+    if (result.ok) throw new Error('应当失败')
+    assert.match(result.reason, /openSession/)
+  }
 })
 
 test('开包会话跳转：重试用尽仍失败 → 带上宿主原文，供面板给「请从左侧列表打开」', async () => {
@@ -41,16 +44,5 @@ test('开包会话跳转：重试用尽仍失败 → 带上宿主原文，供面
   })
   assert.equal(result.ok, false)
   if (result.ok) throw new Error('应当失败')
-  assert.match(result.reason, /sessions\.retain: unknown session session-xyz/)
-  assert.deepEqual(waits, [120, 240], '最后一次失败后不再等待')
-})
-
-test('开包会话跳转：宿主没有 openSession（旧宿主/裁剪 profile）时如实失败', async () => {
-  // 旧宿主的 uiWorkspace.openSession 不存在：原样调用 undefined 会抛 TypeError，
-  // 这里用一个同样抛 TypeError 的替身，保持「没 openSession 就立刻失败」的调用形态。
-  const absentOpenSession = (): never => { throw new TypeError('openSession is not a function') }
-  const missingHost = await openSessionWhenReady(absentOpenSession, 'session-1', { wait: async () => {} })
-  assert.equal(missingHost.ok, false)
-  if (missingHost.ok) throw new Error('应当失败')
-  assert.match(missingHost.reason, /openSession/)
+  assert.match(result.reason, /sessions\.retain: unknown session session-xyz/); assert.deepEqual(waits, [120, 240], '最后一次失败后不再等待')
 })

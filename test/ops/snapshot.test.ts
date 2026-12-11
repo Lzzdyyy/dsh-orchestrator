@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked } from '../../src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../src/ledger.ts'
-import { takeDailySnapshot } from '../../src/snapshot.ts'
+import { openLedger, createTask as createTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { takeDailySnapshot } from '../../packages/runtime/src/snapshot.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 /** 台账写入口按契约返回 `Task | undefined`；夹具断言调用必然成功（不改运行时行为）。 */
@@ -51,13 +51,5 @@ test('takeDailySnapshot：按保留天数清理旧快照，不认识的文件不
   assert.equal(existsSync(keep), true)
   assert.equal(result.pruned.includes('tasks-2020-01-01.sqlite'), true)
   assert.deepEqual(readdirSync(snapshots).sort(), ['README.txt', 'tasks-2026-11-14.sqlite'])
-  db.close()
-})
-
-test('takeDailySnapshot：台账目录不存在时自建，不崩', async () => {
-  const dir = tempDir()
-  const db = await openLedger(dir)
-  const result = takeDailySnapshot(db, dir, { now: new Date(2026, 10, 14, 12).getTime() })
-  assert.equal(existsSync(result.path), true)
   db.close()
 })

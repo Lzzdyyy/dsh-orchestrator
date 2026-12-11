@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 名单来自 task_detail：只读扫描已登记目录，stdout JSON 用 task_report.workspace_index 回报。
 // 随包的 src/ 也在 files 白名单里（check-docs 等校验脚本同样读 `../src/*.ts`），Node 22.18+ 原生跑 .ts。
-import { scanWorkspaces } from '../src/workspace/scan.ts'
+import { scanWorkspaces } from '../packages/runtime/src/workspace/scan.ts'
 
 /** task_detail 给出的工作区名单条目（运行时逐条校验，不信任外部 JSON）。 */
 interface WorkspaceIndexEntry {

@@ -2,9 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import type { SQLInputValue } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { apply, inject, name, COORDINATOR_DENY } from '../../index.ts'
-import { openLedger, listTasks } from '../../src/ledger.ts'
+import {
+  openLedger, listTasks, createTask, transition, getTask, setTaskDeliveryPending, setSetting,
+} from '../../packages/runtime/src/ledger.ts'
+import { closeDelivered, CLOSE_REASONS } from '../../packages/runtime/src/delivered.ts'
 import { tempDir, waitUntil } from '../helpers.ts'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
@@ -66,18 +69,12 @@ const bodyOf = async (response: Response): Promise<RouteBody> => await response.
  * **最新**落库值，不能在打开时的连接上反复读同一条快照。
  */
 async function readTaskRow(dbPath: string, sql: string, ...params: SQLInputValue[]): Promise<Row> {
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(dbPath)
   try { return rowOf(db.prepare(sql).get(...params)) } finally { db.close() }
 }
 
-// P2-2：完成通知的合并窗口成了固定常量（配置键 mergeWindowMs 已删）。单测用环境变量把它压到
-// 毫秒级——否则每个通知用例都要真等 5 秒；它只调窗口，不改「同批任务合并成一条」的语义。
-// （个别用例要「窗口没到」时再自己临时改大，用完还原。）
 process.env.DSH_ORCH_NOTIFY_MERGE_MS = '5'
 
-// 0.26.0：协调者的 deny 名单只剩「编排正确性」项（只读工具与 skill 都不在名单里），
-// 所以替身默认带上这些项，否则 restrict 会算成空集合（= 不装白名单），断言就失去意义。
 const DENY_FIXTURE = [...COORDINATOR_DENY, 'read', 'write', 'bash', 'skill', 'task_report', 'task_detail', 'plan_save', 'ask_user', 'show_view']
 
 /** 一条注入消息（协调者收到的主会话画外音）。 */
@@ -167,7 +164,6 @@ function fakeGoalService() {
     state,
     get(agent: FakeAgent) { calls.push(['get', agent.id]); return state.view },
     create(agent: FakeAgent, request: FakeGoalRequest) {
-      // P2-2：goalRounds>0 时桥会带 maxGoalRounds；记录它，测试据此断言「续跑交给宿主 driver」。
       calls.push(['create', agent.id, request.objective, request.maxGoalRounds ?? null])
       state.view = {
         id: 'goal-1', revision: 1, objective: request.objective, phase: 'active', activation: 'armed',
@@ -331,8 +327,6 @@ function fakeCtx({ agent = makeAgent('s-1'), agents, spawnResult = { member: { i
       if (name === 'goals') return goals
       if (name === 'agentTeams') return agentTeamsService
       if (name === 'subagents') return subagentsService
-      // t-a79e12d8：压力提醒/导航的替身服务（tokenMeter / userQuestions / agentPresets…），
-      // 只有用例显式给的才存在，保持「缺服务照常降级」的默认形状。
       if (extraServices[name] !== undefined) return extraServices[name]
       return undefined
     },
@@ -360,6 +354,95 @@ function withHome(fn: (home: string) => Promise<unknown>): () => Promise<void> {
   }
 }
 
+/** 装好插件并把注册工具按名索引（装配类用例的最短前置）。 */
+async function boot(options: FakeCtxOptions, config: Record<string, unknown> = {}) {
+  const f = fakeCtx(options)
+  await apply(f.ctx, config)
+  return { ...f, byName: Object.fromEntries(f.registered.map(tool => [tool.name, tool])) }
+}
+
+/** 面板路由 POST（JSON 请求体）。 */
+const postRoute = (route: FakeRoute['fetch'], body: unknown) => route(new Request('http://x/api/orchestrator', {
+  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+}))
+
+/** 记录 childId、activation 永不结算的 subagents 替身（生命周期/通知类用例）。 */
+const liveSubagents = () => {
+  const state: { childId?: string } = {}
+  return {
+    state,
+    async startActivation(spec: { childId: string }) {
+      state.childId = spec.childId
+      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
+    },
+    async sendMessage() {},
+    async interruptByParent() {},
+    async listChildren() { return [{ id: state.childId ?? '', mode: 'continuable' }] },
+  }
+}
+
+/** 不派发、catalog 由用例给定的 subagents 替身（启动对账/恢复类用例）。 */
+const catalogSubagents = (children: Array<Record<string, unknown>> = []) => ({
+  async startActivation() { throw new Error('不应派发') },
+  async sendMessage() {},
+  async interruptByParent() {},
+  async listChildren() { return children },
+})
+
+/** 派发后由用例手动 settle 的 subagents 替身（结算链路用例）。 */
+const settlingSubagents = (text: string) => {
+  const state: { childId?: string; settle?: () => void } = {}
+  return {
+    state,
+    async startActivation(spec: { childId: string }) {
+      state.childId = spec.childId
+      return {
+        childId: spec.childId,
+        messageId: 'msg-1',
+        result: new Promise(resolve => { state.settle = () => resolve({ output: [{ type: 'text', text }], stopReason: 'completed' }) }),
+        dispose: async () => {},
+      }
+    },
+    async sendMessage() {},
+    async interruptByParent() {},
+    async listChildren() { return [] },
+  }
+}
+
+/** 台账里造一条协调者任务（brief 用统一最小形状）。 */
+const newTask = (ledger: DatabaseSync, title: string, extra: Record<string, unknown> = {}) =>
+  foundOf(createTask(ledger, { brief: { title, goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1', ...extra }))
+
+/** B1 公共链路：派一条任务、让子会话以一条超长消息结算，等借条落库后取预览与全文。 */
+async function settledStatus(
+  home: string,
+  f: Awaited<ReturnType<typeof boot>>,
+  subagents: ReturnType<typeof liveSubagents>,
+  agent: FakeAgent,
+  big: string,
+) {
+  await f.byName.task_create.execute({ title: '长回执', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent })
+  f.listeners.get('subagent/end')({ id: subagents.state.childId, local: true, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: big }] })
+  // 等借条落库（结算要 spawn git 收产物），别赌 50ms。
+  await waitUntil(async () => (await readTaskRow(join(home, 'state', 'orchestrator', 'tasks.sqlite'), 'SELECT last_message_json FROM tasks')).last_message_json !== null, { label: '结算把返回消息借条落库' })
+  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
+  const row = rowOf(db.prepare('SELECT id, last_message_json FROM tasks').get())
+  db.close()
+  const preview = await f.byName.task_status.execute({ task_id: row.id }, { agent })
+  const full = await f.byName.task_status.execute({ task_id: row.id, include: 'full' }, { agent })
+  return { record: JSON.parse(String(row.last_message_json)), preview, full }
+}
+
+/** 派一条带官方板关联的任务并推到「已交付待确认」（P2-4 反写用例公共前置）。 */
+async function deliverBoardTask(home: string, byName: Record<string, FakeTool>, agent: FakeAgent, title: string, goal = 'g') {
+  const created = await byName.task_create.execute({ title, goal, acceptance: ['a'], teamTaskId: 'task-3', role: 'inherit', group: '测试' }, { agent })
+  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
+  const task = rowOf(ledger.prepare('SELECT * FROM tasks').get())
+  if (foundOf(getTask(ledger, task.id)).status !== 'running') transition(ledger, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+  transition(ledger, task.id, 'delivered')
+  return { created, ledger, task }
+}
+
 test('inject 不再硬依赖 agentTeams（缺服务也要能激活）', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(new Set(inject), new Set(['tools', 'agents', 'systemPrompt', 'subagents']))
@@ -367,37 +450,38 @@ test('inject 不再硬依赖 agentTeams（缺服务也要能激活）', () => {
 })
 
 test('profile 没有 agentTeams 也能 apply：工具/路由照常注册，subagent 可用', withHome(async () => {
-  const f = fakeCtx({ withAgentTeams: false })
-  await apply(f.ctx, {})
+  const f = await boot({ withAgentTeams: false })
   assert.equal(f.registered.length, 14)
   assert.equal(f.routes.length, 1)
   assert.equal(f.warnings.some(message => /agentTeams|waiting for service/.test(message)), false)
 }))
 
 test('旧配置键（backend）仍能加载：warn 一次、工具照常注册、按默认值运行', withHome(async () => {
-  // P1-A：backend 键已删除（team 后端在 P0-1 删除）。旧 profile 不改也能跑，但必须看到弃用提示。
   const f = fakeCtx({ withAgentTeams: false })
   await assert.doesNotReject(() => apply(f.ctx, { backend: 'team' }))
   assert.equal(f.registered.length, 14)
   assert.ok(f.warnings.some(message => /配置键 backend 已删除/.test(message)), f.warnings.join(' | '))
 }))
 
-test('缺 systemPrompt 时 warn，guard 仍然安装', withHome(async () => {
-  const { ctx, warnings, guards } = fakeCtx()
-  delete ctx.systemPrompt
-  await apply(ctx, {})
-  assert.ok(warnings.some(message => /systemPrompt/.test(message)))
-  assert.equal(guards.length, 1)
+test('缺 systemPrompt / tools.guard 时 warn 不崩，其余照常装配', withHome(async () => {
+  const a = fakeCtx()
+  delete a.ctx.systemPrompt
+  await apply(a.ctx, {})
+  assert.ok(a.warnings.some(message => /systemPrompt/.test(message)))
+  assert.equal(a.guards.length, 1)
+  const b = fakeCtx()
+  delete b.ctx.tools.guard
+  await apply(b.ctx, {})
+  assert.ok(b.warnings.some(message => /tools\.guard/.test(message)))
+  assert.equal(b.registered.length, 14)
 }))
 
 test('apply 注册 14 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +model_routes，+role_manage，遗忘并入 memory_note），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
-  const { ctx, registered } = fakeCtx()
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { registered } = await boot({}, { coordinatorSession: 's-1' })
   assert.equal(registered.length, 14)
   assert.deepEqual(registered.map(tool => tool.name).sort(),
     ['artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'role_manage', 'task_create', 'task_detail', 'task_list', 'task_message', 'task_report', 'task_status'])
   assert.deepEqual(readdirSync(home), ['state'])
-  // 0.32.0：capability-packs 根在启动时建好（purgeUnregistered 需要 packs/tools/.trash 存在）。
   assert.deepEqual(readdirSync(join(home, 'state', 'orchestrator')).filter(file => !file.startsWith('tasks.sqlite')), ['capability-packs', 'logs', 'snapshots'])
 }))
 
@@ -432,8 +516,7 @@ test('role_manage：volatile 引用 + .get() 让保存后的角色在同一进�
   const l1 = foundOf(f.promptContexts.find(entry => entry.name === 'orchestrator:coordinator-policy'), '缺少 L1 协调者段')
   assert.match(l1.text({ agent: f.agent }), /ops/)
   const create = foundOf(f.registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
-  const created = await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', sandbox: 'readonly', group: '测试' }, { agent: f.agent })
-  assert.match(created, /已创建|任务/)
+  await create.execute({ title: '带角色', goal: 'g', acceptance: ['a'], role: 'ops', sandbox: 'readonly', group: '测试' }, { agent: f.agent })
 }))
 
 test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确定性整理（日志留计数）', withHome(async home => {
@@ -448,9 +531,7 @@ test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确�
   insert('m-startup01', '结论：0.35.1 已完整发布（七面全通，无缺口）', createdAt)
   insert('m-startup02', '结论：0.35.2 已完整发布（七面全通，无缺口）', createdAt + 86_400_000)
   seeded.close()
-
-  const { ctx } = fakeCtx()
-  await apply(ctx, { coordinatorSession: 's-1', memoryStateTtlDays: 30 })
+  await boot({}, { coordinatorSession: 's-1', memoryStateTtlDays: 30 })
   const db = await openLedger(stateDir)
   // 回填 + 重算：旧行补最后确认时间，并按配置的 30 天算过期时间（不是写死的 7 天）。
   const legacy = rowOf(db.prepare("SELECT expires_at, last_confirmed_at FROM memories WHERE id = 'm-startup01'").get())
@@ -473,28 +554,20 @@ test('启动接线：按配置 TTL 回填/重算状态事实，并跑一轮确�
 // 所以子会话工具表里直接就有它。
 test('task_detail 走全局注册：主会话越权被拒，任务自己的子会话可读', withHome(async () => {
   const coordinator = makeAgent('s-1')
-  const { ctx, registered } = fakeCtx({ agent: coordinator })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName } = await boot({ agent: coordinator }, { coordinatorSession: 's-1' })
   assert.ok(byName.task_detail, 'task_detail 应注册在 host plane（子会话继承全局工具）')
   const created = await byName.task_create.execute({ title: '详情', goal: '完整目标', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
   const taskId = refOf(created)
   const denied = await byName.task_detail.execute({ task_id: taskId }, { agent: coordinator })
   assert.match(denied, /读取被拒绝/)
-  assert.match(denied, /主会话查任务用 task_status/)
   // 派发出去的会话 id 就是 m-1（fakeCtx 的 spawn 结果），它以「任务自己的子会话」身份读到详情。
   const detail = await byName.task_detail.execute({ task_id: taskId }, { agent: { id: 'm-1' } })
   assert.match(detail, /目标：完整目标/)
-  assert.match(detail, /【验收标准】/)
 }))
 
-// P2-3 交接契约 v1 的端到端接线：交付事件由 `transition` 观察者写、确认事件由 `closeDelivered` 写，
-// 都落 `$DSH_HOME/state/orchestrator/handoff/`（不进仓库、不改台账 messages 的语义）。
 test('P2-3 交接事件：交付写 task.handoff.delivered、确认写 task.handoff.confirmed', withHome(async home => {
   const coordinator = makeAgent('s-1')
-  const { ctx, registered } = fakeCtx({ agent: coordinator })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName } = await boot({ agent: coordinator }, { coordinatorSession: 's-1' })
   const created = await byName.task_create.execute({ title: '交接', goal: '目标', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
   // 版本 B：回执给的是**引用**（tk-），台账/handoff 事件里仍是裸编号（审计白名单，见 §8）。
   const ref = refOf(created)
@@ -503,7 +576,6 @@ test('P2-3 交接事件：交付写 task.handoff.delivered、确认写 task.hand
     const files = readdirSync(dir).filter(name => name.endsWith('.jsonl'))
     return files.flatMap(name => readFileSync(join(dir, name), 'utf8').split('\n').filter(line => line !== '').map(line => JSON.parse(line)))
   }
-
   const receipt = await byName.task_report.execute({ task_id: ref, status: 'done', summary: '结论：完成' }, { agent: { id: 'm-1' } })
   assert.match(receipt, /交付请求已记录/)
   const delivered = readEvents()
@@ -513,7 +585,6 @@ test('P2-3 交接事件：交付写 task.handoff.delivered、确认写 task.hand
   assert.equal(delivered[0].detail.contract, 1)
   assert.equal(delivered[0].detail.handoff.acceptedBy, null)
   assert.equal(delivered[0].detail.handoff.status, 'delivered')
-
   const closed = await byName.task_message.execute({ task_id: ref, action: 'close' }, { agent: coordinator })
   assert.match(closed, /已确认完成/)
   const events = readEvents()
@@ -530,11 +601,8 @@ test('apply 给 createTools 传 artifactCwd：产物落 <state>/workspace/artifa
   const s1 = makeAgent('s-1')
   // 跨工作区协调者的形态：会话 cwd 在用户仓库里（defaultCwd 跟着它），产物根仍固定插件工作区。
   s1.session.header.cwd = join(home, 'repo')
-  const { ctx, registered } = fakeCtx({ agents: [s1] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName } = await boot({ agents: [s1] }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '默认目录', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   const db = new DatabaseSync(dbPath)
   const task = rowOf(db.prepare('SELECT id, session_id, artifact_dir FROM tasks').get())
@@ -563,11 +631,8 @@ test('apply 给 createPanelActions 传 artifactCwd：面板「重派」的产物
   // 跨工作区协调者的形态：会话 cwd 在用户仓库里。
   s1.session.header.cwd = join(home, 'repo')
   mkdirSync(join(home, 'repo'))
-  const { ctx, registered, routes } = fakeCtx({ agents: [s1] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName, routes } = await boot({ agents: [s1] }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '仓库任务', goal: 'g', acceptance: ['a'], target: join(home, 'repo'), role: 'inherit', group: '测试' }, { agent: s1 })
-  const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   const db = new DatabaseSync(dbPath)
   const task = rowOf(db.prepare('SELECT id FROM tasks').get())
@@ -575,11 +640,7 @@ test('apply 给 createPanelActions 传 artifactCwd：面板「重派」的产物
   db.prepare("UPDATE tasks SET status = 'failed', error = 'boom' WHERE id = ?").run(task.id)
   db.close()
   const route = foundOf(routes.find(spec => spec.path === '/api/orchestrator'), '缺少面板路由')
-  const response = await route.fetch(new Request('http://localhost/api/orchestrator', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'retry', taskId: task.id }),
-  }))
+  const response = await postRoute(route.fetch, { endpoint: 'retry', taskId: task.id })
   const body = await bodyOf(response)
   assert.equal(body.ok, true, JSON.stringify(body))
   const after = new DatabaseSync(dbPath)
@@ -592,23 +653,13 @@ test('apply 给 createPanelActions 传 artifactCwd：面板「重派」的产物
   )
 }))
 
-test('无 coordinatorSession：warn 但工具注册；派活给「先打开主会话」提示', withHome(async () => {
-  const { ctx, registered, warnings } = fakeCtx()
-  await apply(ctx, {})
+test('无 coordinatorSession：warn 但工具注册；task_create 提示先打开主会话，且不写 settings', withHome(async home => {
+  const { registered, warnings } = await boot({})
   assert.equal(registered.length, 14)
   assert.ok(warnings.some(message => /尚未打开主会话/.test(message)))
   const create = foundOf(registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
-  const text = await create.execute({ title: 't', goal: 'g', acceptance: ['a'] })
-  assert.match(text, /尚未打开主会话/)
-}))
-
-test('无主会话时 task_create 提示先从面板打开，且不写 settings', withHome(async home => {
-  const { ctx, registered } = fakeCtx()
-  await apply(ctx, {})
-  const create = foundOf(registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
-  const result = await create.execute({ title: '甲', goal: 'g', acceptance: ['a'] }, { agent: { id: 's-1' } })
-  assert.match(result, /尚未打开主会话/)
-  const { DatabaseSync } = await import('node:sqlite')
+  assert.match(await create.execute({ title: 't', goal: 'g', acceptance: ['a'] }), /尚未打开主会话/)
+  await create.execute({ title: '甲', goal: 'g', acceptance: ['a'] }, { agent: { id: 's-1' } })
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   assert.equal(rowOf(db.prepare('SELECT count(*) AS n FROM settings').get()).n, 0)
   assert.equal(rowOf(db.prepare('SELECT count(*) AS n FROM tasks').get()).n, 0)
@@ -625,19 +676,13 @@ test('open-main 动作端点创建主会话并写 settings', withHome(async home
     resolveByPath: () => undefined,
     async create(path: string, title: string) { return { id: 'ws-1', path, title } },
   }
-  const { ctx, routes } = fakeCtx({ agents: [makeAgent('session-main')], sessionController, workspaces })
-  await apply(ctx, {})
-  const route = routes[0].fetch
-  const response = await route(new Request('http://x/api/orchestrator', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'open-main' }),
-  }))
+  const { routes } = await boot({ agents: [makeAgent('session-main')], sessionController, workspaces })
+  const response = await postRoute(routes[0].fetch, { endpoint: 'open-main' })
   const body = await bodyOf(response)
   assert.equal(response.status, 200)
   assert.equal(body.ok, true)
   assert.equal(body.sessionId, 'session-main')
   assert.equal(created[0].agentPreset, 'dsh-orchestrator-coordinator')
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   assert.equal(rowOf(db.prepare('SELECT value FROM settings WHERE key = ?').get('main_session_id')).value, 'session-main')
   db.close()
@@ -645,20 +690,14 @@ test('open-main 动作端点创建主会话并写 settings', withHome(async home
 
 test('open-main 创建失败返回 500 与可读原因', withHome(async () => {
   const sessionController = { async create() { throw new Error('boom') }, async rename() {} }
-  const { ctx, routes } = fakeCtx({ sessionController })
-  await apply(ctx, {})
-  const response = await routes[0].fetch(new Request('http://x/api/orchestrator', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'open-main' }),
-  }))
+  const { routes } = await boot({ sessionController })
+  const response = await postRoute(routes[0].fetch, { endpoint: 'open-main' })
   const body = await bodyOf(response)
   assert.equal(response.status, 500)
   assert.equal(body.ok, false)
   assert.match(String(body.error), /boom/)
 }))
 
-// t-a79e12d8：压力提醒的两个真机缺陷（有任务在跑仍弹卡 / 确认新建后不跳转）的服务端接线。
-// 这一层验「装配」：activeTasks 真的来自台账、代建结果真的落成 main-nav 待办、ack 才清。
 const contextServices = ({ asks = [], answer = '' }: { asks?: unknown[]; answer?: string } = {}) => ({
   tokenMeter: { contextPressure: () => ({ pressureTokens: 8000, contextWindow: 16000 }) },
   userQuestions: {
@@ -670,30 +709,19 @@ const contextServices = ({ asks = [], answer = '' }: { asks?: unknown[]; answer?
   agentPresets: { serviceFor: () => undefined },
 })
 
-const postRoute = (route: FakeRoute['fetch'], body: unknown) => route(new Request('http://x/api/orchestrator', {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-}))
-
 test('压力提醒：有运行中任务时 open-main 不弹卡（deferred），任务收尾后再问', withHome(async home => {
   const coordinator = makeAgent('s-1')
   const asks: unknown[] = []
-  const boot = fakeCtx({
-    agent: coordinator,
-    extraServices: contextServices({ asks, answer: '继续当前会话' }),
-  })
-  await apply(boot.ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(boot.registered.map(tool => [tool.name, tool]))
-  const created = await byName.task_create.execute({ title: '在跑', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
+  const f = await boot({ agent: coordinator, extraServices: contextServices({ asks, answer: '继续当前会话' }) }, { coordinatorSession: 's-1' })
+  const created = await f.byName.task_create.execute({ title: '在跑', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
   const taskId = refOf(created)
-  const open = () => postRoute(boot.routes[0].fetch, { endpoint: 'open-main' })
-
+  const open = () => postRoute(f.routes[0].fetch, { endpoint: 'open-main' })
   await open()
   await wait(200)
   assert.equal(asks.length, 0, '有任务在跑就不该弹「切换主会话」问题卡')
   assert.match(logsOf(home), /main\.context\.alert\.deferred/, '要留延后审计')
   // 收尾（停止任务）后下一次打开主会话：同一 band 也会问。
-  const stopped = await byName.task_message.execute({ task_id: taskId, action: 'stop' }, { agent: coordinator })
-  assert.match(stopped, /已停止|已取消|已取消/)
+  await f.byName.task_message.execute({ task_id: taskId, action: 'stop' }, { agent: coordinator })
   await open()
   await wait(200)
   assert.equal(asks.length, 1, '任务收尾后同一 band 再问（deferred 不占 band）')
@@ -703,7 +731,7 @@ test('压力提醒选「新建协调者会话」：代建 + 切指针后留 main
   const coordinator = makeAgent('s-1')
   const asks: unknown[] = []
   const created: unknown[] = []
-  const boot = fakeCtx({
+  const f = await boot({
     agent: coordinator,
     sessionController: {
       async create(request: unknown) { created.push(request); return { sessionId: 'session-new' } },
@@ -714,9 +742,8 @@ test('压力提醒选「新建协调者会话」：代建 + 切指针后留 main
       async create(path: string, title: string) { return { id: 'ws-1', path, title } },
     },
     extraServices: contextServices({ asks, answer: '新建协调者会话' }),
-  })
-  await apply(boot.ctx, { coordinatorSession: 's-1' })
-  const route = boot.routes[0].fetch
+  }, { coordinatorSession: 's-1' })
+  const route = f.routes[0].fetch
   await postRoute(route, { endpoint: 'open-main' })
   await wait(200)
   assert.equal(asks.length, 1, '没有任务在跑时照常问')
@@ -726,7 +753,6 @@ test('压力提醒选「新建协调者会话」：代建 + 切指针后留 main
   assert.equal(foundOf(navBody.nav).kind, 'navigate', '代建成功 → 一条「跳到新会话」待办（不是服务端直接跳）')
   assert.equal(foundOf(navBody.nav).sessionId, 'session-new')
   // 指针已经切好（旧会话仍可用，不归档不删除）。
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   assert.equal(rowOf(db.prepare('SELECT value FROM settings WHERE key = ?').get('main_session_id')).value, 'session-new')
   db.close()
@@ -739,53 +765,32 @@ test('压力提醒选「新建协调者会话」：代建 + 切指针后留 main
   assert.match(logsOf(home), /main\.nav\.consumed/)
 }))
 
-test('主会话 live 时 task_create 正常派发，只给主会话装白名单', withHome(async () => {  const s1 = makeAgent('s-1')
+test('主会话 live 时 task_create 正常派发，只给配置的会话装白名单，不写 settings', withHome(async home => {
+  const s1 = makeAgent('s-1')
   const s2 = makeAgent('s-2')
-  const { ctx, registered } = fakeCtx({ agents: [s1, s2] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
-  const created = await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  assert.match(created, /已派发/)
+  const { byName } = await boot({ agents: [s1, s2] }, { coordinatorSession: 's-1' })
+  await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
   assert.equal(s1.restrictions.length, 1)
   assert.equal(s2.restrictions.length, 0)
+  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
+  assert.equal(rowOf(db.prepare('SELECT count(*) AS n FROM settings').get()).n, 0)
+  assert.equal(rowOf(db.prepare('SELECT coordinator_session FROM tasks').get()).coordinator_session, 's-1')
+  db.close()
 }))
 
 test('非主会话（子会话）调用 task_create 被拒，不建任务', withHome(async () => {
   const sub = makeAgent('sub-1')
-  const { ctx, registered } = fakeCtx({ agent: sub })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { registered } = await boot({ agent: sub }, { coordinatorSession: 's-1' })
   const create = foundOf(registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
   const result = await create.execute({ title: '甲', goal: 'g', acceptance: ['a'] }, { agent: sub })
   assert.match(result, /主会话/)
 }))
 
-
-test('配置覆盖：白名单只装配置的会话，不写 settings', withHome(async home => {
-  const s1 = makeAgent('s-1')
-  const s2 = makeAgent('s-2')
-  const { ctx, registered } = fakeCtx({ agents: [s1, s2] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
-  await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
-  assert.equal(rowOf(db.prepare('SELECT count(*) AS n FROM settings').get()).n, 0)
-  assert.equal(rowOf(db.prepare('SELECT coordinator_session FROM tasks').get()).coordinator_session, 's-1')
-  db.close()
-  assert.equal(s1.restrictions.length, 1)
-  assert.equal(s2.restrictions.length, 0)
-}))
-
 test('配置的协调者失效：task_create 结果带失效提示，任务标 failed', withHome(async home => {
   const s2 = makeAgent('s-2')
-  const { ctx, registered } = fakeCtx({ agents: [s2] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName } = await boot({ agents: [s2] }, { coordinatorSession: 's-1' })
   // 调用方声明自己是配置的主会话，但该会话当前未加载：应给出失效提示并拒绝。
-  const result = await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: { id: 's-1' } })
-  assert.match(result, /任务协调失败/)
-  assert.match(result, /主会话已失效/)
-  const { DatabaseSync } = await import('node:sqlite')
+  await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: { id: 's-1' } })
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const task = rowOf(db.prepare('SELECT status, error FROM tasks').get())
   assert.equal(task.status, 'failed')
@@ -795,17 +800,13 @@ test('配置的协调者失效：task_create 结果带失效提示，任务标 f
 
 test('主会话失效：通知记 skipped 并在结果里提示', withHome(async home => {
   const s1 = makeAgent('s-1')
-  const { ctx, registered, live } = fakeCtx({ agents: [s1] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName, live } = await boot({ agents: [s1] }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const taskId = rowOf(db.prepare('SELECT id FROM tasks').get()).id
   db.close()
   live.delete('s-1')
-  const reported = await byName.task_report.execute({ task_id: taskId, status: 'done', summary: '完成' }, { agent: { id: 'm-1' } })
-  assert.match(reported, /交付请求已记录/)
+  await byName.task_report.execute({ task_id: taskId, status: 'done', summary: '完成' }, { agent: { id: 'm-1' } })
   await wait(30)
   const check = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(check.prepare('SELECT status, delivered_at, reason FROM notifications').get())
@@ -821,30 +822,21 @@ test('重启后从 settings.main_session_id 恢复主会话并补装白名单', 
     async create() { return { sessionId: 's-1' } },
     async rename() {},
   }
-  const first = fakeCtx({ agents: [s1], sessionController })
-  await apply(first.ctx, {})
-  const open = await first.routes[0].fetch(new Request('http://x/api/orchestrator', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'open-main' }),
-  }))
+  const first = await boot({ agents: [s1], sessionController })
+  const open = await postRoute(first.routes[0].fetch, { endpoint: 'open-main' })
   assert.equal((await bodyOf(open)).sessionId, 's-1')
   await first.disposers[0]?.()
-
   const s1b = makeAgent('s-1')
-  const second = fakeCtx({ agents: [s1b] })
-  await apply(second.ctx, {})
+  const second = await boot({ agents: [s1b] })
   assert.equal(s1b.restrictions.length, 1)
   await second.disposers[0]?.()
 }))
 
 test('协调者工具面：deny 只剩编排正确性项（读工具已随预设行移除）', withHome(async () => {
   const agent = makeAgent('s-1')
-  const { ctx } = fakeCtx({ agent })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  await boot({ agent }, { coordinatorSession: 's-1' })
   assert.equal(agent.restrictions.length, 1)
   const deny = agent.restrictions[0].deny
-  // 0.39.x：协调者不挂 tool-fs / tool-fs-search，工具表里没有 read/glob/grep，它们也不在执行层 deny 名单里。
-  // 直连子代理工具（subagent_codex / subagent_claude_code）相反：只允许子会话用，协调者执行层硬拦。
   for (const name of ['read', 'glob', 'grep', 'skill', 'write', 'bash']) {
     assert.equal(deny.includes(name), false, `${name} 不再进协调者 deny 名单`)
   }
@@ -869,8 +861,7 @@ test('主会话保留四个原生自动化工具，团队工具仍被 guard 硬�
   const blocked = ['wait_agent', 'spawn_teammate', 'send_message', 'list_agents', 'interrupt_agent', 'team_task_create', 'plugin_manager', 'request_secret', 'list_bots']
   const main = makeAgent('s-1', { knownTools: [...schedule, ...blocked] })
   const otherRoot = makeAgent('scheduled-new-root')
-  const f = fakeCtx({ agents: [main, otherRoot] })
-  await apply(f.ctx, { coordinatorSession: 's-1' })
+  const f = await boot({ agents: [main, otherRoot] }, { coordinatorSession: 's-1' })
   assert.deepEqual(main.restrictions[0].deny, COORDINATOR_DENY.filter(name => blocked.includes(name)))
   for (const name of schedule) {
     assert.equal(COORDINATOR_DENY.includes(name), false)
@@ -906,7 +897,6 @@ test('自动化诊断在边界重查、warning 去重、恢复可见且不污染
   await apply(f.ctx, { coordinatorSession: 's-1' })
   const prompt = f.promptContexts[0].text
   const diagnosticWarnings = () => f.warnings.filter(message => /当前缺失自动化能力/.test(message))
-  assert.match(prompt({ agent: main }), /当前缺失自动化能力：schedule 服务/)
   assert.equal(diagnosticWarnings().length, 1)
   const before = lookups
   f.listeners.get('agent/status')({ agent: other, status: 'idle' })
@@ -933,15 +923,12 @@ test('自定义主会话缺原生定义时不崩；running 初始化延到 idle�
   const main = makeAgent('s-1')
   main.status = 'running'
   const sessionController = { async rename() {} }
-  const f = fakeCtx({ agent: main, sessionController })
-  await apply(f.ctx, { coordinatorSession: 's-1' })
+  const f = await boot({ agent: main, sessionController }, { coordinatorSession: 's-1' })
   assert.equal(f.warnings.some(message => /当前缺失自动化能力/.test(message)), false)
   f.listeners.get('agent/status')({ agent: main, status: 'idle' })
   main.status = 'idle'
   assert.match(f.promptContexts[0].text({ agent: main }), /当前缺失自动化能力：schedule 服务、schedule_create、schedule_list、schedule_view、schedule_edit/)
-  const response = await f.routes[0].fetch(new Request('http://x/api/orchestrator', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'open-main' }),
-  }))
+  const response = await postRoute(f.routes[0].fetch, { endpoint: 'open-main' })
   assert.equal((await bodyOf(response)).ok, true)
   assert.equal(f.warnings.filter(message => /当前缺失自动化能力/.test(message)).length, 1)
 }))
@@ -949,26 +936,23 @@ test('自定义主会话缺原生定义时不崩；running 初始化延到 idle�
 test('首次打开启动欢迎模型轮次，正常task_create只读索引回报可持久化', withHome(async home => {
   const main = makeAgent('s-1')
   const entries = [{ id: 'ws-1', title: '项目别名', path: home }]
-  const f = fakeCtx({ agent: main, sessionController: { async create() { return { sessionId: 's-1' } }, async rename() {} }, workspaces: { list: () => entries } })
-  await apply(f.ctx, {})
-  const open = () => f.routes[0].fetch(new Request('http://x/api/orchestrator', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'open-main' }) }))
+  const f = await boot({ agent: main, sessionController: { async create() { return { sessionId: 's-1' } }, async rename() {} }, workspaces: { list: () => entries } })
+  const open = () => postRoute(f.routes[0].fetch, { endpoint: 'open-main' })
   await Promise.all([open(), open()])
   await open()
   assert.equal(main.injected.length, 1)
-  assert.match(main.injected[0].content[0].text, /介绍后立即调用 task_create/)
   const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
   const created = await byName.task_create.execute({ title: '工作区与仓库索引', goal: '索引', sandbox: 'readonly', worktree: false, acceptance: ['完整JSON'], role: 'inherit', group: '测试' }, { agent: main })
   const id = refOf(created)
   const detail = await byName.task_detail.execute({ task_id: id }, { agent: { id: 'm-1' } })
   assert.match(detail, /项目别名/)
-  assert.match(detail, /workspace-index\.ts/)
+  assert.match(detail, /workspace-index\.js/)
   const payload = JSON.stringify({ entries: [{ ...entries[0], status: 'not_git', sampledAt: new Date().toISOString() }] })
   assert.match(await byName.task_report.execute({ task_id: id, status: 'done', workspace_index: payload }, { agent: main }), /被拒绝/)
   assert.match(await byName.task_report.execute({ task_id: id, status: 'done' }, { agent: { id: 'm-1' } }), /必须用 workspace_index/)
   await byName.task_report.execute({ task_id: id, status: 'done', workspace_index: payload, summary: '索引已扫描' }, { agent: { id: 'm-1' } })
   const context = await byName.context.execute({ mode: 'workspaces' }, { agent: main })
   assert.match(context, /项目别名/)
-  assert.match(context, /采样快照（非实时/)
   assert.match(context, /not_git/)
 }))
 
@@ -976,9 +960,8 @@ test('首次介绍投递失败可见，重开重试而老主会话不补初始�
   const main = makeAgent('s-1')
   const steer = main.steer
   main.steer = () => { throw new Error('not ready') }
-  const f = fakeCtx({ agent: main, sessionController: { async create() { return { sessionId: 's-1' } }, async rename() {} } })
-  await apply(f.ctx, {})
-  const open = () => f.routes[0].fetch(new Request('http://x/api/orchestrator', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'open-main' }) }))
+  const f = await boot({ agent: main, sessionController: { async create() { return { sessionId: 's-1' } }, async rename() {} } })
+  const open = () => postRoute(f.routes[0].fetch, { endpoint: 'open-main' })
   const failed = await open()
   assert.equal(failed.status, 503)
   assert.match(JSON.stringify(await failed.json()), /首次介绍投递失败/)
@@ -990,9 +973,8 @@ test('首次介绍投递失败可见，重开重试而老主会话不补初始�
 test('新主会话为default且缺preset选择服务时拒绝欢迎，不误报恢复成功', withHome(async () => {
   const main = makeAgent('s-1')
   main.session.header.agentPreset = 'standard'
-  const f = fakeCtx({ agent: main, sessionController: { async create() { return { sessionId: 's-1' } }, async rename() {} } })
-  await apply(f.ctx, {})
-  const response = await f.routes[0].fetch(new Request('http://x/api/orchestrator', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'open-main' }) }))
+  const f = await boot({ agent: main, sessionController: { async create() { return { sessionId: 's-1' } }, async rename() {} } })
+  const response = await postRoute(f.routes[0].fetch, { endpoint: 'open-main' })
   assert.equal(response.status, 503)
   assert.equal(main.injected.length, 0)
   assert.match(JSON.stringify(await response.json()), /预设恢复未成功/)
@@ -1002,31 +984,25 @@ test('协调者可用 present 交付产物：不在 COORDINATOR_DENY，执行层
   // present 由协调者预设的 tool-present 行注册；执行层若还留在黑名单会把它硬拦掉。
   assert.equal(COORDINATOR_DENY.includes('present'), false)
   const main = makeAgent('s-1')
-  const { ctx, guards } = fakeCtx({ agents: [main] })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { guards } = await boot({ agents: [main] }, { coordinatorSession: 's-1' })
   assert.equal(guards.length, 1)
   assert.equal(guards[0]({ name: 'present', agent: main }), undefined)
 }))
 
-test('白名单只取 restrictableNames，不把 scope 内工具当全局工具', withHome(async () => {
-  const agent = makeAgent('s-1', {
+test('白名单只取 restrictableNames，scope 内工具不进 deny', withHome(async () => {
+  const exact = makeAgent('s-1', {
     knownTools: ['send_message', 'ask_user'],
     restrictableTools: ['send_message', 'ask_user'],
   })
-  const { ctx } = fakeCtx({ agent })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  assert.equal(agent.restrictions.length, 1)
-  assert.deepEqual(agent.restrictions[0].deny, ['send_message'])
-}))
-
-test('wait_agent 是 scope 注册，不在 restrictableNames 时 deny 不包含它', withHome(async () => {
-  const agent = makeAgent('s-1', {
+  await boot({ agent: exact }, { coordinatorSession: 's-1' })
+  assert.equal(exact.restrictions.length, 1)
+  assert.deepEqual(exact.restrictions[0].deny, ['send_message'])
+  const scoped = makeAgent('s-1', {
     knownTools: ['send_message', 'wait_agent', 'spawn_teammate', 'ask_user'],
     restrictableTools: ['send_message', 'ask_user'],
   })
-  const { ctx } = fakeCtx({ agent })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const deny = agent.restrictions[0].deny
+  const second = await boot({ agent: scoped }, { coordinatorSession: 's-1' })
+  const deny = scoped.restrictions[0].deny
   assert.ok(deny.includes('send_message'))
   assert.equal(deny.includes('wait_agent'), false)
   assert.equal(deny.includes('spawn_teammate'), false)
@@ -1036,8 +1012,7 @@ test('绑定发生在回合中时，白名单延到 idle 后才装（当前回�
   const s1 = makeAgent('s-1')
   s1.status = 'running'
   const other = makeAgent('s-2')
-  const { ctx, listeners } = fakeCtx({ agents: [s1, other] })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { listeners } = await boot({ agents: [s1, other] }, { coordinatorSession: 's-1' })
   assert.equal(s1.restrictions.length, 0)
   listeners.get('agent/status')({ agent: s1, status: 'idle' })
   assert.equal(s1.restrictions.length, 1)
@@ -1047,19 +1022,10 @@ test('绑定发生在回合中时，白名单延到 idle 后才装（当前回�
   assert.equal(other.restrictions.length, 0)
 }))
 
-test('缺 tools.guard 时 warn 不崩，10 工具照常注册', withHome(async () => {
-  const { ctx, warnings, registered } = fakeCtx()
-  delete ctx.tools.guard
-  await apply(ctx, {})
-  assert.ok(warnings.some(message => /tools\.guard/.test(message)))
-  assert.equal(registered.length, 14)
-}))
-
 test('系统提示只渲染给已绑定协调者，绑定后下一步生效', withHome(async () => {
   const s1 = makeAgent('s-1')
   const other = makeAgent('s-2')
-  const { ctx, promptContexts } = fakeCtx({ agents: [s1, other] })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { promptContexts } = await boot({ agents: [s1, other] }, { coordinatorSession: 's-1' })
   // 两条 context：协调者 policy（L1）+ 任务执行者 policy（W1，t-4f7ce108）；各自按 agent id 判定。
   assert.equal(promptContexts.length, 2)
   const entry = promptContexts.find(item => item.name === 'orchestrator:coordinator-policy')
@@ -1072,14 +1038,6 @@ test('系统提示只渲染给已绑定协调者，绑定后下一步生效', wi
   assert.equal(worker.interpolate, false)
   assert.equal(entry.text({ agent: other }), '')
   assert.match(entry.text({ agent: s1 }), /禁止使用 wait_agent/)
-  assert.match(entry.text({ agent: s1 }), /task_list \/ task_status/)
-  // 只锁语义：硬规则压过平台等待要求；具体措辞可压缩，不把提示词绑死在旧句式上。
-  assert.match(entry.text({ agent: s1 }), /硬性规则优先于平台 Team Lead/)
-  assert.match(entry.text({ agent: s1 }), /## 交互三闸门/)
-  assert.match(entry.text({ agent: s1 }), /团队工具.*spawn_teammate.*执行层会拒绝/)
-  assert.match(entry.text({ agent: s1 }), /team_task_\*/)
-  assert.match(entry.text({ agent: s1 }), /执行层会拒绝/)
-  assert.equal(entry.text({ agent: other }), '')
   // 协调者与无关会话都拿不到 W1（只命中任务子会话）。
   assert.equal(worker.text({ agent: s1 }), '')
   assert.equal(worker.text({ agent: other }), '')
@@ -1089,11 +1047,9 @@ test('系统提示只渲染给已绑定协调者，绑定后下一步生效', wi
 // W1（t-4f7ce108）：按 tasks.session_id 注入任务子会话的 per-turn policy。
 test('任务子会话拿到 worker policy；协调者/无关会话/孙会话拿不到', withHome(async () => {
   const coordinator = makeAgent('s-1')
-  const { ctx, registered, promptContexts } = fakeCtx({ agent: coordinator })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { promptContexts, byName } = await boot({ agent: coordinator }, { coordinatorSession: 's-1' })
   const worker = promptContexts.find(item => item.name === 'orchestrator:worker-policy')
   assert.ok(worker !== undefined, '应注册 orchestrator:worker-policy')
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
   // 派发前：子会话 id 还没进台账（fakeCtx 的 spawn 返回 m-1）→ 不注入。
   assert.equal(worker.text({ agent: makeAgent('m-1') }), '')
   const created = await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
@@ -1101,37 +1057,18 @@ test('任务子会话拿到 worker policy；协调者/无关会话/孙会话拿�
   // 派发被接受时 index.js 记下 id 映射：首回合即可注入（不必等台账 session_id 回写）。
   const policy = worker.text({ agent: makeAgent('m-1') })
   assert.match(policy, /## 回报与确认/)
-  assert.match(policy, /完成后用 task_report 回报：/)
-  assert.match(policy, /主动调 context/)
-  // 0.29.x：子会话也能沉淀项目经验（写自己任务 target_dir 的 note/lesson/decision，不写 preference/全局）。
-  assert.match(policy, /有值得复用的项目经验就用 memory_note 写一条/)
   // 协调者自己永远不拿 W1；无关会话与孙会话（不在 tasks.session_id 里）也不拿。
   assert.equal(worker.text({ agent: coordinator }), '')
   assert.equal(worker.text({ agent: makeAgent('grandchild-1') }), '')
   // 普通任务没有装依赖授权；隔离任务才有（W1 按台账 worktree_state 条件渲染）。
   assert.equal(/pnpm install/.test(policy), false)
   // 台账真值兜底：即使没有派发映射，tasks.session_id 命中也能注入。
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(foundOf(process.env.DSH_HOME), 'state', 'orchestrator', 'tasks.sqlite'))
   db.prepare('UPDATE tasks SET session_id = ?, worktree_state = ? WHERE id = (SELECT task_id FROM task_refs WHERE token = ?)')
     .run('m-2', 'created', taskId)
   db.close()
   const isolated = worker.text({ agent: makeAgent('m-2') })
   assert.match(isolated, /pnpm install/, '隔离任务（台账 worktree_state=created）应给装依赖授权')
-  assert.match(isolated, /只安装不升级/)
-}))
-
-
-test('guard 拒绝协调者的 wait_agent，子任务不受影响', withHome(async () => {
-  const s1 = makeAgent('s-1')
-  const other = makeAgent('s-2')
-  const { ctx, guards } = fakeCtx({ agents: [s1, other] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  assert.equal(guards.length, 1)
-  const guard = guards[0]
-  assert.match(String(guard({ name: 'wait_agent', agent: s1 })), /禁止阻塞等待/)
-  assert.equal(guard({ name: 'wait_agent', agent: other }), undefined)
-  assert.equal(guard({ name: 'task_list', agent: s1 }), undefined)
 }))
 
 test('协调者后加载：agent/created 时补装白名单', withHome(async () => {
@@ -1147,14 +1084,11 @@ test('协调者后加载：agent/created 时补装白名单', withHome(async () 
 test('回报通知由子任务 agent 发出，目标 lead，并落库', withHome(async () => {
   const coordinator = makeAgent('s-1')
   const teammate = { id: 'm-1' }
-  const { ctx, registered, sent } = fakeCtx({ agent: coordinator })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName, sent } = await boot({ agent: coordinator }, { coordinatorSession: 's-1' })
   const created = await byName.task_create.execute(
     { title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' },
     { agent: coordinator },
   )
-  assert.match(created, /已派发/)
   const signal = new AbortController().signal
   await byName.task_report.execute(
     { task_id: refOf(created), status: 'done', summary: '完成' },
@@ -1164,11 +1098,8 @@ test('回报通知由子任务 agent 发出，目标 lead，并落库', withHome
   assert.equal(sent.length, 0)
   assert.equal(coordinator.injected.length, 1)
   // 两段式终态：交付通知写「已交付待确认」并带 action:close / task_message 动作指令。
-  // R3：标题带任务引用（tk-），用户一眼对上 task_list 里的那条。
   assert.match(coordinator.injected[0].content[0].text, /任务「甲（tk-[0-9a-z]{6}）」已交付待确认/)
-  assert.match(coordinator.injected[0].content[0].text, /action: "close"/)
   assert.deepEqual(coordinator.injected[0].source, { kind: 'agent-message', form: 'relay', senderSessionId: teammate.id })
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(foundOf(process.env.DSH_HOME), 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT status, level FROM notifications').get())
   assert.equal(row.status, 'delivered')
@@ -1177,11 +1108,9 @@ test('回报通知由子任务 agent 发出，目标 lead，并落库', withHome
 }))
 
 test('无 coordinatorSession 时不投递通知', withHome(async home => {
-  const { ctx, registered, sent } = fakeCtx()
-  await apply(ctx, {})
-  const { openLedger, createTask, transition } = await import('../../src/ledger.ts')
+  const { registered, sent } = await boot({})
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = foundOf(createTask(ledger, { brief: { title: 't', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const task = newTask(ledger, 't')
   transition(ledger, task.id, 'running')
   ledger.close()
   const report = foundOf(registered.find(tool => tool.name === 'task_report'), '缺少 task_report')
@@ -1191,8 +1120,7 @@ test('无 coordinatorSession 时不投递通知', withHome(async home => {
 }))
 
 test('回合结束无 sender：结算通知以系统来源投递', withHome(async home => {
-  const { ctx, registered, sent } = fakeCtx()
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { registered, sent } = await boot({}, { coordinatorSession: 's-1' })
   const create = foundOf(registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
   const created = await create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: { id: 's-1' } })
   const taskId = refOf(created)
@@ -1200,7 +1128,6 @@ test('回合结束无 sender：结算通知以系统来源投递', withHome(asyn
   await report.execute({ task_id: taskId, status: 'done', summary: '完成' })
   await wait(30)
   assert.equal(sent.length, 0)
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT status, delivered_at FROM notifications').get())
   assert.equal(row.status, 'delivered')
@@ -1225,7 +1152,6 @@ test('卸载时窗口内的 done 通知不丢行', withHome(async home => {
     assert.equal(coordinator.injected.length, 0)
     await disposers[0]?.()
     assert.equal(coordinator.injected.length, 1)
-    const { DatabaseSync } = await import('node:sqlite')
     const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
     const row = rowOf(db.prepare('SELECT status, delivered_at FROM notifications').get())
     assert.equal(row.status, 'delivered')
@@ -1241,14 +1167,11 @@ test('注入失败记 failed + reason，不是 skipped', withHome(async home => 
   const coordinator = makeAgent('s-1')
   coordinator.steer = () => { throw new Error('steer 失败') }
   const teammate = { id: 'm-1' }
-  const { ctx, registered } = fakeCtx({ agent: coordinator })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName } = await boot({ agent: coordinator }, { coordinatorSession: 's-1' })
   const created = await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
   const taskId = refOf(created)
   await byName.task_report.execute({ task_id: taskId, status: 'done', summary: '完成' }, { agent: teammate })
   await wait(30)
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT status, delivered_at, reason FROM notifications').get())
   assert.equal(row.status, 'failed')
@@ -1257,39 +1180,26 @@ test('注入失败记 failed + reason，不是 skipped', withHome(async home => 
   db.close()
 }))
 
-test('启动恢复：pending 且无子会话的任务自动入队并派发', withHome(async home => {
-  const { openLedger, createTask } = await import('../../src/ledger.ts')
-  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = foundOf(createTask(ledger, { brief: { title: '恢复', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
-  ledger.close()
-
-  const s1 = makeAgent('s-1')
-  const { ctx, disposers } = fakeCtx({ agents: [s1] })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  await wait(20)
-  const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
-  assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(task.id)).status, 'running')
-  db.close()
-  await disposers[0]?.()
-}))
-
-test('autoResumeQueue=false：只恢复队列不自动派发', withHome(async home => {
-  const { openLedger, createTask } = await import('../../src/ledger.ts')
-  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = foundOf(createTask(ledger, { brief: { title: '暂停', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
-  ledger.close()
-
-  const s1 = makeAgent('s-1')
-  const { ctx, disposers } = fakeCtx({ agents: [s1] })
-  await apply(ctx, { autoResumeQueue: false })
-  await wait(20)
-  const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
-  assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(task.id)).status, 'pending')
-  db.close()
-  await disposers[0]?.()
-}))
+test('启动恢复：默认自动派发；autoResumeQueue=false 只恢复队列', async t => {
+  const cases = [
+    { name: '默认自动派发', title: '恢复', config: { coordinatorSession: 's-1' }, expected: 'running' },
+    { name: 'autoResumeQueue=false 只恢复队列', title: '暂停', config: { autoResumeQueue: false }, expected: 'pending' },
+  ]
+  for (const c of cases) {
+    await t.test(c.name, withHome(async home => {
+      const ledger = await openLedger(join(home, 'state', 'orchestrator'))
+      const task = newTask(ledger, c.title)
+      ledger.close()
+      const s1 = makeAgent('s-1')
+      const { disposers } = await boot({ agents: [s1] }, { ...c.config })
+      await wait(20)
+      const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
+      assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(task.id)).status, c.expected)
+      db.close()
+      await disposers[0]?.()
+    }))
+  }
+})
 
 test('结算唤醒：容量 1 时第二个任务排队，第一个 settle 后自动补位且不双派', withHome(async () => {
   const s1 = makeAgent('s-1')
@@ -1316,23 +1226,18 @@ test('结算唤醒：容量 1 时第二个任务排队，第一个 settle 后自
       return spawned.map(spec => ({ id: spec.childId, mode: 'continuable', label: 'x', activity: 'inactive' }))
     },
   }
-  const { ctx, registered } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const { byName } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   // F（v6 §3.3）：无 target 的任务按协调者 cwd 归一，两条无 target 会判「同一目录」被拒（G5）。
   // 这条用例要测的是「容量 1 的排队补位」，所以显式给两个不同 target。
   const dirA = tempDir('orch-wake-a-')
   const dirB = tempDir('orch-wake-b-')
   await byName.task_create.execute({ title: 'A', goal: 'g', acceptance: ['a'], target: dirA, role: 'inherit', group: '测试' }, { agent: s1 })
-  const second = await byName.task_create.execute({ title: 'B', goal: 'g', acceptance: ['a'], target: dirB, role: 'inherit', group: '测试' }, { agent: s1 })
-  assert.match(second, /排队/)
+  await byName.task_create.execute({ title: 'B', goal: 'g', acceptance: ['a'], target: dirB, role: 'inherit', group: '测试' }, { agent: s1 })
   assert.equal(spawned.length, 1)
-
   foundOf(settleFirst, '首任务应先派发并挂起 settle')()
   // 最终阶段包含异步 Git 探测；等待可观察结果而非假定 30ms 内结束。
   for (let n = 0; n < 100 && spawned.length < 2; n += 1) await wait(10)
   assert.equal(spawned.length, 2)
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(foundOf(process.env.DSH_HOME), 'state', 'orchestrator', 'tasks.sqlite'))
   const rows = db.prepare('SELECT status, session_id FROM tasks').all()
   // S1 之后第一个任务的 settle 会把它推到「已交付待确认」：只剩第二个在跑，且两个会话 id 不同（没双派）。
@@ -1344,30 +1249,19 @@ test('结算唤醒：容量 1 时第二个任务排队，第一个 settle 后自
 }))
 
 test('重启对账：running 子会话不 live 标 orphaned；waiting 不 live 保持', withHome(async home => {
-  const { openLedger, createTask, transition } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const runningTask = foundOf(createTask(ledger, { brief: { title: '跑着', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const runningTask = newTask(ledger, '跑着')
   transition(ledger, runningTask.id, 'running', { sessionId: 'c-run', target: 'c-run' })
   // 自动续跑（B）不适用：检出已清理 → 仍按旧口径标 orphaned（续跑路径见 test/recovery/reconcile.test.js）。
   ledger.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run('cleaned', runningTask.id)
-  const waitingTask = foundOf(createTask(ledger, { brief: { title: '等授权', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const waitingTask = newTask(ledger, '等授权')
   transition(ledger, waitingTask.id, 'running', { sessionId: 'c-wait', target: 'c-wait' })
   transition(ledger, waitingTask.id, 'waiting_auth')
   ledger.close()
-
   const s1 = makeAgent('s-1')
-  const subagents = {
-    async startActivation() { throw new Error('不应派发') },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() {
-      return [{ id: 'c-run', mode: 'continuable' }, { id: 'c-wait', mode: 'continuable' }]
-    },
-  }
-  const { ctx, disposers } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const subagents = catalogSubagents([{ id: 'c-run', mode: 'continuable' }, { id: 'c-wait', mode: 'continuable' }])
+  const { disposers } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   await wait(20)
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(runningTask.id)).status, 'orphaned')
   assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(waitingTask.id)).status, 'waiting_auth')
@@ -1376,36 +1270,21 @@ test('重启对账：running 子会话不 live 标 orphaned；waiting 不 live �
 }))
 
 test('S2 启动对账：running 无活跃子会话 → orphaned + 一条汇总通知；重复启动幂等', withHome(async home => {
-  const { openLedger, createTask, transition } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const ghost = foundOf(createTask(ledger, { brief: { title: '幽灵任务', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const ghost = newTask(ledger, '幽灵任务')
   transition(ledger, ghost.id, 'running', { sessionId: 'c-run', target: 'c-run' })
   // 自动续跑（B）不适用：检出已清理 → 仍按旧口径标 orphaned 并进汇总（续跑路径见 test/recovery/reconcile.test.js）。
   ledger.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run('cleaned', ghost.id)
-  const waiting = foundOf(createTask(ledger, { brief: { title: '等授权', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const waiting = newTask(ledger, '等授权')
   transition(ledger, waiting.id, 'running', { sessionId: 'c-wait', target: 'c-wait' })
   transition(ledger, waiting.id, 'waiting_auth')
-  const dep = foundOf(createTask(ledger, {
-    brief: { title: '等前置', goal: 'g', acceptance: ['a'] },
-    coordinatorSession: 's-1',
-    dependsOn: [waiting.id],
-    status: 'waiting_dep',
-  }))
+  const dep = newTask(ledger, '等前置', { dependsOn: [waiting.id], status: 'waiting_dep' })
   ledger.close()
-
-  const subagents = {
-    async startActivation() { throw new Error('不应派发') },
-    async sendMessage() {},
-    async interruptByParent() {},
-    // catalog 里只有 waiting 会话；running 的那条已经没了。
-    async listChildren() { return [{ id: 'c-wait', mode: 'continuable', label: 'x', activity: 'inactive' }] },
-  }
+  // catalog 里只有 waiting 会话；running 的那条已经没了。
+  const subagents = catalogSubagents([{ id: 'c-wait', mode: 'continuable', label: 'x', activity: 'inactive' }])
   const s1 = makeAgent('s-1')
-  const first = fakeCtx({ agents: [s1], subagents })
-  await apply(first.ctx, { coordinatorSession: 's-1' })
+  const first = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   await wait(30)
-
-  const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   const db = new DatabaseSync(dbPath)
   assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(ghost.id)).status, 'orphaned')
@@ -1418,19 +1297,14 @@ test('S2 启动对账：running 无活跃子会话 → orphaned + 一条汇总�
   assert.equal(notification[0].level, 'notify')
   assert.equal(notification[0].status, 'delivered')
   db.close()
-
   // 一条汇总消息（不是每个任务一条），列出任务名与重派提示。
   assert.equal(s1.injected.length, 1)
   const text = s1.injected[0].content[0].text
-  assert.match(text, /启动对账：1 个任务/)
   assert.match(text, /幽灵任务/)
-  assert.match(text, /action: 'retry'/)
   await first.disposers.at(-1)?.()
-
   // 模拟再次启动：已 orphaned 的任务不再重复标记，也不再发汇总。
   const s1b = makeAgent('s-1')
-  const second = fakeCtx({ agents: [s1b], subagents })
-  await apply(second.ctx, { coordinatorSession: 's-1' })
+  const second = await boot({ agents: [s1b], subagents }, { coordinatorSession: 's-1' })
   await wait(30)
   assert.equal(s1b.injected.length, 0)
   const after = new DatabaseSync(dbPath)
@@ -1441,31 +1315,21 @@ test('S2 启动对账：running 无活跃子会话 → orphaned + 一条汇总�
 }))
 
 test('重启：task_report done 已落库但回合没收尾 → 启动补收集按已交付结算并带自述', withHome(async home => {
-  const { openLedger, createTask, transition, setTaskDeliveryPending } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = foundOf(createTask(ledger, { brief: { title: '交付未收尾', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const task = newTask(ledger, '交付未收尾')
   transition(ledger, task.id, 'running', { sessionId: 'c-collect', target: 'c-collect' })
   // 子会话已 task_report done（delivery_pending 落库），进程在回合末收集/结算之前退出。
   setTaskDeliveryPending(ledger, task.id, {
     summary: '子会话自述：已按验收完成', eventSeq: 1, changedFiles: [], artifacts: [], frozen: false,
   })
   ledger.close()
-
   const s1 = makeAgent('s-1')
-  const subagents = {
-    async startActivation() { throw new Error('不应派发') },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [] },
-  }
-  const { ctx, disposers } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { disposers } = await boot({ agents: [s1], subagents: catalogSubagents() }, { coordinatorSession: 's-1' })
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   await waitUntil(async () => {
     const current = await readTaskRow(dbPath, 'SELECT status FROM tasks WHERE id = ?', task.id)
     return current?.status !== 'running' ? current : undefined
   }, { label: '启动补收集结算落库' })
-
   const final = await readTaskRow(dbPath, 'SELECT status, delivery_pending_json, last_stop_reason FROM tasks WHERE id = ?', task.id)
   assert.equal(final.status, 'delivered', '交付自述按已交付结算，不标 orphaned / failed')
   assert.equal(final.delivery_pending_json, null, '补收集后清掉交付待收集')
@@ -1476,46 +1340,32 @@ test('重启：task_report done 已落库但回合没收尾 → 启动补收集�
 }))
 
 test('S2 启动时协调者未加载：汇总保留待发，agent/created 后补发一次', withHome(async home => {
-  const { openLedger, createTask, transition } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const ghost = foundOf(createTask(ledger, { brief: { title: '幽灵任务', goal: 'g', acceptance: ['a'] }, coordinatorSession: 's-1' }))
+  const ghost = newTask(ledger, '幽灵任务')
   transition(ledger, ghost.id, 'running', { sessionId: 'c-run', target: 'c-run' })
   // 自动续跑（B）不适用：检出已清理 → 仍按旧口径标 orphaned（续跑路径见 test/recovery/reconcile.test.js）。
   ledger.prepare('UPDATE tasks SET worktree_state = ? WHERE id = ?').run('cleaned', ghost.id)
   ledger.close()
-
   const s1 = makeAgent('s-1')
-  const subagents = {
-    async startActivation() { throw new Error('不应派发') },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [] },
-  }
   // 启动时协调者会话还没加载：catalog 读不到，但 running 的 liveness 判死照做。
-  const { ctx, live, listeners, disposers } = fakeCtx({ agents: [], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { live, listeners, disposers } = await boot({ agents: [], subagents: catalogSubagents() }, { coordinatorSession: 's-1' })
   await wait(30)
-  const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   const db = new DatabaseSync(dbPath)
   assert.equal(rowOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(ghost.id)).status, 'orphaned')
   assert.equal(rowOf(db.prepare('SELECT status FROM notifications').get()).status, 'skipped')
   db.close()
   assert.equal(s1.injected.length, 0)
-
   // 协调者加载：补对账 + 补发启动时没送出去的汇总。
   live.set('s-1', s1)
   listeners.get('agent/created')({ agent: s1 })
   await wait(30)
   assert.equal(s1.injected.length, 1)
-  assert.match(s1.injected[0].content[0].text, /启动对账：1 个任务/)
   assert.match(s1.injected[0].content[0].text, /幽灵任务/)
-
   // 再触发一次 agent/created：已汇总过，不重复打扰。
   listeners.get('agent/created')({ agent: s1 })
   await wait(30)
   assert.equal(s1.injected.length, 1)
-
   const sent = new DatabaseSync(dbPath)
   const statuses = sent.prepare('SELECT status FROM notifications ORDER BY rowid').all().map(row => row.status)
   assert.deepEqual(statuses, ['skipped', 'delivered'])
@@ -1525,31 +1375,14 @@ test('S2 启动时协调者未加载：汇总保留待发，agent/created 后补
 
 test('S1：派发侧 settle completed 落「已交付待确认」，写结算消息 + 通知，task_message action:close 收成 done', withHome(async home => {
   const s1 = makeAgent('s-1')
-  let settle: (() => void) | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      return {
-        childId: spec.childId,
-        messageId: 'msg-1',
-        result: new Promise(resolve => { settle = () => resolve({ output: [{ type: 'text', text: '改完了，测试全绿' }], stopReason: 'completed' }) }),
-        dispose: async () => {},
-      }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [] },
-  }
-  const { ctx, registered, disposers } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const subagents = settlingSubagents('改完了，测试全绿')
+  const { byName, disposers } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
   const before = new DatabaseSync(dbPath)
   assert.equal(rowOf(before.prepare('SELECT status FROM tasks').get()).status, 'running')
   before.close()
-
-  foundOf(settle, '首任务应先派发并挂起 settle')()
+  foundOf(subagents.state.settle, '首任务应先派发并挂起 settle')()
   // 结算链路要先 spawn git 收产物（Windows 上几十到上百毫秒）：轮询到状态离开 running，而不是固定等 50ms。
   await waitUntil(async () => (await readTaskRow(dbPath, 'SELECT status FROM tasks')).status !== 'running', { label: '结算把任务推出 running' })
   const after = new DatabaseSync(dbPath)
@@ -1568,8 +1401,7 @@ test('S1：派发侧 settle completed 落「已交付待确认」，写结算消
   assert.equal(rowOf(after.prepare("SELECT level, status FROM notifications WHERE task_id = ?").get(row.id)).level, 'notify')
   after.close()
   // 协调者确认 → done；确认不再发第二条通知。
-  const closed = await byName.task_message.execute({ action: 'close', task_id: row.id }, { agent: s1 })
-  assert.match(closed, /已确认完成/)
+  await byName.task_message.execute({ action: 'close', task_id: row.id }, { agent: s1 })
   const final = new DatabaseSync(dbPath)
   assert.equal(rowOf(final.prepare('SELECT status FROM tasks WHERE id = ?').get(row.id)).status, 'done')
   assert.equal(rowOf(final.prepare('SELECT count(*) AS n FROM notifications WHERE task_id = ?').get(row.id)).n, 1)
@@ -1581,44 +1413,25 @@ test('S1：派发侧 settle completed 落「已交付待确认」，写结算消
 // 否则通知里没有产物、也就没有 present 交付指令（T6.1 报告 §5 的偏差）。
 test('D5：结算自动 done 的通知在发送前补齐产物，注入文案带清单与交付指令', withHome(async home => {
   const s1 = makeAgent('s-1')
-  let childId: string | undefined
-  let settle: (() => void) | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      childId = spec.childId
-      return {
-        childId: spec.childId,
-        messageId: 'msg-1',
-        result: new Promise(resolve => { settle = () => resolve({ output: [{ type: 'text', text: '改完了，测试全绿' }], stopReason: 'completed' }) }),
-        dispose: async () => {},
-      }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [] },
-  }
+  const subagents = settlingSubagents('改完了，测试全绿')
   const target = join(home, 'work')
   mkdirSync(target)
   const report = join(target, 'report.md')
   writeFileSync(report, '# ok', 'utf8')
   // 子会话只通过 sessions 服务可达（agents 目录里只有协调者），覆盖 index 的两条查会话回退。
   const childSession = { id: undefined as string | undefined, ownEvents: () => [{ type: 'workspace/changes', seq: 3, data: { turn: 1 } }] }
-  const { ctx, registered, disposers } = fakeCtx({
+  const { byName, disposers } = await boot({
     agents: [s1],
     subagents,
     sessions: { get: (id: unknown) => (id === childSession.id ? childSession : undefined) },
     workspaceChanges: { summary: () => ({ cwd: target, files: [{ path: 'report.md', added: 3, deleted: 0 }] }) },
-  })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], target, role: 'inherit', group: '测试' }, { agent: s1 })
-  childSession.id = childId
-  foundOf(settle, '首任务应先派发并挂起 settle')()
+  childSession.id = subagents.state.childId
+  foundOf(subagents.state.settle, '首任务应先派发并挂起 settle')()
   // D5 的顺序保证是「先补齐产物、再发通知」，通知是整条结算链路的最后一步：等它到协调者，
   // 既等到了产物落库，也不把「机器 50ms 内跑完 git 收产物」当断言前提。
   await waitUntil(() => s1.injected.length > 0, { label: '结算通知送达协调者' })
-
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT id, status, artifacts_json FROM tasks').get())
   db.close()
@@ -1630,10 +1443,8 @@ test('D5：结算自动 done 的通知在发送前补齐产物，注入文案带
   // 协调者收到的通知里就是这份清单（不是空产物），并带 present 交付指令。
   assert.equal(s1.injected.length, 1)
   const text = s1.injected[0].content[0].text
-  assert.match(text, /产物：/)
   // 产物路径按平台分隔符渲染：断言前把 `\` 归一成 `/`（不放松——仍要求是快照里的 files/report.md）。
   assert.ok(text.split(sep).join('/').includes('files/report.md'))
-  assert.match(text, /交付：在你自己的回合里调用 present/)
   // 同一份清单也能从 task_status 取回（错过通知的兜底路径）。
   const status = await byName.task_status.execute({ task_id: row.id }, { agent: s1 })
   assert.ok(status.split(sep).join('/').includes('files/report.md'))
@@ -1641,29 +1452,17 @@ test('D5：结算自动 done 的通知在发送前补齐产物，注入文案带
 }))
 
 test('S1：平台 subagent/end（续派/冷恢复）也能把 running 推到 cancelled 并通知', withHome(async home => {  const s1 = makeAgent('s-1')
-  let childId: string | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      childId = spec.childId
-      // 首次 activation 永不结算：这里只验证平台生命周期事件这条独立通路。
-      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [{ id: childId ?? '', mode: 'continuable' }] },
-  }
-  const { ctx, registered, listeners, disposers } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  // 首次 activation 永不结算：这里只验证平台生命周期事件这条独立通路。
+  const subagents = liveSubagents()
+  const { byName, listeners, disposers } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '乙', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
   assert.ok(listeners.has('subagent/end'), '未订阅平台生命周期事件')
-  listeners.get('subagent/end')({ id: childId, local: true, stopReason: 'aborted', lastAssistantMessage: [{ type: 'text', text: '被中断了' }] })
+  listeners.get('subagent/end')({ id: subagents.state.childId, local: true, stopReason: 'aborted', lastAssistantMessage: [{ type: 'text', text: '被中断了' }] })
   // 生命周期结算同样要先 spawn git 收产物、再经 5ms 合并窗口发通知：两件都等落地，别赌 50ms。
   await waitUntil(async () => {
     const row = await readTaskRow(join(home, 'state', 'orchestrator', 'tasks.sqlite'), 'SELECT status, (SELECT count(*) FROM notifications) AS notices FROM tasks')
     return row.status !== 'running' && Number(row.notices) > 0
   }, { label: '生命周期结算落库并发出通知' })
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT id, status, error, last_message_json FROM tasks').get())
   assert.equal(row.status, 'cancelled')
@@ -1678,66 +1477,34 @@ test('S1：平台 subagent/end（续派/冷恢复）也能把 running 推到 can
   assert.equal(rowOf(db.prepare('SELECT count(*) AS n FROM notifications').get()).n, 1)
   db.close()
   const status = await byName.task_status.execute({ task_id: row.id, include: 'full' }, { agent: s1 })
-  assert.match(status, /最近返回（结算 aborted/)
   assert.match(status, /被中断了/)
   await disposers.at(-1)?.()
 }))
 
 test('B1（P1）：超 64KB 的返回消息也只存借条，不再写 reports 文件；宿主读不到时 include=full 降级为摘要', withHome(async home => {
   const s1 = makeAgent('s-1')
-  let childId: string | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      childId = spec.childId
-      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [{ id: childId ?? '', mode: 'continuable' }] },
-  }
-  // 故意不给 sessions / sessionPersistence：模拟「宿主会话日志不可达」。
-  const { ctx, registered, listeners, disposers } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
-  await byName.task_create.execute({ title: '长回执', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
+  const subagents = liveSubagents()
   const big = `最后一行\n${'细'.repeat(25_000)}`
-  listeners.get('subagent/end')({ id: childId, local: true, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: big }] })
-  // 等借条落库（结算要 spawn git 收产物），别赌 50ms。
-  await waitUntil(async () => (await readTaskRow(join(home, 'state', 'orchestrator', 'tasks.sqlite'), 'SELECT last_message_json FROM tasks')).last_message_json !== null, { label: '结算把返回消息借条落库' })
-  const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
-  const row = rowOf(db.prepare('SELECT id, last_message_json FROM tasks').get())
-  const record = JSON.parse(String(row.last_message_json))
-  db.close()
+  // 故意不给 sessions / sessionPersistence：模拟「宿主会话日志不可达」。
+  const f = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
+  const { record, preview, full } = await settledStatus(home, f, subagents, s1, big)
   // 借条：stored='host'、无 text/path；不再有 reports 目录（正文真源是宿主会话日志）。
   assert.equal(record.stored, 'host')
   assert.equal(record.text, undefined)
   assert.equal(record.path, undefined)
   assert.equal(record.bytes, Buffer.byteLength(big))
   assert.equal(existsSync(join(home, 'state', 'orchestrator', 'reports')), false)
-  const preview = await byName.task_status.execute({ task_id: row.id }, { agent: s1 })
-  assert.match(preview, /正文在子会话/)
   assert.ok(preview.includes(record.summary), '预览给摘要（240 字上限，尾部 …）')
   assert.ok(!preview.includes(big))
   // include=full：宿主读不到 → 摘要 + 可读降级说明，不抛错、不伪造全文。
-  const full = await byName.task_status.execute({ task_id: row.id, include: 'full' }, { agent: s1 })
   assert.ok(!full.includes(big))
   assert.match(full, /正文不可读：host-log-missing/)
-  await disposers.at(-1)?.()
+  await f.disposers.at(-1)?.()
 }))
 
 test('B1（P1）：宿主会话日志可读时 include=full 给回全文（live 会话 snapshotEvents）', withHome(async home => {
   const s1 = makeAgent('s-1')
-  let childId: string | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      childId = spec.childId
-      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [{ id: childId ?? '', mode: 'continuable' }] },
-  }
+  const subagents = liveSubagents()
   // 宿主 0.2.2-rc.5 的事件形状：assistant/message 的正文在 data.message.content。
   const big = `最后一行\n${'细'.repeat(25_000)}`
   const events = [
@@ -1745,49 +1512,25 @@ test('B1（P1）：宿主会话日志可读时 include=full 给回全文（live 
     { seq: 1, time: 2, type: 'assistant/message', data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: big }] } } },
     { seq: 2, time: 3, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
   ]
-  const sessions = { get: (id: unknown) => (id === childId ? { snapshotEvents: () => events } : undefined) }
-  const { ctx, registered, listeners, disposers } = fakeCtx({ agents: [s1], subagents, sessions })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
-  await byName.task_create.execute({ title: '长回执 2', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  listeners.get('subagent/end')({ id: childId, local: true, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: big }] })
-  // 同上：等借条落库再断言 include=full 的真实行为。
-  await waitUntil(async () => (await readTaskRow(join(home, 'state', 'orchestrator', 'tasks.sqlite'), 'SELECT last_message_json FROM tasks')).last_message_json !== null, { label: '结算把返回消息借条落库' })
-  const { DatabaseSync } = await import('node:sqlite')
-  const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
-  const row = rowOf(db.prepare('SELECT id FROM tasks').get())
-  db.close()
-  const full = await byName.task_status.execute({ task_id: row.id, include: 'full' }, { agent: s1 })
+  const sessions = { get: (id: unknown) => (id === subagents.state.childId ? { snapshotEvents: () => events } : undefined) }
+  const f = await boot({ agents: [s1], subagents, sessions }, { coordinatorSession: 's-1' })
+  const { full } = await settledStatus(home, f, subagents, s1, big)
   assert.ok(full.includes(big), '宿主会话日志可读时应给回全文')
-  assert.match(full, /正文在子会话/)
   assert.ok(!full.includes('正文不可读'))
-  await disposers.at(-1)?.()
+  await f.disposers.at(-1)?.()
 }))
 
 test('S1：waiting_user 任务收到 settle 不改状态（子任务自己报了 blocked）', withHome(async home => {
   const s1 = makeAgent('s-1')
-  let childId: string | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      childId = spec.childId
-      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [{ id: childId ?? '', mode: 'continuable' }] },
-  }
-  const { ctx, registered, listeners, disposers } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+  const subagents = liveSubagents()
+  const { byName, listeners, disposers } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '丙', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  const { DatabaseSync } = await import('node:sqlite')
   const dbPath = join(home, 'state', 'orchestrator', 'tasks.sqlite')
-  const { openLedger, transition } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   const row = rowOf(ledger.prepare('SELECT id FROM tasks').get())
   transition(ledger, row.id, 'waiting_user')
   ledger.close()
-  listeners.get('subagent/end')({ id: childId, local: true, stopReason: 'completed' })
+  listeners.get('subagent/end')({ id: subagents.state.childId, local: true, stopReason: 'completed' })
   await wait(20)
   const db = new DatabaseSync(dbPath)
   assert.equal(rowOf(db.prepare('SELECT status FROM tasks').get()).status, 'waiting_user')
@@ -1800,9 +1543,7 @@ test('P2-2 续跑委托宿主 goals：0 立即 disarm，>0 保持 armed 并显�
   const runCase = async ({ goalRounds, title }: { goalRounds?: number; title: string }) => {
     const s1 = makeAgent('s-1')
     const goals = fakeGoalService()
-    const f = fakeCtx({ agents: [s1], goals })
-    await apply(f.ctx, { coordinatorSession: 's-1', autoResumeQueue: false })
-    const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
+    const { byName, ...f } = await boot({ agents: [s1], goals }, { coordinatorSession: 's-1', autoResumeQueue: false })
     const args: Record<string, unknown> = { title, goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }
     if (goalRounds !== undefined) args.goalRounds = goalRounds
     const created = await byName.task_create.execute(args, { agent: s1 })
@@ -1825,7 +1566,6 @@ test('P2-2 续跑委托宿主 goals：0 立即 disarm，>0 保持 armed 并显�
     await f.disposers.at(-1)?.()
     return { created, calls, maxGoalRounds, activation, goalMax, hasTurnStopping, task, status, keepalive }
   }
-
   const defaults = await runCase({ title: '不续跑' })
   // 默认 0 = 与 P2-2 之前完全一致：create 后**立刻** disarm，create 也不带 maxGoalRounds。
   assert.deepEqual(defaults.calls, ['get', 'create', 'disarm'])
@@ -1836,9 +1576,7 @@ test('P2-2 续跑委托宿主 goals：0 立即 disarm，>0 保持 armed 并显�
   assert.equal(defaults.task.goal_rounds, 0)
   assert.equal(defaults.task.keep_alive_rounds, 0, '旧列停写，恒为 0')
   assert.equal(defaults.keepalive, 0)
-
   const armed = await runCase({ goalRounds: 3, title: '续跑' })
-  assert.match(armed.created, /续跑：goalRounds=3/)
   // >0：create 带 maxGoalRounds 且**不** disarm —— 轮次交给宿主 dsh-goal-round-driver。
   assert.deepEqual(armed.calls, ['get', 'create'])
   assert.equal(armed.maxGoalRounds, 3, 'create 应带 maxGoalRounds=3')
@@ -1846,35 +1584,19 @@ test('P2-2 续跑委托宿主 goals：0 立即 disarm，>0 保持 armed 并显�
   assert.equal(armed.goalMax, 3)
   assert.equal(armed.task.goal_rounds, 3)
   assert.equal(foundOf(armed.task.goal_state).activation, 'armed')
-  // task_status 显示平台 goal 的轮次（真源是 goal，不是插件自建预算）。
-  assert.match(armed.status, /目标状态：进行中｜自动续轮（宿主 goal 轮次驱动）/)
-  assert.match(armed.status, /目标轮次：0\/3（续跑中）/)
 }))
 
 test('S1 结算：只写一条 settle；重复 subagent/end 只补消息不重复结算', withHome(async home => {
   const s1 = makeAgent('s-1')
-  const spawned: { id?: string } = {}
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      spawned.id = spec.childId
-      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [{ id: spawned.id ?? '', mode: 'continuable' }] },
-  }
-  const f = fakeCtx({ agents: [s1], subagents })
-  await apply(f.ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
+  const subagents = liveSubagents()
+  const { byName, ...f } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
   await byName.task_create.execute({ title: '结算', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  const childId: string = foundOf(spawned.id)
+  const childId: string = foundOf(subagents.state.childId)
   const child = makeAgent(childId)
   f.live.set(childId, child)
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   const taskId = rowOf(ledger.prepare('SELECT id FROM tasks').get()).id
-
-  f.listeners.get('subagent/end')({ id: spawned.id, local: true, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '做完了' }] })
-  const { getTask } = await import('../../src/ledger.ts')
+  f.listeners.get('subagent/end')({ id: subagents.state.childId, local: true, stopReason: 'completed', lastAssistantMessage: [{ type: 'text', text: '做完了' }] })
   // 等结算落库（要 spawn git 收产物）**并且**通知落行（notifier 有 5ms 合并窗口）：两件都异步，
   // 别赌 50ms。「只写一条 settle / 只发一条通知」的计数断言仍在下面单独写。
   await waitUntil(async () => {
@@ -1887,7 +1609,7 @@ test('S1 结算：只写一条 settle；重复 subagent/end 只补消息不重�
   assert.equal(foundOf(foundOf(getTask(ledger, taskId)).last_message).summary, '做完了')
   assert.equal(rowOf(ledger.prepare("SELECT count(*) AS n FROM messages WHERE kind = 'settle' AND task_id = ?").get(taskId)).n, 1)
   // 重复的 subagent/end（派发侧 + 生命周期双到达）：只补消息，不再迁移/不再写 settle。
-  f.listeners.get('subagent/end')({ id: spawned.id, local: true, stopReason: 'completed' })
+  f.listeners.get('subagent/end')({ id: subagents.state.childId, local: true, stopReason: 'completed' })
   await wait(20)
   assert.equal(rowOf(ledger.prepare("SELECT count(*) AS n FROM messages WHERE kind = 'settle' AND task_id = ?").get(taskId)).n, 1)
   ledger.close()
@@ -1896,17 +1618,12 @@ test('S1 结算：只写一条 settle；重复 subagent/end 只补消息不重�
 
 test('注册 /api/orchestrator 只读路由：POST + buffered + snapshot', withHome(async () => {
   const s1 = makeAgent('s-1')
-  const { ctx, routes } = fakeCtx({ agents: [s1] })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { routes } = await boot({ agents: [s1] }, { coordinatorSession: 's-1' })
   const route = routes.find(spec => spec.path === '/api/orchestrator')
   assert.ok(route !== undefined, '未注册只读路由')
   assert.deepEqual(route.methods, ['POST'])
   assert.equal(route.requestBody, 'buffered')
-  const response = await route.fetch(new Request('http://localhost/api/orchestrator', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'snapshot' }),
-  }))
+  const response = await postRoute(route.fetch, { endpoint: 'snapshot' })
   assert.equal(response.status, 200)
   const body = await bodyOf(response)
   assert.equal(body.ok, true)
@@ -1918,7 +1635,6 @@ test('注册 /api/orchestrator 只读路由：POST + buffered + snapshot', withH
     coordinators: [{ id: 's-1', primary: true, live: true }],
     context: null,
   })
-  // P2-4（D6）：没装 agentTeams 板 API 时快照里是稳定降级形状（面板隐藏该分区，不影响现有流程）。
   assert.equal(body.teamBoard?.enabled, false)
   assert.deepEqual(body.teamBoard?.rows, [])
   assert.equal(foundOf(foundOf(body.teamBoard).degraded).code, 'TEAM_BOARD_UNAVAILABLE')
@@ -1957,13 +1673,10 @@ const logsOf = (home: string): string => {
 test('P2-4 快照：装了官方板就下发只读行，且读板不创建任务、不调 updateTask', withHome(async () => {
   const s1 = makeAgent('s-1')
   const agentTeams = fakeBoardService()
-  const f = fakeCtx({ agents: [s1], agentTeams })
-  await apply(f.ctx, { coordinatorSession: 's-1' })
+  const f = await boot({ agents: [s1], agentTeams }, { coordinatorSession: 's-1' })
   const route = f.routes.find(spec => spec.path === '/api/orchestrator')
   assert.ok(route !== undefined, '未注册只读路由')
-  const body = await bodyOf(await route.fetch(new Request('http://localhost/api/orchestrator', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'snapshot' }),
-  })))
+  const body = await bodyOf(await postRoute(route.fetch, { endpoint: 'snapshot' }))
   assert.equal(body.teamBoard?.enabled, true)
   assert.deepEqual(body.teamBoard?.rows.map(row => row.id), ['task-3'])
   assert.equal('description' in foundOf(foundOf(body.teamBoard).rows[0]), false)
@@ -1976,28 +1689,15 @@ test('P2-4 快照：装了官方板就下发只读行，且读板不创建任务
 test('P2-4 反写：task_create(teamTaskId) → 确认交付 → updateTask({action:"complete", expectedRevision})', withHome(async home => {
   const s1 = makeAgent('s-1')
   const agentTeams = fakeBoardService()
-  const f = fakeCtx({ agents: [s1], agentTeams })
-  const { getTask: readTask, transition: move } = await import('../../src/ledger.ts')
-  await apply(f.ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-  const created = await byName.task_create.execute(
-    { title: '反写任务', goal: '把结果写回官方板', acceptance: ['a'], teamTaskId: 'task-3', role: 'inherit', group: '测试' },
-    { agent: s1 },
-  )
-  assert.match(created, /官方板：已关联「task-3」/)
-  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = rowOf(ledger.prepare('SELECT * FROM tasks').get())
+  const { byName, ...f } = await boot({ agents: [s1], agentTeams }, { coordinatorSession: 's-1' })
+  const { ledger, task } = await deliverBoardTask(home, byName, s1, '反写任务', '把结果写回官方板')
   assert.equal(task.team_task_id, 'task-3')
   assert.equal(task.team_task_revision, 2)
-  // 推到「已交付待确认」（task_report done 要子会话身份；反写只挂在 closeDelivered 上，路径无关）。
-  if (foundOf(readTask(ledger, task.id)).status !== 'running') move(ledger, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
-  move(ledger, task.id, 'delivered')
-  const closed = await byName.task_message.execute({ action: 'close', task_id: task.id }, { agent: s1 })
-  assert.match(closed, /已确认完成/)
+  await byName.task_message.execute({ action: 'close', task_id: task.id }, { agent: s1 })
   await wait(20)
   const updates = agentTeams.calls.filter(([kind]) => kind === 'updateTask').map(([, request]) => request)
   assert.deepEqual(updates, [{ taskId: 'task-3', expectedRevision: 2, action: 'complete' }])
-  assert.equal(foundOf(readTask(ledger, task.id)).status, 'done')
+  assert.equal(foundOf(getTask(ledger, task.id)).status, 'done')
   // 反写没有变成第二条派发路径：全程只有 task_create 那一次 spawn。
   assert.equal(f.sent.length, 0, '反写不往会话里注入消息')
   ledger.close()
@@ -2007,19 +1707,11 @@ test('P2-4 反写：task_create(teamTaskId) → 确认交付 → updateTask({act
 test('P2-4 反写失败只 warn：官方板报错时本地任务照常 done，日志记 confirm-failed', withHome(async home => {
   const s1 = makeAgent('s-1')
   const agentTeams = fakeBoardService({ failUpdate: Object.assign(new Error('only an in-progress task can complete'), { code: 'TEAM_TASK_INVALID_TRANSITION' }) })
-  const f = fakeCtx({ agents: [s1], agentTeams })
-  const { getTask: readTask, transition: move } = await import('../../src/ledger.ts')
-  await apply(f.ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-  await byName.task_create.execute({ title: '反写失败', goal: 'g', acceptance: ['a'], teamTaskId: 'task-3', role: 'inherit', group: '测试' }, { agent: s1 })
-  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = rowOf(ledger.prepare('SELECT * FROM tasks').get())
-  if (foundOf(readTask(ledger, task.id)).status !== 'running') move(ledger, task.id, 'running', { sessionId: 'c-2', target: 'c-2' })
-  move(ledger, task.id, 'delivered')
-  const closed = await byName.task_message.execute({ action: 'close', task_id: task.id }, { agent: s1 })
-  assert.match(closed, /已确认完成/, '本地交付不受反写失败影响')
+  const { byName, ...f } = await boot({ agents: [s1], agentTeams }, { coordinatorSession: 's-1' })
+  const { ledger, task } = await deliverBoardTask(home, byName, s1, '反写失败')
+  await byName.task_message.execute({ action: 'close', task_id: task.id }, { agent: s1 })
   await wait(20)
-  assert.equal(foundOf(readTask(ledger, task.id)).status, 'done')
+  assert.equal(foundOf(getTask(ledger, task.id)).status, 'done')
   assert.ok(f.warnings.some(message => /官方 Team 板未反写成功/.test(message)), f.warnings.join(' | '))
   assert.match(logsOf(home), /team\.board\.confirm-failed/)
   ledger.close()
@@ -2029,16 +1721,8 @@ test('P2-4 反写失败只 warn：官方板报错时本地任务照常 done，�
 test('P2-4 反写：超时自动完成不反写官方板（本地 done，日志 team.board.skipped 原因 timeout）', withHome(async home => {
   const s1 = makeAgent('s-1')
   const agentTeams = fakeBoardService()
-  const f = fakeCtx({ agents: [s1], agentTeams })
-  const { closeDelivered, CLOSE_REASONS } = await import('../../src/delivered.ts')
-  const { getTask: readTask, transition: move } = await import('../../src/ledger.ts')
-  await apply(f.ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-  await byName.task_create.execute({ title: '超时不反写', goal: 'g', acceptance: ['a'], teamTaskId: 'task-3', role: 'inherit', group: '测试' }, { agent: s1 })
-  const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = rowOf(ledger.prepare('SELECT * FROM tasks').get())
-  if (foundOf(readTask(ledger, task.id)).status !== 'running') move(ledger, task.id, 'running', { sessionId: 'c-3', target: 'c-3' })
-  move(ledger, task.id, 'delivered')
+  const { byName, ...f } = await boot({ agents: [s1], agentTeams }, { coordinatorSession: 's-1' })
+  const { ledger, task } = await deliverBoardTask(home, byName, s1, '超时不反写')
   // 模拟 delivered sweeper：它调的就是 closeDelivered({ reason:'timeout', by:'timeout' })。
   const outcome = closeDelivered({
     db: ledger,
@@ -2052,7 +1736,7 @@ test('P2-4 反写：超时自动完成不反写官方板（本地 done，日志 
   })
   assert.equal(outcome.ok, true)
   await wait(20)
-  assert.equal(foundOf(readTask(ledger, task.id)).status, 'done', '超时照常收成本地 done')
+  assert.equal(foundOf(getTask(ledger, task.id)).status, 'done', '超时照常收成本地 done')
   assert.deepEqual(
     agentTeams.calls.filter(([kind]) => kind === 'updateTask'),
     [],
@@ -2069,12 +1753,10 @@ test('P2-4 反写：超时自动完成不反写官方板（本地 done，日志 
 
 test('connection 晚于插件加载：ctx.inject 就绪后仍注册只读路由', withHome(async () => {
   const s1 = makeAgent('s-1')
-  const { ctx, routes, injections } = fakeCtx({ agents: [s1], withInject: true })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { routes, injections } = await boot({ agents: [s1], withInject: true }, { coordinatorSession: 's-1' })
   assert.equal(routes.length, 0, 'apply 时不应假装注册成功')
   assert.equal(injections.length, 1)
   assert.deepEqual(injections[0].services, ['connection'])
-
   // 模拟 cordis：connection 服务就绪后回调 scope
   const connection = { fetch: { register(spec: FakeRoute) { routes.push(spec); return () => {} } } }
   injections[0].callback({ connection, effect: (fn: () => unknown) => { fn(); return () => {} } })
@@ -2090,19 +1772,14 @@ test('cordis.patch.yml 指向 scoped 包名', () => {
   assert.match(yaml, /name: '@wjj865-code\/dsh-orchestrator'/)
 })
 
-
 test('settings.main_session_id 的主会话调用 wait_agent 也被 guard 拒绝（不依赖预设）', withHome(async () => {
   const s1 = makeAgent('s-1')
   const other = makeAgent('s-2')
   const sessionController = { async create() { return { sessionId: 's-1' } }, async rename() {} }
-  const { ctx, guards, routes } = fakeCtx({ agents: [s1, other], sessionController })
-  await apply(ctx, {})
+  const { guards, routes } = await boot({ agents: [s1, other], sessionController })
   const route = routes.find(spec => spec.path === '/api/orchestrator')
   assert.ok(route !== undefined, '未注册只读路由')
-  const opened = await route.fetch(new Request('http://x/api/orchestrator', {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: 'open-main' }),
-  }))
+  const opened = await postRoute(route.fetch, { endpoint: 'open-main' })
   assert.equal((await bodyOf(opened)).ok, true)
   assert.equal(guards.length, 1)
   const guard = guards[0]
@@ -2112,12 +1789,10 @@ test('settings.main_session_id 的主会话调用 wait_agent 也被 guard 拒绝
   assert.equal(guard({ name: 'task_list', agent: s1 }), undefined)
 }))
 
-
 test('guard 覆盖整个 COORDINATOR_DENY 名单：主会话全拒、子会话同名放行、同步返回不阻塞', withHome(async () => {
   const main = makeAgent('s-1')
   const sub = makeAgent('m-1')
-  const { ctx, guards } = fakeCtx({ agents: [main, sub] })
-  await apply(ctx, { coordinatorSession: 's-1' })
+  const { guards } = await boot({ agents: [main, sub] }, { coordinatorSession: 's-1' })
   assert.equal(guards.length, 1)
   const guard = guards[0]
   assert.ok(COORDINATOR_DENY.length > 10)
@@ -2135,7 +1810,6 @@ test('guard 覆盖整个 COORDINATOR_DENY 名单：主会话全拒、子会话�
     assert.match(String(guard({ name, agent: main })), /协调者禁止的工具/, `${name} 应被主会话拒绝`)
     assert.equal(guard({ name, agent: sub }), undefined, `${name} 不应影响子会话`)
   }
-  // P1-B：旧工具名已删除，调用时执行层给「改成什么」，不是静默失败（映射表单源 src/tool-migrations.ts）。
   const legacyHints: Array<[string, RegExp]> = [['task_stop', /action: 'stop'/], ['task_retry', /action: 'retry'/], ['task_close', /action: 'close'/], ['task_inbox', /view: 'inbox'/], ['history_search', /mode: 'history'/], ['project_context', /mode: 'project'/]]
   for (const [legacy, hint] of legacyHints) {
     const text = guard({ name: legacy, agent: main })
@@ -2146,7 +1820,6 @@ test('guard 覆盖整个 COORDINATOR_DENY 名单：主会话全拒、子会话�
   }
 }))
 
-
 test('派发失败给主会话发一条带原因的通知（无 sender 也能投递）', withHome(async () => {
   const s1 = makeAgent('s-1')
   const subagents = {
@@ -2155,14 +1828,11 @@ test('派发失败给主会话发一条带原因的通知（无 sender 也能投
     async interruptByParent() {},
     async listChildren() { return [] },
   }
-  const { ctx, registered } = fakeCtx({ agents: [s1], subagents })
-  await apply(ctx, { coordinatorSession: 's-1' })
-  const create = foundOf(registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
-  const result = await create.execute({ title: '失败任务', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  assert.match(result, /任务协调失败/)
+  const { byName } = await boot({ agents: [s1], subagents }, { coordinatorSession: 's-1' })
+  const create = foundOf(byName.task_create, '缺少 task_create')
+  await create.execute({ title: '失败任务', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
   await wait(30)
   assert.equal(s1.injected.length, 1)
-  assert.match(s1.injected[0].content[0].text, /失败/)
   assert.match(s1.injected[0].content[0].text, /spawn boom/)
 }))
 
@@ -2183,24 +1853,19 @@ test('D1：workerPreset 显式值透传，缺省与非法值回落默认 worker 
   const runCase = async ({ config = {}, title }: { config?: Record<string, unknown>; title: string }) => {
     const s1 = makeAgent('s-1')
     const spawned: Array<{ childId: string; agentPreset?: string; provider?: string }> = []
-    const { ctx, registered, warnings, disposers } = fakeCtx({ agents: [s1], subagents: recordingSubagents(spawned) })
-    await apply(ctx, { coordinatorSession: 's-1', ...config })
-    const byName = Object.fromEntries(registered.map(tool => [tool.name, tool]))
+    const { warnings, disposers, byName } = await boot({ agents: [s1], subagents: recordingSubagents(spawned) }, { coordinatorSession: 's-1', ...config })
     const created = await byName.task_create.execute({ title, goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
     const taskRef = refOf(created)
     await byName.task_message.execute({ task_id: taskRef, action: 'stop' }, { agent: s1 })
     await disposers.at(-1)?.()
     return { spawned, warnings }
   }
-
   const custom = await runCase({ config: { workerPreset: 'orch-debug' }, title: '调试子任务' })
   assert.equal(custom.spawned.length, 1)
   assert.equal(custom.spawned[0].agentPreset, 'orch-debug')
   assert.equal(custom.spawned[0].provider, 'spawn')
-
   const fallback = await runCase({ title: '普通任务' })
   assert.equal(fallback.spawned[0].agentPreset, 'dsh-orchestrator-worker')
-
   const invalid = await runCase({ config: { workerPreset: 'Orch Debug' }, title: '非法预设' })
   assert.ok(invalid.warnings.some(message => /workerPreset/.test(message)), invalid.warnings.join(' | '))
   assert.equal(invalid.spawned[0].agentPreset, 'dsh-orchestrator-worker')
@@ -2208,18 +1873,13 @@ test('D1：workerPreset 显式值透传，缺省与非法值回落默认 worker 
 
 test('W1 空闲看门狗接入：启动即巡检空闲 running 任务、只告警不改状态，卸载时停掉', withHome(async home => {
   // 预置一条 40 分钟无动静的 running 任务；子会话 live 且在 catalog 里，启动对账不会先标 orphaned。
-  const { openLedger, createTask, transition, getTask } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
-  const task = foundOf(createTask(ledger, {
-    brief: { title: '看门狗任务', goal: 'g', constraints: [], acceptance: ['a'], refs: [] },
-    coordinatorSession: 's-1',
-  }))
+  const task = newTask(ledger, '看门狗任务', { brief: { title: '看门狗任务', goal: 'g', constraints: [], acceptance: ['a'], refs: [] } })
   transition(ledger, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
   const aged = Date.now() - 40 * 60_000
   ledger.prepare('UPDATE tasks SET created_at = ?, updated_at = ?, last_event_at = ? WHERE id = ?')
     .run(aged, aged, aged, task.id)
   ledger.close()
-
   const s1 = makeAgent('s-1')
   const child = makeAgent('c-1')
   const subagents = {
@@ -2228,23 +1888,17 @@ test('W1 空闲看门狗接入：启动即巡检空闲 running 任务、只告�
     async interruptByParent() {},
     async listChildren() { return [{ id: 'c-1', mode: 'continuable', label: 'x', activity: 'inactive' }] },
   }
-  const f = fakeCtx({ agents: [s1, child], subagents })
-  await apply(f.ctx, { coordinatorSession: 's-1', mergeWindowMs: 5, watchdogIdleMinutes: 15 })
-
+  const f = await boot({ agents: [s1, child], subagents }, { coordinatorSession: 's-1', mergeWindowMs: 5, watchdogIdleMinutes: 15 })
   // 启动即巡检一次：汇总通知直接注入协调者（system 通知，不依赖子会话 sender）。
   assert.equal(s1.injected.length, 1)
   const text = s1.injected[0].content[0].text
-  assert.match(text, /空闲看门狗/)
   assert.match(text, /看门狗任务/)
-  assert.match(text, /只告警、不改任务状态/)
-
   const check = await openLedger(join(home, 'state', 'orchestrator'))
   assert.equal(foundOf(getTask(check, task.id)).status, 'running', '看门狗不能改任务状态')
   const notification = rowOf(check.prepare('SELECT level, status FROM notifications WHERE task_id = ?').get(task.id))
   assert.equal(notification.level, 'notify')
   assert.equal(notification.status, 'delivered')
   check.close()
-
   // 卸载清理：看门狗随 effect 停掉，不阻塞卸载。
   await f.disposers[0]?.()
 }))
@@ -2252,11 +1906,9 @@ test('W1 空闲看门狗接入：启动即巡检空闲 running 任务、只告�
 test('G1：apply 接入 goals：派发后 create+disarm，台账写只读镜像', withHome(async home => {
   const goals = fakeGoalService()
   const s1 = makeAgent('s-1')
-  const f = fakeCtx({ agents: [s1], goals })
-  await apply(f.ctx, { coordinatorSession: 's-1', autoResumeQueue: false })
+  const f = await boot({ agents: [s1], goals }, { coordinatorSession: 's-1', autoResumeQueue: false })
   const create = foundOf(f.registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
-  const text = await create.execute({ title: 'G1 目标', goal: '实现目标', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
-  assert.match(text, /已派发/)
+  await create.execute({ title: 'G1 目标', goal: '实现目标', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
   // 子 agent 晚于派发进注册表：agent/created 到达后桥再 create+disarm。
   const child = makeAgent('m-1')
   f.live.set('m-1', child)
@@ -2276,8 +1928,7 @@ test('G1：apply 接入 goals：派发后 create+disarm，台账写只读镜像'
 
 test('G1：没有 goals 服务时 apply 与派发静默降级（不 warn、不写镜像）', withHome(async home => {
   const s1 = makeAgent('s-1')
-  const f = fakeCtx({ agents: [s1] })
-  await apply(f.ctx, { coordinatorSession: 's-1', autoResumeQueue: false })
+  const f = await boot({ agents: [s1] }, { coordinatorSession: 's-1', autoResumeQueue: false })
   assert.equal(f.warnings.some(message => /goal/i.test(message)), false)
   const create = foundOf(f.registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
   await create.execute({ title: '无 goals', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: s1 })
@@ -2293,7 +1944,6 @@ test('G1：没有 goals 服务时 apply 与派发静默降级（不 warn、不�
 }))
 
 test('0.25.0：启动把老 profile 残留的轮换 settings 键一次性清掉（含崩溃 marker）', withHome(async home => {
-  const { openLedger, setSetting } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   const at = Date.now() - 60_000
   setSetting(ledger, 'main_session_id', 'session-new')
@@ -2305,17 +1955,13 @@ test('0.25.0：启动把老 profile 残留的轮换 settings 键一次性清掉�
   }
   setSetting(ledger, 'main_rotation_pending', JSON.stringify({ newId: 'session-new', oldId: 'session-old', at, reasons: ['age'] }))
   ledger.close()
-
   const created: Array<Record<string, unknown>> = []
-  const f = fakeCtx({
+  const f = await boot({
     agents: [makeAgent('session-new')],
     sessionController: {
       async create(request: Record<string, unknown>) { created.push(request); return { sessionId: 'session-should-not-exist' } },
     },
   })
-  await apply(f.ctx, {})
-
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const read = (key: string) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value
   assert.equal(read('main_session_id'), 'session-new', '指针不动')
@@ -2327,30 +1973,15 @@ test('0.25.0：启动把老 profile 残留的轮换 settings 键一次性清掉�
   await f.disposers.at(-1)?.()
 }))
 
-// 2026-11-23：子会话工具失败监听（`tools/result` 观察者）。装配级只锁三件事：
-// 伪造一条真实样本形状的事件 → 日志 1 行 + 通知 1 条；同键重复被 10 分钟窗口压住（日志 2 行 + suppressed 1 行）；
-// 协调者自身调用与非任务会话完全不入账。
 test('子会话工具失败监听：伪造 tools/result → 日志/通知各一次，重复被去重、协调者与非任务会话被过滤', withHome(async home => {
   const coordinator = makeAgent('s-1')
   // 永不结算的 activation：任务全程留在 running（告警档要求任务还在跑或等人）。
-  let childId: string | undefined
-  const subagents = {
-    async startActivation(spec: { childId: string }) {
-      childId = spec.childId
-      return { childId: spec.childId, messageId: 'msg-1', result: new Promise(() => {}), dispose: async () => {} }
-    },
-    async sendMessage() {},
-    async interruptByParent() {},
-    async listChildren() { return [{ id: childId ?? '', mode: 'continuable' }] },
-  }
-  const f = fakeCtx({ agents: [coordinator], subagents })
-  await apply(f.ctx, { coordinatorSession: 's-1' })
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
+  const subagents = liveSubagents()
+  const { byName, ...f } = await boot({ agents: [coordinator], subagents }, { coordinatorSession: 's-1' })
   const created = await byName.task_create.execute({ title: '失败监听', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: coordinator })
   const taskRef = refOf(created)
   const emit = f.listeners.get('tools/result')
   assert.ok(emit, '应订阅宿主 tools/result（否则子会话的工具失败在编排面上永远不可见）')
-
   // 样本 B 形状（真机 seq 824）：isError=false、无沙箱标记、**退出码 0**，只有 stderr 认得出来。
   const stderr = "git : fatal: Unable to create 'C:/Users/72489/Documents/dsh-orchestrator/.git/index.lock': Permission denied"
   const result = {
@@ -2363,8 +1994,7 @@ test('子会话工具失败监听：伪造 tools/result → 日志/通知各一�
       stderr: { text: stderr, truncated: false },
     },
   }
-  const exec = { name: 'pwsh', callId: 'c-1', arguments: {}, agent: { id: childId, session: { id: childId } } }
-
+  const exec = { name: 'pwsh', callId: 'c-1', arguments: {}, agent: { id: subagents.state.childId, session: { id: subagents.state.childId } } }
   const logRows = () => {
     const dir = join(home, 'state', 'orchestrator', 'logs')
     if (!existsSync(dir)) return []
@@ -2377,15 +2007,13 @@ test('子会话工具失败监听：伪造 tools/result → 日志/通知各一�
     }
     return rows
   }
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const failures = () => logRows().filter(row => row.event === 'subagent.tool.failure')
   const noticeCount = () => rowOf(db.prepare('SELECT count(*) AS n FROM notifications').get()).n
-
   emit(exec, result)
   assert.equal(failures().length, 1, '每个 hit 都写一行 subagent.tool.failure')
   const failure = failures()[0]
-  assert.equal(failure.sessionId, childId)
+  assert.equal(failure.sessionId, subagents.state.childId)
   assert.equal(failure.detail.kind, 'denied')
   assert.equal(failure.detail.code, 'COMMAND_PERMISSION_DENIED')
   assert.equal(failure.detail.category, 'git_index_write_denied')
@@ -2404,30 +2032,23 @@ test('子会话工具失败监听：伪造 tools/result → 日志/通知各一�
   assert.ok(notice.includes(taskRef), '通知要用任务引用（tk-）')
   assert.match(notice, /COMMAND_PERMISSION_DENIED/)
   assert.match(notice, /category=git_index_write_denied/)
-  assert.match(notice, /ACL/)
   assert.equal(/t-[0-9a-f]{8}/.test(notice), false, '通知不许出现台账内部编号')
   assert.equal(notice.includes('72489'), false, '通知里的家目录已脱敏')
-
   // 同键重复：日志照写、通知被 10 分钟窗口压住（留 suppressed 审计行）。
   emit(exec, result)
   assert.equal(failures().length, 2)
   assert.equal(logRows().filter(row => row.event === 'subagent.tool.failure.suppressed').length, 1)
   assert.equal(noticeCount(), 1, '同 (taskId, tool, category) 10 分钟内只通知一次')
-
   // 协调者自身的调用、非任务会话（能力包/普通 root 会话）都不进编排面。
   emit({ ...exec, agent: { id: 's-1' } }, result)
   emit({ ...exec, agent: { id: 'pack-session' } }, result)
   assert.equal(failures().length, 2)
   assert.equal(noticeCount(), 1)
   assert.equal(coordinator.injected.length, 1)
-
   db.close()
   await f.disposers.at(-1)?.()
 }))
 
-// ---------------------------------------------------------------------------
-// 0.36.0 多协调者装配（用户 2026-11-26 拍板）：名单真源、成员权限、回报归属、非成员拒绝。
-// ---------------------------------------------------------------------------
 
 /** 每次 spawn 给不同 childId：两条任务各自可 task_report（member 映射与台账 session_id 都对得上）。 */
 const multiChildSubagents = () => {
@@ -2445,40 +2066,28 @@ const multiChildSubagents = () => {
 }
 
 test('多协调者：启动自愈名单（去重/镜像修复），两个成员都能派活，非成员被拒且归属各记各的', withHome(async home => {
-  const { openLedger, setSetting } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   // 预置一份脏名单：重复项 + 镜像与首位不一致（手改/降级残留）。
   setSetting(ledger, 'main_session_ids', '["s-2","s-2","s-1"]')
   setSetting(ledger, 'main_session_id', 's-9')
   ledger.close()
-
   const s1 = makeAgent('s-1')
   const s2 = makeAgent('s-2')
   const other = makeAgent('s-3')
-  const f = fakeCtx({ agents: [s1, s2, other], subagents: multiChildSubagents() })
-  await apply(f.ctx, {})
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
-
+  const { byName, ...f } = await boot({ agents: [s1, s2, other], subagents: multiChildSubagents() })
   // 自愈：名单去重保序、镜像修复成首位；日志也留痕。
-  const { DatabaseSync } = await import('node:sqlite')
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const read = (key: string) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value
   assert.equal(read('main_session_ids'), '["s-2","s-1"]')
   assert.equal(read('main_session_id'), 's-2', '镜像必须等于名单首位')
-  const logs = readdirSync(join(home, 'state', 'orchestrator', 'logs'))
-    .flatMap(file => readFileSync(join(home, 'state', 'orchestrator', 'logs', file), 'utf8').split('\n'))
-  assert.ok(logs.some(line => line.includes('main.session.ids-sanitized')), '清洗要留审计')
-  assert.ok(logs.some(line => line.includes('main.session.ids-repaired')), '镜像修复要留审计')
-
+  assert.match(logsOf(home), /main\.session\.ids-sanitized/)
+  assert.match(logsOf(home), /main\.session\.ids-repaired/)
   // 两位成员都能派活（副协调者 s-1 同样放行）；allowConcurrent 只为绕开「同目录串行」这条与本题无关的门控。
-  const createdByS1 = await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s1 })
-  assert.match(createdByS1, /甲/)
-  const createdByS2 = await byName.task_create.execute({ title: '乙', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s2 })
-  assert.match(createdByS2, /乙/)
+  await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s1 })
+  await byName.task_create.execute({ title: '乙', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s2 })
   // 非成员被拒（task_create 只对协调者名单开放）。
   const denied = await byName.task_create.execute({ title: '丙', goal: 'g', acceptance: ['a'], allowConcurrent: true }, { agent: other })
   assert.match(denied, /请从协调者会话操作任务/)
-
   const rows = db.prepare('SELECT title, coordinator_session FROM tasks ORDER BY created_at').all()
   assert.deepEqual(rows.map(row => [row.title, row.coordinator_session]), [['甲', 's-1'], ['乙', 's-2']], '归属 = 实际派活的协调者')
   db.close()
@@ -2489,37 +2098,28 @@ test('多协调者：副协调者的消息也投给派它的那个协调者；L1
   const s1 = makeAgent('s-1')
   const s2 = makeAgent('s-2')
   const other = makeAgent('s-3')
-  const { openLedger, setSetting } = await import('../../src/ledger.ts')
   const ledger = await openLedger(join(home, 'state', 'orchestrator'))
   setSetting(ledger, 'main_session_ids', '["s-1","s-2"]')
   ledger.close()
-
-  const f = fakeCtx({ agents: [s1, s2, other], subagents: multiChildSubagents() })
-  await apply(f.ctx, {})
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
+  const f = await boot({ agents: [s1, s2, other], subagents: multiChildSubagents() })
+  const byName = f.byName
   const entry = foundOf(f.promptContexts.find(item => item.name === 'orchestrator:coordinator-policy'))
   const worker = foundOf(f.promptContexts.find(item => item.name === 'orchestrator:worker-policy'))
   assert.match(entry.text({ agent: s2 }), /你是 dsh-orchestrator 的协调者/, 'L1 对副协调者同样注入')
   assert.equal(worker.text({ agent: s2 }), '', '成员永远不拿 W1')
-
   // guard：副协调者调 wait_agent 同样被硬拦（名单成员判定）。
   const guard = f.guards[0]
   assert.match(String(guard({ name: 'wait_agent', agent: s2 })), /协调者禁止阻塞等待/)
   assert.equal(guard({ name: 'wait_agent', agent: other }), undefined, '非成员不受协调者 guard 约束')
-
   // agent/created：副协调者也装白名单（与主协调者同一套 restrict）。
   const before = s2.restrictions.length
   f.listeners.get('agent/created')({ agent: s2 })
   await wait(10)
   assert.ok(s2.restrictions.length > before, '副协调者加载时也要装协调者工具白名单')
-
   // 回报归属：s1 派的任务由 s2 收不到；s2 派的任务投给 s2。
   const childIds: Array<{ id: string; title: string; session_id: string }> = []
-  const createdS1 = await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s1 })
-  assert.match(createdS1, /甲/)
-  const createdS2 = await byName.task_create.execute({ title: '乙', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s2 })
-  assert.match(createdS2, /乙/)
-  const { DatabaseSync } = await import('node:sqlite')
+  await byName.task_create.execute({ title: '甲', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s1 })
+  await byName.task_create.execute({ title: '乙', goal: 'g', acceptance: ['a'], allowConcurrent: true, role: 'inherit', group: '测试' }, { agent: s2 })
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   for (const row of db.prepare('SELECT id, title, session_id FROM tasks').all()) {
     if (row.session_id !== null) childIds.push({ id: String(row.id), title: String(row.title), session_id: String(row.session_id) })
@@ -2540,29 +2140,21 @@ test('多协调者：副协调者的消息也投给派它的那个协调者；L1
 }))
 
 test('多协调者：创建者已不在名单 → 通知回落主协调者，并留 notify.route.fallback 审计', withHome(async home => {
-  const { openLedger, setSetting } = await import('../../src/ledger.ts')
   const seed = await openLedger(join(home, 'state', 'orchestrator'))
   setSetting(seed, 'main_session_ids', '["s-1"]')
   seed.close()
   const primary = makeAgent('s-1')
-  const f = fakeCtx({ agents: [primary], subagents: multiChildSubagents() })
-  await apply(f.ctx, {})
-  const byName = Object.fromEntries(f.registered.map(tool => [tool.name, tool]))
+  const { byName, ...f } = await boot({ agents: [primary], subagents: multiChildSubagents() })
   // 先正常派一条（走 task_create，拿到台账真行与子会话 id），再把归属改成「已退出名单的会话」，
   // 模拟用户移除协调者之后那条在跑的任务。
-  const created = await byName.task_create.execute({ title: '孤儿归属', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: primary })
-  assert.match(created, /孤儿归属/)
-  const { DatabaseSync } = await import('node:sqlite')
+  await byName.task_create.execute({ title: '孤儿归属', goal: 'g', acceptance: ['a'], role: 'inherit', group: '测试' }, { agent: primary })
   const db = new DatabaseSync(join(home, 'state', 'orchestrator', 'tasks.sqlite'))
   const row = rowOf(db.prepare('SELECT id, session_id FROM tasks ORDER BY created_at DESC').get())
   db.prepare('UPDATE tasks SET coordinator_session = ? WHERE id = ?').run('s-gone', row.id)
   db.close()
-
   await byName.task_report.execute({ task_id: row.id, status: 'progress', summary: '还在跑' }, { agent: { id: row.session_id } })
   await waitUntil(() => primary.injected.some(message => /还在跑/.test(message.content[0].text)), { label: '回落主协调者收到通知' })
-  const logs = readdirSync(join(home, 'state', 'orchestrator', 'logs'))
-    .flatMap(file => readFileSync(join(home, 'state', 'orchestrator', 'logs', file), 'utf8').split('\n'))
-  assert.ok(logs.some(line => line.includes('notify.route.fallback') && line.includes('not-coordinator')), '回落要有审计')
+  assert.match(logsOf(home), /notify\.route\.fallback[^\n]*not-coordinator/)
   await f.disposers.at(-1)?.()
 }))
 

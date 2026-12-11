@@ -2,7 +2,7 @@
  * 排期页（从 client/src/workbench.js 拆出）：月历拖拽排期 + 右栏派生分组（下一条 / 待排期 / 进行中 / 待确认）。
  */
 import { useState } from 'react'
-import { pad } from '../../../src/util.ts'
+import { pad } from '../../../packages/kernel/src/util.ts'
 import { DEFAULT_PLAN_HOUR, WEEKDAY_LABELS } from '../constants.ts'
 import {
   clockOf, monthGrid, nextPlannedTask, planStampOnDay, planWhenLabel, scheduleGroups, startOfMonth,

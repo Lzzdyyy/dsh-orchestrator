@@ -5,24 +5,20 @@ import { join } from 'node:path'
 import { tempDir } from '../helpers.ts'
 import { apply, name } from '../../preset-tools.ts'
 import type { PresetToolsConfig, PresetToolsContext } from '../../preset-tools.ts'
-
 // 审计日志目录通过 config.stateDir 注入临时目录，不改 process.env（避免与 index.test 的 DSH_HOME 交错）。
 const logHome = tempDir('orch-preset-log-')
 const logStateDir = join(logHome, 'state', 'orchestrator')
 const applyIsolated = (ctx: PresetToolsContext, config: PresetToolsConfig = {}): void => apply(ctx, { stateDir: logStateDir, ...config })
 after(() => { rmSync(logHome, { recursive: true, force: true }) })
-
 /** `restrict` 收到的过滤条件。 */
 interface RestrictFilter {
   deny: string[]
 }
-
 /** `restrict` 返回的撤销函数（测试里用 `called` 记录是否被调用）。 */
 interface FakeLift {
   (): void
   called: boolean
 }
-
 /** 假 ctx：除插件上下文外，露出测试用的调用记录与模拟入口。 */
 interface FakeCtx extends PresetToolsContext {
   calls: RestrictFilter[]
@@ -34,7 +30,6 @@ interface FakeCtx extends PresetToolsContext {
   listenerCount: () => number
   cleanup: () => void
 }
-
 /** 假 ctx：模拟预设 scope 的 tools/change 事件、restrict 返回值与 effect 清理。 */
 const makeCtx = (globals: string[] = []): FakeCtx => {
   let names = [...globals]
@@ -43,7 +38,7 @@ const makeCtx = (globals: string[] = []): FakeCtx => {
   const lifts: FakeLift[] = []
   const cleanups: Array<() => void> = []
   const logLines: string[] = []
-  const ctx: FakeCtx = {
+  return {
     tools: {
       view: () => ({ restrictableNames: new Set(names) }),
       restrict: filter => {
@@ -61,16 +56,11 @@ const makeCtx = (globals: string[] = []): FakeCtx => {
         if (index >= 0) listeners.splice(index, 1)
       }
     },
-    effect: fn => {
-      cleanups.push(fn())
-      return () => {}
-    },
+    effect: fn => { cleanups.push(fn()); return () => {} },
     logger: { info: (message: string) => logLines.push(message) },
     setGlobals: next => { names = [...next] },
     fire: () => { for (const listener of [...listeners]) listener() },
-    calls,
-    lifts,
-    logLines,
+    calls, lifts, logLines,
     // 协调者最终能看到的工具表：全局工具去掉被 deny 的，加上预设自有工具。
     visible: (presetOwned: string[] = []) => {
       const denied = new Set(calls.flatMap(call => call.deny ?? []))
@@ -79,14 +69,12 @@ const makeCtx = (globals: string[] = []): FakeCtx => {
     listenerCount: () => listeners.length,
     cleanup: () => { for (const fn of cleanups) fn() },
   }
-  return ctx
 }
 
 test('preset-tools 用 deny 补集保留 allow，不把 allow 交给 restrict', () => {
   const ctx = makeCtx(['task_create', 'read', 'bash'])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.deepEqual(ctx.calls, [{ deny: ['read', 'bash'] }])
-  assert.equal(name, 'dsh-orchestrator-preset-tools')
+  assert.deepEqual(ctx.calls, [{ deny: ['read', 'bash'] }]); assert.equal(name, 'dsh-orchestrator-preset-tools')
 })
 
 test('mount 后动态注册的全局工具被 deny，协调者工具表不增加', () => {
@@ -140,8 +128,7 @@ test('四个原生自动化工具初始及晚注册均保留，未知工具继�
     assert.deepEqual(ctx.visible(), [...schedule, 'task_create'].sort())
     assert.deepEqual(ctx.calls.flatMap(call => call.deny), ['read', 'bash', 'task_report', 'spawn_teammate', 'schedule_future'])
     ctx.cleanup()
-    assert.equal(ctx.listenerCount(), 0)
-    assert.ok(ctx.lifts.every(lift => lift.called))
+    assert.equal(ctx.listenerCount(), 0); assert.ok(ctx.lifts.every(lift => lift.called))
   }
 })
 
@@ -171,8 +158,7 @@ test('遮挡式：后注册的 deny 目标经 tools/change 补遮，且不重复
   ctx.fire()
   assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
   ctx.fire()
-  assert.equal(ctx.calls.length, 1)
-  assert.deepEqual(ctx.visible(), ['context'])
+  assert.equal(ctx.calls.length, 1); assert.deepEqual(ctx.visible(), ['context'])
 })
 
 test('keep 是「出生即可用」的正向声明：确认后写 preset.keep 审计，未注册时静默等待', () => {
@@ -213,13 +199,10 @@ test('配置互斥：allow 与 deny 只能二选一，deny 与 keep 不许重叠
 test('dispose 时移除 tools/change 监听并解除 deny', () => {
   const ctx = makeCtx(['read'])
   applyIsolated(ctx, { allow: ['task_create'] })
-  assert.equal(ctx.listenerCount(), 1)
-  assert.equal(ctx.calls.length, 1)
+  assert.equal(ctx.listenerCount(), 1); assert.equal(ctx.calls.length, 1)
   ctx.cleanup()
-  assert.equal(ctx.listenerCount(), 0)
-  assert.equal(ctx.lifts[0].called, true)
+  assert.equal(ctx.listenerCount(), 0); assert.equal(ctx.lifts[0].called, true)
 })
-
 
 test('deny 审计同时写插件自己的 JSONL', () => {
   const ctx = makeCtx(['read', 'bash'])
@@ -228,8 +211,6 @@ test('deny 审计同时写插件自己的 JSONL', () => {
   const files = readdirSync(dir).filter(file => file.endsWith('.jsonl'))
   assert.ok(files.length > 0, '没有写日志文件')
   const text = files.map(file => readFileSync(join(dir, file), 'utf8')).join('')
-  assert.match(text, /"event":"preset\.deny"/)
-  assert.match(text, /read/)
-  assert.match(text, /bash/)
-  assert.deepEqual(ctx.logLines, ['preset-tools: deny read, bash'])
+  assert.match(text, /"event":"preset\.deny"/); assert.match(text, /read/)
+  assert.match(text, /bash/); assert.deepEqual(ctx.logLines, ['preset-tools: deny read, bash'])
 })

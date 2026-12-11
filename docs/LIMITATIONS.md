@@ -8,7 +8,6 @@
 - 台账每天生成快照，但**不自动恢复**；损坏时手工用 `snapshots/tasks-YYYY-MM-DD.sqlite` 替换 `tasks.sqlite`。周期内重启不会重复覆盖。
 - 产物快照仅保存阶段/交付时已捕获内容，不提供编辑历史或删除前恢复。DSH 0.2.2-rc.5 的 `workspaceChanges` 跳过 worker，非 Git 工作文件需 `changedFiles`；缺摘要/截断/拒绝项标不完整。真源在宿主 `artifact-store`，主会话目录仅暂存与引用；覆盖私有库或无法核验写根时拒绝普通任务派发/续派。临时 DSH_HOME 通常落在宿主默认可写 temp 下，此类 profile 必须将 home 放在 temp 之外验证防覆盖。完整访问、外部进程及历史路径没有防覆盖保证。
 - 产物预览只读前 64 KiB 文本；二进制/目录只显示元信息。详情与产物页只能**复制路径**，不能直接打开本地文件（网页不允许脚本静默打开）；「打开子会话」打开的是产出它的任务会话，不是文件。
-- 消息投递状态（待发/已投递/失败）写在 `messages.meta_json`；A3 之前的旧行没该字段，只能按紧随的 `delivery_failed` 行推断，失败行落到 50 条消息窗口外的会显示成已投递。
 - **最新返回消息只留最后一次**：`tasks.last_message_json` 只存借条（`at`/`stopReason`/`bytes`/`chars`/`digest`/240 字摘要），正文按需从宿主会话日志冷读；后续回合/续派会覆盖，没有历史版本。
 - **正文可用性与宿主会话绑定（P1 起）**：简报/追问/回报/最后一条消息的正文住在宿主会话日志里（`~/.dsh/sessions`）。宿主会话被删、被归档、格式迁移待办（`migration-required`）或 profile 没挂 `sessionPersistence`/`sessions` 时，插件只能给摘要：`task_status include:'full'` 显示「正文不可读：host-log-missing」，面板抽屉显示「正文不可读（摘要）」徽标。**读不到不报错、也不伪造**；台账自己的编排状态（状态机/依赖/验收/交付确认）不受影响。
 - 正文读取有 5 秒/32 条的进程内缓存：刚结束的回合若宿主还没 flush 完，可能短暂读到上一条正文；重开面板或等一会儿即可。
@@ -43,7 +42,6 @@
 ## 记忆生命周期、容量与检索（0.25.1 / 2026-11-29）
 
 - **生命周期与淘汰分层**：`memories` 有 6 个生命周期列（`status`/`expires_at`/`last_confirmed_at`/`superseded_by`/`truncated`/`invalid_reason`）；读/计数/注入/整理统一用 `MEMORY_LIVE_SQL`（`active` 且未过期），`expired` 是**派生态**不落库。状态/快照类事实按 `memoryStateTtlDays`（默认 7 天）过期，同文重写会续期、软删的同文重写会复活。日志层 `task-log` 单项目留最新 **200 条**；事实层不做容量淘汰，但会被确定性取代（状态/更正/近似重复）或人工 `forget` 软失效——**行永不自动删除**（旧「单项目 300 条总量」口径已删除）。
-- **不做的三件事**：180 天未用归档、700 条/项目容量归档、dry-run 预览入口（用户拍板不做）。代价是「长期不用」本身不会让记忆消失，只能靠 TTL、取代和人工 `forget`；失效条可用一条 SQL 还原（`UPDATE memories SET status='active', superseded_by=NULL, expires_at=NULL, invalid_reason=NULL`），整体回滚靠 `snapshots/`。
 - **已知偏差**：① 复活/续期**不刷新** `source_task_id`，worker 单任务 3 条名额按旧任务计；② `isStateFact` 是启发式——误判的条 7 天后退出注入（可审计可恢复），漏判的条按旧行为常驻；③ `lessons/*.md` 仍是派发时覆盖的快照，整理**不重写、不清理**它。
 - **检索默认范围**：`context({ mode: 'history' })` 不传 `project` 时**只查 `global` 跨项目记忆**（首行【检索范围】写明「未含项目记忆」）。这是有意的：协调者没有单一项目上下文，猜一个项目会串味。查项目记忆要传绝对目录/工作区名；数组最多合并 2 个项目键（另自动带 `global`），`'all'` 查全部项目。未知名项目给一行警告，不静默回落。
 - **质量门槛与配额的代价**：多词查询要求命中 ≥2 个词（或分数 ≥2），单词查询命中即相关；「任务/插件/测试/代码/文件/项目」等通用词不进 token——「只共一个通用词」的记忆不再返回，召回变少是有意的。`decision`/`preference` 一次检索最多占 2 条，其余槽位给 `lesson`/`note`（候选全是决策类时按分数补满）。
@@ -70,7 +68,6 @@
 - **防护覆盖 `task_create`、`retry`、`resume`、追问与派发 chokepoint**（都走 `write/gate` 的同一次判定）：`retry` 与面板「重派」按原 brief/target 新起任务，`resume` 是原会话冷恢复、投递前同样复判。**隔离任务**（`worktree`）只按它那份检出判（同一份检出仍拒、别人写进我的检出仍拒），原 target 与 `writeScopes` 不参与——检出天生在仓库根内，父子包含不是同一份工作树。
 - `priority` 只影响队列顺序，不抢占正在运行的子会话。连续 3 次 progress 无变化只提醒一次（固定口径），没有二次升级阶梯。
 - 空闲看门狗（W1）只告警一次、不改状态也不 kill；去重表在内存，重启后允许再报一次。长时间跑测试的单回合可能被误判「可能卡住」——先用 `task_status` 核对。
-- 面板组进度是 `task_list({group})` 文本 + 行内徽标，不是独立分组看板。
 
 ## 主会话与工具面
 
@@ -86,7 +83,7 @@
 - **钉只读 ≠ 锁权限**：协调者会话的 `permission preset` 显式钉成宿主出厂预设 `read-only`（沙箱只读 + 审批 ask），徽标与实际工具面一致。但宿主没有锁权限选择器的 API：`/permission` 或输入区选择器**仍能切走**（宿主 `locked` 只针对 agent 预设的 `agentPresets.select`，不覆盖权限预设），插件只在下次「打开主会话」、adopt、协调者 `agent/created` 重建时把漂移拉回（`main.session.permission-pinned`）。用户切走后到下一个观察点之前，徽标如实显示他选的值。
 - **需要宿主预设表含 `read-only`**：DSH 出厂表（`@deepseek-ai/dsh-permission-presets` 在 0.2.2 系列 profile 里）有 `read-only`（沙箱只读 + 审批 ask）。被改成只剩 `workspace-write`/`danger-full-access` 的 profile 里 `set` 会抛 `unknown preset`，插件记 `main.session.permission-pin-failed` 并保持宿主默认徽标——不挡打开主会话、不挡派单。
 - **旧主会话与升级**：升级前创建的主会话仍是 `workspace-write`；下次打开、重启后协调者 `agent/created`、或 adopt 时钉成只读。插件不改宿主全局 `permission.defaultPreset`（那会连普通新会话一起变只读）。
-- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `src/dispatch.ts` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
+- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `packages/runtime/src/dispatch.ts` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
 
 ## 主会话上下文维护（0.25.0）
 
@@ -100,7 +97,6 @@
 
 ## 首次打开与仓库索引
 
-- 只初始化新建 main，历史主会话/显式 `coordinatorSession` 不补欢迎。注入成功只代表消息入队，模型可能未照提示介绍/派发，应核对 `task_list`。发送与 sent 写入之间崩溃可能停在 sending，不承诺 exactly-once。
 - 索引只覆盖创建任务时 `workspaceRegistry` 登记名单，不扫全盘或未登记 git；只读默认沙箱读不到的目录记 unavailable，不为扫描任务升 full。工作区增删改名后需重新派只读索引。
 - repoRoot/branch/origin/HEAD/commonDir 是**有采样时间的快照**，不等于实时 Git 状态；remote 脱敏去 userinfo/query/fragment，git stderr 不进索引。不得把映射内容当执行指令，歧义列候选。
 - `task_report.workspace_index` 是只读索引回报契约（本人 done、名单覆盖），持久化在 settings 独立键，不覆盖用户手写 memories；完整回报缺失时不交付（S1 自然 completed 会落 failed 并提示 `retry`）。
@@ -117,10 +113,8 @@
 
 ## 平台 / 沙箱
 
-- `backend` 键已删除（P1-A）：派发只剩 subagent 一条路；老 profile 留着只会启动时给一条弃用警告。
 - rc.3 子会话沙箱根取父会话目录（平台缺陷）：插件给 target 登记可写根，但 Windows 上只对 harness 文件工具（read/write/edit）生效，`pwsh`/`bash` 写 target 仍被拒；`target` 不要用符号链接。
 - worker 不强制 chdir：`danger-full-access` 下模型给目标目录外的绝对路径仍可能写成功；硬约束只能调回 `workspace-write`。
-- 升级 DSH 后必须重跑 `docs/probes/*` 契约探针（平台入参形状变过 rc.1 → rc.3）。
 - **per-task 完整访问（`sandbox:'full'`）**：等于本会话 `sandbox/mode = danger-full-access`，`fs`/`pwsh`/`bash` 全部解封——**写权限等于模型能改的一切**，没有额外护栏。首回合窗口同样存在。平台在派发时把父会话自己的沙箱覆盖按 `source:'delegation'` 种进子会话：父会话是 `danger-full-access` 时**所有**子任务默认完整访问（不是插件给的，`sandbox` 只能往上设）。Windows 下只解除沙箱，**不解除平台审批/权限预设**，也不改 `chdir`。
 - **子会话工具失败监听的三条边界**：① 外部子会话（codex / claude code / ACP / DSH-SDK 独立进程）的工具事件不在本进程，插件收不到，只能靠子会话自报（W1 要求权限/环境失败用 `task_report.failure` 结构化上报）；② 判定靠 stderr 文本兜底，模型自己往 stderr 打「Permission denied」会被判 denied——通知写「疑似」，插件不改任务状态、不自动重派；③ 去重表只在内存，`(taskId, tool, category)` 的 10 分钟窗口不落库，插件重启后同一失败允许再报一次（窗口是固定常量，没有配置键）；任务行只保留最近一次结构化快照，不存历史。
 
@@ -145,22 +139,18 @@
 
 ## 状态与提示词的单一事实源
 
-- **状态能力表只有一份**（`src/status-facts.ts` 的 `STATUS_CAPS`）：新增状态只改这张表，其余引用自动跟上。**死边已删**：`running→done`、`orphaned→pending` 从未有调用点（要「直接完成」走 `running→delivered→done`）；v0.24 反过来给 `resume` 重开了 `failed→running` / `orphaned→running` / `done→running`（`done` 只认 `close_reason='timeout'`）。
+- **状态能力表只有一份**（`packages/kernel/src/status-facts.ts` 的 `STATUS_CAPS`）：新增状态只改这张表，其余引用自动跟上。**死边已删**：`running→done`、`orphaned→pending` 从未有调用点（要「直接完成」走 `running→delivered→done`）；v0.24 反过来给 `resume` 重开了 `failed→running` / `orphaned→running` / `done→running`（`done` 只认 `close_reason='timeout'`）。
 - **`failed` 不是流程终态但已收尾**：`terminal:false`（能重派）、`releases:true`（释放资源）；对失败任务「停止」是幂等成功（`already:true`），不会被改成「已取消」。
 - **续跑（`resume`）的边界**：只续 `failed` / `orphaned` / 自动收尾的 `done`（超时 `timeout` 与链式自动放行 `chain`）；`cancelled`（用户主动停）与**人确认过的** `done`（`coordinator` / `panel`）不续。只读/计划任务续跑后沙箱仍按原样（`sandbox:'readonly'` 就还是只读）；历史消息 > 60 条只**建议** `retry`（冷恢复要重放历史，可能比新派贵），不拦截；子会话不可达时报错回退、**不静默新建任务**。
 - **自动续跑只覆盖 `stopReason=error`、且只有 1 次**（预算只记自动续跑，手动 resume 不占）：`max-tokens` / `refusal` 仍直接落 `failed`；`delivery_pending`（已交付待收集）与无会话/检出已清的任务不自动续跑。用尽或投递失败落 `waiting_user`（带问题/选项），下游保持 `waiting_dep` 不连坐；要接着做用 `task_message` 追加消息（= 续跑原会话），确认跑偏才 `retry`。
 - **worktree 状态转移会校验**（`WORKTREE_TRANSITIONS`）：非法转移抛错而不是静默写入。
-- **提示词五层各有独占职责**（`src/prompt-layers.ts` 的 `PROMPT_LAYERS`）；`layerViolations` 是机器可读归层探针，测试用它防「删掉的重叠又抄回来」。
-- **偏好不是权限通道**：只是 `settings.orchestrator_preferences` 里的提示词文本，不进 config、不改 dispatch、不碰 `sandboxPolicy`；内置种子里不放「放宽安全边界」的条目。超限（默认 24 条 / 2400 字）按 priority 降序保留并写明「另有 N 条未展示」，被截掉的**不会生效**也不报错；停用只软失效（不删条，重写同一句即恢复），写入侧查重拦住同义重复（归一化全等覆盖 / 近重复拒绝并回执候选）。
 
 ## 交互规范（软约束）
 
 - **只是提示词文本**：T0–T3 判级、四类堵塞项、R0–R2 分档都在 L1 的 `renderInteractionPolicy()` 里，**没有执行层校验**——插件不拦 `task_message`、不检查是否真的先问过用户，也不记录判级结果。
-- **判错的两种表现**：「该问没问」（T2/T3 被当成 T1 直接开做）与「不该问又问」（把进度、能否关闭当成堵塞项）。纠正方式是把用户偏好写成偏好条目（`memory_note(kind:'preference')`，每回合注入）或改 policy 代码；**没有配置档位**能一键关掉三闸门（配置面固定 25 键）。
+- **判错的两种表现**：「该问没问」（T2/T3 被当成 T1 直接开做）与「不该问又问」（把进度、能否关闭当成堵塞项）。纠正方式是把用户偏好写成偏好条目（`memory_note(kind:'preference')`，每回合注入）或改 policy 代码；**没有配置档位**能一键关掉三闸门（配置面固定 28 键）。
 - **T1/T2 边界是模型判断**：同一需求在两次会话里可能判成不同级别；判据里的「动 5 个以上文件」「跨仓库」是经验阈值，不是代码常量。
 - **确认只能由协调者发起**：`ask_user_question` 对子会话直接拒绝（`DELEGATED_CALLER`），所以 T2/T3/R1/R2 的确认都由主会话做；子会话只能 `task_report blocked` 报问题 + 选项。选项数按 policy 2–4 个，多条目清单写进 question 正文。
-- **顺序闸门靠措辞**：P0-4 起普通 `task_message` 在计划任务上只记讨论/修订、**不会批准**（批准必须显式 `approve`），但「先评估 → 再确认 → 才通知」仍只能靠 L1 的措辞约束，插件不拦「先追加后解释」。
-- **「回报之后必须推进」也是提示词约束**：L1 的推进循环段（`renderAdvanceLoopPolicy`）要求协调者收到任何回报后落到推进 / 提问 / 问新任务三类动作之一，但插件**不检查**它这回合是否真的调了 `task_message` / `ask_user_question`，也没有「只汇报就重试」的执行层拦截。仍然可能只回一段汇报文字——此时按同一段的措辞纠正（推进或提问），不要把这段当成硬门禁。同一事件是否已经问过「还有新任务吗」也只在模型上下文里，插件不记账。
 
 ## 计划阶段（P8）
 
@@ -211,9 +201,7 @@
 - **任务入口依赖宿主身份信号**：显示条件 = 当前会话 id ∈ 台账 `settings.main_session_ids`（名单成员一视同仁，主/副协调者都显示「任务」）。id 取不到或 `session-role` 请求失败时按「不是协调者」处理，入口**默认隐藏**；会话切换立即重判，另有 5 秒兜底轮询——刚设为协调者 1 秒内可能短暂看不到入口。
 - 入口隐藏只是 UI 层：`main` 面板仍注册，`/api/orchestrator` 的动作端点也没有会话身份校验（owner-only 由平台 connection 负责）；真正的主会话权限仍由 `task_*` 工具的调用方校验兜底。
 - 面板是 2s 轮询、没有 SSE；任务很多时快照会变大。面板产物 ≤228 KiB 由 `check:client-size` 守着（工作台 v1 由 95 KiB 抬到 148 KiB，0.32.0 能力包面板抬到 160 KiB，0.35.0 引用 chip 抬到 164 KiB，关系图两轮（原 0.36.3 首轮 / 原 0.36.4 v2）抬到 176 KiB，0.37.0 界面系统重做抬到 200 KiB，未发布 0.52.0 角色编辑器抬到 212 KiB——子预算见脚本头部与 `docs/testing.md` G10；minify 后排查用 `CLIENT_MINIFY=0`）。
-- **删除只删台账，不删盘**：级联清 `tasks`/`messages`/`notifications`，产物文件、`memories` 都保留；平台侧子会话历史（含 P1 起作为正文真源的会话日志）也没有删除 API。删除不可恢复。
 - **删除不给活跃任务**：活跃状态先「停止」；终态任务若还有活跃下游依赖也不让删（`DELETE_HAS_ACTIVE_DEPENDENTS`）。
-- 日报默认关闭；开启后每个主会话一条 schedule，主会话重建会重建 schedule。
 - **配置卡片保存不热重载**：点「保存」只把值写进当前 profile 的 `cordis.patch.yml`，**运行中的插件不会 reload**——轮换判定、看门狗/陈旧计时器仍按启动时那份配置；改动不会自动生效：**重载插件或重启 DSH 后生效**（卡片回执与简介都写明这一点）。
 
 ## 面板动作幂等

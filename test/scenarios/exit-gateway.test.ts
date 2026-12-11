@@ -1,70 +1,57 @@
 // 版本 B《ID 出口网关》§8：**用户面零裸编号**。
 //
-// 这一组是「出口断言」而不是「函数单测」：逐条走真实工具调用，断言标「必须零」的出口里
-// `t-xxxx`（`/\bt-[0-9a-z]{4,}\b/`）零命中，只有 `tk-`；同时反向断言台账/日志/handoff 仍保留裸编号
-// （白名单，防「清洗过头把审计真源也改了」）。
-//
+// 这一组是「出口断言」：逐条走真实工具调用，断言标「必须零」的出口里 `t-xxxx` 零命中，只有 `tk-`；
+// 同时反向断言台账/日志/handoff 仍保留裸编号（白名单，防「清洗过头把审计真源也改了」）。
 // 明确不在覆盖范围（版本 C，未做）：**回复正文**（协调者模型输出）不在这里断言——它没有确定性出口，
 // 只能靠「不喂 id」降概率 + 人工统计，见交付说明的「未验项」。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openLedger, createTask, getTask, listTasks } from '../../src/ledger.ts'
-import type { Task } from '../../src/ledger.ts'
-import { createTools } from '../../src/tools.ts'
-import type { ToolArgs, ToolDefinition, ToolExecContext } from '../../src/tool-kit.ts'
-import { createQueue } from '../../src/queue.ts'
-import type { QueueMember, QueueSpawnRequest } from '../../src/queue.ts'
-import type { Dispatcher } from '../../src/dispatch.ts'
-import { createNotifier } from '../../src/notify.ts'
-import { reconcileSummary } from '../../src/reconcile.ts'
-import { idleSummary } from '../../src/watchdog.ts'
-import { sanitizeUserFacing } from '../../src/user-facing.ts'
-import { taskRefOf } from '../../src/task/ref.ts'
-import { taskLabel, taskLabelWithRef } from '../../src/task/label.ts'
-import type { LabelTask } from '../../src/task/label.ts'
+import { openLedger, createTask, getTask, listTasks } from '../../packages/runtime/src/ledger.ts'
+import type { Task } from '../../packages/runtime/src/ledger.ts'
+import { createTools } from '../../packages/surfaces/src/tools.ts'
+import type { ToolArgs, ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
+import { createQueue } from '../../packages/runtime/src/queue.ts'
+import type { QueueMember, QueueSpawnRequest } from '../../packages/runtime/src/queue.ts'
+import type { Dispatcher } from '../../packages/runtime/src/dispatch.ts'
+import { createNotifier } from '../../packages/runtime/src/notify.ts'
+import { reconcileSummary } from '../../packages/runtime/src/reconcile.ts'
+import { idleSummary } from '../../packages/runtime/src/watchdog.ts'
+import { sanitizeUserFacing } from '../../packages/kernel/src/user-facing.ts'
+import { taskRefOf } from '../../packages/kernel/src/task/ref.ts'
+import { taskLabel, taskLabelWithRef } from '../../packages/kernel/src/task/label.ts'
+import type { LabelTask } from '../../packages/kernel/src/task/label.ts'
 import { endReportedTurn, sampleBrief, tempDir, asConfig, asDispatcher } from '../helpers.ts'
-
 /** 裸编号形态（`t-` + 至少 4 位小写字母/数字）：用户面出现即判定泄漏。
  *  白名单只放「真实文件路径」：`artifacts/t-…`、`artifact-store/t-…` 是产物目录/真源目录的**路径段**
  *  （改了就读不到产物），分隔符按平台取——Windows 上是 `\`，只写 `/` 会把本地每条带路径的回执误判成泄漏。 */
 const BARE_ID = /(?<!artifacts[\\/])(?<!artifact-store[\\/])\bt-[0-9a-z]{4,}\b/
 const REF = /tk-[0-9a-z]{6}/
-
 /** 从回执里取引用（缺失即测试失败）。 */
 const refOf = (text: string): string => {
   const matched = REF.exec(text)
   if (matched === null) throw new Error(`回执里没有任务引用：${text}`)
   return matched[0]
 }
-
-/** 派发器桩记录的一次调用。 */
-type DispatcherCall = [string, ...unknown[]]
-
 /** spawn 入参里的 prompt 文本（字符串或文本块数组两种形态都接）。 */
 const promptTextOf = (input: unknown): string => {
   if (input === null || typeof input !== 'object') return ''
-  const prompt = (input as { prompt?: unknown }).prompt
+  const { prompt } = input as { prompt?: unknown }
   if (typeof prompt === 'string') return prompt
-  if (Array.isArray(prompt)) {
-    const first: unknown = prompt[0]
-    if (first !== null && typeof first === 'object') {
-      const text = (first as { text?: unknown }).text
-      if (typeof text === 'string') return text
-    }
-  }
-  return ''
+  const first = Array.isArray(prompt) ? prompt[0] : undefined
+  const text = first !== null && typeof first === 'object' ? (first as { text?: unknown }).text : undefined
+  return typeof text === 'string' ? text : ''
 }
-
-function fakeDispatcher(): {
+/** 派发器桩记录的一次调用。 */
+type DispatcherCall = [string, ...unknown[]]
+type FakeDispatcher = {
   calls: DispatcherCall[]
   spawn: (input: QueueSpawnRequest) => Promise<QueueMember>
-  sendReliable: Dispatcher['sendReliable']
-  stop: Dispatcher['stop']
   releaseWritableRoots: (target: string | null) => void
   slug: () => string
-} {
+} & Pick<Dispatcher, 'sendReliable' | 'stop'>
+function fakeDispatcher(): FakeDispatcher {
   const calls: DispatcherCall[] = []
   let counter = 0
   return {
@@ -76,7 +63,6 @@ function fakeDispatcher(): {
     slug() { counter += 1; return `task-${counter}` },
   }
 }
-
 async function setup({ mainDir }: { mainDir?: string } = {}) {
   const fallback = tempDir()
   const db = await openLedger(tempDir())
@@ -87,8 +73,7 @@ async function setup({ mainDir }: { mainDir?: string } = {}) {
   const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
   const tools = Object.fromEntries(createTools({
     db, dispatcher: asDispatcher(dispatcher), queue, notifier, config,
-    coordinatorStatus: () => ({ id: 's-1', live: true }),
-    defaultCwd: () => mainDir ?? fallback,
+    coordinatorStatus: () => ({ id: 's-1', live: true }), defaultCwd: () => mainDir ?? fallback,
   }).map(tool => [tool.name, tool])) as Record<string, ToolDefinition>
   const report = tools.task_report.execute
   tools.task_report.execute = async (args, exec) => {
@@ -100,10 +85,8 @@ async function setup({ mainDir }: { mainDir?: string } = {}) {
   }
   return { db, dispatcher, notifier, pushed, tools }
 }
-
 const asMain = async (tools: Record<string, ToolDefinition>, name: string, args?: ToolArgs): Promise<string> =>
   String(await tools[name].execute(args, { agent: { id: 's-1' } }))
-
 /** 子会话执行上下文（任务必须已有会话 ID）。 */
 const agentOf = (task: Task): ToolExecContext => {
   if (task.session_id === null) throw new Error(`任务 ${task.id} 缺少会话 ID`)
@@ -113,8 +96,7 @@ const agentOf = (task: Task): ToolExecContext => {
 test('出口：task_create / task_list / task_status 回执只有 tk-，没有裸编号', async () => {
   const { db, tools } = await setup()
   const created = await asMain(tools, 'task_create', sampleBrief({ title: '网关任务', goal: '验证出口' }))
-  assert.doesNotMatch(created, BARE_ID, created)
-  assert.match(created, REF)
+  assert.doesNotMatch(created, BARE_ID, created); assert.match(created, REF)
   const list = await asMain(tools, 'task_list', {})
   assert.doesNotMatch(list, BARE_ID, list)
   const task = listTasks(db)[0]
@@ -131,11 +113,9 @@ test('出口：计划任务链路的依赖/重派文案不出现裸编号', asyn
   const refA = refOf(first)
   const chained = await asMain(tools, 'task_create', { ...sampleBrief({ title: '下游', goal: 'b' }), dependsOn: [refA] })
   // 依赖可以用**引用**声明（回执给的就是它），回执里也不出现编号。
-  assert.match(chained, /已派发|等待前置/)
-  assert.doesNotMatch(chained, BARE_ID, chained)
+  assert.match(chained, /已派发|等待前置/); assert.doesNotMatch(chained, BARE_ID, chained)
   const waiting = listTasks(db).find(task => task.title === '下游')
-  assert.ok(waiting !== undefined, '下游任务应已落库')
-  assert.equal(waiting.depends_on.length, 1, 'dependsOn 归一成台账 id 落库')
+  assert.ok(waiting !== undefined, '下游任务应已落库'); assert.equal(waiting.depends_on.length, 1, 'dependsOn 归一成台账 id 落库')
   // 等待前置的 task_status 也只写名称 + 引用。
   const status = await asMain(tools, 'task_status', { task_id: waiting.ref })
   assert.doesNotMatch(status, BARE_ID, status)
@@ -160,20 +140,16 @@ test('出口：task_report 回执 / 问题 / 选项 / 产物 label 全部清洗�
     options: [`保留 ${task.id}`, '停掉重派'],
     artifacts: [{ path: artifact, label: `产出（${task.id}）` }],
   }, agentOf(task)))
-  assert.equal(receipt.includes(task.id), false, receipt)
-  assert.doesNotMatch(receipt, BARE_ID, receipt)
+  assert.equal(receipt.includes(task.id), false, receipt); assert.doesNotMatch(receipt, BARE_ID, receipt)
   const saved = getTask(db, task.id)
-  assert.ok(saved !== undefined, '任务应能读回')
-  assert.ok(saved.question !== null, 'blocked 应记录 question')
+  assert.ok(saved !== undefined, '任务应能读回'); assert.ok(saved.question !== null, 'blocked 应记录 question')
   assert.equal(saved.question.includes(task.id), false, saved.question)
   assert.equal(saved.options.join(' ').includes(task.id), false, saved.options.join(' '))
   const savedArtifact = saved.artifacts[0]
-  assert.ok(savedArtifact !== undefined, '应记录产物')
-  assert.ok(savedArtifact.label !== undefined, '产物应带 label')
+  assert.ok(savedArtifact !== undefined, '应记录产物'); assert.ok(savedArtifact.label !== undefined, '产物应带 label')
   assert.equal(savedArtifact.label.includes(task.id), false, savedArtifact.label)
   // 产物 **path** 不清洗：那是真实文件路径，改了就读不到。
-  assert.match(savedArtifact.path, /manifest\.json$/)
-  assert.ok(saved.artifact_stage !== null, '应记录产物阶段')
+  assert.match(savedArtifact.path, /manifest\.json$/); assert.ok(saved.artifact_stage !== null, '应记录产物阶段')
   assert.equal(saved.artifact_stage.complete, false)
   // 通知正文同源（notify 用 tools 给的 summary/question）。
   const pushedItem = pushed.at(-1)
@@ -185,10 +161,9 @@ test('出口：task_report 回执 / 问题 / 选项 / 产物 label 全部清洗�
 
 test('出口：通知正文（含交付动作指令）只有任务名 + tk- 引用', async () => {
   const { db, tools, pushed } = await setup()
-  const db2 = db
   const created = await asMain(tools, 'task_create', sampleBrief({ title: '通知', goal: 'g' }))
   const ref = refOf(created)
-  const task = listTasks(db2)[0]
+  const task = listTasks(db)[0]
   await tools.task_report.execute({ task_id: ref, status: 'done', summary: '完成' }, agentOf(task))
   const item = pushed.at(-1)
   assert.ok(item !== undefined, '完成应推送通知')
@@ -198,8 +173,7 @@ test('出口：通知正文（含交付动作指令）只有任务名 + tk- 引�
   notifier.push(item)
   await new Promise(resolve => setTimeout(resolve, 30))
   const text = sent.join('\n')
-  assert.match(text, REF)
-  assert.doesNotMatch(text, BARE_ID, text)
+  assert.match(text, REF); assert.doesNotMatch(text, BARE_ID, text)
   // 路径段白名单按平台分隔符（Windows `\`）：剥掉已知的产物路径后，正文里不许再剩裸编号。
   assert.equal(text.replace(/(?:artifacts|artifact-store)[\\/]t-[0-9a-z]{8}/g, 'artifacts/task').includes(task.id), false, text)
   db.close()
@@ -218,10 +192,8 @@ test('出口：错误文案（工具层）零裸编号、零内部结构', async
     await asMain(tools, 'task_create', { ...sampleBrief({ title: '缺前置', goal: 'g' }), dependsOn: [task.id, 'tk-000000'] }),
   ]
   for (const text of cases) {
-    assert.doesNotMatch(text, BARE_ID, text)
-    assert.doesNotMatch(text, /task_refs|\bSELECT\b|retired_at|token/i, text)
+    assert.doesNotMatch(text, BARE_ID, text); assert.doesNotMatch(text, /task_refs|\bSELECT\b|retired_at|token/i, text)
   }
-  assert.match(ref, REF)
   db.close()
 })
 
@@ -233,13 +205,11 @@ test('出口：计划文档（文件名 + 头部 + 回执）零裸编号', async
   const ref = refOf(created)
   const task = listTasks(db)[0]
   const saved = String(await tools.plan_save.execute({ task_id: ref, content: `正文（任务 ${task.id} 的计划）` }, agentOf(task)))
-  assert.doesNotMatch(saved, BARE_ID, saved)
-  assert.match(saved, /计划已落盘/)
+  assert.doesNotMatch(saved, BARE_ID, saved); assert.match(saved, /计划已落盘/)
   const savedTask = getTask(db, task.id)
   assert.ok(savedTask !== undefined, '任务应能读回')
   const path = savedTask.plan_path
-  assert.ok(path !== null, '计划应落盘')
-  assert.equal(path.endsWith('计划出口-1.md'), true, path)
+  assert.ok(path !== null, '计划应落盘'); assert.equal(path.endsWith('计划出口-1.md'), true, path)
   const body = readFileSync(path, 'utf8')
   assert.doesNotMatch(body, BARE_ID, body)
   // 正文里的编号被换成引用（写入前清洗），而不是原样落盘。
@@ -254,16 +224,13 @@ test('出口：brief / task_detail / resume 里没有 t-xxxx，只有 tk-', asyn
   const task = listTasks(db)[0]
   const spawn = dispatcher.calls.find(call => call[0] === 'spawn')
   const briefText = spawn === undefined ? '' : promptTextOf(spawn[1])
-  assert.match(briefText, new RegExp(`【任务引用】${ref}`))
-  assert.doesNotMatch(briefText, BARE_ID, briefText)
+  assert.match(briefText, new RegExp(`【任务引用】${ref}`)); assert.doesNotMatch(briefText, BARE_ID, briefText)
   const detail = String(await tools.task_detail.execute({ task_id: ref }, agentOf(task)))
-  assert.doesNotMatch(detail, BARE_ID, detail)
-  assert.match(detail, new RegExp(`任务：派发（${ref}）`))
+  assert.doesNotMatch(detail, BARE_ID, detail); assert.match(detail, new RegExp(`任务：派发（${ref}）`))
   // 续跑文案同样只写引用。
-  const { resumePrompt } = await import('../../src/resume.ts')
+  const { resumePrompt } = await import('../../packages/runtime/src/resume.ts')
   const prompt = resumePrompt(task)
-  assert.doesNotMatch(prompt, BARE_ID, prompt)
-  assert.match(prompt, new RegExp(`（${ref}）`))
+  assert.doesNotMatch(prompt, BARE_ID, prompt); assert.match(prompt, new RegExp(`（${ref}）`))
   db.close()
 })
 
@@ -275,8 +242,7 @@ test('出口：对账 / 看门狗摘要只写名称 + 引用', async () => {
   const orphan = reconcileSummary(tasks, { labelFor: (task: unknown) => taskLabel(task as LabelTask, { all: tasks }) })
   assert.doesNotMatch(orphan ?? '', BARE_ID, orphan ?? '')
   const idle = idleSummary(tasks.map(task => ({ task, idleMs: 90 * 60 * 1000 })), { labelFor: (task: unknown) => taskLabel(task as LabelTask, { all: tasks }) })
-  assert.doesNotMatch(idle ?? '', BARE_ID, idle ?? '')
-  assert.ok(idle !== null, '空闲摘要应生成')
+  assert.doesNotMatch(idle ?? '', BARE_ID, idle ?? ''); assert.ok(idle !== null, '空闲摘要应生成')
   assert.match(idle, /tk-[0-9a-z]{6}/)
   db.close()
 })
@@ -286,8 +252,7 @@ test('出口：面板快照带 ref（抽屉/工作台显示引用，id 只作动
   await asMain(tools, 'task_create', sampleBrief({ title: '面板', goal: 'g' }))
   const task = listTasks(db)[0]
   // 面板/抽屉的显示名：重名后缀与引用都来自 task.label 函数，不含裸编号。
-  assert.doesNotMatch(taskLabelWithRef(task), BARE_ID)
-  assert.equal(taskLabelWithRef(task), `面板（${task.ref}）`)
+  assert.doesNotMatch(taskLabelWithRef(task), BARE_ID); assert.equal(taskLabelWithRef(task), `面板（${task.ref}）`)
   assert.equal(task.ref, taskRefOf(db, task.id))
   db.close()
 })
@@ -311,10 +276,9 @@ test('反向白名单：台账 messages / notifications 仍保留裸编号（审
 
 test('清洗器只替换台账已知编号（不做泛化正则，不误伤真实内容）', async () => {
   const { db } = await setup()
-  const db2 = db
-  const task = createTask(db2, { brief: sampleBrief({ title: '已知' }), coordinatorSession: 's-1' })
+  const task = createTask(db, { brief: sampleBrief({ title: '已知' }), coordinatorSession: 's-1' })
   assert.ok(task !== undefined, '任务应创建成功')
-  const sanitize = (text: string): string => sanitizeUserFacing(text, { refOf: (id: string) => taskRefOf(db2, id) })
+  const sanitize = (text: string): string => sanitizeUserFacing(text, { refOf: (id: string) => taskRefOf(db, id) })
   assert.equal(sanitize(`前缀 ${task.id} 后缀`), `前缀 ${task.ref} 后缀`)
   // 台账里没有的「像编号」的东西原样保留（可能是用户文件路径/变量名）。
   assert.equal(sanitize('变量 t-abcdefgh 不是任务'), '变量 t-abcdefgh 不是任务')
@@ -322,7 +286,7 @@ test('清洗器只替换台账已知编号（不做泛化正则，不误伤真�
   assert.equal(sanitize(`已换成 ${task.ref}`), `已换成 ${task.ref}`)
   // 未命中不记日志、命中才记。
   const hits: Array<[string, string]> = []
-  sanitizeUserFacing(`x ${task.id}`, { refOf: (id: string) => taskRefOf(db2, id), onHit: (id: string, ref: string) => { hits.push([id, ref]) } })
+  sanitizeUserFacing(`x ${task.id}`, { refOf: (id: string) => taskRefOf(db, id), onHit: (id: string, ref: string) => { hits.push([id, ref]) } })
   assert.deepEqual(hits, [[task.id, task.ref]])
   db.close()
 })
