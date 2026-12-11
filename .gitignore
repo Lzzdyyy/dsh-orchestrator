@@ -14,3 +14,6 @@ coverage/
 /lib/
 # 任务产物（验收与发版证据留档）不入库，见 docs/CONTRIBUTING.md「发版前清仓库」
 reports/
+
+# 子代理隔离 worktree（本地临时，不入库）
+.claude/worktrees/
