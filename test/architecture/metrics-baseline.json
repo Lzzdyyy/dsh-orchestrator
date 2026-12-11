@@ -8,17 +8,17 @@
   },
   "code": {
     "files": 167,
-    "totalLines": 40471,
-    "codeLines": 29825,
-    "commentLines": 7935,
-    "blankLines": 2711,
-    "astStatements": 19905
+    "totalLines": 40475,
+    "codeLines": 29827,
+    "commentLines": 7936,
+    "blankLines": 2712,
+    "astStatements": 19910
   },
   "type": {
     "asExpressions": 271,
     "asConst": 69,
-    "questionTokens": 4016,
-    "conditionalExpressions": 1596,
+    "questionTokens": 4015,
+    "conditionalExpressions": 1595,
     "catchClauses": 451,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -130,13 +130,13 @@
         "file": "packages/runtime/src/settlement.ts",
         "name": "createSettlementReporter",
         "line": 212,
-        "lines": 336
+        "lines": 340
       },
       {
         "file": "packages/runtime/src/settlement.ts",
         "name": "report",
-        "line": 301,
-        "lines": 235
+        "line": 313,
+        "lines": 227
       },
       {
         "file": "packages/runtime/src/task/create-args.ts",
@@ -395,7 +395,7 @@
         "reason": "技术栈探测；坏 package.json 静默忽略"
       }
     ],
-    "unvalidatedCount": 1
+    "unvalidatedCount": 0
   },
   "helpers": {
     "recordOf": {

@@ -295,6 +295,18 @@ export function createSettlementReporter({
     }
   }
 
+  /** 纯决策：running 任务的结算目标；索引/验收缺口在这里一次性判定。 */
+  const settleTargetOf = (task: Task, stopReason: unknown, pending: Task['delivery_pending']): { mapped: SettleMapResult; gap: SettleEntry | undefined } => {
+    const indexIncomplete = stopReason === 'completed' && Array.isArray(task.brief?.workspaceIndexEntries)
+      && getSetting(db, workspaceIndexSavedKey(task.id)) === undefined
+    const mapped: SettleMapResult = indexIncomplete
+      ? { status: 'failed', reason: '工作区索引未完整持久化（缺少有效 workspace_index 回报），可用 task_message({ action: "retry" }) 重试', stopReason }
+      : mapSettle(stopReason, { progressCount: pending ? 0 : (task.progress_count ?? 0) })
+    if (stopReason !== 'completed' || mapped.status !== 'delivered') return { mapped, gap: undefined }
+    const gap = acceptanceGapOf(task)
+    return gap === undefined ? { mapped, gap } : { mapped: { ...mapped, ...gap }, gap }
+  }
+
   /**
    * 消费一次结算。
    */
@@ -325,9 +337,7 @@ export function createSettlementReporter({
       // 这里的闸门挡掉，导致 last_message 永远为空（真实台账 104 条 done 全缺）。
       // delivered / done 上只补写消息：不动状态、不发通知、不写 settle 行、不释放会话。
       if (from === 'delivered' || from === 'done') {
-        const lateText = typeof lastMessage === 'string' && lastMessage !== ''
-          ? messageText(lastMessage)
-          : messageText(output)
+        const lateText = typeof lastMessage === 'string' && lastMessage !== '' ? messageText(lastMessage) : messageText(output)
         const captured = lateText === '' ? null : persistLastMessage(task, { text: lateText, stopReason: stopReasonText(stopReason), source })
         if (captured !== null) {
           log('task.settle.late-message', {
@@ -353,15 +363,9 @@ export function createSettlementReporter({
       return { action: 'skipped', reason: 'not-running', taskId: task.id, from }
     }
     const pending = task.delivery_pending
-    const indexIncomplete = stopReason === 'completed' && Array.isArray(task.brief?.workspaceIndexEntries)
-      && getSetting(db, workspaceIndexSavedKey(task.id)) === undefined
-    const mapped: SettleMapResult = indexIncomplete
-      ? { status: 'failed', reason: '工作区索引未完整持久化（缺少有效 workspace_index 回报），可用 task_message({ action: "retry" }) 重试', stopReason }
-      : mapSettle(stopReason, { progressCount: pending ? 0 : (task.progress_count ?? 0) })
     // P0-1：配了 checks 的任务，自然结束（completed）也必须先有**本轮**通过验收的证据，否则不落 delivered。
     // 只对 completed 生效：aborted/error/max-tokens/refusal 与「只报过 progress 的 orphaned」一概不碰。
-    const gap = stopReason === 'completed' && mapped.status === 'delivered' ? acceptanceGapOf(task) : undefined
-    const settledMap: SettleMapResult = gap === undefined ? mapped : { ...mapped, ...gap }
+    const { mapped: settledMap, gap } = settleTargetOf(task, stopReason, pending)
     if (gap !== undefined) {
       log('task.settle.acceptance-gap', {
         taskId: task.id,
