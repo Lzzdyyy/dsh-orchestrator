@@ -8,30 +8,13 @@ const STATUS_TONE = {
 } satisfies Readonly<Record<TaskStatus, string>>
 
 /** 卡片只取这几个台账字段；`status` 允许未知值（旧台账/手写数据原样回落）。 */
-export interface CardTask {
-  id: string
-  title: string
-  status: string
-  session_id?: string | null
-  artifacts?: unknown
-}
+export interface CardTask { id: string; title: string; status: string; session_id?: string | null; artifacts?: unknown }
 
-export interface CardOptions {
-  summary?: string
-  maxLength?: number
-}
+export interface CardOptions { summary?: string; maxLength?: number }
 
 export interface TaskCard {
-  taskId: string
-  title: string
-  status: string
-  label: string
-  tone: string
-  summary: string
-  childSessionId: string | null
-  artifactCount: number
-  queued: boolean
-  openVia: 'subagent-catalog'
+  taskId: string; title: string; status: string; label: string; tone: string; summary: string
+  childSessionId: string | null; artifactCount: number; queued: boolean; openVia: 'subagent-catalog'
 }
 
 export function taskCard(task: CardTask, { summary = '', maxLength = 80 }: CardOptions = {}): TaskCard {
@@ -39,16 +22,10 @@ export function taskCard(task: CardTask, { summary = '', maxLength = 80 }: CardO
   const chars = Array.from(summary)
   const text = chars.length > maxLength ? `${chars.slice(0, maxLength).join('')}…` : summary
   return {
-    taskId: task.id,
-    title: task.title,
-    status: task.status,
-    label: statusLabel(task.status),
-    tone: STATUS_TONE[task.status as TaskStatus] ?? 'muted',
-    summary: text,
+    taskId: task.id, title: task.title, status: task.status, label: statusLabel(task.status),
+    tone: STATUS_TONE[task.status as TaskStatus] ?? 'muted', summary: text,
     // 子会话不在普通会话列表里，客户端要按 parent catalog 打开；pending 表示在排队。
-    childSessionId: task.session_id ?? null,
-    artifactCount: Array.isArray(task.artifacts) ? task.artifacts.length : 0,
-    queued: task.status === 'pending',
-    openVia: 'subagent-catalog',
+    childSessionId: task.session_id ?? null, artifactCount: Array.isArray(task.artifacts) ? task.artifacts.length : 0,
+    queued: task.status === 'pending', openVia: 'subagent-catalog',
   }
 }

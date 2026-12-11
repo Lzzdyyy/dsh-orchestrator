@@ -19,40 +19,28 @@ import { validateManifest, validateSkillMarkdown, type PackManifest } from './ma
 import { exportStaticPreset, type PresetDefinition } from './preset-template.ts'
 
 /** 一个内置包的读取结果（`manifest` 缺失表示包不可用，`errors` 说明原因）。 */
-export interface BuiltinPack {
-  id: string
-  packRoot: string
-  manifest?: PackManifest
-  errors: string[]
-}
+export interface BuiltinPack { id: string; packRoot: string; manifest?: PackManifest; errors: string[] }
 
 /** 宿主 `agentPresets` 服务的窄口（可选服务；缺失时走静态兜底）。 */
 export interface AgentPresetService {
-  register?: (definition: PresetDefinition) => unknown
-  unregister?: (id: string) => unknown
-  list?: () => unknown
+  register?: (definition: PresetDefinition) => unknown; unregister?: (id: string) => unknown; list?: () => unknown
 }
 
 /** 预设注册结果。 */
-export interface PresetRegisterResult {
-  ok: boolean
-  mode: 'runtime' | 'static'
-  id?: string
-  error?: string
-}
+export interface PresetRegisterResult { ok: boolean; mode: 'runtime' | 'static'; id?: string; error?: string }
 
 /** 内置包目录：随插件包发（package.json files 里有 `packs/`；按包根解析，源码与 `lib/` 产物一致）。 */
 function builtinPacksDir(): string {
   return fileURLToPath(new URL('packs/', packageRootUrl()))
 }
 
+/** 内置包根目录下的 pack.json：读取 + 解析；形状交给 validateManifest。 */
+const parseBuiltinPackJson = (packRoot: string): unknown => JSON.parse(readFileSync(join(packRoot, 'pack.json'), 'utf8'))
+
 /**
  * 读取并校验内置包（只读；不复制、不写 state）。
  * @param root - 包根目录（默认随插件的 `packs/`）
  */
-/** 内置包根目录下的 pack.json：读取 + 解析；形状交给 validateManifest。 */
-const parseBuiltinPackJson = (packRoot: string): unknown => JSON.parse(readFileSync(join(packRoot, 'pack.json'), 'utf8'))
-
 export function loadBuiltinPacks(root: string = builtinPacksDir()): BuiltinPack[] {
   const out: BuiltinPack[] = []
   if (!existsSync(root)) return out
@@ -104,23 +92,13 @@ export interface PresetRegistry {
  * 造预设注册表。
  * @param agentPresets - 惰性取宿主服务（`ctx.get('agentPresets')` 口径）
  */
-export function createPresetRegistry({
-  agentPresets = () => undefined,
-  onWarn = () => {},
-  log = () => {},
-}: {
-  agentPresets?: () => AgentPresetService | undefined
-  onWarn?: (message: string) => void
-  log?: (event: string, fields?: object) => void
+export function createPresetRegistry({ agentPresets = () => undefined, onWarn = () => {}, log = () => {} }: {
+  agentPresets?: () => AgentPresetService | undefined; onWarn?: (message: string) => void; log?: (event: string, fields?: object) => void
 } = {}): PresetRegistry & { hostIds: () => string[] | undefined } {
   const registered = new Map<string, { disposer: () => unknown; definition: PresetDefinition }>()
 
   const service = (): AgentPresetService | undefined => {
-    try {
-      return agentPresets()
-    } catch {
-      return undefined
-    }
+    try { return agentPresets() } catch { return undefined }
   }
 
   const runtimeAvailable = (): boolean => {
@@ -162,9 +140,7 @@ export function createPresetRegistry({
       try {
         await host.unregister(id)
         return true
-      } catch {
-        return false
-      }
+      } catch { return false }
     }
     registered.delete(id)
     try {
@@ -187,9 +163,7 @@ export function createPresetRegistry({
       const rows = host.list()
       if (!Array.isArray(rows)) return undefined
       return rows.map(row => (row as { id?: unknown } | null | undefined)?.id).filter((id): id is string => typeof id === 'string')
-    } catch {
-      return undefined
-    }
+    } catch { return undefined }
   }
 
   const staticFallback = (definition: PresetDefinition): string => exportStaticPreset(definition)

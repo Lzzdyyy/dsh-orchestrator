@@ -19,8 +19,7 @@ const PACK_PRESET_ORDER = 200
 
 /** 包会话**不该有**的全局工具（编排与台账只属于协调者/任务子会话）。 */
 export const PACK_DENY_TOOLS = Object.freeze([
-  'task_create', 'task_list', 'task_status', 'task_message', 'task_report', 'task_detail',
-  'plan_save', 'artifact_save', 'capability_pack',
+  'task_create', 'task_list', 'task_status', 'task_message', 'task_report', 'task_detail', 'plan_save', 'artifact_save', 'capability_pack',
   // 只读的「本会话可派发路由」只属于协调者：包会话没有编排职责。
   'model_routes',
   // 角色库管理同样是协调者的授权面：包会话不能改以后任务的默认路由。
@@ -31,14 +30,7 @@ export const PACK_DENY_TOOLS = Object.freeze([
 const PACK_KEEP_TOOLS = Object.freeze(['context'])
 
 /** 预设里的一条插件行（固定模板的字段子集）。 */
-export interface PresetPlugin {
-  id: string
-  name: string
-  config?: unknown
-  disabled?: boolean
-  group?: boolean
-  isolate?: Record<string, boolean>
-}
+export interface PresetPlugin { id: string; name: string; config?: unknown; disabled?: boolean; group?: boolean; isolate?: Record<string, boolean> }
 
 /** 预设定义（`agentPresets.register()` 的入参形状）。 */
 export interface PresetDefinition { id: string; name: string; description: string; order: number; plugins: PresetPlugin[] }
@@ -64,11 +56,7 @@ function renderEnvRule(envRefs: string[], platform: NodeJS.Platform): string {
  * 这里**不写**「CLI 已安装」「凭据已设置」这类会过期的话，只给现场读的位置。
  */
 export function renderPackPersona({ manifest, installStatePath, stateDir, workspaceDir, platform = process.platform }: {
-  manifest: PackManifest
-  installStatePath: string
-  stateDir: string
-  workspaceDir: string
-  platform?: NodeJS.Platform
+  manifest: PackManifest; installStatePath: string; stateDir: string; workspaceDir: string; platform?: NodeJS.Platform
 }): string {
   const cliLines = manifest.cli.length === 0
     ? '本包没有声明外部 CLI。'
@@ -108,12 +96,7 @@ ${wenyanDelivery}- 完成后用 present 声明真实产物路径；没有产物�
 
 /** 生成预设定义（`agentPresets.register()` 的入参形状）。 */
 export function buildPresetDefinition({ manifest, packRoot, installStatePath, stateDir, platform = process.platform, workspaceDir = '' }: {
-  manifest: PackManifest
-  packRoot: string
-  installStatePath: string
-  stateDir: string
-  platform?: NodeJS.Platform
-  workspaceDir?: string
+  manifest: PackManifest; packRoot: string; installStatePath: string; stateDir: string; platform?: NodeJS.Platform; workspaceDir?: string
 }): PresetDefinition {
   const skillsDir = join(packRoot, manifest.skillsDir)
   const windows = platform === 'win32'
@@ -129,10 +112,7 @@ export function buildPresetDefinition({ manifest, packRoot, installStatePath, st
     { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
     { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
     {
-      id: 'compaction',
-      name: 'cordis:group',
-      group: true,
-      isolate: { compaction: true, toolResultPruner: true },
+      id: 'compaction', name: 'cordis:group', group: true, isolate: { compaction: true, toolResultPruner: true },
       config: [
         { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
         { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
@@ -145,13 +125,7 @@ export function buildPresetDefinition({ manifest, packRoot, installStatePath, st
     { id: 'preset-tools', name: '@wjj865-code/dsh-orchestrator/preset-tools', config: { deny: [...PACK_DENY_TOOLS], keep: [...PACK_KEEP_TOOLS] } },
     { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
   ]
-  return {
-    id: manifest.preset.id,
-    name: manifest.preset.name,
-    description: manifest.preset.description,
-    order: manifest.preset.order ?? PACK_PRESET_ORDER,
-    plugins,
-  }
+  return { id: manifest.preset.id, name: manifest.preset.name, description: manifest.preset.description, order: manifest.preset.order ?? PACK_PRESET_ORDER, plugins }
 }
 
 const yamlValue = (value: unknown): string => {

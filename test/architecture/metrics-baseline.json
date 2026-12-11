@@ -336,7 +336,7 @@
       },
       {
         "file": "packages/pack/src/preset-registry.ts",
-        "line": 54,
+        "line": 38,
         "classification": "validated",
         "reason": "读取后走 pack manifest 校验"
       },
