@@ -466,7 +466,7 @@
 
 面板 2s 轮询，连续失败退避 30s；`canDelete` 由服务端判定并随 snapshot/detail 下发。
 
-工作台 v1 的只读投影与窄写口同挂这一条路由：只读 `groups` / `group` / `calendar` / `automations` / `stats`（复盘页的窗口统计——交付数、确认数、平均「创建→交付」时长、失败归因（`tasks.error` 首行）、产物类型（按路径扩展名，不读文件内容）、组维度排行与消息条数；窗口 ≤62 天、缺省 7 天，只读台账既有时间戳）；写 `group-save` / `group-archive` / `plan-set` / `automation-save|toggle|delete`（`clientRequestId` 幂等 + 危险动作 `confirm:true` + 审计）。**0.33.0 起 `automation-save` 的创建分支面板不再调用**（创建改走主会话里的官方 `schedule_create`），端点保留给兼容/脚本，`toggle|delete` 仍由面板使用。**刻意没有** `task-create` / `plan-approve` / `close-all` / `task-message` / `patch-task`。
+工作台 v1 的只读投影与窄写口同挂这一条路由：只读 `groups` / `group` / `calendar` / `automations` / `stats`（复盘页的窗口统计——交付数、确认数、平均「创建→交付」时长、失败归因（`tasks.error` 首行）、产物类型（按路径扩展名，不读文件内容）、组维度排行与消息条数；窗口 ≤62 天、缺省 7 天，只读台账既有时间戳）；写 `group-save` / `group-archive` / `plan-set` / `automation-toggle|delete`（`clientRequestId` 幂等 + 危险动作 `confirm:true` + 审计）。自动化的创建走主会话里的官方 `schedule_create`，面板只保留 `toggle|delete`。**刻意没有** `task-create` / `plan-approve` / `close-all` / `task-message` / `patch-task`。
 
 ## 面板与详情（UI U2）
 
@@ -502,7 +502,7 @@
 ### 插件页配置卡片
 
 插件页（侧栏「插件」→ dsh-orchestrator 详情）的「配置」卡片：**28 个字段**，与 `loadConfig({})` 的实际键集合一一对应
-（已删键不出现在表单上——P2-2 删的 7 个 `keepAlive*` 与阈值键、0.25.0 删的轮换 8 键——只由 `packages/surfaces/src/config.ts` 的 `DEPRECATED_KEYS` 给弃用警告），等价于手改 profile 的 `cordis.patch.yml`。DSH 的插件配置 UI 是「插件自带组件」模型——宿主只提供 `configForms`（值 + 写操作）与 slot，**不生成表单**（0.2.2-rc.3 的 `autoGenerate` 字段全 asar 无 client 消费方）。
+（已删键不出现在表单上——P2-2 删的 7 个 `keepAlive*` 与阈值键、0.25.0 删的轮换 8 键——由 `loadConfig` 静默忽略、值不回填），等价于手改 profile 的 `cordis.patch.yml`。DSH 的插件配置 UI 是「插件自带组件」模型——宿主只提供 `configForms`（值 + 写操作）与 slot，**不生成表单**（0.2.2-rc.3 的 `autoGenerate` 字段全 asar 无 client 消费方）。
 
 **三件套**（字段规格只声明一次，三方共用，避免漂移）：
 
@@ -528,7 +528,7 @@ slot key = bundle **包名**（`CONFIG_SLOT_KEY`）；`configForms.get()` / `whi
 **废弃键**：P1-A 删掉的 6 个键（`backend`、`rotateAfterTasks`、`rotateAfterSessions`、`rotateAfterContextTokens`、
 `rotateAfterDiskMiB`、`rotateCheckIntervalHours`）与 0.25.0 删掉的轮换 8 键（`mainRotation` / `rotateAfterMainLogMiB` /
 `rotateAfterDays` / `rotateCooldownHours` / `rotateMinAgeHours` / `rotateIdleMinutes` / `rotateCheckIntervalHours` /
-`rotateArchiveOld`）由 `packages/surfaces/src/config.ts` 的 `DEPRECATED_KEYS` 给一次性迁移提示；
+`rotateArchiveOld`）由 `loadConfig` 静默忽略（不逐键告警、值不回填）；
 它们**不出现在配置卡片上**（字段表不含），无需 UI 侧额外接入。
 
 ## 落盘与日志

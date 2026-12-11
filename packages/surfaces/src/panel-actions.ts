@@ -1,7 +1,6 @@
 // 面板动作：/api/orchestrator 的 stop/retry/message/delete/detail/artifacts/preview。
 // 与工具层共享同一台账/队列/派发器；鉴权由连接层 owner-only 负责。
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { compactMessage } from '../../runtime/src/message-body.ts'
 import { assertNever } from '../../kernel/src/result.ts'
@@ -17,37 +16,30 @@ import type { SendOptions } from '../../runtime/src/dispatch.ts'
 import { taskLabel } from '../../kernel/src/task/label.ts'
 import { refsInText, taskRefInfo, taskRefTokenOfAny } from '../../kernel/src/task/ref.ts'
 import { ensureArtifactDirectory } from '../../runtime/src/artifact/store.ts'
-import { canTransition, statusLabel } from '../../kernel/src/state.ts'
+import { statusLabel } from '../../kernel/src/state.ts'
 import { panelFailure } from '../../kernel/src/action-errors.ts'
 import type { PanelFailure } from '../../kernel/src/action-errors.ts'
 import { coordinatorIdsOf, type CoordinatorStatus } from '../../kernel/src/coordinator-set.ts'
 // P0-2/P0-3：面板「追加」与 task_message 同口径——判定走 write/gate 门面（共用同一份判定 + 内存占位），
 // 面板重派（retry）同样必须在建任务前判写域（以前这里完全绕过）。
 import { decideFollowup } from '../../runtime/src/write/gate.ts'
-import { releaseWriteHold, withWriteHold } from '../../runtime/src/write/hold.ts'
-import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
-import { isUnreachable } from '../../kernel/src/unreachable.ts'
-import { taskTargetDir } from '../../runtime/src/write/guard.ts'
-import { objectiveForMessage } from '../../runtime/src/goal.ts'
 // P0-4：面板**没有**批准入口（plan-approve 仍是 UNKNOWN_ENDPOINT 的反例清单），message 只记讨论/修订。
 // 已批准计划任务的写入意图走 `send(..., { planApproved:true })`（授权在 post-send），面板不再有切沙箱前置。
 import { dispatchReadOnly, isPlanTask, needsPlanWriteSwitch, planPhaseMode, planStateOf } from '../../runtime/src/plan-mode.ts'
-import { normalizeMessageId } from '../../runtime/src/dispatch.ts'
 import { PLAN_MESSAGE_NOTES } from '../../kernel/src/copy.ts'
+import { closeGate, deleteGate, followupGate, stopIsIdempotent } from './panel-gates.ts'
 import {
-  canClose, canDelete, canFollowup,
-  closeGate, deleteGate, followupGate, stopIsIdempotent,
-} from './panel-gates.ts'
+  attemptKeyOf, commitFollowup, deliverFollowup, holdTokenOf, registerFollowup,
+  retryTask, settleDeliveryFailure, stopTask,
+} from './followup.ts'
+import type { FollowupPorts } from './followup.ts'
 import { hasCap, statusSet } from '../../kernel/src/status-facts.ts'
 import { CLOSE_REASONS, closeDelivered, closeReasonLabel, releaseTaskSession } from '../../runtime/src/delivered.ts'
 // 统一资源释放：面板追问失败 / 子会话不可达落到终态时，与工具层走同一份状态策略。
-import { planRelease } from '../../runtime/src/task/resources.ts'
-import { applyReleasePlan } from '../../runtime/src/task/commit.ts'
 // P2-3 交接契约 v1：抽屉里的交接对象与 task_status / JSONL 同源（src/handoff.js 是唯一字段真源）。
 import { handoffOfTask } from '../../runtime/src/handoff.ts'
-import { planRetry, retryTaskPayload, writeRetryBrief } from '../../runtime/src/task/actions.ts'
-import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { errorMessage, isObject, safeLogOf } from '../../kernel/src/util.ts'
+import { taskCore, taskDetail, taskGates } from './task-view.ts'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
 const ACTIVE = statusSet('active')
@@ -114,14 +106,6 @@ const projectOf = (task: Task): string | null => {
   return tail === undefined || tail === '' ? dir : tail
 }
 
-/**
- * A7：`delivery_pending` 的**唯一**判定口径（台账保证它是 `null` 或对象，见 src/ledger/tasks.ts:84）。
- * 读侧一律走这个谓词，别再各自写 `!== null`——手工 fixture 里 `undefined` 会被 `!== null` 误判成
- * 「交付收集中」。导出给其它读侧（src/host-route.js 的 snapshot）统一改用；
- * 8 条中文拒绝文案是动作专属、用户可见，**不合并**。
- */
-const isDeliveryPending = (task: Task | null | undefined): boolean => Boolean(task?.delivery_pending)
-
 /** 消息投递状态：pending 待发 / delivered 已投递 / failed 投递失败。
  *  新行带 meta.delivery；旧行（A3 之前）没有 meta，按紧随其后的 delivery_failed 行推断，
  *  没有任何失败行就按已投递算（与幂等查询 findRecentDeliveredFollowup 同口径）。 */
@@ -183,20 +167,8 @@ export function createPanelActions({
   // close / stop / B1 的会话丢失共用；需要审计的调用点通过 onError 记日志。
   const releaseSession = (target: string | Task | null | undefined, onError?: (error: unknown) => void) =>
     releaseTaskSession(target, id => dispatcher.releaseWritableRoots?.(id), onError === undefined ? {} : { onError })
-  // 追问失败 / 会话不可达 → 终态收尾：释放写根、清 goal、强清写占位、按档位清检出（端口逐个执行）。
-  const releaseResources = (task: Task, to: string) => applyReleasePlan(planRelease(task, to), {
-    // S10'：追问失败 / 会话不可达 = 终态，允许无 token 强清该任务的写域占位。
-    writeHold: op => releaseWriteHold(op.taskId),
-    // 写根释放统一走 releaseSession（空 id 提前返回、异常吞掉），不在这里另开一条口径。
-    writeRoots: op => releaseSession(op.sessionId),
-    goal: op => { if (op.action === 'clear') void goalBridge?.clear?.(op.task.id, op.task.session_id) },
-    checkout: op => cleanupWorktree?.(op.task),
-  }, {
-    onError: (error, op) => log('ui.release.failed', {
-      taskId: task.id,
-      detail: { kind: op.kind, error: errorMessage(error) },
-    }),
-  })
+  // 追问 / 续跑 / 停止 / 重派与 task_message 共用同一条管线（台账写序与占位锁同源）。
+  const ports: FollowupPorts = { db, dispatcher, queue, goalBridge, cleanupWorktree, log }
   // F：面板动作的「无 target 归一目录」与工具层 defaultCwd 同源（message/retry 的写域判定用它）。
   const defaultDir = (): string | undefined => {
     try {
@@ -272,58 +244,25 @@ export function createPanelActions({
     return {
       ok: true,
       task: {
-        id: task.id,
-        // 版本 B：抽屉「引用」一栏显示 tk-；`id` 仍是动作键（不渲染）。
-        ref: task.ref ?? null,
-        title: task.title,
-        goal: task.goal,
-        status: task.status,
-        targetDir: task.target_dir ?? null,
-        target: task.target ?? null,
-        readOnly: task.read_only === true,
-        // P8：计划模式（面板小标 / 抽屉概览/状态行）。
-        planFirst: task.plan_first === true,
-        planState: planStateOf(task),
-        // P9：worktree 隔离（抽屉概览显示分支/检出/基线/决定者；普通任务 worktreeState='none'）。
-        worktreeState: task.worktree_state ?? 'none',
-        worktreeBranch: task.worktree_branch ?? null,
-        worktreePath: task.worktree_path ?? null,
-        worktreeBase: task.worktree_base ?? null,
-        worktreeSource: task.worktree_source ?? 'default',
-        group: task.group_id ?? null,
-        priority: task.priority ?? 0,
-        dependsOn: task.depends_on,
-        writeScopes: task.write_scopes,
-        question: task.question ?? null,
-        options: task.options,
-        error: task.error ?? null,
-        createdAt: task.created_at,
-        updatedAt: task.updated_at,
-        artifacts: task.artifacts,
-        artifactDir: task.artifact_dir,
-        artifactStoreDir: task.artifact_store_dir,
-        artifactStage: task.artifact_stage,
-        deliveryPending: isDeliveryPending(task),
-        brief: task.brief,
-        // 平台 goal 只读镜像：面板只展示，不提供暂停/恢复/清除动作。
-        goalState: task.goal_state ?? null,
-        // B1 最新返回消息：台账只存借条（P1）；正文由 detailBody 冷读宿主会话日志后补 `text`。
-        lastMessage: task.last_message ?? null,
-        // delivered 两段式：交付时间与关闭原因（协调者确认 / 超时自动完成）；旧行都是 null。
-        deliveredAt: task.delivered_at ?? null,
-        closeReason: task.close_reason ?? null,
-        closeReasonLabel: task.close_reason === null || task.close_reason === undefined ? null : closeReasonLabel(task.close_reason),
-        // P2-3 交接契约 v1：完整交接对象（谁/何时确认、轮次、验收与产物证据）；没交付过是 null。
-        handoff: handoffOfTask(db, task),
-        // P2-4（D6）：官方 Team 板关联视图（台账 id/revision + 官方当前行，只读）；没关联是 null。
-        // 读不到官方板时退化成「只有台账那一半 + degraded」，抽屉照样能打开。
-        teamTask: teamOf(task),
-        // P2-1 A1：交付前机器验收的完整证据（spec + 每条 check 的退出码/耗时/输出尾部）；没跑过是 null。
-        acceptance: task.acceptance ?? null,
-        // 面板按钮可见性与动作门控同源（src/panel-gates.js）：前端只读这三个字段，不抄状态表。
-        canFollowup: canFollowup(task),
-        canClose: canClose(task),
-        canDelete: canDelete(task, { activeDependents }),
+        ...taskDetail({
+          ...taskCore(task),
+          ...taskGates(task, activeDependents),
+        }, [
+          {
+            kind: 'goal',
+            payload: { goal: task.goal, target: task.target, goalState: task.goal_state, brief: task.brief, lastMessage: task.last_message ?? null },
+          },
+          {
+            kind: 'group',
+            payload: {
+              group: task.group_id,
+              closeReasonLabel: task.close_reason === null || task.close_reason === undefined ? null : closeReasonLabel(task.close_reason),
+            },
+          },
+          { kind: 'handoff', payload: { handoff: handoffOfTask(db, task) } },
+          { kind: 'acceptance', payload: { acceptance: task.acceptance } },
+          { kind: 'team', payload: { teamTask: teamOf(task) } },
+        ]),
         count: {
           messages: messages.length,
           artifacts: task.artifacts.length,
@@ -439,116 +378,41 @@ export function createPanelActions({
   const stop = async (taskId: unknown) => {
     const task = getTask(db, String(taskId ?? ''))
     if (task === undefined) return panelFailure('TASK_NOT_FOUND', { taskId })
-    // 幂等：已收尾（done/failed/cancelled/orphaned）都按成功返回（already:true），
-    // 面板显示「已是该状态」而不是报错。
-    // 判据是 `releases` 能力，不是「流程终态」：0.19.x 用后者（不含 failed），于是对失败任务再点
-    // 「停止」会走 failed → cancelled，把「失败」抹成「已取消」（审计 §2.3.2 第 3 条，可触发）。
-    if (stopIsIdempotent(task)) {
-      return { ok: true, taskId: task.id, status: task.status, already: true }
+    const outcome = await stopTask(ports, task)
+    if (!outcome.ok) {
+      const error = outcome.warnings.find(item => item.code === 'STOP_FAILED')?.error ?? '停止失败'
+      return panelFailure('STOP_FAILED', { reason: error }, { taskId: task.id })
     }
-    const warnings: Array<{ code: string; error: string }> = []
-    const warn = (code: string, error: unknown): string => {
-      const reason = errorMessage(error)
-      warnings.push({ code, error: reason })
-      return reason
-    }
-    if (task.target !== null && task.target !== undefined) {
-      try { await dispatcher.stop(task.target, task.id, task.coordinator_session) } catch (error) {
-        log('ui.stop.failed', { taskId: task.id, detail: { error: warn('STOP_DISPATCH_FAILED', error) } })
-        void goalBridge?.clear?.(task.id, task.target)
-      }
-    }
-    try { queue.remove(task.id) } catch (error) {
-      // 内存队列删不掉不阻断取消：任务已是 cancelled，pump 不会再派发它。
-      log('ui.stop.queue.failed', { taskId: task.id, detail: { error: warn('STOP_QUEUE_FAILED', error) } })
-    }
-    try {
-      transition(db, task.id, 'cancelled')
-    } catch (error) {
-      // 并发双 stop：另一个请求已迁到 cancelled，按幂等成功返回，不要把第二次点击报成失败。
-      const latest = getTask(db, task.id)
-      if (latest?.status === 'cancelled') {
-        return { ok: true, taskId: task.id, status: 'cancelled', already: true, ...(warnings.length > 0 ? { warnings } : {}) }
-      }
-      return panelFailure('STOP_FAILED', { reason: errorMessage(error) }, { taskId: task.id })
-    }
-    releaseSession(task, error => log('ui.stop.release.failed', { taskId: task.id, detail: { error: warn('STOP_RELEASE_FAILED', error) } }))
-    // S10'：stop 是终态动作，允许**无 token 强清**该任务的全部占位（不在途投递会由 dispatch.stop 收口）。
-    try { releaseWriteHold(task.id) } catch { /* 占位释放失败只影响 TTL */ }
-    // P9：终态按 worktreeCleanup 档位清理（默认 off = 全保留）。
-    try { cleanupWorktree?.(getTask(db, task.id) ?? task) } catch (error) {
-      log('ui.stop.cleanup.failed', { taskId: task.id, detail: { error: warn('STOP_CLEANUP_FAILED', error) } })
-    }
-    log('ui.stop', { taskId: task.id })
-    try { queue.pump() } catch (error) {
-      log('ui.stop.pump.failed', { taskId: task.id, detail: { error: warn('STOP_QUEUE_FAILED', error) } })
-    }
-    return { ok: true, taskId: task.id, status: 'cancelled', ...(warnings.length > 0 ? { warnings } : {}) }
+    const warnings = outcome.warnings.filter(item => item.code !== 'STOP_FAILED')
+    return { ok: true as const, taskId: task.id, status: outcome.status, ...(outcome.already ? { already: true } : {}), ...(warnings.length > 0 ? { warnings } : {}) }
   }
 
   const retry = async (taskId: unknown) => {
     const task = getTask(db, String(taskId ?? ''))
     if (task === undefined) return panelFailure('TASK_NOT_FOUND', { taskId })
     const status = current()
-    // 判定序列与工具层同一份（src/task/actions.ts）：门控 / 幂等 / 链外重复 / 依赖 / 写域 / 复用检出占用。
-    // 面板与工具层的差异只有两处：这里多判一次「主会话失效先拒绝」（live），以及建任务时的产物根与归属。
-    const plan = planRetry({
-      db,
+    const owner = task.coordinator_session
+    const coordinatorSession = typeof owner === 'string' && coordinatorIdsOf(status).includes(owner)
+      ? owner
+      : (status.id ?? owner)
+    const outcome = await retryTask(ports, {
       task,
       mode: config?.sameDirGuard,
       defaultDir: defaultDir(),
       labelFor: taskLabel,
       statusLabelOf: statusLabel,
       live: status.live,
+      artifactRoot: artifactDir(),
+      coordinatorSession,
+      eventPrefix: 'ui',
     })
-    if (plan.ok !== true) {
-      if (plan.log !== undefined) log('ui.retry.rejected', { taskId: task.id, detail: plan.log })
-      return panelFailure(plan.code, plan.fields)
+    if (outcome.kind === 'rejected') return panelFailure(outcome.code, outcome.fields)
+    if (outcome.kind === 'existing') {
+      return { ok: true as const, taskId: outcome.task.id, status: outcome.task.status, already: true, retryOf: task.id }
     }
-    if ('existing' in plan) {
-      return { ok: true, taskId: plan.existing.id, status: plan.existing.status, already: true, retryOf: task.id }
-    }
-    if (plan.note !== '') {
-      log('ui.retry.concurrent-write', { taskId: task.id, detail: { mode: plan.mode, targetDir: plan.retryTarget ?? null } })
-    }
-    // G1：旧尝试进入终态，清掉平台 goal；新任务派发时会重新 create+disarm。
-    void goalBridge?.clear?.(task.id, task.session_id)
-    // 0.36.0：重派沿用原任务的协调者归属（同一次需求的延续）；创建者已不在名单时才回落主协调者。
-    const owner = task.coordinator_session
-    const coordinatorSession = typeof owner === 'string' && coordinatorIdsOf(status).includes(owner)
-      ? owner
-      : (status.id ?? owner)
-    let retried: Task
-    try {
-      const created = createTask(db, retryTaskPayload({
-        task,
-        plan,
-        artifactRoot: artifactDir(),
-        coordinatorSession,
-      }))
-      if (created === undefined) throw new Error('创建任务失败')
-      retried = created
-      writeRetryBrief(db, retried)
-    } catch (error) {
-      return panelFailure('RETRY_FAILED', { reason: errorMessage(error) })
-    }
-    log('ui.retry', { taskId: retried.id, detail: { retryOf: task.id, status: retried.status } })
-    if (retried.status === 'waiting_dep') return { ok: true, taskId: retried.id, status: retried.status }
-    let outcome
-    try {
-      outcome = await queue.enqueueAndPump(retried.id)
-    } catch (error) {
-      // 排队/派发异常：任务已建，返回新任务 id 方便面板定位；错误码仍是 RETRY_FAILED。
-      return panelFailure('RETRY_FAILED', { reason: errorMessage(error) }, { taskId: retried.id })
-    }
-    if (outcome.task?.status === 'failed') {
-      // P9：重派也可能在建检出之后失败 → 按档位清理（默认 off = 保留）。
-      try { cleanupWorktree?.(outcome.task) } catch { /* 清理失败只影响磁盘 */ }
-      // 终态：强清新任务的占位（旧任务在失败态也无法再投递）——S10' 允许终态无 token 释放。
-      try { releaseWriteHold(retried.id) } catch { /* ignore */ }
-      return panelFailure('RETRY_FAILED', { reason: outcome.task.error ?? '子会话创建失败' }, { taskId: retried.id })
-    }
-    return { ok: true, taskId: retried.id, status: outcome.task?.status ?? 'pending' }
+    if (outcome.kind === 'unavailable') return panelFailure('MAIN_SESSION_UNAVAILABLE')
+    if (outcome.kind === 'failed') return panelFailure('RETRY_FAILED', { reason: outcome.reason }, { taskId: outcome.task.id })
+    return { ok: true as const, taskId: outcome.task.id, status: outcome.task.status }
   }
 
   const message = async (taskId: unknown, text: unknown, requestId?: unknown) => {
@@ -559,11 +423,8 @@ export function createPanelActions({
     // 与面板按钮同源（panel-gates.followupGate）：终态/等前置/待派发/失败/无会话一律拒绝。
     const denied = followupFailure(task)
     if (denied !== undefined) return denied
-    const target = task.target
-    if (target === null) return panelFailure('MESSAGE_NO_SESSION', { label: taskLabel(task) })
     ensureArtifactDirectory(db, task, artifactDir())
     // 幂等：同任务 + 同文本 + 窗口内已成功投递过 → 视为同一次点击，不重复发、不重复累计 attempts。
-    // 上一次投递失败（后面有 delivery_failed 行）不算成功，窗口内允许立刻重发。
     const configuredDedupe = config?.messageDedupeMs
     const dedupeMs = typeof configuredDedupe === 'number' && Number.isFinite(configuredDedupe)
       ? Math.max(0, Math.trunc(configuredDedupe))
@@ -572,121 +433,53 @@ export function createPanelActions({
       const duplicate = findRecentDeliveredFollowup(db, task.id, content, Date.now() - dedupeMs)
       if (duplicate !== undefined) {
         log('ui.message.duplicate', { taskId: task.id, detail: { seq: duplicate.seq } })
-        return { ok: true, taskId: task.id, already: true, duplicate: true }
+        return { ok: true as const, taskId: task.id, already: true, duplicate: true }
       }
     }
-    // P0-3：与工具层 task_message 同口径——交付过的任务写根已释放，追问前复判写域；
-    // 被占用就不投递、不改状态、不写 followup 行（否则面板会绕过并发判定）。
+    // P0-3：与工具层 task_message 同口径——交付过的任务写根已释放，追问前复判写域。
     const guard = decideFollowup({ db, task, mode: config?.sameDirGuard, fallbackTarget: defaultDir() })
-    // 冲突任务 id 的组装只做一次（拒绝与降级警告写同一份审计字段）。
     const conflicts = [...guard.targetConflicts, ...guard.scopeConflicts, ...guard.checkoutConflicts].map(({ task: item }) => item.id)
     if (guard.action === 'reject') {
-      log('ui.message.rejected', {
-        taskId: task.id,
-        detail: { mode: guard.mode, targetDir: task.target_dir ?? null, conflicts },
-      })
+      log('ui.message.rejected', { taskId: task.id, detail: { mode: guard.mode, targetDir: task.target_dir ?? null, conflicts } })
       return panelFailure('MESSAGE_WRITE_CONFLICT', { label: taskLabel(task), reason: guard.text })
     }
     if (guard.note !== '') {
-      log('ui.message.concurrent-write', {
-        taskId: task.id,
-        detail: { mode: guard.mode, targetDir: task.target_dir ?? null, conflicts },
-      })
+      log('ui.message.concurrent-write', { taskId: task.id, detail: { mode: guard.mode, targetDir: task.target_dir ?? null, conflicts } })
     }
-    // followup 先落 pending（待发），投递成功改 delivered，失败改 failed 再补一行 delivery_failed。
-    // 详情抽屉据此显示「待发/已投递/投递失败」，不必猜。
-    // P1-4（审计 2026-11-23）：借条行先落、hold 后占 —— addMessage 抛错时不再泄漏 hold 与 30s 心跳。
-    // 已批准计划任务：写权限在 dispatch.send 的 post-send 授予（投递即记账，投递前不再切沙箱）。
-    const planApproved = needsPlanWriteSwitch(task)
-    // P1：正文不进台账（真源 = 子会话在宿主的 user/message），只留 digest + 摘要。
-    const panelBody = compactMessage('followup', content)
-    const seq = addMessage(db, task.id, { kind: 'followup', rendered: panelBody.rendered, meta: { ...(panelBody.meta ?? {}), delivery: 'pending' } })
-    // guard 通过 → 先占住写域（内存 hold，owner token = panel:<requestId>），再 await 投递；
-    // 失败/成功都只释放自己那一条（工具同时投递时不会互放）。
-    const holdToken = `panel:${typeof requestId === 'string' && requestId !== '' ? requestId : randomUUID()}`
-    const releaseHold = withWriteHold({
-      taskId: task.id,
-      ownerToken: holdToken,
-      targetDir: taskTargetDir(task),
-      writeScopes: task.write_scopes,
-      checkoutPath: task.worktree_path,
-    }, () => releaseWriteHold(task.id, holdToken))
-    // 投递失败的唯一收尾：借条行改 failed + 补一行可读的 delivery_failed（详情抽屉据此显示原因）。
-    const failDelivery = (reason: string): void => {
-      setMessageDelivery(db, task.id, seq, 'failed', { error: reason })
-      addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[投递失败] ${reason}` })
-    }
-    let messageId: string | undefined
-    try {
-      // P2（审计）：没有 sendReliable 的回退也必须带全参数——少传 targetDir/readOnly/attemptKey 会绕过
-      // 写域口径与幂等键（面板「追加」与工具 task_message 必须是同一条投递链）。
-      // P0-2（审计）：计划任务未批准时按只读投递（= 不注册可写根），否则批准前就会注册可写根。
-      // planPhase：计划阶段把沙箱补成 workspace-write（$TMPDIR/scratch 可写），但仍不注册可写根。
-      // coordinatorSession（0.36.0）：parent/默认 cwd 用任务自己的协调者；它没打开时给可读失败。
-      const sendArgs: [string, string, AbortSignal | undefined, string | undefined, string, boolean | undefined, string | undefined, string | undefined, SendOptions] = [target, content, undefined, taskTargetDir(task) || undefined, task.id, dispatchReadOnly(task), objectiveForMessage(task.goal, content), task.access === 'full' ? 'full' : undefined, { planApproved, planPhase: planPhaseMode(task), attemptKey: `followup:${task.id}:${seq}`, coordinatorSession: task.coordinator_session }]
-      const sent = typeof dispatcher.sendReliable === 'function'
-        ? await dispatcher.sendReliable(...sendArgs)
-        : await dispatcher.send(...sendArgs)
-      messageId = normalizeMessageId(sent)
-    } catch (error) {
-      const reason = errorMessage(error)
-      failDelivery(reason)
-      // P0-3：写域拒绝（派发层判定）与创建者协调者离线各有稳定错误码，其余走通用降级。
-      if (errorCodeOf(error) === WRITE_DOMAIN_DENIED) {
+    // 借条行先落、hold 后占；失败先标借条再出回执（顺序不变，实现与 task_message 共用）。
+    const seq = registerFollowup(db, task, { kind: 'followup', body: content })
+    const delivery = await deliverFollowup(ports, {
+      task,
+      body: content,
+      seq,
+      attemptKey: attemptKeyOf('followup', task.id, seq),
+      planApproved: needsPlanWriteSwitch(task),
+      holdToken: holdTokenOf('panel', requestId),
+      failurePrefix: '[投递失败]',
+      holdReleaseEvent: 'ui.message.hold-release-failed',
+    })
+    if (!delivery.ok) {
+      const disposition = settleDeliveryFailure(ports, task, delivery)
+      if (disposition === 'write-conflict') {
         log('ui.message.rejected', { taskId: task.id, detail: { reason: 'write-domain-denied' } })
-        return panelFailure('MESSAGE_WRITE_CONFLICT', { label: taskLabel(task), reason })
+        return panelFailure('MESSAGE_WRITE_CONFLICT', { label: taskLabel(task), reason: delivery.reason })
       }
-      // 0.36.0（多协调者，用户拍板决策 3）：创建者协调者没打开 → 明确 409 码，不改任务状态。
-      if (errorCodeOf(error) === 'COORDINATOR_OFFLINE') {
+      if (disposition === 'coordinator-offline') {
         log('ui.message.failed', { taskId: task.id, detail: { reason: 'coordinator-offline' } })
         return panelFailure('TASK_DISPATCH_COORDINATOR_OFFLINE', { sessionId: task.coordinator_session })
       }
-      const latest = getTask(db, task.id)
-      // B1：与工具层 task_message 的失败分支同口径（src/tools/task-message.ts:215-232）：
-      // 不可达 → orphaned + 释放会话；waiting_user / delivered → 只记原因；能转 waiting_user → 转；
-      // 其余 → failed + 释放会话。面板原来既没有 unreachable 分支也没有 failed 兜底。
-      if (latest !== undefined) {
-        if (isUnreachable(error) && canTransition(latest.status, 'orphaned')) {
-          log('ui.orphaned', { taskId: task.id, sessionId: task.session_id, detail: { reason } })
-          transition(db, task.id, 'orphaned', { error: `子会话不可达：${reason}` })
-          releaseResources(task, 'orphaned')
-          return panelFailure('MESSAGE_UNREACHABLE', { label: taskLabel(task), reason })
-        }
-        if (latest.status === 'waiting_user') {
-          // 「等你确认」任务上追问失败：保持原状态只记原因，别把它降级成等待/失败。
-          setTaskError(db, task.id, reason)
-        } else if (latest.status === 'delivered') {
-          // 待确认任务追问失败：交付结果还在，保持 delivered 只记原因。
-          setTaskError(db, task.id, reason)
-        } else if (canTransition(latest.status, 'waiting_user')) {
-          transition(db, task.id, 'waiting_user', { error: reason })
-        } else {
-          transition(db, task.id, 'failed', { error: reason })
-          releaseResources(task, 'failed')
-        }
+      if (disposition === 'unreachable') {
+        log('ui.orphaned', { taskId: task.id, sessionId: task.session_id, detail: { reason: delivery.reason } })
+        return panelFailure('MESSAGE_UNREACHABLE', { label: taskLabel(task), reason: delivery.reason })
       }
-      log('ui.message.failed', { taskId: task.id, detail: { error: reason } })
-      return panelFailure('MESSAGE_DELIVERY_FAILED', { reason })
-    } finally {
-      releaseHold()
+      log('ui.message.failed', { taskId: task.id, detail: { error: delivery.reason } })
+      return panelFailure('MESSAGE_DELIVERY_FAILED', { reason: delivery.reason })
     }
     // —— post-send：消息已是事实，记账失败只 log（不能变成「投递失败」让用户重发）——
     let plan: { approved: boolean; revising: boolean; note: string } | undefined
     try {
-      setMessageDelivery(db, task.id, seq, 'delivered', { messageId: messageId ?? null })
-      touchTask(db, task.id)
-      // 追问必达（与工具层 task_message 同口径）：面板「追加」投递成功 = 在等这条任务的下一条回报，
-      // 下一份 progress 跳过通知水位立刻送达（t-99d4a98c）。
-      markReportExpected(db, task.id)
-      const latest = getTask(db, task.id)
-      // 「待确认」上追问 = 回到 running 复用同一个子会话（可写根没释放）。
-      if (latest !== undefined && RESUMABLE.has(latest.status)) {
-        try { transition(db, task.id, 'running', { error: null }) } catch { /* ignore */ }
-      }
-      clearTaskQuestion(db, task.id)
-      incrementAttempts(db, task.id)
-      // P0-4：面板「追加」**不再批准计划**（用户 2026-11-23 拍板：面板不加批准入口、message 不改 plan_state）。
-      // 与工具 message 同口径：只记讨论/修订，沙箱与 plan_state 都不动；批准只在协调者侧 task_message({action:'approve'})。
+      commitFollowup(ports, { task, seq, messageId: delivery.messageId })
+      // P0-4：面板「追加」不再批准计划，只记讨论/修订；批准只在协调者侧 task_message({action:'approve'})。
       if (isPlanTask(task)) {
         const planState = planStateOf(task)
         if (planState === 'planning' || planState === 'waiting_user' || planState === 'revising') {
@@ -702,7 +495,7 @@ export function createPanelActions({
     }
     log('ui.message', { taskId: task.id })
     return {
-      ok: true,
+      ok: true as const,
       taskId: task.id,
       ...(plan === undefined ? {} : { plan }),
       ...(guard.note === '' ? {} : { warning: guard.note }),

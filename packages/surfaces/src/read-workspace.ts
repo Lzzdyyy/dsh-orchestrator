@@ -228,26 +228,14 @@ function sliceLines(lines: string[], start: number, count: number): {
       if (kept.length === 0) {
         // 首行本身就超上限：截断这一行，续读跳到下一行（同一行再读还是同一行，offset 不原地打转）。
         const nextOffset = from + 2
-        return {
-          lines: [line.slice(0, MAX_READ_CHARS)],
-          nextOffset,
-          more: nextOffset <= lines.length,
-          byteCapped: true,
-          truncatedLine: true,
-        }
+        return { lines: [line.slice(0, MAX_READ_CHARS)], nextOffset, more: nextOffset <= lines.length, byteCapped: true, truncatedLine: true }
       }
       return { lines: kept, nextOffset: from + kept.length + 1, more: true, byteCapped: true, truncatedLine: false }
     }
     kept.push(line)
     chars += cost
   }
-  return {
-    lines: kept,
-    nextOffset: from + kept.length + 1,
-    more: from + wanted.length < lines.length,
-    byteCapped: false,
-    truncatedLine: false,
-  }
+  return { lines: kept, nextOffset: from + kept.length + 1, more: from + wanted.length < lines.length, byteCapped: false, truncatedLine: false }
 }
 
 /** 目录条目：只列名字/类型/体积，不递归（递归枚举留给子任务）。`registry` 是登记表取值器。 */
@@ -278,14 +266,7 @@ function listDirectory(entry: ResolvedTarget, registry: RegistryGetter): Directo
     } catch { readable = false; size = null }
     items.push({ name: dirent.name, kind, size, readable })
   }
-  return {
-    ok: true,
-    kind: 'directory',
-    path: entry.path,
-    total: dirents.length,
-    omitted: Math.max(0, dirents.length - items.length),
-    items,
-  }
+  return { ok: true, kind: 'directory', path: entry.path, total: dirents.length, omitted: Math.max(0, dirents.length - items.length), items }
 }
 
 /** 读一个路径：文件按行窗口返回正文，目录返回条目清单，二进制只报类型。 */

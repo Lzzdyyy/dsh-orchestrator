@@ -7,7 +7,7 @@ import { createWorkbench } from '../workbench.ts'
 import type { ScheduleHost, Workbench } from '../workbench.ts'
 import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from '../host-route.ts'
 import type { CoordinatorStatus } from '../../../kernel/src/coordinator-set.ts'
-import type { HostRouteContextSnapshot, HostRouteOpenMainResult } from '../host-route.ts'
+import type { HostRouteOpenMainResult } from '../host-route.ts'
 import type { QueueHandle } from '../../../runtime/src/queue.ts'
 import type { ConfigShape } from '../config.ts'
 import type { LastMessageBodyPort } from '../../../runtime/src/last-message.ts'
@@ -76,7 +76,6 @@ export interface PanelWiringDeps {
   readRoles: RolesWiring['readRoles']
   writeRoles: RolesWiring['writeRoles']
   readRolesCatalog: RolesWiring['readRolesCatalog']
-  contextObserver: { snapshot: () => HostRouteContextSnapshot | null | undefined }
   mainNav: MainNavHandle
   mainSession: MainSession
   ensureDigestFor: (sessionId: string | undefined) => Promise<unknown>
@@ -101,7 +100,7 @@ export function wirePanel({
   resolveCoordinator, resolvedCoordinatorId, resolvedCoordinatorIds,
   dir, pluginWorkspaceDir,
   packPanel, readRoles, writeRoles, readRolesCatalog,
-  contextObserver, mainNav, mainSession, ensureDigestFor, onboarding, checkScheduleCapability,
+  mainNav, mainSession, ensureDigestFor, onboarding, checkScheduleCapability,
 }: PanelWiringDeps): PanelWiring {
   const panel = createPanelActions({
     db,
@@ -160,8 +159,6 @@ export function wirePanel({
       rolesCatalog: readRolesCatalog,
       // P2-4（D6）：官方 Team 板只读快照（服务缺失/未开启/读失败都在 handler 里降级）。
       teamBoard: () => teamBoard.read(resolveCoordinator()),
-      // 0.25.0：上下文观测缓存（只读诊断；面板不常驻渲染压力）。
-      contextSnapshot: () => contextObserver.snapshot(),
       // t-a79e12d8：客户端轮询「跳到新主会话 / 一条可读提示」的进程内待办（读 + ack，不碰台账）。
       mainNav,
       // 0.36.0：会话头「设为协调者」= 加入协调者名单（旧协调者留在名单里，仍可派活/收回报）。

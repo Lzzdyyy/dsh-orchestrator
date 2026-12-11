@@ -76,23 +76,6 @@ export interface PackWiring {
   packPanel: ReturnType<typeof createPackPanel>
 }
 
-/** 把预设定义收进内置包状态（卸载期按 `definition.id` 撤注册）。 */
-const stateEntryOf = (
-  builtin: BuiltinPack,
-  manifest: PackManifest,
-  definition: PresetDefinition,
-  registered: { mode: string; error?: string },
-): BuiltinPackStateEntry => ({
-  id: builtin.id,
-  packRoot: builtin.packRoot,
-  manifest,
-  // createPackService 的 BuiltinPack 形状带 `errors`；这里只回传原始错误清单（无消费点）。
-  errors: builtin.errors,
-  definition,
-  mode: registered.mode,
-  error: registered.error,
-})
-
 /**
  * 建包仓库 + 预设注册器，并把随包内置包注册成运行时预设。
  *
@@ -137,7 +120,7 @@ export async function registerBuiltinPacks({ config, dir, logger, host, warnings
       if (registered.ok !== true) {
         warnings(`dsh-orchestrator: 能力包预设 ${builtin.id} 未运行时注册：${registered.error}（可用 capability_pack({action:'export-static'}) 导出兜底）`)
       }
-      builtinPackState.push(stateEntryOf(builtin, builtin.manifest, definition, registered))
+      builtinPackState.push({ id: builtin.id, packRoot: builtin.packRoot, manifest: builtin.manifest, errors: builtin.errors, definition, mode: registered.mode, error: registered.error })
     }
   }
   return { packStore, presetRegistry, capabilityPacksDesktop, builtinPackState }

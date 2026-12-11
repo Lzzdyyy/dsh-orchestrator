@@ -68,7 +68,7 @@ test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 
 test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finally 一律带 token", () => {
   const singleArg = (source: string): RegExpMatchArray[] => [...source.matchAll(/releaseWriteHold\(\s*([^,)]*)\)/g)]
   const toolFiles = sourceFiles().filter(name => name.includes('/src/tools/'))
-  for (const file of ['packages/surfaces/src/tools.ts', ...toolFiles, 'packages/surfaces/src/panel-actions.ts', 'packages/runtime/src/delivered.ts', 'index.ts']) {
+  for (const file of ['packages/surfaces/src/tools.ts', ...toolFiles, 'packages/surfaces/src/panel-actions.ts', 'packages/surfaces/src/followup.ts', 'packages/runtime/src/delivered.ts', 'index.ts']) {
     const source = read(file)
     const lines = source.split('\n')
     for (const match of singleArg(source)) {
@@ -79,8 +79,7 @@ test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finall
     }
   }
   // 工具/面板的投递 finally 必须是双参数（带自己的 owner token）。
-  assert.equal(read('packages/surfaces/src/tools/task-message.ts').includes('releaseWriteHold(task.id, ownerToken)'), true)
-  assert.equal(read('packages/surfaces/src/panel-actions.ts').includes('releaseWriteHold(task.id, holdToken)'), true)
+  assert.equal(read('packages/surfaces/src/followup.ts').includes('releaseWriteHold(task.id, holdToken)'), true)
 })
 
 // —— 行为：派发 chokepoint ——

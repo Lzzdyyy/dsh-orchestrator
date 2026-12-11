@@ -63,10 +63,8 @@ import type {
   MainSession, MainSessionAgentsService, MainSessionController, MainSessionPersistenceService,
   MainSessionPermissionPresetsService, MainSessionSessionsService, MainSessionWorkspacesService,
 } from './packages/surfaces/src/main-session.ts'
-import type {
-  AgentPresetsLike, PersistenceLike, SessionQueryLike, TokenMeter,
-} from './packages/surfaces/src/main-context/facts.ts'
-import type { SessionsStore, UserQuestionsService } from './packages/surfaces/src/main-context/observer.ts'
+import type { TokenMeter } from './packages/surfaces/src/main-context/facts.ts'
+import type { UserQuestionsService } from './packages/surfaces/src/main-context/observer.ts'
 import type { RolePresetHost } from './packages/runtime/src/role-preset.ts'
 import type { DigestSchedule } from './packages/runtime/src/digest.ts'
 import type { SandboxPolicyLike, SessionLike, SessionsService as DispatchSessionsService, SubagentsService } from './packages/runtime/src/dispatch/parent.ts'
@@ -215,10 +213,6 @@ export async function apply(ctx: OrchestratorPluginContext, rawConfig: Record<st
     db,
     config,
     tokenMeter: () => serviceAs<TokenMeter>('tokenMeter'),
-    persistence: () => serviceAs<PersistenceLike>('sessionPersistence'),
-    sessionQuery: () => serviceAs<SessionQueryLike>('sessionQuery'),
-    agentPresets: () => serviceAs<AgentPresetsLike>('agentPresets'),
-    sessions: () => serviceAs<SessionsStore>('sessions'),
     userQuestions: () => serviceAs<UserQuestionsService>('userQuestions'),
     // 有非终态任务时延后提醒（不弹卡、不写 asked、不占 band）：在跑任务的回报还投给旧协调者会话。
     activeTasks: () => listTasks(db, { active: true }),
@@ -265,7 +259,7 @@ export async function apply(ctx: OrchestratorPluginContext, rawConfig: Record<st
       const sessionId = typeof result.sessionId === 'string' ? result.sessionId : undefined
       if (sessionId === undefined) return undefined
       const live = coordinatorAgent(agent) ?? (() => { try { return agentsRegistry()?.get?.(sessionId) } catch { return undefined } })()
-      return contextObserver.observeAndRemind({ mainSessionId: sessionId, liveAgent: live, source: 'open' })
+      return contextObserver.observeAndRemind({ mainSessionId: sessionId, liveAgent: live })
     },
     log: (event, detail) => logger.log(event, { detail }),
   })
@@ -567,7 +561,7 @@ export async function apply(ctx: OrchestratorPluginContext, rawConfig: Record<st
     resolveCoordinator, resolvedCoordinatorId, resolvedCoordinatorIds,
     dir, pluginWorkspaceDir,
     packPanel, readRoles, writeRoles, readRolesCatalog,
-    contextObserver, mainNav, mainSession, ensureDigestFor, onboarding,
+    mainNav, mainSession, ensureDigestFor, onboarding,
     checkScheduleCapability: (agent: unknown) => checkScheduleCapability(coordinatorAgent(agent)),
   })
 

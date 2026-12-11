@@ -16,7 +16,6 @@ const makeRoute = ({ packs }: { packs?: Partial<HostRoutePackPanel> | null } = {
   const record = <T>(call: PackCall, result: T): T => { calls.push(call); return result }
   const defaultPacks: HostRoutePackPanel = {
     snapshot: () => ({ ok: true, usable: true, packs: [{ id: 'demo-pack' }] }),
-    describe: (id: string) => ({ ok: true, pack: { id } }),
     open: async (id: string, cwd?: unknown) => record(['open', id, cwd], { ok: true, sessionId: 's-1' }),
     install: async (id: string, cliId: string | undefined, options?: PackOptions) => record(['install', id, cliId, options], { ok: true, installed: true }),
     uninstall: async (id: string, cliId: string | undefined) => record(['uninstall', id, cliId], { ok: true }),
@@ -52,12 +51,11 @@ const optionsOf = (value: unknown): PackOptions => {
   return value as PackOptions
 }
 
-test('P4 路由：pack-snapshot 只读投影；pack-describe 按 id', async () => {
+test('P4 路由：pack-snapshot 只读投影', async () => {
   const { post } = makeRoute()
   const snapshot = await post({ endpoint: 'pack-snapshot' })
   assert.equal(snapshot.status, 200); assert.equal(jsonOf<{ packs: Array<{ id: string }> }>(snapshot.body).packs[0].id, 'demo-pack')
-  const describe = await post({ endpoint: 'pack-describe', id: 'demo-pack' })
-  assert.equal(describe.status, 200); assert.equal(jsonOf<{ pack: { id: string } }>(describe.body).pack.id, 'demo-pack')
+  assert.equal((await post({ endpoint: 'pack-describe', id: 'demo-pack' })).status, 400, 'pack-describe 已删除（未知端点）')
 })
 
 test('P4 路由：pack-open / pack-install 把 confirm 与 planHash 原样交给 service', async () => {
@@ -100,12 +98,10 @@ test('P4 路由：pack service 未装配 → 500 + 可读 code（不是 404 静�
 test('P4 路由：服务失败按 code 映射状态码（确认缺失 409 / 未找到 404）', async () => {
   const packs: Partial<HostRoutePackPanel> = {
     snapshot: () => ({ ok: false, code: 'PLATFORM_UNSUPPORTED', error: 'Web' }),
-    describe: () => ({ ok: false, code: 'PACK_NOT_FOUND', error: '没有' }),
     open: async () => ({ ok: false, code: 'CONFIRM_REQUIRED', error: '确认' }),
   }
   const { post } = makeRoute({ packs })
   assert.equal((await post({ endpoint: 'pack-snapshot' })).status, 400)
-  assert.equal((await post({ endpoint: 'pack-describe', id: 'x' })).status, 404)
   const confirm = await post({ endpoint: 'pack-open', id: 'x' })
   assert.equal(confirm.status, 409); assert.equal(jsonOf<{ code: string }>(confirm.body).code, 'CONFIRM_REQUIRED')
 })

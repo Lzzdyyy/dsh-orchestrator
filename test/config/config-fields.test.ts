@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Config, unwrapVolatile, configSchemaAvailable } from '../../packages/kernel/src/config-schema.ts'
-import { loadConfig, DEPRECATED_KEYS } from '../../packages/surfaces/src/config.ts'
+import { loadConfig } from '../../packages/surfaces/src/config.ts'
 import { CONFIG_FIELDS, FIELD_KEYS, FIELD_BY_KEY, FIELDS_BY_GROUP, FIELD_GROUPS, EDITABLE_KEYS } from '../../packages/kernel/src/config-fields.ts'
 import type { FieldSpec } from '../../packages/kernel/src/config-fields.ts'
 import {
@@ -117,15 +117,6 @@ test('字段表与 loadConfig 双向一致（字段集 / 默认值 / 枚举 / �
     assert.equal(EDITABLE_KEYS_ANY.includes(field.key), field.readonly !== true, `${field.key} 可写标记与 EDITABLE_KEYS 不一致`)
   }
   assert.equal(FIELDS_BY_GROUP.flatMap(g => g.fields).length, CONFIG_FIELDS.length, '分组未覆盖全部字段')
-})
-
-test('废弃键不出现在 UI 字段表，字段表只投影 loadConfig({}) 实际产出的全部键', () => {
-  for (const key of Object.keys(DEPRECATED_KEYS)) {
-    assert.equal(FIELD_BY_KEY_ANY[key], undefined, `废弃键 ${key} 不得出现在字段表`)
-    assert.ok(!FIELD_KEYS_ANY.includes(key) && !EDITABLE_KEYS_ANY.includes(key), `废弃键 ${key} 不得可编辑`)
-  }
-  // 续跑只剩「按任务声明」这一条路：不再有续跑分组，也没有任何 keepalive 分组。
-  assert.deepEqual((FIELD_GROUPS.map(group => group.id) as string[]).includes('keepalive'), false, '续跑分组应随四个续跑键一起删除')
 })
 
 test('上下文压力提醒阈值：默认 0.4、可编辑数字、区间 0.1–0.95；「主会话」分组 2 字段', () => {

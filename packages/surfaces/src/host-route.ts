@@ -5,16 +5,13 @@
 // 其余动作端点走 panel / workbench 的既有门控。
 import type { DatabaseSync } from 'node:sqlite'
 import { listTasks, listHistoryTasks } from '../../runtime/src/ledger.ts'
-import { taskCard } from '../../kernel/src/card.ts'
 import { panelFailure, panelHttpStatus } from '../../kernel/src/action-errors.ts'
 import { createRequestDedupe } from '../../kernel/src/request-dedupe.ts'
 import { assertNever } from '../../kernel/src/result.ts'
 import { isCoordinator } from '../../kernel/src/session-role.ts'
 import { coordinatorIdsOf, type CoordinatorStatus } from '../../kernel/src/coordinator-set.ts'
-import { ACTIVE_STATUSES, canClose, canDelete, canFollowup, canSetPlan } from './panel-gates.ts'
 import { statusesWith } from '../../kernel/src/status-facts.ts'
-// P2-3 交接契约 v1：snapshot 只下发精简版（谁/何时确认 + 验收是否通过），完整证据在 detail 端点。
-import { handoffSnapshot } from '../../runtime/src/handoff.ts'
+import { taskCore, taskGates, taskListFields } from './task-view.ts'
 // P2-4（D6）：官方 Team 板**只读**快照。服务缺失/未开启/读失败都只降级，绝不让快照 500。
 import { TEAM_BOARD_UNAVAILABLE } from '../../kernel/src/team-board.ts'
 import type { PanelActions } from './panel-actions.ts'
@@ -29,29 +26,17 @@ const ACTIONS = new Set(['detail', 'artifacts', 'preview', 'stop', 'retry', 'mes
 const WORKBENCH_READS = new Set(['groups', 'group', 'calendar', 'automations', 'stats'])
 const WORKBENCH_WRITES = new Set([
   'group-save', 'group-archive', 'plan-set',
-  'automation-save', 'automation-toggle', 'automation-delete',
+  'automation-toggle', 'automation-delete',
 ])
 // 0.32.0 能力包面板（P4）：一个只读快照 + 窄写口。
 // 注意这里**没有** create/update（工厂只在协调者工具里）；面板只做「开包会话 / 装卸载 CLI /
 // 环境变量 / 删除用户包」，每个写动作都要宿主侧 confirm（面板按钮不是授权）。
-const PACK_READS = new Set(['pack-snapshot', 'pack-describe'])
+const PACK_READS = new Set(['pack-snapshot'])
 const PACK_WRITES = new Set(['pack-open', 'pack-install', 'pack-uninstall', 'pack-delete', 'pack-env-copy', 'pack-env-set'])
 // 侧栏「专家角色」面板：两个只读投影（生效角色表 + 本会话可派路由 / 路由下拉目录）+ 一个窄写口（整表保存）。
 // 写入只能经 `roles-save` → `src/roles.js#saveRoles`（与 role_manage 同一入口），页面不直写配置。
 const ROLES_READS = new Set(['roles-snapshot', 'roles-catalog'])
 const ROLES_WRITES = new Set(['roles-save'])
-
-/** 上下文观测快照（0.25.0 只读诊断缓存）。 */
-export interface HostRouteContextSnapshot {
-  at?: unknown
-  sessionId?: unknown
-  pressure?: unknown
-  alert?: unknown
-  logMiB?: unknown
-  hint?: unknown
-  compactions?: unknown
-  probe?: unknown
-}
 
 /** `openMain` 的 panel 线回执（= `MainSessionOpenResult` 别名；HTTP 线只发三键）。 */
 export type HostRouteOpenMainResult = MainSessionOpenResult
@@ -59,7 +44,6 @@ export type HostRouteOpenMainResult = MainSessionOpenResult
 /** 能力包面板（只暴露 host-route 用到的窄口；服务形状在 pack/panel.ts）。 */
 export interface HostRoutePackPanel {
   snapshot(): unknown
-  describe(id: string): unknown
   open(id: string, cwd?: unknown): unknown
   install(id: string, cliId: string | undefined, options?: { confirm?: unknown; planHash?: unknown }): unknown
   uninstall(id: string, cliId: string | undefined): unknown
@@ -79,7 +63,6 @@ export interface HostRouteDeps {
   adoptSession?: (input: { sessionId: string }) => Promise<MainSessionCoordinatorResult | null | undefined>
   dropCoordinator?: (input: { sessionId: string }) => Promise<MainSessionCoordinatorResult | null | undefined>
   mainNav?: Pick<MainNavHandle, 'read' | 'ack'>
-  contextSnapshot?: () => HostRouteContextSnapshot | null | undefined
   panel?: PanelActions
   workbench?: Workbench
   teamBoard?: () => unknown
@@ -108,7 +91,6 @@ const rolesHttpStatus = (code: string | undefined): number => {
   if (code === 'CONFIG_EDITOR_UNAVAILABLE' || code === 'ROLES_SAVE_FAILED' || code === 'ROLES_UNAVAILABLE') return 500
   return 400
 }
-const ACTIVE = new Set(ACTIVE_STATUSES)
 // 「待拍板」口径：等人（waiting_user/waiting_auth）+ 已交付待确认（delivered）——`waiting` 能力
 // 不含 delivered（它不 waiting 于某个问题，而是等确认），所以这里用两份能力拼，不再写内联三态判断。
 const INBOX_STATUSES = new Set([...statusesWith('waiting'), 'delivered'])
@@ -238,7 +220,7 @@ const coordinatorToDropWire = (result: MainSessionCoordinatorResult) => {
 }
 
 export function createHostRoute({
-  db, coordinatorStatus, openMain, adoptSession, dropCoordinator, mainNav, contextSnapshot, panel, workbench, teamBoard, packs, rolesRead, rolesSave, rolesCatalog,
+  db, coordinatorStatus, openMain, adoptSession, dropCoordinator, mainNav, panel, workbench, teamBoard, packs, rolesRead, rolesSave, rolesCatalog,
   staleMinutes = 30, limit = 200, now = Date.now,
 }: HostRouteDeps) {
   // message 请求级幂等：按 (taskId, clientRequestId) 去重，只在进程内（重启失效，见 request-dedupe.js）。
@@ -268,24 +250,6 @@ export function createHostRoute({
   const snapshot = () => {
     const status = coordinator()
     const at = now()
-    // 上下文观测（0.25.0，只读诊断）：打开主会话时算过一次，这里只读内存缓存。
-    // 注意：**面板不常驻渲染压力/阈值**（用户明确要求），这些字段只给诊断与未来 UI 用。
-    let context = null
-    try {
-      const observed = typeof contextSnapshot === 'function' ? contextSnapshot() : null
-      if (observed !== null && observed !== undefined) {
-        context = {
-          at: observed.at ?? null,
-          sessionId: observed.sessionId ?? null,
-          pressure: observed.pressure ?? null,
-          alert: observed.alert ?? null,
-          logMiB: Number.isFinite(observed.logMiB) ? observed.logMiB : null,
-          hint: observed.hint ?? { visible: false, text: '' },
-          compactions: observed.compactions ?? null,
-          probe: observed.probe ?? null,
-        }
-      }
-    } catch { context = null }
     // 活跃任务始终全量；历史只取最近 limit 条。不能先全量再 slice，否则老 running 会被截掉。
     const activeTasks = listTasks(db, { active: true })
     // 活跃下游计数：终态任务若有活跃任务依赖它，删了会让下游变「缺前置」，面板据此隐藏删除。
@@ -309,97 +273,18 @@ export function createHostRoute({
         live: status.live,
         anyLive: status.anyLive === true || status.live,
         coordinators,
-        // 观测字段（诊断用；客户端不渲染成常驻元素）。
-        context,
       },
       // 「待你决定」计数：等你确认/要授权/已交付待确认——三种都需要人（或协调者）拍板。
       inboxCount: tasks.filter(task => INBOX_STATUSES.has(task.status)).length,
       // P2-4（D6）：官方 Team 板只读快照（`enabled !== true` 时面板**整区隐藏**，含服务缺失/Team 未开启；
       // `enabled:true` 且 `degraded` 有值表示「Team 开着但这次 listTasks 没读成」，面板显示只读提示而不是装作没有）。
       teamBoard: boardSnapshot(),
-      tasks: tasks.map(task => {
-        const card = taskCard(task)
-        return {
-          id: task.id,
-          // 版本 B《ID 出口网关》：面板/抽屉显示的是**任务引用**（tk-）；`id` 只作为动作键
-          // （stop/message/close/delete 仍按台账 id 调），客户端不得把 id 渲染到界面上。
-          ref: task.ref ?? null,
-          title: task.title,
-          status: task.status,
-          label: card.label,
-          tone: card.tone,
-          childSessionId: task.session_id ?? null,
-          // 会话归属：客户端「回复底部 chip」按这个字段判断任务是不是当前会话派出的。
-          // 只下发 id（不是敏感数据），与 mainSession.id 同源（settings.main_session_id）。
-          coordinatorSession: task.coordinator_session ?? null,
-          targetDir: task.target_dir ?? null,
-          artifactDir: task.artifact_dir ?? null,
-          artifactStoreDir: task.artifact_store_dir ?? null,
-          artifactStage: task.artifact_stage ?? null,
-          deliveryPending: task.delivery_pending !== null,
-          readOnly: task.read_only === true,
-          // P8：计划模式（列表小标 / 抽屉概览）；非计划任务固定 false + 'none'。
-          planFirst: task.plan_first === true,
-          planState: String(task.plan_state ?? '') === '' ? 'none' : String(task.plan_state),
-          // P9：worktree 隔离（列表小标 / 抽屉概览 / 决定者）。普通任务固定 'none'。
-          worktreeState: String(task.worktree_state ?? '') === '' ? 'none' : String(task.worktree_state),
-          worktreeBranch: task.worktree_branch ?? null,
-          worktreePath: task.worktree_path ?? null,
-          worktreeBase: task.worktree_base ?? null,
-          worktreeSource: task.worktree_source ?? 'default',
-          retryOf: task.retry_of ?? null,
-          groupId: task.group_id ?? null,
-          // 工作台 v1（P11）L1：人工排期日（可空）。与自动化（L2）互不推导。
-          plannedAt: task.planned_at ?? null,
-          // 排期按钮可见性与 plan-set 动作同源（planSetGate）：终态任务不可排期。
-          canPlan: canSetPlan(task),
-          dependsOn: Array.isArray(task.depends_on) ? task.depends_on : [],
-          writeScopes: Array.isArray(task.write_scopes) ? task.write_scopes : [],
-          priority: task.priority ?? 0,
-          question: task.question ?? null,
-          options: Array.isArray(task.options) ? task.options : [],
-          artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
-          // delivered 两段式：交付时间 / 关闭原因（供面板显示「待确认」「协调者确认/超时」）。
-          deliveredAt: task.delivered_at ?? null,
-          closeReason: task.close_reason ?? null,
-          // P2-3 交接契约 v1（精简）：契约版本 + 交付/确认时间 + 确认方式 + 验收结论；没交接是 null。
-          handoff: handoffSnapshot(task),
-          // P2-4（D6）：官方 Team 板关联（创建时读到的 CAS 基线）；没关联是 null。
-          teamTask: task.team_task_id === null
-            ? null
-            : { id: task.team_task_id, revision: task.team_task_revision ?? null },
-          // P2-1 A1：验收摘要（列表/卡片小标用；完整证据在面板 detail 端点）。
-          acceptance: task.acceptance === null || task.acceptance === undefined
-            ? null
-            : {
-              ok: task.acceptance.ok === true,
-              total: Number.isFinite(task.acceptance.total) ? task.acceptance.total : 0,
-              passed: Number.isFinite(task.acceptance.passed) ? task.acceptance.passed : 0,
-              skipped: Number.isFinite(task.acceptance.skipped) ? task.acceptance.skipped : 0,
-              failed: Number.isFinite(task.acceptance.failed) ? task.acceptance.failed : 0,
-              ranAt: Number.isFinite(task.acceptance.ranAt) ? task.acceptance.ranAt : null,
-            },
-          // 面板按钮可见性与后端门控同源（src/panel-gates.js）：前端只读这三个布尔值。
-          canFollowup: canFollowup(task),
-          canClose: canClose(task),
-          canDelete: canDelete(task, { activeDependents: dependentCounts.get(task.id) ?? 0 }),
-          queued: task.status === 'pending' && task.queued_at !== null && task.queued_at !== undefined,
-          stale: ACTIVE.has(task.status) && at - task.last_event_at > staleMinutes * 60_000,
-          updatedAt: task.updated_at,
-          lastEventAt: task.last_event_at,
-          error: task.error ?? null,
-          // 平台 goal 只读状态（G1）：snapshot 只给生命周期字段，不下发 objective/brief 原文。
-          goalState: task.goal_state === null || task.goal_state === undefined
-            ? null
-            : {
-              phase: task.goal_state.phase ?? null,
-              activation: task.goal_state.activation ?? null,
-              revision: task.goal_state.revision ?? null,
-              roundsStarted: task.goal_state.roundsStarted ?? 0,
-              updatedAt: task.goal_state.updatedAt ?? null,
-            },
-        }
-      }),
+      tasks: tasks.map(task => ({
+        ...taskCore(task),
+        ...taskListFields(task, { at, staleMinutes }),
+        ...taskGates(task, dependentCounts.get(task.id) ?? 0),
+      })),
+
     }
   }
 
@@ -487,7 +372,6 @@ export function createHostRoute({
           if (endpoint === 'group-save') return await workbench.saveGroup(body)
           if (endpoint === 'group-archive') return await workbench.archiveGroup(body)
           if (endpoint === 'plan-set') return await workbench.setPlan(body)
-          if (endpoint === 'automation-save') return await workbench.saveAutomation(body)
           if (endpoint === 'automation-toggle') return await workbench.toggleAutomation(body)
           return await workbench.deleteAutomation(body)
         } catch (error) {
@@ -501,7 +385,7 @@ export function createHostRoute({
       // 只读投影：snapshot 不写盘、不 spawn；describe 只补充安装卡与静态兜底。
       if (packs === undefined) return json({ ok: false, code: 'CAPABILITY_PACKS_UNAVAILABLE', error: '能力包未装配（宿主侧 pack service 缺失）' }, 500)
       try {
-        const result = endpoint === 'pack-snapshot' ? packs.snapshot() : await packs.describe(String(body?.id ?? ''))
+        const result = packs.snapshot()
         return json(result, outcomeStatus(result, packHttpStatus))
       } catch (error) {
         return json({ ok: false, code: 'PACK_ACTION_FAILED', error: String(error) }, 500)

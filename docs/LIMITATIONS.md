@@ -88,7 +88,7 @@
 ## 主会话上下文维护（0.25.0）
 
 - **插件不压缩、不换人**：压缩完全由宿主 `compaction-basic`（每个 agent 预设的 isolate 组）负责，阈值 `thresholdRatio` 默认 0.8；插件不调用 `compactNow`、不写宿主阈值/预设行内 config、不重试。`/compact` 手动路径照旧可用。
-- **日志只增不减**（append-only、从不重写）：压缩只减小请求面，不减小日志。插件只在打开主会话时读一次压力与日志体积，日志 ≥ 16 MiB 给**一次性**提示；「重置」靠人工换新协调者会话——插件不做自动清理、不删会话、不归档旧会话。
+- **日志只增不减**（append-only、从不重写）：压缩只减小请求面，不减小日志。插件只在打开主会话时读一次压力（不再读日志体积/压缩次数）；「重置」靠人工换新协调者会话——插件不做自动清理、不删会话、不归档旧会话。
 - **压力提醒是唯一出口**：压力 ≥ `contextPressureThreshold`（默认 0.4）时弹一张 `userQuestions` 问题卡（新建协调者会话 / 继续当前会话 / 稍后再说），去重状态在 `settings.main_context_alert`（0.1 band + 0.05 滞回）。`userQuestions` 缺失或无在线客户端（`NO_PROVIDER`）只 warn 一次、不建会话、不弹第二次；压力读不到时不提醒（fail-closed）。
 - **有任务在跑时提醒会延后**：`pending` / `running` / `waiting_dep` / `waiting_user` / `waiting_auth` 任一存在就不弹卡，只记 `main.context.alert.deferred`（不写 `main_context_alert`、不占 band），任务收尾后下一次打开主会话再问；`delivered`（已交付待确认）不算在跑，照常问。代价：长期有任务在跑时提醒会一直不出现，需要换会话请手动「设为协调者」。
 - **「新建」之后的跳转是尽力而为**：服务端只建会话 + 切指针；跳转由浏览器插件每 5 秒轮询 `main-nav` 后调 `uiWorkspace.openSession`。宿主拒绝（新会话还没在客户端会话表里）最多重试 3 次（约 15 秒），仍失败就 ack 失败并在面板顶部给可读提示——**指针保持已切状态**（当前会话会失去「主会话」身份），用户从左侧会话列表打开标题「主会话」的会话即可；离线客户端在 5 分钟内回到页面会被补跳，超过 TTL（5 分钟）就不跳（避免很久以后把人拽走）。没有 `uiWorkspace.openSession` 的旧宿主/裁剪 profile 只给提示、不崩。

@@ -850,6 +850,126 @@
       },
       "replacements": [],
       "reason": "versionCheck 随重写删除（无生产调用点）；resolveInvocation 的未安装分支仍由同文件「调用解析」用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/workbench/workbench.test.ts",
+        "line": 140,
+        "count": 5,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "normalizeTiming 随 automation-save 端点删除（创建自动化改走官方 schedule_create）；timingText 的人类可读断言保留。"
+    },
+    {
+      "removed": {
+        "file": "test/workbench/workbench.test.ts",
+        "line": 241,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "defaultPrompt 随 automation-save 端点删除；读路径不再生成到期话术。"
+    },
+    {
+      "removed": {
+        "file": "test/workbench/workbench.test.ts",
+        "line": 371,
+        "count": 8,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "自动化全链路用例改为镜像行直插 + toggle/delete：宿主 create 分支与目标强制主会话断言随 saveAutomation 删除。"
+    },
+    {
+      "removed": {
+        "file": "test/workbench/workbench.test.ts",
+        "line": 414,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "绑定任务自动化用例改为 insertAutomation 种入：创建路径断言随 saveAutomation 删除，refLabel 解析仍保留。"
+    },
+    {
+      "removed": {
+        "file": "test/workbench/workbench.test.ts",
+        "line": 520,
+        "count": 5,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "多协调者用例改为 insertAutomation：sessionId 校验/回落主协调者的创建路径断言随 saveAutomation 删除，targetMissing 仍保留。"
+    },
+    {
+      "removed": {
+        "file": "test/panel/host-route.test.ts",
+        "line": 841,
+        "count": 4,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "automation-save 路由用例改为 toggle/delete（insertAutomation 种入）：创建分支与宿主 create 断言随端点删除。"
+    },
+    {
+      "removed": {
+        "file": "test/main-context/main-context.test.ts",
+        "line": 200,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "observer.snapshot 随诊断面删除；defer 判定仍由 decideAlert 与审计事件断言覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/config/config-deprecated.test.ts",
+        "line": 1,
+        "count": 10,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "弃用键逐键 warn 机制删除：旧键改为静默忽略，断言降为「不告警 + 不回填」。"
+    },
+    {
+      "removed": {
+        "file": "test/config/config-fields.test.ts",
+        "line": 123,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "DEPRECATED_KEYS 删除后不再遍历字段表排除废弃键。"
+    },
+    {
+      "removed": {
+        "file": "test/write/write-gate.test.ts",
+        "line": 82,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "投递 finally 的 token 断言合并为 followup 共用管线的一处（releaseWriteHold(task.id, holdToken)）。"
+    },
+    {
+      "removed": {
+        "file": "test/pack/pack-route.test.ts",
+        "line": 55,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "pack-describe 端点删除：不再断言按 id 取安装卡。"
+    },
+    {
+      "removed": {
+        "file": "test/workbench/workbench.test.ts",
+        "line": 386,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "宿主无 schedule 时 saveAutomation 的 AUTOMATION_UNAVAILABLE 断言随端点删除（toggle 仍断言同一降级）。"
     }
   ]
 }
