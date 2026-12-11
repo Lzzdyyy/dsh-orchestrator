@@ -17,23 +17,18 @@
 //      （否则「登记一个指向 ~/.ssh 的链接」就等于登记了任意文件）；普通文件/目录用 `realpathSync`
 //      的规范路径登记，这样 `/var` → `/private/var` 这类系统级链接不会误伤真实产物；
 //   3. 已登记的**目录**放开它的子树（产物可以是目录，见 `normalizeArtifacts`），已登记的文件只放开它自己。
-//
-// 不碰台账结构、不改工具入参：登记表就是台账里已有的那一列。
 import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { z } from 'zod'
 import { errorCodeOf } from '../../../kernel/src/cause.ts'
-import { recordOf, text } from '../../../kernel/src/util.ts'
-
+import { text } from '../../../kernel/src/util.ts'
 
 /** 可交付性分类（present 口径）。 */
-export type DeliverableKind = 'file' | 'directory' | 'symlink' | 'missing' | 'relative' | 'other'
+const deliverableSchema = z.enum(['file', 'directory', 'symlink', 'missing', 'relative', 'other'])
+export type DeliverableKind = z.infer<typeof deliverableSchema>
 
 /** 登记某条产物的任务信息（渲染头与拒绝文案用）。 */
-export interface ArtifactOwner {
-  taskId?: string
-  ref?: string
-  label?: string
-}
+export interface ArtifactOwner { taskId?: string, ref?: string, label?: string }
 
 /** 已登记产物索引。 */
 export interface RegisteredArtifacts {
@@ -44,16 +39,18 @@ export interface RegisteredArtifacts {
 }
 
 /** 命中登记表的结果（目录命中时带 `viaDir`）。 */
-export interface RegisteredMatch extends ArtifactOwner {
-  viaDir?: string
-}
+export interface RegisteredMatch extends ArtifactOwner { viaDir?: string }
+
+/** 台账行里的一条登记产物（`tasks.artifacts_json` 边界）：只有绝对路径可登记，其余字段原样带出。 */
+const artifactSchema = z.looseObject({
+  path: z.string().trim().min(1).refine(isAbsolute).catch(''),
+  label: z.unknown().optional(),
+})
 
 /** 包含性判定：`path` 等于 `root` 或在 `root` 之下（两边都应是真实路径）。 */
 export function isInside(root: string, path: string): boolean {
   const rel = relative(root, path)
-  if (rel === '') return true
-  if (isAbsolute(rel)) return false
-  return rel !== '..' && !rel.startsWith(`..${sep}`)
+  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
 }
 
 const realPathOf = (value: string): string | undefined => {
@@ -67,13 +64,11 @@ const realPathOf = (value: string): string | undefined => {
 /**
  * 可交付性分类（present 口径）：平台 `present` 用 lstat 判 type，只有「存在的普通文件」能交付。
  *
- * 与 `src/notify.js` 原来那份 `classifyPath` 是同一口径，搬到这里的唯一目的是让「能不能交付」
+ * 与 `notify.ts` 原来那份 `classifyPath` 是同一口径，搬到这里的唯一目的是让「能不能交付」
  * 与「能不能读」共用一套类型判定，而不是各写一份。
- *
- * @returns {'file'|'directory'|'symlink'|'missing'|'relative'|'other'}
  */
-export function deliverableOf(path: unknown): DeliverableKind {
-  const raw = text(path)
+/** lstat 判 type：不存在（ENOENT）单独成类，其余异常按「不可交付」。 */
+const classifyPath = (raw: string): string => {
   if (raw === '') return 'other'
   if (!isAbsolute(raw)) return 'relative'
   let stats
@@ -82,21 +77,20 @@ export function deliverableOf(path: unknown): DeliverableKind {
   } catch (error) {
     return errorCodeOf(error) === 'ENOENT' ? 'missing' : 'other'
   }
-  if (stats.isFile()) return 'file'
-  if (stats.isSymbolicLink()) return 'symlink'
-  if (stats.isDirectory()) return 'directory'
-  return 'other'
+  return stats.isFile() ? 'file' : stats.isSymbolicLink() ? 'symlink' : stats.isDirectory() ? 'directory' : 'other'
+}
+
+export function deliverableOf(path: unknown): DeliverableKind {
+  return deliverableSchema.parse(classifyPath(text(path)))
 }
 
 /**
  * 台账 → 已登记产物索引。
  *
- * @param {Array<object>} tasks 台账任务行（用它们的 `artifacts`）
- * @returns {{files: Set<string>, dirs: string[], owners: Map<string, {taskId: string, ref: string, label: string}>, missing: Set<string>}}
- *   `files`：已登记产物的真实路径（文件与目录都在内）；
- *   `dirs`：已登记目录的真实路径，用来放开子树；
- *   `owners`：真实路径 → 登记它的任务（拒绝文案与渲染头用，方便说清「这是哪条任务的产物」）；
- *   `missing`：登记过但已不在的路径（只用于把错误从「越界」纠正成「不存在」）。
+ * `files`：已登记产物的真实路径（文件与目录都在内）；
+ * `dirs`：已登记目录的真实路径，用来放开子树；
+ * `owners`：真实路径 → 登记它的任务（拒绝文案与渲染头用，方便说清「这是哪条任务的产物」）；
+ * `missing`：登记过但已不在的路径（只用于把错误从「越界」纠正成「不存在」）。
  */
 export function registeredArtifacts(tasks: unknown = []): RegisteredArtifacts {
   const files = new Set<string>()
@@ -105,12 +99,15 @@ export function registeredArtifacts(tasks: unknown = []): RegisteredArtifacts {
   // 登记过但文件已不在的路径：**不可读**（不进 files），但保留下来是为了给准确的错误——
   // 「已登记产物被删了」应报「不存在」，而不是「越界（未登记）」那种误导性文案。
   const missing = new Set<string>()
-  for (const itemTask of Array.isArray(tasks) ? tasks : []) {
-    const task = recordOf(itemTask) ?? {}
-    for (const item of Array.isArray(task.artifacts) ? task.artifacts : []) {
-      const artifact = recordOf(item) ?? {}
-      const raw = text(artifact.path)
-      if (raw === '' || !isAbsolute(raw)) continue
+  const rows = z.array(z.looseObject({
+    id: z.unknown().optional(),
+    ref: z.unknown().optional(),
+    artifacts: z.array(artifactSchema).catch([]).default([]),
+  }).catch({ artifacts: [] })).catch([]).parse(tasks)
+  for (const task of rows) {
+    for (const artifact of task.artifacts) {
+      const raw = artifact.path
+      if (raw === '') continue
       let stats
       try {
         stats = lstatSync(raw)
@@ -136,35 +133,35 @@ export function registeredArtifacts(tasks: unknown = []): RegisteredArtifacts {
 export const isRegisteredPath = (realPath: unknown, registered: RegisteredArtifacts | null | undefined): boolean => {
   const raw = text(realPath)
   if (raw === '' || registered === null || registered === undefined) return false
-  if (isRegisteredArtifact(raw, registered)) return true
-  const missing = registered.missing
-  return missing instanceof Set && missing.has(resolve(raw))
+  return isRegisteredArtifact(raw, registered) || registered.missing.has(resolve(raw))
 }
+
+const NO_OWNER: ArtifactOwner = { taskId: '', ref: '', label: '' }
 
 /**
  * 真实路径是否命中登记表。
  *
- * @param {string} realPath 已 `realpathSync` 的路径
- * @param {{files: Set<string>, dirs: string[], owners: Map}} registered `registeredArtifacts` 的产物
- * @param {{alreadyReal?: boolean}} [options] `alreadyReal`：调用方已解析过真实路径（工作区命中分支、目录条目），
+ * @param realPath 已 `realpathSync` 的路径
+ * @param registered `registeredArtifacts` 的产物
+ * @param options `alreadyReal`：调用方已解析过真实路径（工作区命中分支、目录条目），
  *   跳过本函数里重复的一遍 `realpathSync`
- * @returns {{taskId: string, ref: string, label: string, viaDir?: string} | undefined} 命中返回登记信息
+ * @returns 命中返回登记信息
  */
-export function registeredMatch(realPath: unknown, registered: RegisteredArtifacts | null | undefined, { alreadyReal = false }: { alreadyReal?: boolean } = {}): RegisteredMatch | undefined {
+export function registeredMatch(
+  realPath: unknown,
+  registered: RegisteredArtifacts | null | undefined,
+  options: { alreadyReal?: boolean } = {},
+): RegisteredMatch | undefined {
+  const { alreadyReal } = z.object({ alreadyReal: z.boolean().catch(false).default(false) }).parse(options)
   const raw = text(realPath)
-  if (raw === '' || registered === null || registered === undefined) return undefined
-  const files = registered.files
-  if (!(files instanceof Set) || files.size === 0) return undefined
+  if (raw === '' || registered === null || registered === undefined || registered.files.size === 0) return undefined
   // 输入按真实路径归一：调用方可能给词法路径（`/var/…`），登记表里是真实路径（`/private/var/…`）。
   // 真实路径解析失败（已删除）时退回词法路径——它在登记表里本来就不该命中。
   // 调用方已 realpath 过（read-workspace 的命中分支与目录条目）就不再来一遍：等价调用，纯省开销。
   const absolute = alreadyReal ? raw : (realPathOf(raw) ?? resolve(raw))
-  if (files.has(absolute)) return registered.owners.get(absolute) ?? { taskId: '', ref: '', label: '' }
-  for (const dir of Array.isArray(registered.dirs) ? registered.dirs : []) {
-    if (isInside(dir, absolute)) {
-      const owner = registered.owners.get(dir) ?? { taskId: '', ref: '', label: '' }
-      return { ...owner, viaDir: dir }
-    }
+  if (registered.files.has(absolute)) return registered.owners.get(absolute) ?? NO_OWNER
+  for (const dir of registered.dirs) {
+    if (isInside(dir, absolute)) return { ...(registered.owners.get(dir) ?? NO_OWNER), viaDir: dir }
   }
   return undefined
 }

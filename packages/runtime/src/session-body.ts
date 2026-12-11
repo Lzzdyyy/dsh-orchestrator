@@ -1,14 +1,12 @@
 // 正文来源（P1 去重）：台账只存「指针 + 摘要」，完整正文按需从**宿主会话日志**冷读。
 //
-// 背景（docs/ARCHITECTURE.md「台账正文去重」）：宿主 0.2.2-rc.5 的会话日志是真源
-// （`~/.dsh/sessions` 的 jsonl），dsh-context 的「编队/Fleet」也是读它；插件台账再存一份
-// brief/report/last_message 正文就是双份。本模块是**唯一**的正文字面读入口：
+// 本模块是**唯一**的正文字面读入口，也是摘要 / 指纹 / 内容块转文本的单一来源
+// （last-message、message-body 的写读两侧都从这里取口径）：
 //   1) live 会话：`sessions.get(id).snapshotEvents(0)`（进程内，最快）；
 //   2) 冷会话（重启后/已结算）：`sessionPersistence.open(id, 'read')` 读全量事件再 close；
 //   3) 两条都读不到 → 返回 undefined，调用方降级为摘要 + `unavailable`，**不抛错、不伪造**。
-//
-// 抽取器（`assistantText` / `userTexts` / `reportEntries`）是纯函数：宿主事件形状变了只影响这里，
-// 单测直接喂假事件即可，不需要真机宿主。
+// 抽取器（`assistantText` / `userTexts` / `reportEntries`）是纯函数：宿主事件形状变了只影响这里
+// （事件形状、内容块、task_report 参数都按 schema 收窄，坏形状按「没有这条」跳过）。
 //
 // 事件形状依据（asar 实读 @deepseek-ai/dsh-session/src/types.ts）：
 //   'user/message'      = UserMessage（{id, role, content, source?}）
@@ -16,7 +14,8 @@
 //   'tool/call'         = {turn, step, callId, name, arguments: <原始 JSON 字符串>}
 
 import { createHash } from 'node:crypto'
-import { parseJsonValue, recordOf } from '../../kernel/src/util.ts'
+import { z } from 'zod'
+import { asArray, errorMessage, parseJsonValue, recordOf } from '../../kernel/src/util.ts'
 
 /** 宿主日志读不到（会话被删/归档/迁移待办/服务缺失）时的降级码。 */
 export const HOST_LOG_MISSING = 'host-log-missing'
@@ -26,38 +25,141 @@ export const HOST_BODY_NO_MATCH = 'host-body-no-match'
 /** 正文摘要口径：台账里最多留这么多字符（单行）。 */
 export const BODY_SUMMARY_CHARS = 240
 
+const numberOf = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined
+
+/** 宿主事件的时间戳（缺失/坏值按「没有」处理）。 */
+const stampShape = { seq: z.unknown().optional().transform(numberOf), time: z.unknown().optional().transform(numberOf) }
+
+/** 一个 text 内容块（其他块——thinking / tool——不计入正文）。 */
+const textBlockSchema = z.looseObject({ type: z.literal('text'), text: z.string() })
+
+const userMessageSchema = z.looseObject({
+  ...stampShape,
+  type: z.literal('user/message'),
+  data: z.looseObject({ content: z.unknown() }),
+})
+
+const assistantMessageSchema = z.looseObject({
+  ...stampShape,
+  type: z.literal('assistant/message'),
+  data: z.looseObject({ message: z.looseObject({ content: z.unknown() }) }),
+})
+
+// task_report 的工具名与渲染口径必须与 tools.ts / settlement.ts 一致：
+// 台账里 report 行的 rendered 就是 `[${status}] ${summary}`（旧行原样保存）。
+const REPORT_TOOL = 'task_report'
+
+const reportCallSchema = z.looseObject({
+  ...stampShape,
+  type: z.literal('tool/call'),
+  data: z.looseObject({ name: z.literal(REPORT_TOOL), arguments: z.unknown() }),
+})
+
+const reportArgsSchema = z.looseObject({}).transform(args => ({
+  status: typeof args.status === 'string' ? args.status : 'done',
+  summary: typeof args.summary === 'string' ? args.summary : '',
+}))
+
 /** 一条用户消息的正文（冷读简报/追问/续跑用）。 */
-export interface UserTextEntry {
-  seq: number | undefined
-  time: number | undefined
-  text: string
-  digest: string
-}
+const userTextEntrySchema = z.object({ seq: z.number().optional(), time: z.number().optional(), text: z.string(), digest: z.string() })
+export type UserTextEntry = z.infer<typeof userTextEntrySchema>
 
 /** 一次 task_report 调用的正文（冷读回报用）。 */
-export interface ReportEntry {
-  seq: number | undefined
-  time: number | undefined
-  status: string
-  summary: string
-  text: string
-  digest: string
+export type ReportEntry = UserTextEntry & { status: string, summary: string }
+
+/** 正文指纹：sha256 前 16 位（写侧存、借条比对、跨模块回查必须是同一个算法）。 */
+export const bodyDigest = (text: unknown): string => createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex').slice(0, 16)
+
+/** 单行摘要：压空白 + 截断；台账/通知/预览共用同一口径。 */
+export function bodySummary(text: unknown, max = BODY_SUMMARY_CHARS): string {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat
 }
 
-/** 宿主事件读句柄（`sessionPersistence.open` 的返回，只用到 read/close）。 */
-export interface BodyReadHandle {
-  read?: (from: number) => unknown
-  close?: () => unknown
+/** ContentBlock[] / 裸文本 → 完整可读文本（不截断；多个 text 块用换行分隔）。 */
+export function contentText(content: unknown): string {
+  if (typeof content === 'string') return content.trim()
+  const parts: string[] = []
+  for (const block of asArray(content)) {
+    const parsed = textBlockSchema.safeParse(block)
+    if (parsed.success) parts.push(parsed.data.text)
+  }
+  return parts.join('\n').trim()
 }
 
-/** 正文读取器依赖（宿主服务按需注入；测试可给桩）。 */
-export interface BodySourceDeps {
-  sessions?: unknown
-  sessionPersistence?: unknown
-  logger?: { warn?: (message: string) => void }
-  ttlMs?: number
-  now?: () => number
-  maxEntries?: number
+/** 一条 `assistant/message` 事件的正文（形状不符返回 ''）。 */
+export function assistantText(event: unknown): string {
+  const parsed = assistantMessageSchema.safeParse(event)
+  return parsed.success ? contentText(parsed.data.data.message.content) : ''
+}
+
+/** 全部用户消息（按 seq 升序）：简报/追问/续跑正文的冷读来源。 */
+export function userTexts(events: unknown): UserTextEntry[] {
+  const out: UserTextEntry[] = []
+  for (const event of asArray(events)) {
+    const parsed = userMessageSchema.safeParse(event)
+    if (!parsed.success) continue
+    const text = contentText(parsed.data.data.content)
+    if (text !== '') out.push({ seq: parsed.data.seq, time: parsed.data.time, text, digest: bodyDigest(text) })
+  }
+  return out
+}
+
+/** 最后一条 assistant 消息的正文（子会话「最后说了什么」）。 */
+export function lastAssistantText(events: unknown): string {
+  const list = asArray(events)
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const text = assistantText(list[index])
+    if (text !== '') return text
+  }
+  return ''
+}
+
+/** 把一次 task_report 调用渲染成台账里的同一句（冷读与写入两侧共用）。 */
+export function renderReportText(status: unknown, summary: unknown): string {
+  const head = `[${String(status ?? '').trim() || 'done'}]`
+  const body = String(summary ?? '').trim()
+  return body === '' ? head : `${head} ${body}`
+}
+
+/** 子会话日志里所有 task_report 调用（按 seq 升序）：回报正文的冷读来源。 */
+export function reportEntries(events: unknown): ReportEntry[] {
+  const out: ReportEntry[] = []
+  for (const event of asArray(events)) {
+    const call = reportCallSchema.safeParse(event)
+    if (!call.success) continue
+    // arguments 是原始 JSON 字符串：坏 JSON / 非对象当没有，不猜。
+    const args = reportArgsSchema.safeParse(parseJsonValue(call.data.data.arguments))
+    if (!args.success) continue
+    const text = renderReportText(args.data.status, args.data.summary)
+    out.push({ seq: call.data.seq, time: call.data.time, status: args.data.status, summary: args.data.summary, text, digest: bodyDigest(text) })
+  }
+  return out
+}
+
+/**
+ * 宿主冷读 → 全文；读不到 / 抛错 → 摘要 + `unavailable`（不抛错、不伪造）。
+ * message-body 与 last-message 的读侧降级共用这一个组合子。
+ */
+export async function hostOrSummary(
+  read: (() => unknown) | undefined,
+  summary: string,
+  unavailable = HOST_LOG_MISSING,
+): Promise<{ text: string, source: 'host' | 'summary', unavailable?: string }> {
+  try {
+    const text = await read?.()
+    if (typeof text === 'string' && text.trim() !== '') return { text: text.trim(), source: 'host' }
+  } catch {
+    // 读正文失败只能降级，不能让 task_status / 面板 / 结算回执因为读正文失败而报错。
+  }
+  return { text: summary, source: 'summary', unavailable }
+}
+
+/** unknown 对象上的方法：缺失/非函数返回 undefined，否则以 target 为 this 调用。 */
+const callOf = (target: unknown, name: string, ...args: unknown[]): unknown => {
+  const method = recordOf(target)?.[name]
+  return typeof method === 'function' ? method.call(target, ...args) : undefined
 }
 
 /** 正文读取器（惰性 + 短缓存）。 */
@@ -69,93 +171,16 @@ export interface BodySource {
   clear: () => void
 }
 
-const numberOf = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined
-
-// 与 last-message.js 同口径（sha256 前 16 位），跨模块比对时必须是同一个算法。
-export const bodyDigest = (text: unknown): string => createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex').slice(0, 16)
-
-/** 单行摘要：压空白 + 截断；台账/通知/预览共用同一口径。 */
-export function bodySummary(text: unknown, max = BODY_SUMMARY_CHARS): string {
-  const flat = String(text ?? '').replace(/\s+/g, ' ').trim()
-  if (flat === '') return ''
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat
-}
-
-/** 内容块 → 纯文本（与 last-message.js 的 messageText 同口径，这里独立一份便于纯函数测试）。 */
-function textOfContent(content: unknown): string {
-  if (typeof content === 'string') return content.trim()
-  if (!Array.isArray(content)) return ''
-  const parts: string[] = []
-  for (const block of content as unknown[]) {
-    const record = recordOf(block)
-    if (record?.type === 'text' && typeof record.text === 'string') parts.push(record.text)
-  }
-  return parts.join('\n').trim()
-}
-
-/** 一条 `assistant/message` 事件的正文。 */
-export function assistantText(event: unknown): string {
-  const record = recordOf(event)
-  if (record?.type !== 'assistant/message') return ''
-  const message = recordOf(recordOf(record.data)?.message)
-  return textOfContent(message?.content)
-}
-
-/** 全部用户消息（按 seq 升序）：简报/追问/续跑正文的冷读来源。 */
-export function userTexts(events: unknown): UserTextEntry[] {
-  const out: UserTextEntry[] = []
-  for (const event of Array.isArray(events) ? events : []) {
-    const record = recordOf(event)
-    if (record?.type !== 'user/message') continue
-    const text = textOfContent(recordOf(record.data)?.content)
-    if (text === '') continue
-    out.push({ seq: numberOf(record.seq), time: numberOf(record.time), text, digest: bodyDigest(text) })
-  }
-  return out
-}
-
-/** 最后一条 assistant 消息的正文（子会话「最后说了什么」）。 */
-export function lastAssistantText(events: unknown): string {
-  const list = Array.isArray(events) ? events : []
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    const text = assistantText(list[index])
-    if (text !== '') return text
-  }
-  return ''
-}
-
-// task_report 的工具名与渲染口径必须与 tools.js / settlement.js 一致：
-// 台账里 report 行的 rendered 就是 `[${status}] ${summary}`（旧行原样保存）。
-const REPORT_TOOL = 'task_report'
-
-/** 把一次 task_report 调用渲染成台账里的同一句（冷读与写入两侧共用）。 */
-export function renderReportText(status: unknown, summary: unknown): string {
-  const head = `[${String(status ?? '').trim() || 'done'}]`
-  const body = String(summary ?? '').trim()
-  return body === '' ? head : `${head} ${body}`
-}
-
-/** task_report 调用的 arguments（原始 JSON 字符串）：坏 JSON / 非对象当没有，不猜。 */
-const parseReportArguments = (value: unknown): Record<string, unknown> | undefined =>
-  recordOf(parseJsonValue(value))
-
-/** 子会话日志里所有 task_report 调用（按 seq 升序）：回报正文的冷读来源。 */
-export function reportEntries(events: unknown): ReportEntry[] {
-  const out: ReportEntry[] = []
-  for (const event of Array.isArray(events) ? events : []) {
-    const record = recordOf(event)
-    const data = recordOf(record?.data)
-    if (record?.type !== 'tool/call' || data?.name !== REPORT_TOOL) continue
-    const parsed = parseReportArguments(data.arguments)
-    if (parsed === undefined) continue
-    const status = typeof parsed?.status === 'string' ? parsed.status : 'done'
-    const summary = typeof parsed?.summary === 'string' ? parsed.summary : ''
-    const text = renderReportText(status, summary)
-    out.push({ seq: numberOf(record.seq), time: numberOf(record.time), status, summary, text, digest: bodyDigest(text) })
-  }
-  return out
-}
+/** `createBodySource` 的入参（可选参数缺省由 schema 的 default 给）。 */
+const bodySourceDepsSchema = z.object({
+  sessions: z.unknown().optional(),
+  sessionPersistence: z.unknown().optional(),
+  logger: z.looseObject({ warn: z.custom<(message: string) => void>().optional() }).optional(),
+  ttlMs: z.number().finite().catch(5_000).default(5_000),
+  now: z.custom<() => number>().default(() => Date.now),
+  maxEntries: z.number().finite().transform(value => Math.max(1, Math.floor(value))).catch(32).default(32),
+})
+export type BodySourceDeps = z.input<typeof bodySourceDepsSchema>
 
 /**
  * 正文读取器（惰性、带短缓存）。
@@ -164,21 +189,11 @@ export function reportEntries(events: unknown): ReportEntry[] {
  * 每次都冷读 jsonl 太重。缓存只按 sessionId 短路，TTL 很短（默认 5s），
  * 读到失败不缓存（下次仍然重试），会话在跑时也不会长期看过期正文。
  */
-export function createBodySource({
-  sessions,
-  sessionPersistence,
-  logger,
-  ttlMs = 5_000,
-  now = () => Date.now(),
-  maxEntries = 32,
-}: BodySourceDeps = {}): BodySource {
-  const cache = new Map<string, { at: number; events: unknown[] }>()
+export function createBodySource(options: BodySourceDeps = {}): BodySource {
+  const { sessions, sessionPersistence, logger, ttlMs, now, maxEntries } = bodySourceDepsSchema.parse(options)
+  const cache = new Map<string, { at: number, events: unknown[] }>()
   const serviceOf = (value: unknown): unknown => {
-    try {
-      return typeof value === 'function' ? (value as () => unknown)() : value
-    } catch {
-      return undefined
-    }
+    try { return typeof value === 'function' ? value() : value } catch { return undefined }
   }
   const warnOnce = (() => {
     const seen = new Set<string>()
@@ -191,16 +206,8 @@ export function createBodySource({
 
   /** live 会话的进程内事件快照；拿不到返回 undefined。 */
   const liveEvents = (sessionId: string): unknown[] | undefined => {
-    const service = recordOf(serviceOf(sessions))
-    const get = service?.get
-    if (typeof get !== 'function') return undefined
-    let live: unknown
-    try { live = get.call(service, sessionId) } catch { return undefined }
-    if (live === undefined || live === null) return undefined
-    const snapshot = recordOf(live)?.snapshotEvents
-    if (typeof snapshot !== 'function') return undefined
     try {
-      const events = snapshot.call(live, 0)
+      const events = callOf(callOf(serviceOf(sessions), 'get', sessionId), 'snapshotEvents', 0)
       return Array.isArray(events) ? events : undefined
     } catch {
       return undefined
@@ -209,26 +216,20 @@ export function createBodySource({
 
   /** 冷读：宿主持久化里的全量事件（只读句柄，读完立刻 close）。 */
   const coldEvents = async (sessionId: string): Promise<unknown[] | undefined> => {
-    const persistence = recordOf(serviceOf(sessionPersistence))
-    const open = persistence?.open
+    const persistence = serviceOf(sessionPersistence)
+    const open = recordOf(persistence)?.open
     if (typeof open !== 'function') return undefined
     let handle: unknown
     try {
       handle = await open.call(persistence, sessionId, 'read')
-      const read = recordOf(handle)?.read
-      if (typeof read !== 'function') return undefined
-      const result = await read.call(handle, 0)
-      const events = recordOf(result)?.events
+      const events = recordOf(await callOf(handle, 'read', 0))?.events
       return Array.isArray(events) ? events : undefined
     } catch (error) {
       // 不存在/迁移待办/权限都按「读不到」处理：降级为摘要，绝不把异常抛给面板或工具回执。
-      warnOnce(`会话正文冷读失败（${sessionId}）：${error instanceof Error ? error.message : String(error)}`)
+      warnOnce(`会话正文冷读失败（${sessionId}）：${errorMessage(error)}`)
       return undefined
     } finally {
-      try {
-        const close = recordOf(handle)?.close
-        if (typeof close === 'function') await close.call(handle)
-      } catch { /* 关失败不影响已读到的正文 */ }
+      try { await callOf(handle, 'close') } catch { /* 关失败不影响已读到的正文 */ }
     }
   }
 
@@ -256,33 +257,24 @@ export function createBodySource({
     return cold
   }
 
+  /** 读事件 → 纯函数抽取；读不到返回 undefined。 */
+  const pick = async (sessionId: unknown, project: (events: unknown[]) => string | undefined): Promise<string | undefined> => {
+    const events = await readEvents(sessionId)
+    return events === undefined ? undefined : project(events)
+  }
+
   return {
     readEvents,
     /** 子会话「最后一条 assistant 正文」；读不到返回 undefined。 */
-    async lastAssistant(sessionId) {
-      const events = await readEvents(sessionId)
-      if (events === undefined) return undefined
-      const text = lastAssistantText(events)
-      return text === '' ? undefined : text
-    },
+    lastAssistant: sessionId => pick(sessionId, events => lastAssistantText(events) || undefined),
     /** 按 digest 精确找回一条用户消息（简报/追问/续跑）。 */
-    async userTextByDigest(sessionId, digest) {
-      if (typeof digest !== 'string' || digest === '') return undefined
-      const events = await readEvents(sessionId)
-      if (events === undefined) return undefined
-      return userTexts(events).find(item => item.digest === digest)?.text
-    },
+    userTextByDigest: (sessionId, digest) =>
+      pick(sessionId, events => typeof digest === 'string' && digest !== '' ? userTexts(events).find(item => item.digest === digest)?.text : undefined),
     /** 按 digest 找回一次 task_report 的完整正文；没有 digest 时退最后一条。 */
-    async reportByDigest(sessionId, digest) {
-      const events = await readEvents(sessionId)
-      if (events === undefined) return undefined
+    reportByDigest: (sessionId, digest) => pick(sessionId, events => {
       const entries = reportEntries(events)
-      if (entries.length === 0) return undefined
-      if (typeof digest === 'string' && digest !== '') {
-        return entries.find(item => item.digest === digest)?.text
-      }
-      return entries.at(-1)?.text
-    },
+      return (typeof digest === 'string' && digest !== '' ? entries.find(item => item.digest === digest) : entries.at(-1))?.text
+    }),
     /** 测试/诊断用：清缓存。 */
     clear() { cache.clear() },
   }

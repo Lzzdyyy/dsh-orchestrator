@@ -4,16 +4,17 @@
 //
 // P1 去重（0.30.1，见 docs/ARCHITECTURE.md「台账正文去重」）：
 //   台账里**不再存正文**，只存 `{at, stopReason, source, bytes, chars, digest, summary, stored:'host'}`。
-//   正文真源是宿主会话日志（同一条 assistant/message），读的时候由 src/session-body.js 冷读：
+//   正文真源是宿主会话日志（同一条 assistant/message），读的时候由 session-body.ts 冷读：
 //     - 读得到 → `{text, source:'host'}`
 //     - 读不到 → `{text: 摘要, source:'summary', unavailable:'host-log-missing'}`（不抛错、不伪造）
 //   旧行（`text` / `path` 还在）照常可读：`source:'inline'` / `'file'`，不需要任何迁移。
 //
 // 为什么不写 reports 文件了：落盘文件曾是「台账塞不下大文本」的旁路，但正文宿主已经有了，
 // 再写一份就是第二份副本（且清理策略要自己维护）。超过 MAX_INLINE_BYTES 的旧记录仍能读。
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { BODY_SUMMARY_CHARS, HOST_LOG_MISSING, bodySummary } from './session-body.ts'
+import { z } from 'zod'
+import { errorMessage } from '../../kernel/src/util.ts'
+import { BODY_SUMMARY_CHARS, HOST_LOG_MISSING, bodyDigest, bodySummary, contentText, hostOrSummary } from './session-body.ts'
 
 /** 历史常量：旧行曾经按这个阈值决定「内联 / 落 reports 文件」，现在只用于读旧行与文档口径。 */
 export const MAX_INLINE_BYTES = 64 * 1024
@@ -22,33 +23,26 @@ export const SUMMARY_CHARS = BODY_SUMMARY_CHARS
 export const PREVIEW_CHARS = 1200
 
 /** 台账 `last_message_json` 的读取形状（新行只有借条；旧行可能还带 text/path）。 */
-export interface LastMessageRecord {
-  at?: number
-  stopReason?: string | null
-  source?: string
-  bytes?: number
-  chars?: number
-  digest?: string
-  summary?: string
-  stored?: string
-  text?: string
-  path?: string
-  [key: string]: unknown
-}
+const lastMessageSchema = z.looseObject({
+  text: z.string().optional().catch(undefined),
+  path: z.string().min(1).optional().catch(undefined),
+  summary: z.string().optional().catch(undefined),
+})
+export type LastMessageRecord = z.input<typeof lastMessageSchema>
 
 /** `captureLastMessage` 的产物：正文住在宿主会话日志里，台账只留这张借条。 */
-export interface CapturedLastMessage {
-  at: number
-  stopReason: string | null
-  source: string
-  bytes: number
-  chars: number
-  digest: string
-  summary: string
-  stored: 'host'
-  path?: string
-  [key: string]: unknown
-}
+const capturedSchema = z.looseObject({
+  at: z.number(),
+  stopReason: z.string().nullable(),
+  source: z.string(),
+  bytes: z.number(),
+  chars: z.number(),
+  digest: z.string(),
+  summary: z.string(),
+  stored: z.literal('host'),
+  path: z.string().optional(),
+})
+export type CapturedLastMessage = z.infer<typeof capturedSchema>
 
 /** 解析后的正文（读侧统一形状）。 */
 export interface ResolvedLastMessage {
@@ -62,34 +56,11 @@ export interface LastMessageBodyPort {
   lastAssistant?: (sessionId: string) => Promise<string | undefined>
 }
 
-export interface ResolveLastMessageOptions {
-  body?: LastMessageBodyPort
-  sessionId?: string
-}
-
-export interface CaptureLastMessageInput {
-  text?: unknown
-  taskId?: string
-  stopReason?: string | null
-  source?: string
-  now?: () => number
-}
-
 /** ContentBlock[] / 裸文本 → 完整可读文本（不截断；多个 text 块用换行分隔）。 */
-export function messageText(output: unknown): string {
-  if (typeof output === 'string') return output.trim()
-  const blocks = Array.isArray(output) ? output : []
-  return blocks
-    .filter(block => block?.type === 'text' && typeof block.text === 'string')
-    .map(block => String(block.text))
-    .join('\n')
-    .trim()
-}
+export const messageText = contentText
 
 /** 单行摘要：压空白 + 截断（台账/通知/预览共用同一口径）。 */
-export function summarizeText(text: unknown, max = SUMMARY_CHARS): string {
-  return bodySummary(text, max)
-}
+export const summarizeText = bodySummary
 
 /** 人类可读体积（KB/MB），只用于展示。 */
 export function formatBytes(bytes: unknown): string {
@@ -99,31 +70,55 @@ export function formatBytes(bytes: unknown): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const digestOf = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
+/** `captureLastMessage` 的入参（可选参数缺省由 schema 的 default 给）。 */
+const captureOptionsSchema = z.looseObject({
+  text: z.unknown().optional(),
+  stopReason: z.string().nullish().default(null),
+  source: z.string().default('unknown'),
+  now: z.custom<() => number>().default(() => Date.now),
+})
 
 /**
  * 把一次结算的返回消息压成台账记录（纯函数，不写盘）。
  *
  * 空消息返回 null（不回写台账，避免把上一次的返回覆盖成空）。
  */
-export function captureLastMessage({
-  text,
-  stopReason = null,
-  source = 'unknown',
-  now = () => Date.now(),
-}: CaptureLastMessageInput = {}): CapturedLastMessage | null {
+export function captureLastMessage(options: z.input<typeof captureOptionsSchema> = {}): CapturedLastMessage | null {
+  const { text, stopReason, source, now } = captureOptionsSchema.parse(options)
   const body = messageText(text)
   if (body === '') return null
   return {
     at: now(),
-    stopReason: stopReason ?? null,
+    stopReason,
     source,
     bytes: Buffer.byteLength(body, 'utf8'),
     chars: body.length,
-    digest: digestOf(body),
+    digest: bodyDigest(body),
     summary: summarizeText(body),
     // 正文住在宿主会话日志里（P1）：台账只留这张借条。
     stored: 'host',
+  }
+}
+
+/**
+ * 旧行自带的正文（inline / reports 文件）；新行（只有借条）返回 null。
+ * 读文件失败降级为摘要，`failure` 是给同步读侧追加的说明（`resolveLastMessage` 不带它）。
+ */
+function legacyBody(
+  record: LastMessageRecord | null | undefined,
+): { body: ResolvedLastMessage, failure?: string } | null {
+  const parsed = lastMessageSchema.safeParse(record)
+  if (!parsed.success) return null
+  const row = parsed.data
+  if (row.text !== undefined) return { body: { text: row.text, source: 'inline' } }
+  if (row.path === undefined) return null
+  try {
+    return { body: { text: readFileSync(row.path, 'utf8'), source: 'file' } }
+  } catch (error) {
+    return {
+      body: { text: row.summary ?? '', source: 'summary', unavailable: HOST_LOG_MISSING },
+      failure: `（全文读取失败：${row.path}：${errorMessage(error)}）`,
+    }
   }
 }
 
@@ -132,32 +127,9 @@ export function captureLastMessage({
  * 新行的 `stored === 'host'` 没有正文可读，这里退回摘要——需要全文请用 `resolveLastMessage`。
  */
 export function readLastMessage(record: LastMessageRecord | null | undefined): string {
-  if (record === null || record === undefined) return ''
-  if (typeof record.text === 'string') return record.text
-  if (typeof record.path !== 'string' || record.path === '') return record.summary ?? ''
-  try {
-    return readFileSync(record.path, 'utf8')
-  } catch (error) {
-    return `${record.summary ?? ''}\n（全文读取失败：${record.path}：${error instanceof Error ? error.message : String(error)}）`
-  }
-}
-
-/**
- * 按记录形态取正文（同步部分）：旧行自带正文 / 新行只有借条。
- */
-function localBody(record: LastMessageRecord | null | undefined): ResolvedLastMessage | null {
-  if (record === null || record === undefined) return null
-  if (typeof record.text === 'string' && record.text !== '') {
-    return { text: record.text, source: 'inline' }
-  }
-  if (typeof record.path === 'string' && record.path !== '') {
-    try {
-      return { text: readFileSync(record.path, 'utf8'), source: 'file' }
-    } catch {
-      return { text: record.summary ?? '', source: 'summary', unavailable: HOST_LOG_MISSING }
-    }
-  }
-  return null
+  const legacy = legacyBody(record)
+  if (legacy === null) return record?.summary ?? ''
+  return legacy.failure === undefined ? legacy.body.text : `${legacy.body.text}\n${legacy.failure}`
 }
 
 /**
@@ -167,20 +139,17 @@ function localBody(record: LastMessageRecord | null | undefined): ResolvedLastMe
  */
 export async function resolveLastMessage(
   record: LastMessageRecord | null | undefined,
-  { body, sessionId }: ResolveLastMessageOptions = {},
+  options: { body?: LastMessageBodyPort, sessionId?: string } = {},
 ): Promise<ResolvedLastMessage | null> {
-  const local = localBody(record)
-  if (local !== null) return local
+  const { body, sessionId } = z.object({
+    body: z.custom<LastMessageBodyPort>().optional(),
+    sessionId: z.string().optional(),
+  }).parse(options)
+  const legacy = legacyBody(record)
+  // 空的 inline 文本不算自带正文，继续走冷读；文件行（哪怕是空文件）按原样返回。
+  if (legacy !== null && (legacy.body.source !== 'inline' || legacy.body.text !== '')) return legacy.body
   if (record === null || record === undefined) return null
-  const summary = typeof record.summary === 'string' ? record.summary : ''
-  const id = typeof sessionId === 'string' ? sessionId.trim() : ''
-  if (id !== '' && typeof body?.lastAssistant === 'function') {
-    try {
-      const text = await body.lastAssistant(id)
-      if (typeof text === 'string' && text.trim() !== '') return { text: text.trim(), source: 'host' }
-    } catch {
-      // 冷读实现内部已吞错；这里再兜一层，绝不让面板/回执因为读正文失败而报错。
-    }
-  }
-  return { text: summary, source: 'summary', unavailable: HOST_LOG_MISSING }
+  const id = sessionId?.trim() ?? ''
+  const read = id !== '' && typeof body?.lastAssistant === 'function' ? () => body?.lastAssistant?.(id) : undefined
+  return hostOrSummary(read, record.summary ?? '')
 }

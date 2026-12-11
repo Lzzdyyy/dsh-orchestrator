@@ -4,42 +4,35 @@ import type { Stats } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 // 直接取台账的域模块（不走 ../ledger.ts 门面）：ledger/create.ts 要调本模块的 ensureArtifactDirectory，
-// 走门面会形成 ledger.js ↔ artifact/store.ts 的环。
+// 走门面会形成 ledger.ts ↔ artifact/store.ts 的环。
 import { artifactStoreRootOf } from '../ledger/db.ts'
 import { getSetting, setSetting } from '../ledger/settings.ts'
 import { getTask, setTaskArtifacts } from '../ledger/tasks.ts'
 import type { Task } from '../ledger/tasks.ts'
 import { isInside } from './location.ts'
+import { parseJsonValue } from '../../../kernel/src/util.ts'
 import { sanitizePlanStem, MAX_PLAN_CHARS } from '../plan-doc.ts'
 
-/** 已保存文档的返回形状（台账/工具回执读这些字段）。 */
-export interface SavedArtifactDocument {
-  path: string
-  digest: string
-  chars: number
-  bytes: number
-}
+const NAME_ERROR = '文档名必须是文件名，不能包含路径'
+const CONTENT_ERROR = `文档正文不能为空，且不得超过 ${MAX_PLAN_CHARS} 字`
 
-/** 已保存文档的持久记录（getSetting 里的 JSON）。 */
-interface DocumentRecord {
-  path: string
-  digest: string
-}
+/** 已保存文档的持久记录（回放键下的 settings JSON）。 */
+const documentRecordSchema = z.object({ path: z.string(), digest: z.string() })
+type DocumentRecord = z.infer<typeof documentRecordSchema>
 
-/** 文档回放记录：回放键下的 JSON；digest / path 由调用方随后校验。 */
-const parseDocumentRecord = (value: string): DocumentRecord => JSON.parse(value) as DocumentRecord
-
-/** `saveArtifactDocument` 的入参。 */
-export interface SaveArtifactDocumentOptions {
-  db?: DatabaseSync
-  task?: Task
-  mainDir?: string
-  name?: unknown
-  content?: unknown
-  callId?: unknown
-  label?: unknown
-}
+/** `saveArtifactDocument` 的入参（schema 真源）：issue 文案就是既有拒绝文案，按字段顺序短路。 */
+const saveOptionsSchema = z.object({
+  name: z.string({ error: NAME_ERROR }).trim().min(1, NAME_ERROR)
+    .refine(value => !/[\\/\u0000-\u001f]/.test(value) && value !== '.' && value !== '..', NAME_ERROR),
+  content: z.string({ error: CONTENT_ERROR }).trim().min(1, CONTENT_ERROR).max(MAX_PLAN_CHARS, CONTENT_ERROR),
+  callId: z.unknown().optional(),
+  label: z.unknown().optional(),
+  mainDir: z.string().optional(),
+  db: z.custom<DatabaseSync>().optional(),
+  task: z.custom<Task>().optional(),
+}).refine(value => value.db !== undefined && value.task !== undefined, { error: '缺少台账或任务，不能保存产物文档', path: ['db'] })
 
 /** 单段安全判定：不是符号链接；（requireDirectory 时）还必须是普通目录。 */
 function assertSafeSegment(part: string, { requireDirectory = false, message = 'symlink' }: { requireDirectory?: boolean, message?: string } = {}): Stats {
@@ -97,23 +90,23 @@ export function ensureArtifactDirectory(db: DatabaseSync, task: Task | undefined
   return store
 }
 
-export function saveArtifactDocument({ db, task, mainDir, name, content, callId, label }: SaveArtifactDocumentOptions = {}): SavedArtifactDocument {
-  if (typeof name !== 'string' || !name.trim() || /[\\/\u0000-\u001f]/.test(name) || name === '.' || name === '..') throw new Error('文档名必须是文件名，不能包含路径')
-  if (typeof content !== 'string' || !content.trim() || content.length > MAX_PLAN_CHARS) throw new Error(`文档正文不能为空，且不得超过 ${MAX_PLAN_CHARS} 字`)
+export function saveArtifactDocument(options: unknown = {}): DocumentRecord & { chars: number, bytes: number } {
+  const parsed = saveOptionsSchema.safeParse(options)
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? NAME_ERROR)
+  const { db, task, mainDir, name, content, callId, label } = parsed.data
   if (db === undefined || task === undefined) throw new Error('缺少台账或任务，不能保存产物文档')
   const root = ensureArtifactDirectory(db, task, mainDir)
   const docs = secureDirectory(root, join(root, 'docs'))
   const key = callId ? `artifact.document:${task.id}:${createHash('sha256').update(String(callId)).digest('hex')}` : null
   const digest = createHash('sha256').update(`${name}\0${content}`).digest('hex')
-  const replay = key ? getSetting(db, key) : null
-  let record: DocumentRecord | undefined
-  if (replay) {
-    record = parseDocumentRecord(replay)
-    if (record.digest !== digest) throw new Error('同一调用不能改变文档内容')
-    if (dirname(record.path) !== docs) throw new Error('已保存文档路径不安全')
-  }
-  const stem = sanitizePlanStem(name).replace(/\.md$/, '')
-  if (!record) {
+  const stored = key === null ? undefined : getSetting(db, key)
+  const replay = stored === undefined || stored === '' ? undefined : documentRecordSchema.safeParse(parseJsonValue(stored))
+  if (replay !== undefined && !replay.success) throw new Error('已保存文档记录无效')
+  if (replay?.data.digest !== undefined && replay.data.digest !== digest) throw new Error('同一调用不能改变文档内容')
+  if (replay !== undefined && dirname(replay.data.path) !== docs) throw new Error('已保存文档路径不安全')
+  let record = replay?.data
+  if (record === undefined) {
+    const stem = sanitizePlanStem(name).replace(/\.md$/, '')
     let version = 1
     while (existsSync(join(docs, `${stem}-${version}.md`))) version += 1
     record = { path: join(docs, `${stem}-${version}.md`), digest }

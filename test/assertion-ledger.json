@@ -670,6 +670,16 @@
         }
       ],
       "reason": "exclude 写不动仍建树成功、只记 worktree.exclude-failed 已由真 git 用例断言（更强：真实只读文件）。"
+    },
+    {
+      "removed": {
+        "file": "test/artifact/artifact-collect.test.ts",
+        "line": 73,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "appendMissingArtifacts 无生产消费者，随重写删除；该能力的行为断言一并删除，保留的 changedEventsOf 断言仍在同用例内。"
     }
   ]
 }

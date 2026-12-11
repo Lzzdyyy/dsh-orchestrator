@@ -2,16 +2,19 @@
 // 只读目录、只新增快照，不改台账；失败由调用方降级成 warn，不能影响主流程。
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { z } from 'zod'
 import { pad } from '../../kernel/src/util.ts'
 
 const SNAPSHOT_FILE = /^tasks-(\d{4})-(\d{2})-(\d{2})\.sqlite$/
 const DAY_MS = 86_400_000
 const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1000
+const DEFAULT_RETENTION_DAYS = 7
 
 const dayKey = (now: number): string => {
   const date = new Date(now)
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
+
 const sqlString = (value: unknown): string => `'${String(value).replace(/'/g, "''")}'`
 
 /** 快照需要的台账能力（`VACUUM INTO` 走 `exec`；其余交给 SQLite）。 */
@@ -26,24 +29,25 @@ export interface SnapshotResult {
   pruned: string[]
 }
 
-/** `takeDailySnapshot` 的可注入时钟 / 保留天数。 */
-export interface SnapshotOptions {
-  now?: number
-  retentionDays?: number
-}
+/** `takeDailySnapshot` 的可注入时钟 / 保留天数（可选参数缺省由 schema 给）。 */
+const snapshotOptionsSchema = z.object({
+  now: z.number().finite().default(Date.now),
+  retentionDays: z.number().finite().positive().transform(value => Math.floor(value)).catch(DEFAULT_RETENTION_DAYS).default(DEFAULT_RETENTION_DAYS),
+})
+export type SnapshotOptions = z.input<typeof snapshotOptionsSchema>
 
 /** `startSnapshotLoop` 的可注入依赖（回调缺省静默，失败不打断主流程）。 */
-export interface SnapshotLoopOptions {
-  retentionDays?: number
-  intervalMs?: number
-  onCreated?: (result: SnapshotResult) => void
-  onError?: (error: unknown) => void
-}
+const snapshotLoopSchema = z.object({
+  retentionDays: z.number().finite().positive().transform(value => Math.floor(value)).catch(DEFAULT_RETENTION_DAYS).default(DEFAULT_RETENTION_DAYS),
+  intervalMs: z.number().finite().positive().catch(DEFAULT_INTERVAL_MS).default(DEFAULT_INTERVAL_MS),
+  onCreated: z.custom<(result: SnapshotResult) => void>().default(() => () => {}),
+  onError: z.custom<(error: unknown) => void>().default(() => () => {}),
+})
+export type SnapshotLoopOptions = z.input<typeof snapshotLoopSchema>
 
-/**
- * 生成当天快照；同一天已存在就复用，不覆盖。
- */
-export function takeDailySnapshot(db: SnapshotDatabase, stateDir: string, { now = Date.now(), retentionDays = 7 }: SnapshotOptions = {}): SnapshotResult {
+/** 生成当天快照；同一天已存在就复用，不覆盖。 */
+export function takeDailySnapshot(db: SnapshotDatabase, stateDir: string, options: SnapshotOptions = {}): SnapshotResult {
+  const { now, retentionDays } = snapshotOptionsSchema.parse(options)
   const dir = join(stateDir, 'snapshots')
   mkdirSync(dir, { recursive: true })
   const path = join(dir, `tasks-${dayKey(now)}.sqlite`)
@@ -58,10 +62,8 @@ export function takeDailySnapshot(db: SnapshotDatabase, stateDir: string, { now 
       if (!existsSync(path)) throw error
     }
   }
-
   // 只清理自己命名的快照；README/手工文件等一律不动。
-  const keepDays = Number.isFinite(retentionDays) && retentionDays > 0 ? Math.floor(retentionDays) : 7
-  const cutoff = now - keepDays * DAY_MS
+  const cutoff = now - retentionDays * DAY_MS
   const pruned: string[] = []
   for (const name of readdirSync(dir)) {
     const match = SNAPSHOT_FILE.exec(name)
@@ -76,16 +78,9 @@ export function takeDailySnapshot(db: SnapshotDatabase, stateDir: string, { now 
   return { path, created, pruned }
 }
 
-/**
- * 启动时立即快照一次，之后每 intervalMs 检查一次（通常一天内跨日时再生成）。
- * 返回同步清理函数；定时器 unref，不阻止进程退出。
- */
-export function startSnapshotLoop(db: SnapshotDatabase, stateDir: string, {
-  retentionDays = 7,
-  intervalMs = DEFAULT_INTERVAL_MS,
-  onCreated = () => {},
-  onError = () => {},
-}: SnapshotLoopOptions = {}): () => void {
+/** 启动时立即快照一次，之后每 intervalMs 检查一次；返回同步清理函数，定时器 unref。 */
+export function startSnapshotLoop(db: SnapshotDatabase, stateDir: string, options: SnapshotLoopOptions = {}): () => void {
+  const { retentionDays, intervalMs, onCreated, onError } = snapshotLoopSchema.parse(options)
   const run = (): void => {
     try {
       const result = takeDailySnapshot(db, stateDir, { retentionDays })
