@@ -253,15 +253,12 @@ export function createSettlementReporter({
   }
 
   // 资源释放端口：goal 的 complete / clear 统一走端口；compat 的 onTerminal 只承担 goal 收口。
+  const complete = typeof completeGoal === 'function' ? completeGoal : (task: ResourceTask) => onTerminal(task, 'done')
+  const clear = typeof clearGoal === 'function' ? clearGoal : (task: ResourceTask, status: string) => onTerminal(task, status)
   const goalPort = (op: { action: string; status: string; task: ResourceTask }): void => {
     try {
-      if (op.action === 'complete') {
-        if (typeof completeGoal === 'function') completeGoal(op.task)
-        else onTerminal(op.task, 'done')
-        return
-      }
-      if (typeof clearGoal === 'function') clearGoal(op.task, op.status)
-      else onTerminal(op.task, op.status)
+      if (op.action === 'complete') complete(op.task)
+      else clear(op.task, op.status)
     } catch { /* goal 收口失败不影响已落库的结算 */ }
   }
   const releasePorts: Record<string, ReleasePort> = {
@@ -329,14 +326,15 @@ export function createSettlementReporter({
       return { action: 'skipped', reason: 'no-task' }
     }
     const from = task.status
+    // 完整正文（不截断）先算出来：摘要给通知/死因与台账借条，正文本身留在宿主会话日志；late 分支同样复用它。
+    const fullText = typeof lastMessage === 'string' && lastMessage !== '' ? messageText(lastMessage) : messageText(output)
     if (from !== 'running') {
       // B1 时序修复：结算只改 running 的状态，但「最后一条消息」与状态无关。
       // task_report done 会先把任务落到 done（tools.js），本回合结束时到达的 settle 一直被
       // 这里的闸门挡掉，导致 last_message 永远为空（真实台账 104 条 done 全缺）。
       // delivered / done 上只补写消息：不动状态、不发通知、不写 settle 行、不释放会话。
       if (from === 'delivered' || from === 'done') {
-        const lateText = typeof lastMessage === 'string' && lastMessage !== '' ? messageText(lastMessage) : messageText(output)
-        const captured = lateText === '' ? null : persistLastMessage(task, { text: lateText, stopReason: stopReasonText(stopReason), source })
+        const captured = fullText === '' ? null : persistLastMessage(task, { text: fullText, stopReason: stopReasonText(stopReason), source })
         if (captured !== null) {
           log('task.settle.late-message', {
             taskId: task.id,
@@ -371,13 +369,27 @@ export function createSettlementReporter({
         detail: { reason: gap.reason, attempts: task.attempts ?? 0, stopReason: stopReason ?? null, source },
       })
     }
-    // 完整正文（不截断）先算出来：摘要给通知/死因与台账借条，正文本身留在宿主会话日志。
-    const fullText = typeof lastMessage === 'string' && lastMessage !== '' ? messageText(lastMessage) : messageText(output)
     const pendingSummary = pending?.summary
     const summary = pendingSummary === undefined || pendingSummary === null ? summarizeText(fullText) : String(pendingSummary)
     const extra = typeof error === 'string' && error !== '' ? error : ''
     const detail = settledMap.reason ?? ''
     const errorText = [detail, summary, extra].filter(part => part !== '').join('：').slice(0, 500) || null
+    // 两个成功出口（updated / auto-resumed|waiting-user）共用同一组台账与回报投影。
+    const carryOf = ({ to, reason, task, record }: {
+      to: TaskStatus
+      reason: string | null
+      task: Task
+      record: CapturedLastMessage | null
+    }): SettlementCarry => ({
+      taskId: task.id,
+      from,
+      to,
+      reason,
+      stopReason: settledMap.stopReason,
+      summary,
+      lastMessage: record === null ? null : lastRefOf(record),
+      task,
+    })
     // B（链可靠推进）：会话异常结束（stopReason=error）优先**自动续跑同一会话**（预算 1 次），
     // 任务不离开 running → 下游 waiting_dep 原地不动，链不断、不连坐；预算用尽/投递失败 → waiting_user。
     // 不注入 autoResume 时整段跳过，行为与之前逐字一致。
@@ -407,15 +419,13 @@ export function createSettlementReporter({
         }
         const autoResult: { action: 'auto-resumed' | 'waiting-user'; chainAuto: false } & SettlementCarry = {
           action: handled.action,
-          taskId: task.id,
-          from,
-          to: handled.task.status,
           chainAuto: false,
-          reason: handled.reason ?? null,
-          stopReason: settledMap.stopReason,
-          summary,
-          lastMessage: captured === null ? null : lastRefOf(captured.record),
-          task: captured?.task ?? handled.task,
+          ...carryOf({
+            to: handled.task.status,
+            reason: handled.reason ?? null,
+            task: captured?.task ?? handled.task,
+            record: captured?.record ?? null,
+          }),
         }
         return autoResult
       }
@@ -523,16 +533,9 @@ export function createSettlementReporter({
     })
     return {
       action: 'updated',
-      taskId: task.id,
-      from,
-      to: settledMap.status,
       // 交付后又被链式自动放行收成 done：返回值要能看出来（台账状态已是 done，通知也是 done）。
       chainAuto: chainAuto.closed,
-      reason: settledMap.reason,
-      stopReason: settledMap.stopReason,
-      summary,
-      lastMessage: lastMessageRecord === null ? null : lastRefOf(lastMessageRecord),
-      task: final,
+      ...carryOf({ to: settledMap.status, reason: settledMap.reason, task: final, record: lastMessageRecord }),
     }
   }
 

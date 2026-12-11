@@ -122,6 +122,17 @@ interface ReleasePortOptions {
   pump?: () => unknown
 }
 
+/** 端口实参（默认值只在这里兜一次，三条收尾路径共用同一组）。 */
+type ReleasePorts = Required<ReleasePortOptions>
+
+const resolvePorts = (ports: ReleasePortOptions = {}): ReleasePorts => ({
+  releaseSession: ports.releaseSession ?? (() => {}),
+  completeGoal: ports.completeGoal ?? (() => {}),
+  releaseWriteHold: ports.releaseWriteHold ?? defaultReleaseWriteHold,
+  cleanupWorktree: ports.cleanupWorktree ?? (() => {}),
+  pump: ports.pump ?? (() => {}),
+})
+
 export interface CloseDeliveredOptions extends ReleasePortOptions {
   db: DatabaseSync
   taskId?: string | null
@@ -136,18 +147,9 @@ export interface CloseDeliveredOptions extends ReleasePortOptions {
  * 副作用顺序与 settlement 的终态收尾一致：先落库（迁移 + 交接确认 + 审计消息），再释放可写根 / 收口 goal /
  * 按档位清检出 / 唤醒队列。任何一步抛错都不能回滚已经落库的 done。
  */
-export function closeDelivered({
-  db,
-  taskId,
-  reason = CLOSE_REASONS.coordinator,
-  by,
-  releaseSession = () => {},
-  completeGoal = () => {},
-  releaseWriteHold = defaultReleaseWriteHold,
-  cleanupWorktree = () => {},
-  pump = () => {},
-  logger,
-}: CloseDeliveredOptions): CloseDeliveredResult {
+export function closeDelivered(options: CloseDeliveredOptions): CloseDeliveredResult {
+  const { db, taskId, reason = CLOSE_REASONS.coordinator, by, logger } = options
+  const ports = resolvePorts(options)
   const log = safeLogOf(logger)
   const acceptedBy = acceptedByOf(by, reason)
   const task = getTask(db, String(taskId ?? ''))
@@ -189,17 +191,17 @@ export function closeDelivered({
   // 顺序与旧实现一致，但每个资源各由策略决定，不再在这里手写四段 try/catch。
   applyReleasePlan(planRelease(next, 'done'), {
     // S10'：close（确认交付）是终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
-    writeHold: op => releaseWriteHold(op.taskId),
-    writeRoots: op => releaseSession(op.sessionId),
-    goal: op => { if (op.action === 'complete') completeGoal(op.task as Task) },
-    checkout: op => cleanupWorktree(op.task as Task),
+    writeHold: op => ports.releaseWriteHold(op.taskId),
+    writeRoots: op => ports.releaseSession(op.sessionId),
+    goal: op => { if (op.action === 'complete') ports.completeGoal(op.task as Task) },
+    checkout: op => ports.cleanupWorktree(op.task as Task),
   }, {
     onError: (error, op) => log('task.delivered.release-failed', {
       taskId: next.id,
       detail: { kind: op.kind, error: errorMessage(error) },
     }),
   })
-  try { pump() } catch { /* 队列补位失败不影响关闭 */ }
+  try { ports.pump() } catch { /* 队列补位失败不影响关闭 */ }
   log('task.delivered.closed', { taskId: next.id, sessionId: sessionId ?? null, detail: { reason, acceptedBy } })
   // 交接契约 v1：确认事件只在这里发一次（already 分支已提前返回，重复确认不会重复发）。
   try { emitHandoffConfirmed(next) } catch { /* 事件失败是旁路，不影响已落库的 done */ }
@@ -264,17 +266,8 @@ export interface AutoCloseChainResult {
  * 下游晋升不在这里另调 `promoteDependents`——`closeDelivered` 的 `pump()` 就是 `queue.pump()`，
  * 它开头就做晋升并入队（同一套唯一路径）。
  */
-export function autoCloseChainDelivered({
-  db,
-  task,
-  taskId,
-  releaseSession = () => {},
-  completeGoal = () => {},
-  releaseWriteHold = defaultReleaseWriteHold,
-  cleanupWorktree = () => {},
-  pump = () => {},
-  logger,
-}: AutoCloseChainOptions): AutoCloseChainResult {
+export function autoCloseChainDelivered(options: AutoCloseChainOptions): AutoCloseChainResult {
+  const { db, task, taskId, logger } = options
   const log = safeLogOf(logger)
   const current = task ?? getTask(db, String(taskId ?? ''))
   const gate = chainAutoGate(db, current)
@@ -282,18 +275,7 @@ export function autoCloseChainDelivered({
   if (current === undefined) return { closed: false, gate, task: current }
   let outcome: CloseDeliveredResult
   try {
-    outcome = closeDelivered({
-      db,
-      taskId: current.id,
-      reason: CLOSE_REASONS.chain,
-      by: 'chain',
-      releaseSession,
-      completeGoal,
-      releaseWriteHold,
-      cleanupWorktree,
-      pump,
-      logger,
-    })
+    outcome = closeDelivered({ ...options, taskId: current.id, reason: CLOSE_REASONS.chain, by: 'chain' })
   } catch (error) {
     // 自动放行失败不能回滚已落库的 delivered：任务照旧停在「已交付待确认」，等确认/超时兜底。
     log('task.chain.auto-close-failed', { taskId: current.id, detail: { error: errorMessage(error) } })
@@ -337,20 +319,12 @@ export interface DeliveredSweeper {
 /**
  * 超时 sweeper：每分钟扫一次 delivered，超过阈值自动 done；启动时先扫一次（覆盖进程重启期间过期的）。
  */
-export function createDeliveredSweeper({
-  db,
-  config = {},
-  logger,
-  releaseSession,
-  completeGoal,
-  releaseWriteHold,
-  cleanupWorktree,
-  pump,
-  isWriteHeld = defaultIsWriteHeld,
-  now = () => Date.now(),
-  intervalMs = DELIVERED_SWEEP_INTERVAL_MS,
-  onWarn = () => {},
-}: CreateDeliveredSweeperOptions): DeliveredSweeper {
+export function createDeliveredSweeper(options: CreateDeliveredSweeperOptions): DeliveredSweeper {
+  const {
+    db, config = {}, logger, isWriteHeld = defaultIsWriteHeld,
+    now = () => Date.now(), intervalMs = DELIVERED_SWEEP_INTERVAL_MS, onWarn = () => {},
+  } = options
+  const ports = resolvePorts(options)
   const timeoutMinutes = config.deliveredTimeoutMinutes ?? DELIVERED_TIMEOUT_MINUTES
   let timer: ReturnType<typeof setInterval> | null = null
   const sweep = (): DeliveredSweepResult => {
@@ -367,10 +341,7 @@ export function createDeliveredSweeper({
       // 于是台账 done 而子会话还在写、同目录还能再建任务。等这一轮投递落地，下一轮巡检再收
       // （hold TTL 120s + 30s 心跳，最多延后两分钟左右）。
       if (isWriteHeld(task.id)) continue
-      const result = closeDelivered({
-        db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout',
-        releaseSession, completeGoal, releaseWriteHold, cleanupWorktree, pump, logger,
-      })
+      const result = closeDelivered({ ...ports, db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout', logger })
       if (result.ok === true && result.already !== true) closed.push(result.task.id)
     }
     return { checked: expired.length, closed }
