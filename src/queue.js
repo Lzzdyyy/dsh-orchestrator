@@ -4,6 +4,7 @@ import {
   clearQueued, countPending, getTask, listPendingQueue, markQueued, titleCountsOf, transition,
 } from './ledger.js'
 import { promoteDependents } from './deps.js'
+import { PLAN_PROTECTION_UNAVAILABLE } from './dispatch.js'
 import { renderBriefForTask } from './brief.js'
 import { taskLabel } from './task/label.js'
 import { noticeIdentity } from './notify.js'
@@ -325,9 +326,11 @@ export function createQueue({ db, dispatcher, config = {}, logger, notifier, wor
           }
           remove(id)
           const reason = error?.message ?? String(error)
-          const message = /^未找到协调者会话|^协调者会话尚未就绪|^创建这条任务的协调者会话/.test(reason) ? reason : `子会话创建失败：${reason}`
+          const code = error?.code === PLAN_PROTECTION_UNAVAILABLE ? error.code : undefined
+          const message = code !== undefined ? `子会话创建失败（${code}）：${reason}`
+            : /^未找到协调者会话|^协调者会话尚未就绪|^创建这条任务的协调者会话/.test(reason) ? reason : `子会话创建失败：${reason}`
           const stack = typeof error?.stack === 'string' ? error.stack.split('\n').slice(0, 3).join(' | ') : null
-          log('task.spawn.failed', { taskId: id, detail: { error: reason, ...(stack === null ? {} : { stack }) } })
+          log('task.spawn.failed', { taskId: id, detail: { error: reason, ...(code === undefined ? {} : { code }), ...(stack === null ? {} : { stack }) } })
           try {
             transition(db, id, 'failed', { error: message })
           } catch (failure) {

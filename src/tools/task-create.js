@@ -5,6 +5,7 @@
 import { toolFailure } from '../action-errors.js'
 import { renderBriefForTask } from '../brief.js'
 import { dependencyState, validateDepends } from '../deps.js'
+import { planProtectionError } from '../dispatch.js'
 import { addMessage, createTask, getTask, listTasks, setTaskWorktree, transition } from '../ledger.js'
 import { buildLessonBlock, projectKeyOf } from '../memory.js'
 import { compactMessage } from '../message-body.js'
@@ -24,7 +25,7 @@ import { labelOf } from './shared.js'
 
 export function createTaskCreateTool(deps) {
   const {
-    db, config, log, sanitizeFacing, defaultDir, roles, queue, status, coordinatorSession, worktreeService,
+    db, config, log, sanitizeFacing, defaultDir, roles, dispatcher, queue, status, coordinatorSession, worktreeService,
     stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard, llm,
   } = deps
 
@@ -178,6 +179,11 @@ export function createTaskCreateTool(deps) {
       if (wtIntent.action === 'reject') {
         log('task.create.rejected', { agentId, detail: { reason: wtIntent.code, message: wtIntent.error, callId } })
         return `${wtIntent.error}`
+      }
+      if (planFirst && dispatcher?.canProtectPlanStartup?.() !== true) {
+        const error = planProtectionError()
+        log('task.create.rejected', { agentId, detail: { reason: error.code, message: error.message, callId } })
+        return `未创建计划任务（${error.code}）：${error.message}。`
       }
       let worktreeRecord
       let worktreeHint = wtIntent.hint ?? ''

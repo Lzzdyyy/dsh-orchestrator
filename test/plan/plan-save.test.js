@@ -21,6 +21,7 @@ function fakeDispatcher() {
   const calls = []
   let counter = 0
   return {
+    canProtectPlanStartup() { return true },
     calls,
     async spawn(input) {
       calls.push(['spawn', input])

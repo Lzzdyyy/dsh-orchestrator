@@ -21,7 +21,7 @@
 //
 // | 工具文件 | 用到的 deps |
 // | --- | --- |
-// | task-create.js | db, config, log, sanitizeFacing, defaultDir, roles, llm, queue, status, coordinatorSession, worktreeService, stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard |
+// | task-create.js | db, config, log, sanitizeFacing, defaultDir, roles, llm, dispatcher, queue, status, coordinatorSession, worktreeService, stateDir, workspaces, lessonStateDir, workspaceList, workspaceRoot, requireMain, invalidHint, teamBoard |
 // | task-list.js | db, staleMinutes, requireMain |
 // | task-status.js | db, config, findTaskInput, requireMain, bodySource |
 // | task-detail.js | db, findTaskInput, log |

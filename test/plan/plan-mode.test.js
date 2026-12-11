@@ -194,6 +194,7 @@ function fakeDispatcher({ failSend = false, retryState = 'switching' } = {}) {
   const calls = []
   let counter = 0
   return {
+    canProtectPlanStartup() { return true },
     calls,
     async spawn(input) {
       calls.push(['spawn', input])
@@ -220,10 +221,10 @@ function fakeDispatcher({ failSend = false, retryState = 'switching' } = {}) {
 
 async function setupTools(options = {}) {
   const db = await openLedger(tempDir())
-  const dispatcher = fakeDispatcher(options)
+  const dispatcher = options.dispatcher ?? fakeDispatcher(options)
   const notifier = { pushed: [], push(item) { this.pushed.push(item) } }
   const config = { staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', ...(options.config ?? {}) }
-  const queue = createQueue({ db, dispatcher, config })
+  const queue = createQueue({ db, dispatcher, config, notifier, logger: options.logger })
   const tools = Object.fromEntries(createTools({
     defaultCwd: tempDir(),
     db, dispatcher, queue, notifier, config,
@@ -233,6 +234,60 @@ async function setupTools(options = {}) {
 }
 
 const mainCall = (tools, name, args, exec) => tools[name].execute(args, { agent: { id: 's-1' }, ...(exec ?? {}) })
+
+for (const withDependency of [false, true]) {
+  test(`计划保护未验证：${withDependency ? '有依赖' : '无依赖'}也在建单时拒绝`, async t => {
+    let starts = 0
+    const dispatcher = createSubagentDispatcher({
+      agent: { id: 's-1', session: { id: 's-1' } },
+      onAgentCreated() {},
+      subagents: { async startActivation() { starts += 1; throw new Error('不得启动') } },
+    })
+    const { db, tools, queue } = await setupTools({ dispatcher })
+    t.after(() => db.close())
+    const prior = withDependency ? createTask(db, { brief: sampleBrief({ title: '前置' }), coordinatorSession: 's-1' }) : undefined
+    const text = await mainCall(tools, 'task_create', sampleBrief({
+      title: '计划保护未验证', gate: 'plan', ...(prior ? { dependsOn: [prior.id] } : {}),
+    }))
+    assert.match(text, /PLAN_PROTECTION_UNAVAILABLE.*宿主没有可验证的计划保护通道/)
+    assert.deepEqual(listTasks(db).map(task => task.id), prior ? [prior.id] : [])
+    assert.equal(queue.pendingCount(), prior ? 1 : 0)
+    assert.equal(starts, 0)
+  })
+}
+
+test('计划任务等待期间能力撤回：晋升复核拒绝并保留保护错误码', async t => {
+  let verified = true
+  let starts = 0
+  const events = []
+  const dispatcher = createSubagentDispatcher({
+    agent: { id: 's-1', session: { id: 's-1' } },
+    onAgentCreated() {},
+    verifiedPlanStartup: () => verified,
+    subagents: { async startActivation() { starts += 1; throw new Error('不得启动') } },
+  })
+  const { db, tools, queue, notifier } = await setupTools({ dispatcher, logger: { log: (event, fields) => events.push([event, fields]) } })
+  t.after(() => db.close())
+  const prior = createTask(db, { brief: sampleBrief({ title: '前置' }), coordinatorSession: 's-1' })
+  const receipt = await mainCall(tools, 'task_create', sampleBrief({
+    title: '能力撤回', gate: 'plan', dependsOn: [prior.id],
+  }))
+  assert.match(receipt, /等待前置任务完成/)
+  const task = listTasks(db).find(row => row.id !== prior.id)
+  assert.equal(task.status, 'waiting_dep')
+  assert.equal(starts, 0)
+
+  verified = false
+  markDone(db, prior.id)
+  await queue.pump()
+  const failed = getTask(db, task.id)
+  assert.equal(failed.status, 'failed')
+  assert.equal(failed.session_id, null)
+  assert.equal(starts, 0)
+  assert.match(failed.error, /PLAN_PROTECTION_UNAVAILABLE.*宿主没有可验证的计划保护通道/)
+  assert.match(notifier.pushed.at(-1)?.summary, /PLAN_PROTECTION_UNAVAILABLE/)
+  assert.equal(events.find(([event]) => event === 'task.spawn.failed')?.[1]?.detail?.code, 'PLAN_PROTECTION_UNAVAILABLE')
+})
 
 test('P8 task_create：gate:"plan" 落库 + 派发透传 + 工具结果带批准指引', async () => {
   const { db, dispatcher, tools } = await setupTools()

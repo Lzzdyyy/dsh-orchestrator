@@ -30,6 +30,7 @@ const REF = /tk-[0-9a-z]{6}/
 function fakeDispatcher() {
   let counter = 0
   return {
+    canProtectPlanStartup() { return true },
     calls: [],
     async spawn(input) { counter += 1; this.calls.push(['spawn', input]); return { id: `c-${counter}`, name: input.name, sessionId: `c-${counter}`, target: `c-${counter}` } },
     async sendReliable(target, message) { this.calls.push(['sendReliable', target, message]); return { messageId: 'm-1' } },
