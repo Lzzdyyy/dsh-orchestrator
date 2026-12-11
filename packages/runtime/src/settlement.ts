@@ -56,10 +56,7 @@ export interface SettlementLogger {
 /** 结算器看到的自动续跑钩子入参（比 auto-resume 的核心入参多带摘要与来源）。 */
 const AutoResumeSchema = z.looseObject({
   task: z.custom<Task>(value => typeof value === 'object' && value !== null),
-  stopReason: z.unknown().optional(),
-  summary: z.string(),
-  error: z.string().nullish(),
-  source: z.string(),
+  stopReason: z.unknown().optional(), summary: z.string(), error: z.string().nullish(), source: z.string(),
 })
 
 export type SettlementAutoResumeInput = z.infer<typeof AutoResumeSchema>
@@ -67,22 +64,15 @@ export type SettlementAutoResumeInput = z.infer<typeof AutoResumeSchema>
 export type SettlementAutoResume = (input: SettlementAutoResumeInput) => AutoResumeOutcome | undefined
 
 export interface SettlementReporterOptions {
-  db: DatabaseSync
-  notifier?: SettlementNotifier
-  logger?: SettlementLogger
-  labelFor?: (task: unknown) => string
+  db: DatabaseSync; notifier?: SettlementNotifier; logger?: SettlementLogger; labelFor?: (task: unknown) => string
   // B1 的旧参数（<state>/reports 落盘目录）：P1 起不再写文件（正文真源是宿主会话日志），
   // 保留入参只为不打断 index.js 的装配与老调用方。
-  reportsDir?: unknown
-  releaseSession?: (id: string | null) => unknown
-  pump?: () => unknown
+  reportsDir?: unknown; releaseSession?: (id: string | null) => unknown; pump?: () => unknown
   // 统一资源释放的端口：没注入 = 只做旧口径（释放可写根 + goal 回调），不假装动其它资源。
   // `onTerminal(task, status)` 保留为兼容入口：只覆盖 goal 收口（complete/clear 都回传对应状态）。
   onTerminal?: (task: ResourceTask, status: string) => unknown
-  completeGoal?: (task: ResourceTask) => unknown
-  clearGoal?: (task: ResourceTask, status: string) => unknown
-  releaseWriteHold?: (taskId: string | null) => unknown
-  cleanupWorktree?: (task: ResourceTask) => unknown
+  completeGoal?: (task: ResourceTask) => unknown; clearGoal?: (task: ResourceTask, status: string) => unknown
+  releaseWriteHold?: (taskId: string | null) => unknown; cleanupWorktree?: (task: ResourceTask) => unknown
   senderOf?: (sessionId: string | null) => unknown
   // 记忆生命周期：自动沉淀（done → lesson）也要用同一个状态事实 TTL 口径，
   // 否则 memoryStateTtlDays 只对 memory_note 生效、对自动经验不生效（两份口径）。
@@ -94,35 +84,21 @@ export interface SettlementReporterOptions {
 
 /** 一条结算事件的载荷（平台/派发两个事件源共用；边界校验交给 schema）。 */
 const ReportInputSchema = z.object({
-  taskId: z.string().nullish().catch(null),
-  sessionId: z.string().nullish().catch(null),
-  stopReason: z.unknown().optional(),
-  output: z.unknown().optional(),
-  lastMessage: z.unknown().optional(),
-  error: z.unknown().optional(),
-  source: z.string().optional().catch(undefined),
+  taskId: z.string().nullish().catch(null), sessionId: z.string().nullish().catch(null), stopReason: z.unknown().optional(),
+  output: z.unknown().optional(), lastMessage: z.unknown().optional(), error: z.unknown().optional(), source: z.string().optional().catch(undefined),
 })
 
 export type SettlementReportInput = z.infer<typeof ReportInputSchema>
 
 /** 落库的最后一条消息（边界快照按这些字段断言）。 */
 export interface SettlementLastMessageRef {
-  stored: 'host'
-  bytes: number
-  chars: number
-  path: string | null
-  summary: string
-  digest: string
+  stored: 'host'; bytes: number; chars: number; path: string | null; summary: string; digest: string
 }
 
 /** 台账借条 → 对外的 `lastMessage`（`path` 缺省归一成 null；三处返回值共用这一种拼法）。 */
 const lastRefOf = (record: CapturedLastMessage): SettlementLastMessageRef => ({
-  stored: record.stored,
-  bytes: record.bytes,
-  chars: record.chars,
-  path: record.path ?? null,
-  summary: record.summary,
-  digest: record.digest,
+  stored: record.stored, bytes: record.bytes, chars: record.chars,
+  path: record.path ?? null, summary: record.summary, digest: record.digest,
 })
 
 /** 日志里的借条投影：只留体积三字段，不把摘要塞进日志。 */
@@ -131,14 +107,8 @@ const refLogOf = (record: Pick<SettlementLastMessageRef, 'stored' | 'bytes' | 'c
 
 /** 结算成功/自动续跑共用的台账与回报载荷。 */
 interface SettlementCarry {
-  taskId: string
-  from: TaskStatus
-  to: TaskStatus
-  reason: string | null
-  stopReason: unknown
-  summary: string
-  lastMessage: SettlementLastMessageRef | null
-  task: Task
+  taskId: string; from: TaskStatus; to: TaskStatus; reason: string | null
+  stopReason: unknown; summary: string; lastMessage: SettlementLastMessageRef | null; task: Task
 }
 
 /** 一次结算的返回（按 action 判别；成功成员字段必填，失败成员带机器可读 reason）。 */

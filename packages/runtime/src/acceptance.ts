@@ -105,74 +105,34 @@ const ChecksSchema = z
   .nullish()
   .transform(checks => checks ?? [])
 
-/** 内部规范形状 → 台账/面板里的公开 spec（`command` 仍是 argv 数组，与 task_create 入参一致）。 */
-const SpecSchema = z
-  .array(z.object({ name: z.string(), argv: z.array(z.string()), timeoutMs: z.number(), skipIfMissing: z.boolean() }))
-  .transform(list => list.map(check => ({
-    name: check.name,
-    command: [...check.argv],
-    timeoutMs: check.timeoutMs,
-    skipIfMissing: check.skipIfMissing,
-  })))
-  .catch([])
-
 /** 规范化后的检查项（执行用的 argv 数组）。 */
-const CheckSchema = z.object({
-  name: z.string().catch(''),
-  argv: z.array(z.string()).catch([]),
-  timeoutMs: z.number().catch(DEFAULT_TIMEOUT_MS),
-  skipIfMissing: z.boolean().catch(false),
-})
+const CheckSchema = z.object({ name: z.string().catch(''), argv: z.array(z.string()).catch([]), timeoutMs: z.number().catch(DEFAULT_TIMEOUT_MS), skipIfMissing: z.boolean().catch(false) })
 
 /** 一条检查的执行结果（台账行；`ok` 只在真正跑过时给）。 */
 const CheckResultSchema = z.object({
-  name: z.string().catch(''),
-  command: z.string().catch(''),
-  argv: z.array(z.string()).catch([]),
-  exitCode: z.number().nullish().catch(null),
-  signal: z.string().nullish().catch(null),
-  timedOut: z.boolean().catch(false),
-  skipped: z.boolean().catch(false),
-  missing: z.boolean().catch(false),
-  truncated: z.boolean().catch(false),
-  durationMs: z.number().catch(0),
-  outputTail: z.string().catch(''),
-  error: z.string().nullish().catch(null),
-  ok: z.boolean().optional().catch(undefined),
+  name: z.string().catch(''), command: z.string().catch(''), argv: z.array(z.string()).catch([]),
+  exitCode: z.number().nullish().catch(null), signal: z.string().nullish().catch(null),
+  timedOut: z.boolean().catch(false), skipped: z.boolean().catch(false), missing: z.boolean().catch(false),
+  truncated: z.boolean().catch(false), durationMs: z.number().catch(0), outputTail: z.string().catch(''),
+  error: z.string().nullish().catch(null), ok: z.boolean().optional().catch(undefined),
 })
 
 /** 一次验收的汇总结果 / 台账 `acceptance_json` 的读取形状（同一份 schema）。 */
 const AcceptanceSchema = z.object({
-  ok: z.boolean().catch(false),
-  ranAt: z.number().catch(Number.NaN),
-  cwd: z.string().nullable().catch(null),
-  total: z.number().catch(0),
-  passed: z.number().catch(0),
-  skipped: z.number().catch(0),
-  failed: z.number().catch(0),
+  ok: z.boolean().catch(false), ranAt: z.number().catch(Number.NaN), cwd: z.string().nullable().catch(null),
+  total: z.number().catch(0), passed: z.number().catch(0), skipped: z.number().catch(0), failed: z.number().catch(0),
   results: z.array(CheckResultSchema).catch([]),
 })
 
 /** `acceptanceGapOf` / `checksOf` 用到的任务行字段（台账行与部分视图都满足：只读需要的键）。 */
-const AcceptanceRecordLike = z.custom<{
-  ok?: unknown
-  spec?: unknown
-  attempts?: unknown
-  total?: unknown
-  passed?: unknown
-  skipped?: unknown
-  results?: unknown
-}>(value => typeof value === 'object' && value !== null)
+const AcceptanceRecordLike = z.custom<Record<string, unknown>>(value => typeof value === 'object' && value !== null)
 const AcceptanceTaskSchema = z.object({
-  brief: z.object({ checks: z.unknown().optional() }).nullish().catch(null),
-  acceptance: AcceptanceRecordLike.nullish().catch(null),
-  attempts: z.unknown().optional(),
-  worktree_path: z.string().trim().nullish().catch(null),
-  target_dir: z.string().trim().nullish().catch(null),
+  brief: z.object({ checks: z.unknown().optional() }).nullish().catch(null), acceptance: AcceptanceRecordLike.nullish().catch(null),
+  attempts: z.unknown().optional(), worktree_path: z.string().trim().nullish().catch(null), target_dir: z.string().trim().nullish().catch(null),
 })
 
 export type Check = z.infer<typeof CheckSchema>
-export type CheckSpec = z.infer<typeof SpecSchema>[number]
+export type CheckSpec = { name: string, command: string[], timeoutMs: number, skipIfMissing: boolean }
 export type CheckResult = z.infer<typeof CheckResultSchema>
 export type AcceptanceSummary = z.infer<typeof AcceptanceSchema>
 export type AcceptanceTaskLike = z.infer<typeof AcceptanceTaskSchema>
@@ -183,14 +143,8 @@ export type NormalizeChecksResult =
   | { ok: false; error: string }
 
 export interface RunOneOptions {
-  cwd: string
-  spawnImpl: typeof spawnProcess
-  killGraceMs: number
-  maxOutputBytes: number
-  now: () => number
-  platform: string
-  env: Record<string, string | undefined>
-  isFile?: (path: string) => boolean
+  cwd: string; spawnImpl: typeof spawnProcess; killGraceMs: number; maxOutputBytes: number; now: () => number
+  platform: string; env: Record<string, string | undefined>; isFile?: (path: string) => boolean
 }
 
 /** `runChecks` 的入参（边界 schema：缺省与类型不符都由 parse 收口）。 */
@@ -290,7 +244,8 @@ export function acceptanceGapOf(task: AcceptanceTaskLike | null | undefined): { 
  * 只在这里转换：入参形状、brief 快照、验收记录三处永远是同一种写法，不会一边 argv 一边 command。
  */
 export function specOf(checks: unknown): CheckSpec[] {
-  return SpecSchema.parse(checks)
+  return z.array(CheckSchema).catch([]).parse(checks)
+    .map(({ name, argv, timeoutMs, skipIfMissing }) => ({ name, command: [...argv], timeoutMs, skipIfMissing }))
 }
 
 /** 执行目录：隔离任务用检出目录，普通任务用 target 目录；不继承主会话目录。 */
@@ -323,18 +278,9 @@ const tail = (value: unknown, maxBytes: number): string => {
 }
 
 const failureBase = (check: Check): CheckResult => ({
-  name: check.name,
-  command: commandText(check.argv),
-  argv: check.argv,
-  exitCode: null,
-  signal: null,
-  timedOut: false,
-  skipped: false,
-  missing: false,
-  truncated: false,
-  durationMs: 0,
-  outputTail: '',
-  error: null,
+  name: check.name, command: commandText(check.argv), argv: check.argv,
+  exitCode: null, signal: null, timedOut: false, skipped: false, missing: false,
+  truncated: false, durationMs: 0, outputTail: '', error: null,
 })
 
 /** 报错里点名的命令（太长就截断，票据要能读）。 */
@@ -366,12 +312,8 @@ function unsafeArgNote(plan: SpawnPlan): string {
 
 /** 一条检查带给 `shapeCheckResult` 的收尾补丁。 */
 interface CheckPatch {
-  note?: string
-  exitCode?: number | null
-  signal?: string | null
-  skipped?: boolean
-  missing?: boolean
-  error?: string
+  note?: string; exitCode?: number | null; signal?: string | null
+  skipped?: boolean; missing?: boolean; error?: string
 }
 
 /**
@@ -381,35 +323,17 @@ interface CheckPatch {
  * 身份字段（name / command / argv）来自 `failureBase(check)`，由调用点展开在前面。
  */
 function shapeCheckResult({
-  patch = {},
-  stdout,
-  stderr,
-  timedOut,
-  truncated,
-  startedAt,
-  endedAt,
+  patch = {}, stdout, stderr, timedOut, truncated, startedAt, endedAt,
 }: {
-  patch?: CheckPatch
-  stdout: string
-  stderr: string
-  timedOut: boolean
-  truncated: boolean
-  startedAt: number
-  endedAt: number
+  patch?: CheckPatch; stdout: string; stderr: string; timedOut: boolean
+  truncated: boolean; startedAt: number; endedAt: number
 }): Omit<CheckResult, 'name' | 'command' | 'argv'> {
   const outputTail = [patch.note ?? '', stdout, stderr === '' ? '' : `[stderr]\n${stderr}`]
     .filter(part => part !== '').join('\n')
   const exitCode = typeof patch.exitCode === 'number' && Number.isInteger(patch.exitCode) ? patch.exitCode : null
   return {
-    exitCode,
-    signal: patch.signal ?? null,
-    timedOut,
-    skipped: patch.skipped === true,
-    missing: patch.missing === true,
-    truncated,
-    durationMs: Math.max(0, endedAt - startedAt),
-    outputTail,
-    error: patch.error ?? null,
+    exitCode, signal: patch.signal ?? null, timedOut, skipped: patch.skipped === true, missing: patch.missing === true,
+    truncated, durationMs: Math.max(0, endedAt - startedAt), outputTail, error: patch.error ?? null,
     ok: patch.skipped !== true && timedOut !== true && patch.error === undefined && exitCode === 0,
   }
 }
@@ -576,9 +500,7 @@ const lastLines = (value: unknown, count: number): string[] => {
 }
 
 const FAILURE_LABELS: Readonly<Record<string, string>> = {
-  CWD_MISSING: '未执行（目录问题）',
-  ENOENT: '命令不存在（ENOENT）',
-  UNSAFE_ARG: '未执行（参数无法安全传给 cmd.exe）',
+  CWD_MISSING: '未执行（目录问题）', ENOENT: '命令不存在（ENOENT）', UNSAFE_ARG: '未执行（参数无法安全传给 cmd.exe）',
 }
 
 /** 未通过原因的一句话标签（回执与台账共用一套口径）。 */

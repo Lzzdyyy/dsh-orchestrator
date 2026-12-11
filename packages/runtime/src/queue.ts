@@ -29,35 +29,19 @@ const WRITE_DOMAIN_NOTICE = '写域被其他任务占用：稍后重试，或先
 
 /** 写域判定的返回形状（`write/gate` 门面的结论；坏返回当空对象）。 */
 const VerdictSchema = z.object({
-  ok: z.unknown().optional(),
-  code: z.unknown().optional(),
-  text: z.unknown().optional(),
-  conflicts: z.array(z.unknown()).optional().catch(undefined),
+  ok: z.unknown().optional(), code: z.unknown().optional(), text: z.unknown().optional(), conflicts: z.array(z.unknown()).optional().catch(undefined),
 }).catch({})
 
 export type WriteDomainVerdict = z.infer<typeof VerdictSchema>
 
-export interface WriteDomainJudgeInput {
-  taskId: string
-  directory: string | undefined
-}
+export interface WriteDomainJudgeInput { taskId: string; directory: string | undefined }
 
 /** 派发层 `spawn` 的请求。 */
 export interface QueueSpawnRequest {
-  name: string
-  label: string
-  prompt: string
-  signal: AbortSignal
-  taskId: string
-  cwd: string | undefined
-  readOnly: boolean
-  access: 'full' | undefined
-  planFirst: boolean
-  goal: string
-  coordinatorSession: string
-  agentPreset: string | undefined
-  worker?: unknown
-  canStart?: () => boolean
+  name: string; label: string; prompt: string; signal: AbortSignal; taskId: string
+  cwd: string | undefined; readOnly: boolean; access: 'full' | undefined; planFirst: boolean
+  goal: string; coordinatorSession: string; agentPreset: string | undefined
+  worker?: unknown; canStart?: () => boolean
 }
 
 /** 派发层 `spawn` 的返回（与 `SpawnResult` 同形：四字段都由派发层保证）。 */
@@ -67,35 +51,22 @@ export type QueueMember = SpawnResult
 export interface QueueDispatcher {
   spawn: (request: QueueSpawnRequest) => Promise<QueueMember>
   stop: (target: string, taskId: string, coordinatorSession?: string) => unknown
-  releaseWritableRoots?: (taskId: string) => unknown
-  rolePresetOf?: (task: Task) => string | undefined
-  slug?: (title: string) => string
+  releaseWritableRoots?: (taskId: string) => unknown; rolePresetOf?: (task: Task) => string | undefined; slug?: (title: string) => string
 }
 
-export interface QueueLogger {
-  log?: (event: string, fields?: Record<string, unknown>) => unknown
-}
+export interface QueueLogger { log?: (event: string, fields?: Record<string, unknown>) => unknown }
 
-export interface QueueNotifier {
-  push?: (item: Record<string, unknown>) => unknown
-}
+export interface QueueNotifier { push?: (item: Record<string, unknown>) => unknown }
 
 export type QueueWorktreeService = WorktreeService
 
 /** 被推迟任务的记账（只在内存）。 */
-interface DeferredEntry {
-  count: number
-  lastAt: number
-  notifiedMax?: boolean
-}
+interface DeferredEntry { count: number; lastAt: number; notifiedMax?: boolean }
 
 /** 派发失败的完整收尾材料（写域拒绝 / 检出失败 / spawn 抛错三处同构）。 */
 interface SpawnFailure {
-  event: string
-  detail: Record<string, unknown>
-  summary: string
-  worktree?: { state: string; branch: string | null; path: string | null; error: unknown }
-  cleanup?: boolean
+  event: string; detail: Record<string, unknown>; summary: string
+  worktree?: { state: string; branch: string | null; path: string | null; error: unknown }; cleanup?: boolean
 }
 
 /** 队首判定：跳过 / 推迟 / 硬失败 / 可派发。 */
@@ -113,31 +84,19 @@ type SpawnAttempt =
   | { kind: 'fail'; failure: SpawnFailure }
 
 export interface CreateQueueOptions {
-  db: DatabaseSync
-  dispatcher: QueueDispatcher
+  db: DatabaseSync; dispatcher: QueueDispatcher
   config?: Partial<import('../../surfaces/src/config.ts').ConfigShape>
-  logger?: QueueLogger
-  notifier?: QueueNotifier
-  worktree?: QueueWorktreeService
-  cleanupWorktree?: (task: Task | undefined) => unknown
-  retryDelaysMs?: number[]
+  logger?: QueueLogger; notifier?: QueueNotifier; worktree?: QueueWorktreeService
+  cleanupWorktree?: (task: Task | undefined) => unknown; retryDelaysMs?: number[]
   writableRootJudge?: (input: WriteDomainJudgeInput) => WriteDomainVerdict | undefined
 }
 
-export interface EnqueueAndPumpResult {
-  task: Task | undefined
-  position: number
-}
+export interface EnqueueAndPumpResult { task: Task | undefined; position: number }
 
 export interface QueueHandle {
-  enqueue: (id: string) => void
-  enqueueAndPump: (id: string) => Promise<EnqueueAndPumpResult>
-  remove: (id: string) => void
-  position: (id: string) => number
-  pump: () => Promise<void>
-  load: () => void
-  stop: () => void
-  size: () => number
+  enqueue: (id: string) => void; enqueueAndPump: (id: string) => Promise<EnqueueAndPumpResult>
+  remove: (id: string) => void; position: (id: string) => number
+  pump: () => Promise<void>; load: () => void; stop: () => void; size: () => number
   pendingCount: () => number
 }
 

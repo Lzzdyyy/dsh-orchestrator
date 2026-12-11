@@ -31,13 +31,9 @@ import { reduce, stateOf } from './task/lifecycle.ts'
 import { guard, quiet } from './task/effects.ts'
 
 /** 日志口（与 createLogger 兼容的超集）。 */
-export interface DeliveredLogger {
-  log?: (event: string, fields?: Record<string, unknown>) => unknown
-}
+export interface DeliveredLogger { log?: (event: string, fields?: Record<string, unknown>) => unknown }
 
-export interface ReleaseTaskSessionOptions {
-  onError?: (error: unknown) => void
-}
+export interface ReleaseTaskSessionOptions { onError?: (error: unknown) => void }
 
 /**
  * A8a/A8b：唯一的子会话释放口径。
@@ -82,9 +78,7 @@ const TimeoutMinutesSchema = z.number().positive().catch(DELIVERED_TIMEOUT_MINUT
   .transform(minutes => Math.min(1440, Math.floor(minutes)))
 
 const REASON_LABEL: Readonly<Record<CloseReason, string>> = Object.freeze({
-  coordinator: '协调者确认',
-  timeout: '超时自动完成',
-  chain: '链式自动放行',
+  coordinator: '协调者确认', timeout: '超时自动完成', chain: '链式自动放行',
 })
 
 export const closeReasonLabel = (reason: unknown): string => {
@@ -93,11 +87,7 @@ export const closeReasonLabel = (reason: unknown): string => {
   return typeof reason === 'string' && reason !== '' ? reason : '未知'
 }
 
-export interface FindExpiredDeliveredOptions {
-  db: DatabaseSync
-  now?: number
-  timeoutMinutes?: unknown
-}
+export interface FindExpiredDeliveredOptions { db: DatabaseSync; now?: number; timeoutMinutes?: unknown }
 
 /** 等待确认（delivered）里已超时的任务；只读，不写台账、不改状态。 */
 export function findExpiredDelivered({
@@ -122,19 +112,12 @@ export type CloseDeliveredResult =
  * 各函数在解构时各自给默认值（确认路径与 sweeper 的默认实现确实不同）。
  */
 interface ReleasePortOptions {
-  releaseSession?: (id: string | null) => unknown
-  completeGoal?: (task: Task) => unknown
-  releaseWriteHold?: (taskId: string | null) => unknown
-  cleanupWorktree?: (task: Task) => unknown
-  pump?: () => unknown
+  releaseSession?: (id: string | null) => unknown; completeGoal?: (task: Task) => unknown
+  releaseWriteHold?: (taskId: string | null) => unknown; cleanupWorktree?: (task: Task) => unknown; pump?: () => unknown
 }
 
 export interface CloseDeliveredOptions extends ReleasePortOptions {
-  db: DatabaseSync
-  taskId?: string | null
-  reason?: string
-  by?: AcceptedBy | string | null
-  logger?: DeliveredLogger
+  db: DatabaseSync; taskId?: string | null; reason?: string; by?: AcceptedBy | string | null; logger?: DeliveredLogger
 }
 
 /**

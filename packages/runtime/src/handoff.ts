@@ -27,9 +27,7 @@ const AcceptedBySchema = z.enum(['coordinator', 'panel', 'timeout', 'chain'])
 export type AcceptedBy = z.infer<typeof AcceptedBySchema>
 
 export const ACCEPTED_BY = Object.freeze({
-  coordinator: 'coordinator',
-  panel: 'panel',
-  timeout: 'timeout',
+  coordinator: 'coordinator', panel: 'panel', timeout: 'timeout',
   // 链式自动放行（`task_create.chain:'auto'`）：交付时仍有 waiting_dep 下游 → 插件代确认。
   // **不是人的确认**：官方 Team 板不反写（见 src/team-board.js 的 shouldReverseConfirm）。
   chain: 'chain',
@@ -41,10 +39,7 @@ const ACCEPTED_BY_LABEL: Readonly<Record<AcceptedBy, string>> = Object.freeze({
 })
 
 /** 事件名（v1 只有这两个；各发一次，幂等关闭不重复发）。 */
-export const HANDOFF_EVENT = Object.freeze({
-  delivered: 'task.handoff.delivered',
-  confirmed: 'task.handoff.confirmed',
-})
+export const HANDOFF_EVENT = Object.freeze({ delivered: 'task.handoff.delivered', confirmed: 'task.handoff.confirmed' })
 
 // JSONL 落点 `$DSH_HOME/state/orchestrator/handoff/handoff-YYYY-MM-DD.jsonl`；审计事件比运行日志留得久
 // （30 天 vs 7 天）：外部订阅方可能一周才拉一次。
@@ -58,17 +53,11 @@ const HANDOFF_LOG_MAX_BYTES = 5 * 1024 * 1024
  * `evidence` = 验收记录 + 产物清单。
  */
 const HandoffContractSchema = z.object({
-  contract: z.literal(HANDOFF_CONTRACT_VERSION),
-  taskId: z.string(),
-  sessionId: z.string().nullable(),
-  title: z.string(),
-  deliveredAt: z.number().nullable(),
-  acceptedAt: z.number().nullable(),
-  acceptedBy: AcceptedBySchema.nullable(),
-  rounds: z.object({ turns: z.number(), followups: z.number() }),
+  contract: z.literal(HANDOFF_CONTRACT_VERSION), taskId: z.string(), sessionId: z.string().nullable(),
+  title: z.string(), deliveredAt: z.number().nullable(), acceptedAt: z.number().nullable(),
+  acceptedBy: AcceptedBySchema.nullable(), rounds: z.object({ turns: z.number(), followups: z.number() }),
   evidence: z.object({ acceptance: z.unknown(), artifacts: z.array(z.unknown()) }),
-  status: z.string(),
-  closeReason: z.string().nullable(),
+  status: z.string(), closeReason: z.string().nullable(),
 })
 export type HandoffContract = z.infer<typeof HandoffContractSchema>
 export type HandoffRounds = z.infer<typeof HandoffContractSchema.shape.rounds>
@@ -79,26 +68,20 @@ export const HANDOFF_FIELDS = Object.freeze(Object.keys(HandoffContractSchema.sh
 
 /** 面板 snapshot 的精简版（只下发「谁/何时确认」）。 */
 const HandoffSnapshotSchema = z.object({
-  contract: z.literal(HANDOFF_CONTRACT_VERSION),
-  deliveredAt: z.number().nullable(),
-  acceptedAt: z.number().nullable(),
-  acceptedBy: AcceptedBySchema.nullable(),
-  acceptedByLabel: z.string().nullable(),
-  acceptanceOk: z.boolean().nullable(),
+  contract: z.literal(HANDOFF_CONTRACT_VERSION), deliveredAt: z.number().nullable(), acceptedAt: z.number().nullable(),
+  acceptedBy: AcceptedBySchema.nullable(), acceptedByLabel: z.string().nullable(), acceptanceOk: z.boolean().nullable(),
 })
 export type HandoffSnapshot = z.infer<typeof HandoffSnapshotSchema>
 
 /** JSONL 事件载荷（审计契约的一部分：字段缺失/越界在这里就拦下，不靠渲染侧再猜）。 */
 const HandoffEventSchema = z.object({
-  taskId: z.string(),
-  sessionId: z.string().optional(),
+  taskId: z.string(), sessionId: z.string().optional(),
   detail: z.object({ contract: z.literal(HANDOFF_CONTRACT_VERSION), handoff: HandoffContractSchema }),
 })
 
 /** 交接事件上报器（JSONL）：两个方法都返回写出的契约对象，没交接可写时返回 null。 */
 export interface HandoffLog {
-  delivered: (task: unknown) => HandoffContract | null
-  confirmed: (task: unknown) => HandoffContract | null
+  delivered: (task: unknown) => HandoffContract | null; confirmed: (task: unknown) => HandoffContract | null
 }
 
 /** 交接事件 sink（函数端口；两个方法都可缺省）。 */
@@ -106,9 +89,7 @@ export type HandoffSink = { delivered?: (task: unknown) => unknown; confirmed?: 
 
 /** 交接事件上下文（自带 sink，闭包状态互不可见）。 */
 export interface HandoffContext {
-  setSink: (next: unknown) => () => void
-  delivered: (task: unknown) => unknown
-  confirmed: (task: unknown) => unknown
+  setSink: (next: unknown) => () => void; delivered: (task: unknown) => unknown; confirmed: (task: unknown) => unknown
 }
 
 // 台账任务行是只读投影：任意对象都接受（`record` 拒 null / 数组 / 标量），字段用下面的字段 schema 归一。
@@ -205,8 +186,8 @@ export function handoffStatusLines(handoff: HandoffContract | null | undefined):
 export function createHandoffLog({
   db, stateDir, keepDays = HANDOFF_LOG_KEEP_DAYS, maxBytes = HANDOFF_LOG_MAX_BYTES, now = Date.now, onWarn = () => {},
 }: {
-  db: DatabaseSync, stateDir?: string, keepDays?: number, maxBytes?: number
-  now?: () => number, onWarn?: (message: string) => void
+  db: DatabaseSync; stateDir?: string; keepDays?: number; maxBytes?: number
+  now?: () => number; onWarn?: (message: string) => void
 }): HandoffLog {
   const logger = typeof stateDir === 'string' && stateDir !== ''
     ? createLogger({ stateDir, subdir: HANDOFF_LOG_SUBDIR, filePrefix: HANDOFF_LOG_PREFIX, keepDays, maxBytes, now, onWarn })

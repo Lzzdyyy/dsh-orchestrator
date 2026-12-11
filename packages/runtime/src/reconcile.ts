@@ -45,22 +45,14 @@ const CoordinatorIdsSchema = z.array(z.unknown()).catch([]).transform(items =>
 
 /** 对账用到的派发层接口。 */
 export interface ReconcileDispatcher {
-  catalog: (coordinatorSessionId: string) => Promise<unknown[] | null | undefined>
-  releaseWritableRoots?: (taskId: string) => unknown
+  catalog: (coordinatorSessionId: string) => Promise<unknown[] | null | undefined>; releaseWritableRoots?: (taskId: string) => unknown
 }
 
 /** 对账日志口。 */
-export interface ReconcileLogger {
-  log?: (event: string, fields?: Record<string, unknown>) => unknown
-}
+export interface ReconcileLogger { log?: (event: string, fields?: Record<string, unknown>) => unknown }
 
 /** 自动续跑钩子的入参（与 auto-resume 的 `autoResume` 对齐）。 */
-export interface ReconcileAutoResumeInput {
-  task: Task
-  stopReason: 'error'
-  trigger: 'reconcile'
-  situation: string
-}
+export interface ReconcileAutoResumeInput { task: Task; stopReason: 'error'; trigger: 'reconcile'; situation: string }
 
 /** 自动续跑钩子的返回（与 auto-resume 的同步结论同型）。 */
 export type ReconcileAutoResume = (input: ReconcileAutoResumeInput) => AutoResumeOutcome | undefined
@@ -83,13 +75,8 @@ const ownersOf = (coordinatorSessionId: string | undefined, coordinatorIds: unkn
     : (coordinatorSessionId === undefined ? [] : [coordinatorSessionId])
 
 export interface ReconcileOrphansOptions {
-  db: DatabaseSync
-  dispatcher: ReconcileDispatcher
-  coordinatorSessionId?: string
-  coordinatorIds?: unknown
-  isLive?: (sessionId: string) => boolean
-  logger?: ReconcileLogger
-  onWarn?: (message: string) => void
+  db: DatabaseSync; dispatcher: ReconcileDispatcher; coordinatorSessionId?: string; coordinatorIds?: unknown
+  isLive?: (sessionId: string) => boolean; logger?: ReconcileLogger; onWarn?: (message: string) => void
   autoResume?: ReconcileAutoResume
 }
 
