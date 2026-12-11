@@ -2,7 +2,7 @@
 // 只负责「软引导」；仓库是否可写仍由 dispatch 的可写根授予决定。
 import { z } from 'zod'
 import { EXIT_PLAN_MODE_DENIAL } from '../plan-mode.ts'
-import { errorText } from '../../../kernel/src/util.ts'
+import { errorText, recordOf } from '../../../kernel/src/util.ts'
 import type { AgentLike } from './parent.ts'
 
 const PlanModeControlSchema = z.object({
@@ -22,9 +22,6 @@ export type PlanModeApplyResult = z.infer<typeof PlanModeApplySchema>
 /** 平台的 planMode 服务（只用到 `set`）。 */
 interface PlanModeService { set(agent: AgentLike, active: boolean): unknown }
 
-const recordOf = (value: unknown): Record<string, unknown> | undefined => (
-  value !== null && (typeof value === 'object' || typeof value === 'function') ? value as Record<string, unknown> : undefined
-)
 const isPlanModeService = (value: unknown): value is PlanModeService => typeof recordOf(value)?.set === 'function'
 
 export function createPlanModeControl(options: z.input<typeof PlanModeControlSchema>) {

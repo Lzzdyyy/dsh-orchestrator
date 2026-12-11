@@ -161,23 +161,22 @@ export function failureHead(text: unknown, pattern: RegExp): string {
 }
 
 /**
- * 把一次 denied 命中细化为可编排的类别。
+ * 文本证据 → denied 子类（同构元数据表，按顺序命中；最后一条兜底）。
  *
  * 关键区分：`index.lock` 出现 `File exists`/共享冲突是并发锁（可等待/确认后清理）；
  * 同一路径出现 `Permission denied` 更常见于 ACL / 受限令牌，盲目重试或删锁都不解决问题。
  */
+const DENIED_TEXT_RULES: ReadonlyArray<{ test: (text: string) => boolean, code?: string, category: string, retryable: boolean, action: FailureAction }> = [
+  { test: gitLockText, code: 'GIT_INDEX_LOCKED', category: 'git_index_locked', retryable: true, action: FAILURE_ACTIONS.WAIT_FOR_GIT_WRITER },
+  { test: text => GIT_INDEX_TEXT.test(text) && PERMISSION_TEXT.test(text), category: 'git_index_write_denied', retryable: false, action: FAILURE_ACTIONS.INSPECT_ACL },
+  { test: text => PERMISSION_TEXT.test(text), category: 'filesystem_permission_denied', retryable: false, action: FAILURE_ACTIONS.INSPECT_ACL },
+]
+const UNKNOWN_DENIED: FailureMeta = { category: 'unknown_denied', retryable: false, action: FAILURE_ACTIONS.REPORT_ONLY }
+
 function deniedMeta(code: string | undefined, text: string): FailureMeta {
   const known = code === undefined ? undefined : CODE_TABLE[code]
   if (known !== undefined) return { category: known.category, retryable: false, action: known.action }
-  if (GIT_INDEX_TEXT.test(text)) {
-    if (GIT_LOCK_EXISTS_TEXT.test(text) || GIT_LOCK_BUSY_TEXT.test(text)) {
-      return { code: 'GIT_INDEX_LOCKED', category: 'git_index_locked', retryable: true, action: FAILURE_ACTIONS.WAIT_FOR_GIT_WRITER }
-    }
-    if (PERMISSION_TEXT.test(text)) return { category: 'git_index_write_denied', retryable: false, action: FAILURE_ACTIONS.INSPECT_ACL }
-  }
-  return PERMISSION_TEXT.test(text)
-    ? { category: 'filesystem_permission_denied', retryable: false, action: FAILURE_ACTIONS.INSPECT_ACL }
-    : { category: 'unknown_denied', retryable: false, action: FAILURE_ACTIONS.REPORT_ONLY }
+  return DENIED_TEXT_RULES.find(rule => rule.test(text)) ?? UNKNOWN_DENIED
 }
 
 const hitOf = (kind: 'denied' | 'env', { code, tool, text, exitCode, sandboxMode }: {
@@ -236,23 +235,19 @@ export function classifyToolFailure(exec: unknown, result: unknown): ToolFailure
     if (code.success) {
       // 结构化身份优先：denied / env 命中；中断与工具自身失败（FS_NOT_FOUND / SEARCH_FAILED / WEB_* …）丢弃。
       const known = CODE_TABLE[code.data]
-      return known === undefined || known.host === false || known.kind === 'interrupt'
-        ? undefined
-        : hitOf(known.kind, { code: code.data, tool, text: contentText() })
+      return known === undefined || known.host === false || known.kind === 'interrupt' ? undefined : hitOf(known.kind, { code: code.data, tool, text: contentText() })
     }
     // 没有结构化身份（guard 以字符串拒绝等）：只能看正文。
     const text = contentText()
     if (PERMISSION_TEXT.test(text) || gitLockText(text)) return hitOf('denied', { code: 'GUARD_TEXT_DENIED', tool, text })
     return ENV_TEXT.test(text) ? hitOf('env', { code: 'TOOL_TEXT_ENV', tool, text }) : undefined
   }
-
   // 成功形状（isError 假值）：命令跑了、可能非零退出——样本 A / B 都在这里。
   const value = ValueSchema.catch({}).parse(row.value)
   if (recordOf(row.value) === undefined) return undefined
   // 被取消 / 超时 / 被外部停止：Windows 强杀也落 exit 1（dsh-tool-pwsh/src/index.ts:130），不算失败。
   if (value.timedOut === true || value.aborted === true || value.stopped !== undefined) return undefined
   if (value.signal !== null && value.signal !== undefined) return undefined
-
   const text = TextField.parse(recordOf(value.stderr)?.text).slice(0, TOOL_FAILURE_TEXT_SCAN_MAX)
   const shell = { tool, text, exitCode: value.exitCode, sandboxMode: value.sandbox?.mode }
   // 宿主自己认账的 denied（样本 A）——比文本更可信；runner 起不来 = 命令没跑，是沙箱问题（env 档，只写日志）。
@@ -333,17 +328,13 @@ export function createChildToolFailureWatcher({
         log('subagent.tool.failure.notify.skipped', { taskId: taskRecord.id, detail: { tool: hit.tool, code: hit.code, reason: recordOf(value)?.reason ?? null } })
       }
       void Promise.resolve(outcome).then(report, error => report({ delivered: false, reason: errorMessage(error) }))
-    } catch (error) {
-      onWarn(`dsh-orchestrator: 子会话工具失败通知失败：${errorMessage(error)}`)
-    }
+    } catch (error) { onWarn(`dsh-orchestrator: 子会话工具失败通知失败：${errorMessage(error)}`) }
   }
 
   // 持久化失败只留日志：观察者绝不能因为台账写不进去就吞掉判定/通知。
   const persist = (task: unknown, hit: ToolFailureHit): void => {
     if (typeof recordFailure !== 'function') return
-    try {
-      recordFailure(task, hit)
-    } catch (error) {
+    try { recordFailure(task, hit) } catch (error) {
       log('subagent.tool.failure.persist.failed', { taskId: recordOf(task)?.id, detail: { tool: hit.tool, code: hit.code, reason: errorMessage(error) } })
       try { onWarn(`dsh-orchestrator: 子会话工具失败落库失败（已跳过）：${errorMessage(error)}`) } catch { /* 告警失败也不外溢 */ }
     }

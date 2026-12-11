@@ -1,11 +1,11 @@
 // Registered-workspace read-only index: worker scan, task_report persists to settings; no user memory writes.
-// When the git child process cannot start (spawnError EPERM/EACCES/ENOENT, e.g. a restricted shell),
-// fall back to plain fs reads of .git metadata instead of silently marking every entry unavailable.
-import { statSync, readFileSync, existsSync } from 'node:fs'
-import { isAbsolute, resolve } from 'node:path'
+// When git cannot run at all (sandbox EPERM/EACCES/ENOENT) the entry is marked unavailable with a reason —
+// there is no fs reimplementation of git probing to disagree with the real thing.
+import { statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { runGit } from '../worktree.ts'
+import { runGit, type GitRunner } from '../worktree.ts'
 import { getSetting, setSetting, type Task } from '../ledger.ts'
 import { parseJsonValue, recordOf } from '../../../kernel/src/util.ts'
 
@@ -25,11 +25,6 @@ export interface WorkspaceIndexEntry {
 
 /** 落盘的索引快照（`workspace_repo_index`）。 */
 export interface WorkspaceIndexSnapshot { recordedAt: string; sourceTaskId: string; entries: WorkspaceIndexEntry[] }
-
-/** 一条 git 命令的结果（与 worktree/runGit 同形）。 */
-interface GitRunResult { ok: boolean; stdout: string; stderr: string; spawnError: string | null }
-
-type GitRunner = (args: string[], options?: { cwd?: string }) => Promise<GitRunResult>
 
 /** 扫描时回填的 git 字段名。 */
 type WorkspaceField = 'branch' | 'head' | 'origin' | 'commonDir'
@@ -66,77 +61,6 @@ export function registeredWorkspaces(service?: { list?: () => unknown }): Array<
   })
 }
 
-// ---------- FS_FALLBACK_PATCH_v1 起始 ----------
-const fsTrim = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
-const fsIsDir = (p: string): boolean => { try { return statSync(p).isDirectory() } catch { return false } }
-const fsRead = (p: string): string | null => { try { return readFileSync(p, 'utf8') } catch { return null } }
-
-/** 找到最近的 `.git`（目录或 worktree 的 gitdir 指针文件）。 */
-function gitDirOf(dir: string): { gitdir: string, worktree: boolean } | null {
-  let cur = resolve(dir)
-  for (;;) {
-    const dotgit = resolve(cur, '.git')
-    if (existsSync(dotgit)) {
-      if (fsIsDir(dotgit)) return { gitdir: dotgit, worktree: false }
-      const tail = fsTrim(fsRead(dotgit) ?? '').match(/^gitdir:\s*(.+)$/m)?.[1]
-      if (tail !== undefined) return { gitdir: resolve(cur, tail), worktree: true }
-    }
-    const parent = resolve(cur, '..')
-    if (parent === cur) return null
-    cur = parent
-  }
-}
-
-/** 严格：.git 内必须有 HEAD 与 config，排除 C:\.git 空目录伪影。 */
-const isRealRepo = (gitdir: string): boolean => existsSync(resolve(gitdir, 'HEAD')) && existsSync(resolve(gitdir, 'config'))
-
-function headOf(gitdir: string): { branch?: string; headSha?: string | null } {
-  const head = fsTrim(fsRead(resolve(gitdir, 'HEAD')) ?? '')
-  if (head === '') return {}
-  if (!head.startsWith('ref:')) return { branch: 'HEAD', headSha: head.slice(0, 40) }
-  const ref = fsTrim(head.slice(4))
-  let sha = fsTrim(fsRead(resolve(gitdir, ...ref.split('/'))) ?? '')
-  if (sha === '') {
-    const line = fsTrim(fsRead(resolve(gitdir, 'packed-refs')) ?? '').split(/\r?\n/)
-      .find(l => l && !l.startsWith('#') && !l.startsWith('^') && l.endsWith(` ${ref}`))
-    sha = line ? (line.split(' ')[0] ?? '') : ''
-  }
-  return { branch: ref.replace(/^refs\/heads\//, ''), headSha: sha || null }
-}
-
-function originOf(gitdir: string): string | null {
-  let inOrigin = false
-  for (const line of (fsRead(resolve(gitdir, 'config')) ?? '').split(/\r?\n/)) {
-    const t = line.trim()
-    if (/^\[remote\s+["'][^"']+["']\]$/.test(t)) { inOrigin = /["']origin["']/.test(t); continue }
-    if (/^\[/.test(t)) { inOrigin = false; continue }
-    const url = inOrigin ? t.match(/^url\s*=\s*(.+)$/) : null
-    if (url) return redactRemote(url[1])
-  }
-  return null
-}
-
-/** 纯 fs 读一个工作区；返回与 git 路径同形的字段集，status 只可能是 git/not_git/unavailable。 */
-function fromFs(workspace: WorkspaceLike): Record<string, unknown> {
-  const found = gitDirOf(workspace.path)
-  if (!found || !isRealRepo(found.gitdir)) return { status: 'not_git' }
-  const commonDir = fsTrim(fsRead(resolve(found.gitdir, 'commondir')) ?? '')
-  const { branch, headSha } = headOf(found.gitdir)
-  return {
-    status: 'git',
-    repoRoot: resolve(found.gitdir, '..'),
-    branch: branch ?? null,
-    head: headSha,
-    origin: originOf(found.gitdir),
-    commonDir: commonDir === '' ? found.gitdir : resolve(found.gitdir, commonDir),
-  }
-}
-
-/** 判定是否是「子进程根本起不来」的 spawn 错误（沙箱 EPERM / 缺 git 等）。 */
-const isSpawnBlocked = (result: GitRunResult): boolean =>
-  result.spawnError === 'EPERM' || result.spawnError === 'EACCES' || result.spawnError === 'ENOENT'
-// ---------- FS_FALLBACK_PATCH_v1 结束 ----------
-
 /** `scanWorkspaces` 的可注入依赖（缺省由 schema 给）。 */
 const scanOptionsSchema = z.object({
   git: z.custom<GitRunner>().default(() => runGit),
@@ -153,21 +77,17 @@ export async function scanWorkspaces(workspaces: WorkspaceLike[], options: z.inp
       if (!isDirectory(workspace.path)) continue
       const root = await git(['rev-parse', '--show-toplevel'], { cwd: workspace.path })
       if (!root.ok) {
-        // FS_FALLBACK_PATCH_v1：子进程被沙箱拒绝时改走纯 fs，不再静默 unavailable。
-        if (isSpawnBlocked(root)) Object.assign(entry, fromFs(workspace))
+        // 子进程根本起不来（沙箱拒绝/缺 git）：不猜仓库事实，标注原因保持 unavailable。
+        if (root.spawnError !== null) entry.reason = `git 探测不可用：子进程无法启动（${root.spawnError}）`
         else entry.status = /not a git repository/i.test(root.stderr ?? '') ? 'not_git' : 'unavailable'
         continue
       }
       entry.status = 'git'
       entry.repoRoot = root.stdout.trim()
-      // FS_FALLBACK_PATCH_v1：后续四查若 spawn 被拒，整体改用 fs 重算，避免半截数据。
-      let blocked = false
       for (const [field, args] of PROBES) {
         const result = await git(args, { cwd: workspace.path })
-        if (isSpawnBlocked(result)) { blocked = true; break }
         entry[field] = result.ok ? (field === 'origin' ? redactRemote(result.stdout) : result.stdout.trim()) : null
       }
-      if (blocked) Object.assign(entry, fromFs(workspace))
     } catch { entry.status = 'unavailable' }
   }
   return { entries }

@@ -25,6 +25,7 @@ import { errorMessage, errorText, recordOf } from '../../kernel/src/util.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { loose } from './write/boundary.ts'
 import type { ActivationHandle } from './dispatch/activation.ts'
+import type { ChildRegistry } from './dispatch/children.ts'
 import type { PlanModeApplyResult } from './dispatch/plan-mode.ts'
 import type { SandboxMode, SpawnMode } from './dispatch/sandbox.ts'
 import type { AgentLike, AgentsService, ParentResolverOptions, SandboxPolicyLike, ServiceSource, SessionLike, SessionsService, SubagentsService } from './dispatch/parent.ts'
@@ -118,6 +119,28 @@ const SendOptionsSchema = z.object({
 })
 export type SendOptions = z.input<typeof SendOptionsSchema>
 
+/** 派发计划（判别联合）：边界解析一次，后续按档位匹配，不再回读原始参数。 */
+type SpawnPlan = { kind: 'spawn', mode: SpawnMode, writable: boolean, options: z.output<typeof SpawnOptionsSchema> }
+type SendPlan = { kind: 'send', mode: SendMode, writable: boolean, planApproved: boolean, options: z.output<typeof SendOptionsSchema> }
+type DispatchPlan = SpawnPlan | SendPlan
+
+const planOfSpawn = (raw: SpawnOptions): SpawnPlan => {
+  const options = SpawnOptionsSchema.parse(raw)
+  const { readOnly, planFirst, access } = options
+  const mode: SpawnMode = readOnly === true ? 'read-only' : planFirst === true ? 'plan' : access === 'full' ? 'full-access' : 'default'
+  return { kind: 'spawn', mode, writable: mode === 'default' || mode === 'full-access', options }
+}
+const planOfSend = (readOnly: boolean | undefined, access: string | undefined, raw: SendOptions): SendPlan => {
+  const options = SendOptionsSchema.parse(raw)
+  const writable = readOnly !== true
+  const planApproved = options.planApproved === true && writable
+  const mode: SendMode = !writable
+    ? (options.planPhase === 'workspace-write' ? 'plan-workspace' : 'read-only')
+    : access === 'full' ? 'full-access' : planApproved ? 'plan-approved' : 'workspace-write'
+  return { kind: 'send', mode, writable, planApproved, options }
+}
+const sandboxOf = (plan: DispatchPlan): SandboxMode => (plan.kind === 'spawn' ? SPAWN_SANDBOX[plan.mode] : SPAWN_SANDBOX[SEND_MODE[plan.mode]])
+
 const sleep = (ms: number): Promise<void> => (ms <= 0 ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms)))
 
 /** slug 工厂：序号**按派发器实例**计数——两个实例互不影响，各自第一次调用都从 1 开始；同一实例内照旧递增不重名。 */
@@ -157,347 +180,352 @@ function sameDirectory(left: unknown, right: unknown): boolean {
   } catch { return left === right }
 }
 
+/** 派发器实例的运行期依赖：纯流程函数只从这里取状态，工厂本身只做装配。 */
+interface DispatchContext {
+  subagents: SubagentsService; provider: string; workerPreset?: string; retryDelaysMs: number[]
+  onWarn: (message: string) => void; safeEvent: (event: string, fields: EventFields) => void; goalBridge?: GoalBridge
+  artifactProtectionJudge?: ArtifactProtectionJudge; registry: ChildRegistry
+  planMode: ReturnType<typeof createPlanModeControl>; writeGrant: ReturnType<typeof createWriteGrant>
+  requireAgent: (coordinatorSessionId?: string) => AgentLike; parentSessionId: (coordinatorSessionId?: string) => string | undefined
+  listChildren: (parentId: string | undefined, signal?: AbortSignal) => Promise<unknown[]>
+  validateWorker: ReturnType<typeof createWorkerGuard>['validateWorker']
+  childSessionOf: ReturnType<typeof createSandboxControl>['childSessionOf']; ensureSandboxMode: ReturnType<typeof createSandboxControl>['ensureSandboxMode']
+  sandboxModeFor: ReturnType<typeof createSandboxControl>['sandboxModeFor']; ensureModeReady: ReturnType<typeof createSandboxControl>['ensureModeReady']
+  track: ReturnType<typeof createActivationTracker>['track']; slugify: (title: unknown) => string
+  rolePresetOf?: (task: unknown) => string | undefined
+}
+
+const writeDomainError = (ctx: DispatchContext, text: unknown): Error & { code: string } => ctx.writeGrant.writeDomainError(text)
+const releasePlan = (ctx: DispatchContext, childId: string): void => {
+  ctx.registry.modes.delete(childId)
+  ctx.planMode.release(childId)
+  ctx.writeGrant.releaseApproval(childId)
+}
+/** 产物存储保护前置（spawn / send 同一判定；拒绝直接抛可读错误）。`sessionOf` 惰性求值：没注入判定器就不碰宿主服务。 */
+const guardArtifactProtection = (ctx: DispatchContext, taskId: string | undefined, sessionOf: () => SessionLike | null | undefined, target: string | undefined, access: string | undefined): void => {
+  if (ctx.artifactProtectionJudge === undefined) return
+  const protection = ctx.artifactProtectionJudge({ taskId, session: sessionOf(), target, access })
+  if (protection?.ok === false) throw writeDomainError(ctx, protection.reason)
+}
+
+// agent/created 早于首个模型请求，能压掉「首回合还没设只读/可写」的窗口。
+// 宿主事实（H1）：`agent/created` 是 cordis serial —— 逐条 await、不吞错；任一监听器 throw 都会让 announce reject
+// → 投递不发生。所以我们的监听器：整段 try/catch、所有分支返回 undefined、绝不 append read-only（补偿只在 post-send）、
+// 绝不删写入意图（只改 state/reason）。approved 分支必须在 `sandboxModeFor` 与提前 return **之前**：批准后档位已清，
+// 按档位表查就是 undefined，提前 return 会让 hook 永远不授予。
+const subscribeAgentCreated = (ctx: DispatchContext, onAgentCreated: NonNullable<z.output<typeof DispatcherOptionsSchema>['onAgentCreated']>): void => {
+  try {
+    onAgentCreated(created => {
+      let approval = false
+      let createdId: string | undefined
+      try {
+        if (created === undefined || created.id === undefined) return undefined
+        createdId = created.id
+        approval = ctx.writeGrant.hasApproval(createdId)
+        // 即使上一次已 granted 也对**当前 Session 对象**重做一次幂等授予：被中止的 activation、或冷恢复换的 Session 后旧 disposer 失效。
+        if (approval && created.session !== undefined) ctx.writeGrant.applyPendingGrant(created.id, created.session, { compensateOnFailure: false })
+        const plan = ctx.registry.modes.get(created.id) === 'plan'
+        const mode = ctx.sandboxModeFor(created.id)
+        if (mode === undefined) return undefined
+        ctx.ensureSandboxMode(created.id, mode, created.session)
+        if (!plan) return undefined
+        ctx.planMode.installGuard(created.id, created)
+        ctx.safeEvent('subagent.plan-mode.entered', { sessionId: created.id, detail: planModeDetail(ctx.planMode.apply(created.id, true, created)) })
+      } catch (error) {
+        // 只记录：外抛会 reject announce → 投递不发生。
+        if (approval && createdId !== undefined) ctx.writeGrant.markApprovalSwitching(createdId, 'hook-error')
+        ctx.onWarn(`dsh-orchestrator: approved 写权限提前授予失败（已降级 switching）：${errorText(error)}`)
+      }
+      return undefined
+    })
+  } catch (error) { ctx.onWarn(`dsh-orchestrator: 订阅 agent/created 失败：${errorText(error)}`) }
+}
+
+/**
+ * post-send 授予（续派可写根 / 计划批准落地）：投递已是事实，失败只改 switching 并记事件。
+ * 冷恢复/续派时子会话在发送前还取不到，sendMessage 之后才 resolve 出新的 Session 对象；权威授予在这里。
+ */
+const applyPostSendGrant = async (ctx: DispatchContext, target: string, targetDir: string | undefined, taskId: string | undefined, planApproved: boolean): Promise<void> => {
+  if (planApproved) {
+    const session = ctx.childSessionOf(target)
+    if (session === undefined) {
+      ctx.writeGrant.markApprovalSwitching(target, 'post-send-no-session')
+      ctx.safeEvent('subagent.writable-root.no-session', { taskId, sessionId: target, phase: 'post-send' })
+      return
+    }
+    if (ctx.writeGrant.applyApprovedGrant(target, session, targetDir, taskId, { compensateOnFailure: true }).ok === true) ctx.writeGrant.grantArtifactRoot(target, taskId)
+    return
+  }
+  const granted = await ctx.writeGrant.ensureWritableRoot(target, targetDir, { taskId, phase: 'post-send' })
+  if (granted.ok === true) ctx.writeGrant.grantArtifactRoot(target, taskId)
+  else ctx.safeEvent('subagent.writable-root.post-send-failed', { taskId, sessionId: target, detail: { reason: granted.code ?? granted.skipped ?? null, text: granted.text ?? null } })
+}
+
+const spawnChild = async (ctx: DispatchContext, rawOptions: SpawnOptions = {}): Promise<SpawnResult> => {
+  const plan = planOfSpawn(rawOptions)
+  const { name, label, prompt, signal, taskId, cwd, access, goal, coordinatorSession, worker, canStart, agentPreset: presetOverride } = plan.options
+  // 0.36.0：parent = 派这条任务的协调者（创建者）；它没打开 → 直接可读失败（不回落主协调者）。
+  const parent = ctx.requireAgent(coordinatorSession)
+  // agent 已创建但 session 还没挂上时，平台 startActivation 会在 parent.session 上取 .id 抛 TypeError：先给可读错误。
+  if (parent?.session === undefined || parent.session === null) throw new Error('协调者会话尚未就绪（agent.session 为空），稍后重试')
+  if (parent.id === undefined) throw new Error('协调者会话缺少 id，稍后重试')
+  const agentOptions = worker === undefined ? undefined : await ctx.validateWorker(worker, signal, parent)
+  if (worker !== undefined) {
+    signal?.throwIfAborted()
+    if (canStart?.() === false || ctx.requireAgent(coordinatorSession) !== parent) throw workerError('WORKER_START_CANCELLED')
+  }
+  const childId = randomUUID()
+  // agent/created 可能早于激活返回：先按 childId 登记，激活后再补一次幂等设置。
+  ctx.registry.modes.set(childId, plan.mode)
+  // 目标目录优先；没给就沿用父会话 cwd（保持旧行为）。
+  const baseCwd = cwd ?? parent.session?.header?.cwd
+  const promptText = String(prompt ?? '')
+  // 子会话显式用 worker 预设，绕开 composeFrom 继承协调者的 preset restrict；per-call `agentPreset` 优先。
+  // 只有 spawn provider 支持 agentPreset：fork 带上去会被平台拒绝（UNSUPPORTED_CAPABILITY）。
+  const agentPreset = ctx.provider === 'spawn' ? { agentPreset: presetOverride ?? ctx.workerPreset ?? 'dsh-orchestrator-worker' } : {}
+  const location = baseCwd === undefined ? {} : { cwd: baseCwd }
+  const base = { provider: ctx.provider, label: label ?? name ?? ctx.slugify(promptText.slice(0, 20)), delivery: 'caller' as const, signal: signal ?? new AbortController().signal, childId }
+  const promptBlocks = [{ type: 'text' as const, text: promptText }]
+  const spec = ActivationSpecSchema.parse({ ...base, parent, prompt: promptBlocks, ...(agentOptions === undefined ? {} : { agentOptions }), ...agentPreset, ...location })
+  // rc.1 及更早：旧平台读 spec.request.*，扁平字段会被忽略。
+  const legacySpec = ActivationLegacySpecSchema.parse({ ...base, request: { parent, prompt: promptBlocks, ...agentPreset, ...location } })
+  // 写域 chokepoint：起子会话之前最后判一次（动作层 guard 是快速失败，这里才是唯一授予点）。
+  if (plan.writable) {
+    guardArtifactProtection(ctx, taskId, () => parent.session, cwd, access)
+    const denied = ctx.writeGrant.deniedChild(taskId, cwd)
+    if (denied !== undefined) throw denied
+  }
+  ctx.safeEvent('subagent.spawn.requested', { taskId, detail: { childId, label: spec.label, provider: ctx.provider } })
+  const shapeError = (error: unknown): boolean => /reading '(parent|request)'|spec\.(parent|request)|request\.parent/.test(errorMessage(error))
+  let activation: ActivationHandle
+  try {
+    try {
+      activation = await ctx.subagents.startActivation(spec)
+    } catch (error) {
+      // agent-preset/*（角色预设没注册 / 预设 broken）必须原样上抛：包成 WORKER_START_FAILED 会吞掉真实原因。
+      if (isAgentPresetError(error)) throw error
+      if (worker !== undefined) throw workerError(recordOf(error)?.code === 'ACTIVATION_LIMIT_REACHED' ? 'ACTIVATION_LIMIT_REACHED' : 'WORKER_START_FAILED')
+      if (!shapeError(error)) throw error
+      // 升级前的旧安装：扁平 spec 读不到 request.parent，回退一次旧包装（探针路径，不删）。
+      ctx.safeEvent('subagent.spawn.legacy-spec', { taskId, detail: { childId, error: errorMessage(error) } })
+      activation = await ctx.subagents.startActivation(legacySpec)
+    }
+  } catch (error) {
+    // 两次都失败：清掉档位登记与 live，别攒废弃 UUID。
+    ctx.registry.forgetChild(childId)
+    throw error
+  }
+  ctx.safeEvent('subagent.spawn.accepted', { taskId, sessionId: activation.childId, detail: { childId: activation.childId, messageId: activation.messageId ?? null, provider: ctx.provider } })
+  // 结算事件带上 taskId：台账按任务精确回写，不依赖 session_id 反查。
+  activation.taskId = taskId
+  ctx.track(activation)
+  // P8：计划阶段走 workspace-write（$TMPDIR/scratch 可写），但 target 可写根批准前不注册——仓库物理不可写。
+  if (plan.mode === 'plan') {
+    ctx.ensureModeReady(activation.childId, 'workspace-write')
+    ctx.planMode.installGuard(activation.childId)
+    ctx.safeEvent('subagent.plan-mode.entered', { sessionId: activation.childId, detail: planModeDetail(ctx.planMode.apply(activation.childId, true)) })
+  } else {
+    ctx.ensureModeReady(activation.childId, sandboxOf(plan))
+  }
+  // 只读任务绝不能注册可写根（否则「只读」有后门）；计划任务批准前同理，完整访问照旧注册。
+  if (plan.writable && typeof cwd === 'string' && cwd !== '') {
+    const granted = await ctx.writeGrant.ensureWritableRoot(activation.childId, cwd, { wait: true, taskId, phase: 'spawn' })
+    // 竞态兜底：判定在授予前又变了 → 尽力收掉刚起的子会话，再抛同一 code（不留白占并发位的孤儿）。
+    if (granted.ok !== true && granted.denied === true) {
+      try { await activation.dispose?.() } catch (error) { ctx.onWarn(`dsh-orchestrator: 写域被拒后收子会话失败：${errorText(error)}`) }
+      ctx.registry.forgetChild(activation.childId)
+      throw writeDomainError(ctx, granted.text)
+    }
+    if (granted.ok !== true) ctx.onWarn(`dsh-orchestrator: 登记 target 可写根失败：${granted.text}`)
+  }
+  if (plan.writable) ctx.writeGrant.grantArtifactRoot(activation.childId, taskId)
+  // G1：子会话起来后声明式建 goal（create + disarm，不驱动续轮）；不 await，桥内部吞错。
+  if (ctx.goalBridge !== undefined && typeof ctx.goalBridge.attach === 'function' && typeof goal === 'string' && goal.trim() !== '') {
+    void Promise.resolve(ctx.goalBridge.attach(taskId, activation.childId, goal)).catch(error => ctx.onWarn(`dsh-orchestrator: 创建子会话目标失败：${errorText(error)}`))
+  }
+  return SpawnResultSchema.parse({ id: activation.childId, name: spec.label, sessionId: activation.childId, target: activation.childId })
+}
+
+// access 是尾部可选参数（新参数只追加不改位置：老调用方按位置传 readOnly/objective 不受影响）。
+// options（第 9 参）：planApproved；planPhase（'workspace-write' | 'read-only'，只在 readOnly===true 时生效）；
+//   messageId / attemptKey（同一逻辑投递的重放 → 只重试授予，不再投递）；coordinatorSession（0.36.0）。
+const sendMessageTo = async (ctx: DispatchContext, target: string, message: string, signal: AbortSignal | undefined, targetDir: string | undefined, taskId: string | undefined, readOnly: boolean | undefined, objective: string | undefined, access: string | undefined, options: SendOptions = {}): Promise<unknown> => {
+  const plan = planOfSend(readOnly, access, options)
+  const opts = plan.options
+  const coordinatorSession = opts.coordinatorSession !== '' && opts.coordinatorSession !== undefined ? opts.coordinatorSession : undefined
+  const parentFor = (): AgentLike => ctx.requireAgent(coordinatorSession)
+  if (plan.writable) guardArtifactProtection(ctx, taskId, () => ctx.childSessionOf(target) ?? parentFor().session, targetDir, access)
+  // 0) 幂等：已有一条「同一次投递」的记录 → 只按运行期事实补授予并返回原 messageId，绝不二次 sendMessage。
+  //    只读/计划未批准的任务在这里不授予（P0-3）：否则重放一次就能绕过「批准前不切可写」。
+  if (opts.messageId !== undefined && opts.messageId !== '') {
+    await ctx.writeGrant.replayGrant(target, { taskId, targetDir, readOnly, messageId: opts.messageId })
+    return opts.messageId
+  }
+  if (opts.attemptKey !== undefined && opts.attemptKey !== '' && ctx.registry.sentCache.has(opts.attemptKey)) {
+    const messageId = ctx.registry.sentCache.get(opts.attemptKey)
+    await ctx.writeGrant.replayGrant(target, { taskId, targetDir, readOnly, messageId })
+    return messageId
+  }
+  const parent = parentFor()
+  // 1) 投递前 preflight：写域判定被拒 → 消息**不外发**（投递之后注册失败只能 warn，无法回滚）。
+  if (plan.writable) {
+    const denied = ctx.writeGrant.deniedChild(taskId, targetDir ?? parent.session?.header?.cwd, target)
+    if (denied !== undefined) throw denied
+  }
+  // 2) 已批准计划任务：先关 plan mode / 释放 guard，再把「写入意图」登记成 switching（等 post-send 授予）。
+  if (plan.planApproved) {
+    try {
+      if (ctx.registry.modes.get(target) === 'plan' || ctx.planMode.isApplied(target)) {
+        const applied = ctx.planMode.apply(target, false)
+        releasePlan(ctx, target)
+        ctx.safeEvent('subagent.plan-mode.approved', { sessionId: target, detail: planModeDetail(applied) })
+      }
+      ctx.writeGrant.beginApproval(target, { targetDir: targetDir ?? parent.session?.header?.cwd ?? '', taskId })
+    } catch (error) {
+      ctx.onWarn(`dsh-orchestrator: 续派前关 plan mode 失败（不影响投递）：${errorText(error)}`)
+    }
+  }
+  // 3) 只有 sendMessage 失败才算「未投递」。
+  const raw = await ctx.subagents.sendMessage(parent, target, [{ type: 'text', text: message }], { signal: signal ?? new AbortController().signal })
+  const messageId = normalizeMessageId(raw)
+  // 4) post-send：消息已是事实。任何异常只 warn，绝不外抛（否则 action 层会把「已投递」当「失败」）。
+  try {
+    try { opts.onDelivered?.(messageId) } catch { /* 标记回调失败不影响已投递 */ }
+    ctx.safeEvent('task.message.sent', { taskId, sessionId: target, detail: { targetDir: targetDir ?? null } })
+    if (opts.attemptKey !== undefined && opts.attemptKey !== '' && messageId !== undefined) {
+      ctx.registry.sentCache.set(opts.attemptKey, messageId)
+      ctx.registry.trimSentCache()
+    }
+    if (plan.planApproved) ctx.writeGrant.setApprovalMessageId(target, messageId)
+    // 续派后幂等补一次沙箱；计划已批准走 post-send 授予，这里不再补模式。
+    if (plan.mode !== 'plan-approved') ctx.ensureModeReady(target, sandboxOf(plan))
+    if (plan.writable) await applyPostSendGrant(ctx, target, targetDir, taskId, plan.planApproved)
+    // G1：续派后目标文本可能变化 → edit（桥内部比较文本；agent 冷恢复晚出现时等一会儿）。
+    if (ctx.goalBridge !== undefined && typeof ctx.goalBridge.update === 'function' && typeof objective === 'string' && objective.trim() !== '') {
+      void Promise.resolve(ctx.goalBridge.update(taskId, target, objective)).catch(error => ctx.onWarn(`dsh-orchestrator: 更新子会话目标失败：${errorText(error)}`))
+    }
+  } catch (error) {
+    ctx.onWarn(`dsh-orchestrator: 投递后记账/授予失败（不影响已投递）：${errorText(error)}`)
+  }
+  return messageId ?? raw
+}
+
+type SendArgs = [target: string, message: string, signal: AbortSignal | undefined, targetDir: string | undefined, taskId: string | undefined, readOnly: boolean | undefined, objective: string | undefined, access: string | undefined, options?: SendOptions]
+type SendFn = (...args: SendArgs) => Promise<unknown>
+
+const sendReliably = async (ctx: DispatchContext, sendFn: SendFn, ...args: SendArgs): Promise<unknown> => {
+  const [target, message, signal, targetDir, taskId, readOnly, objective, access] = args
+  let lastError: unknown
+  for (let attempt = 0; attempt <= ctx.retryDelaysMs.length; attempt += 1) {
+    // 已投递标记：由 send 在 `sendMessage` 成功的那一刻回调置位（投递是事实，之后任何异常都不许重发）。
+    let delivered = false
+    const attemptOptions = { ...SendOptionsSchema.parse(args[8] ?? {}), onDelivered: (): void => { delivered = true } }
+    try {
+      const sent = await sendFn(target, message, signal, targetDir, taskId, readOnly, objective, access, attemptOptions)
+      delivered = true
+      return sent
+    } catch (error) {
+      if (delivered) throw error
+      lastError = error
+      // 写域被拒是「等别人收尾」的确定结果，重试只会把拒绝文案糊成「投递失败」。
+      if (errorCodeOf(error) === WRITE_DOMAIN_DENIED) throw error
+      if (attempt < ctx.retryDelaysMs.length) {
+        ctx.onWarn(`续派第 ${attempt + 1} 次投递失败：${errorMessage(error)}`)
+        await sleep(ctx.retryDelaysMs[attempt] ?? 0)
+      }
+    }
+  }
+  const failure: Error & { code?: string } = new Error(`投递失败：${errorMessage(lastError)}`)
+  const lastCode = recordOf(lastError)?.code
+  if (typeof lastCode === 'string') failure.code = lastCode
+  throw failure
+}
+
+/** 有本地 activation 直接 dispose（提前取消）；没有（重启后）走 interrupt。两种都释放可写根。 */
+const stopChild = async (ctx: DispatchContext, target: string, taskId?: string, coordinatorSession?: string): Promise<unknown> => {
+  try {
+    const activation = ctx.registry.live.get(target)
+    if (activation !== undefined) {
+      await activation.dispose()
+      ctx.registry.live.delete(target)
+      return undefined
+    }
+    // rc.3：interrupt(target, authority)，authority 只认 { kind: 'ancestor' | 'user' }；工具层 stop 是用户动作。
+    if (typeof ctx.subagents.interrupt === 'function') return ctx.subagents.interrupt(target, { kind: 'user' })
+    // rc.1：interruptByParent(childId, parentSessionId, mode)。停止是清理动作：创建者没打开时不能因此失败。
+    let parentId: string | undefined
+    try { parentId = ctx.parentSessionId(coordinatorSession) } catch { parentId = ctx.parentSessionId() }
+    return ctx.subagents.interruptByParent(target, parentId, 'continuable')
+  } finally {
+    ctx.writeGrant.release(target)
+    releasePlan(ctx, target)
+    // 幂等缓存按 taskId 段清（stop 拿得到 taskId；releaseWritableRoots 只有 session，靠容量上限兜底）。
+    ctx.registry.clearSentCacheFor(taskId)
+    // G1：停止 = 放弃该目标，清掉平台 goal（不留下「active」误导后续续派/面板）。
+    if (ctx.goalBridge !== undefined && typeof ctx.goalBridge.clear === 'function') {
+      void Promise.resolve(ctx.goalBridge.clear(taskId, target)).catch(error => ctx.onWarn(`dsh-orchestrator: 清除子会话目标失败：${errorText(error)}`))
+    }
+  }
+}
+
+const freezeWork = (ctx: DispatchContext, target: string): { ok: boolean } => {
+  const session = ctx.childSessionOf(target)
+  if (!session || typeof session.append !== 'function') return { ok: false }
+  ctx.writeGrant.release(target)
+  try {
+    session.append('sandbox/mode', { mode: 'read-only' })
+    return { ok: true }
+  } catch { return { ok: false } }
+}
+
 export function createSubagentDispatcher(options: DispatcherOptions) {
+  const parsed = DispatcherOptionsSchema.parse(options)
   const {
-    subagents, agent, getAgent, agentById, provider, workerPreset, llm, retryDelaysMs, onWarn, onEvent, agents, sessions,
+    subagents, agent, getAgent, agentById, provider, workerPreset, retryDelaysMs, onWarn, onEvent, agents, sessions,
     sandboxPolicy, onSessionCreated, onAgentCreated, sessionWaitMs, goalBridge, writableRootJudge, artifactDirectoryOf,
     artifactProtectionJudge, rolePresetOf,
-  } = DispatcherOptionsSchema.parse(options)
-  // slug 序号本实例私有（spawn 的默认 label 与对外 slug() 共用同一份计数）。
-  const slugify = createSlugify()
+  } = parsed
   const parentOptions: ParentResolverOptions = { agent, getAgent, agentById, agents, subagents }
   const { requireAgent, parentSessionId, listChildren } = createParentResolver(parentOptions)
-  const { validateWorker } = createWorkerGuard({ subagents, provider, llm })
+  const { validateWorker } = createWorkerGuard({ subagents, provider, llm: parsed.llm })
   const registry = createChildRegistry()
   /** 审计事件出口：任何阶段都不能让事件消费方把投递/授予带崩。 */
   const safeEvent = (event: string, fields: EventFields): void => {
     try { onEvent(event, AgentEventSchema.parse(fields)) } catch { /* 审计事件失败不能外溢 */ }
   }
-  const {
-    childSessionOf, childAgentOf, sandboxPolicyOf, ensureSandboxMode, sandboxModeFor, resolveChildSession, ensureModeReady,
-  } = createSandboxControl({ registry, agents, sessions, sandboxPolicy, onSessionCreated, sessionWaitMs, onWarn, onEvent })
-  const planMode = createPlanModeControl({ childAgentOf, onWarn })
+  const sandbox = createSandboxControl({ registry, agents, sessions, sandboxPolicy, onSessionCreated, sessionWaitMs, onWarn, onEvent })
+  const planMode = createPlanModeControl({ childAgentOf: sandbox.childAgentOf, onWarn })
   const writeGrant = createWriteGrant({
-    childSessionOf, resolveChildSession, ensureSandboxMode, sandboxPolicyOf, artifactProtectionJudge,
-    artifactDirectoryOf, writableRootJudge, sameDirectory, safeEvent, onWarn,
+    childSessionOf: sandbox.childSessionOf, resolveChildSession: sandbox.resolveChildSession, ensureSandboxMode: sandbox.ensureSandboxMode,
+    sandboxPolicyOf: sandbox.sandboxPolicyOf, artifactProtectionJudge, artifactDirectoryOf, writableRootJudge, sameDirectory, safeEvent, onWarn,
   })
-  const writeDomainError = (text: unknown): Error & { code: string } => writeGrant.writeDomainError(text)
-  /** 任务终态/停止：档位 + 计划登记 + 已批准待授予的写入意图一起收口。 */
-  const releasePlan = (childId: string): void => {
-    registry.modes.delete(childId)
-    planMode.release(childId)
-    writeGrant.releaseApproval(childId)
-  }
-  /** 产物存储保护前置（spawn / send 同一判定；拒绝直接抛可读错误）。`sessionOf` 惰性求值：没注入判定器就不碰宿主服务。 */
-  const guardArtifactProtection = (taskId: string | undefined, sessionOf: () => SessionLike | null | undefined, target: string | undefined, access: string | undefined): void => {
-    if (artifactProtectionJudge === undefined) return
-    const protection = artifactProtectionJudge({ taskId, session: sessionOf(), target, access })
-    if (protection?.ok === false) throw writeDomainError(protection.reason)
-  }
-
-  // agent/created 早于首个模型请求，能压掉「首回合还没设只读/可写」的窗口。
-  // 宿主事实（H1）：`agent/created` 是 cordis serial —— 逐条 await、不吞错；任一监听器 throw 都会让 announce reject
-  // → 投递不发生。所以我们的监听器：整段 try/catch、所有分支返回 undefined、绝不 append read-only（补偿只在 post-send）、
-  // 绝不删写入意图（只改 state/reason）。approved 分支必须在 `sandboxModeFor` 与提前 return **之前**：批准后档位已清，
-  // 按档位表查就是 undefined，提前 return 会让 hook 永远不授予。
-  if (onAgentCreated !== undefined) {
-    try {
-      onAgentCreated(created => {
-        let approval = false
-        let createdId: string | undefined
-        try {
-          if (created === undefined || created.id === undefined) return undefined
-          createdId = created.id
-          approval = writeGrant.hasApproval(createdId)
-          // 即使上一次已 granted 也对**当前 Session 对象**重做一次幂等授予：被中止的 activation、或冷恢复换的 Session 后旧 disposer 失效。
-          if (approval && created.session !== undefined) writeGrant.applyPendingGrant(created.id, created.session, { compensateOnFailure: false })
-          const plan = registry.modes.get(created.id) === 'plan'
-          const mode = sandboxModeFor(created.id)
-          if (mode === undefined) return undefined
-          ensureSandboxMode(created.id, mode, created.session)
-          if (!plan) return undefined
-          planMode.installGuard(created.id, created)
-          safeEvent('subagent.plan-mode.entered', { sessionId: created.id, detail: planModeDetail(planMode.apply(created.id, true, created)) })
-        } catch (error) {
-          // 只记录：外抛会 reject announce → 投递不发生。
-          if (approval && createdId !== undefined) writeGrant.markApprovalSwitching(createdId, 'hook-error')
-          onWarn(`dsh-orchestrator: approved 写权限提前授予失败（已降级 switching）：${errorText(error)}`)
-        }
-        return undefined
-      })
-    } catch (error) {
-      onWarn(`dsh-orchestrator: 订阅 agent/created 失败：${errorText(error)}`)
-    }
-  }
-
-  /**
-   * post-send 授予（续派可写根 / 计划批准落地）：投递已是事实，失败只改 switching 并记事件。
-   * 冷恢复/续派时子会话在发送前还取不到，sendMessage 之后才 resolve 出新的 Session 对象；权威授予在这里。
-   */
-  const applyPostSendGrant = async (target: string, targetDir: string | undefined, taskId: string | undefined, planApproved: boolean): Promise<void> => {
-    if (planApproved) {
-      const session = childSessionOf(target)
-      if (session === undefined) {
-        writeGrant.markApprovalSwitching(target, 'post-send-no-session')
-        safeEvent('subagent.writable-root.no-session', { taskId, sessionId: target, phase: 'post-send' })
-        return
-      }
-      if (writeGrant.applyApprovedGrant(target, session, targetDir, taskId, { compensateOnFailure: true }).ok === true) writeGrant.grantArtifactRoot(target, taskId)
-      return
-    }
-    const granted = await writeGrant.ensureWritableRoot(target, targetDir, { taskId, phase: 'post-send' })
-    if (granted.ok === true) writeGrant.grantArtifactRoot(target, taskId)
-    if (granted.ok !== true) {
-      safeEvent('subagent.writable-root.post-send-failed', { taskId, sessionId: target, detail: { reason: granted.code ?? granted.skipped ?? null, text: granted.text ?? null } })
-    }
-  }
-
-  // activation 结算跟踪（activation.ts）：settled / failed 事件与登记簿清理都在那里。
   const { track } = createActivationTracker({ registry, planMode, onEvent })
-
-  return {
-    slug: (title: unknown): string => slugify(title),
-    async spawn(rawOptions: SpawnOptions = {}): Promise<SpawnResult> {
-      const { name, label, prompt, signal, taskId, cwd, readOnly, planFirst, access, goal, coordinatorSession, worker, canStart, agentPreset: presetOverride } = SpawnOptionsSchema.parse(rawOptions)
-      // 0.36.0：parent = 派这条任务的协调者（创建者）；它没打开 → 直接可读失败（不回落主协调者）。
-      const parent = requireAgent(coordinatorSession)
-      // agent 已创建但 session 还没挂上时，平台 startActivation 会在 parent.session 上取 .id 抛 TypeError：先给可读错误。
-      if (parent?.session === undefined || parent.session === null) throw new Error('协调者会话尚未就绪（agent.session 为空），稍后重试')
-      if (parent.id === undefined) throw new Error('协调者会话缺少 id，稍后重试')
-      const agentOptions = worker === undefined ? undefined : await validateWorker(worker, signal, parent)
-      if (worker !== undefined) {
-        signal?.throwIfAborted()
-        if (canStart?.() === false || requireAgent(coordinatorSession) !== parent) throw workerError('WORKER_START_CANCELLED')
-      }
-      const childId = randomUUID()
-      const mode: SpawnMode = readOnly === true ? 'read-only' : planFirst === true ? 'plan' : access === 'full' ? 'full-access' : 'default'
-      const writableAtSpawn = mode === 'default' || mode === 'full-access'
-      // agent/created 可能早于激活返回：先按 childId 登记，激活后再补一次幂等设置。
-      registry.modes.set(childId, mode)
-      // 目标目录优先；没给就沿用父会话 cwd（保持旧行为）。
-      const baseCwd = cwd ?? parent.session?.header?.cwd
-      const promptText = String(prompt ?? '')
-      // 子会话显式用 worker 预设，绕开 composeFrom 继承协调者的 preset restrict；per-call `agentPreset` 优先。
-      // 只有 spawn provider 支持 agentPreset：fork 带上去会被平台拒绝（UNSUPPORTED_CAPABILITY）。
-      const agentPreset = provider === 'spawn' ? { agentPreset: presetOverride ?? workerPreset ?? 'dsh-orchestrator-worker' } : {}
-      const location = baseCwd === undefined ? {} : { cwd: baseCwd }
-      const base = { provider, label: label ?? name ?? slugify(promptText.slice(0, 20)), delivery: 'caller' as const, signal: signal ?? new AbortController().signal, childId }
-      const promptBlocks = [{ type: 'text' as const, text: promptText }]
-      const spec = ActivationSpecSchema.parse({ ...base, parent, prompt: promptBlocks, ...(agentOptions === undefined ? {} : { agentOptions }), ...agentPreset, ...location })
-      // rc.1 及更早：旧平台读 spec.request.*，扁平字段会被忽略。
-      const legacySpec = ActivationLegacySpecSchema.parse({ ...base, request: { parent, prompt: promptBlocks, ...agentPreset, ...location } })
-      // 写域 chokepoint：起子会话之前最后判一次（动作层 guard 是快速失败，这里才是唯一授予点）。
-      // 拒绝 → 一个子会话都不起，直接把可读拒绝抛给 queue（走既有非可重试分支标 failed + 通知）。
-      if (writableAtSpawn) {
-        guardArtifactProtection(taskId, () => parent.session, cwd, access)
-        const denied = writeGrant.deniedChild(taskId, cwd)
-        if (denied !== undefined) throw denied
-      }
-      onEvent('subagent.spawn.requested', { taskId, detail: { childId, label: spec.label, provider } })
-      const shapeError = (error: unknown): boolean => /reading '(parent|request)'|spec\.(parent|request)|request\.parent/.test(errorMessage(error))
-      let activation: ActivationHandle
-      try {
-        try {
-          activation = await subagents.startActivation(spec)
-        } catch (error) {
-          // agent-preset/*（角色预设没注册 / 预设 broken）必须原样上抛：包成 WORKER_START_FAILED 会吞掉真实原因。
-          if (isAgentPresetError(error)) throw error
-          if (worker !== undefined) throw workerError(recordOf(error)?.code === 'ACTIVATION_LIMIT_REACHED' ? 'ACTIVATION_LIMIT_REACHED' : 'WORKER_START_FAILED')
-          if (!shapeError(error)) throw error
-          // 升级前的旧安装：扁平 spec 读不到 request.parent，回退一次旧包装。
-          onEvent('subagent.spawn.legacy-spec', { taskId, detail: { childId, error: errorMessage(error) } })
-          activation = await subagents.startActivation(legacySpec)
-        }
-      } catch (error) {
-        // 两次都失败：清掉档位登记与 live，别攒废弃 UUID。
-        registry.forgetChild(childId)
-        throw error
-      }
-      onEvent('subagent.spawn.accepted', { taskId, sessionId: activation.childId, detail: { childId: activation.childId, messageId: activation.messageId ?? null, provider } })
-      // 结算事件带上 taskId：台账按任务精确回写，不依赖 session_id 反查。
-      activation.taskId = taskId
-      track(activation)
-      // P8：计划阶段走 workspace-write（$TMPDIR/scratch 可写），但 target 可写根批准前不注册——仓库物理不可写。
-      if (mode === 'plan') {
-        ensureModeReady(activation.childId, 'workspace-write')
-        planMode.installGuard(activation.childId)
-        onEvent('subagent.plan-mode.entered', { sessionId: activation.childId, detail: planModeDetail(planMode.apply(activation.childId, true)) })
-      } else {
-        ensureModeReady(activation.childId, SPAWN_SANDBOX[mode])
-      }
-      // 只读任务绝不能注册可写根（否则「只读」有后门）；计划任务批准前同理，完整访问照旧注册（注入失败时的兜底可写面）。
-      if (writableAtSpawn && typeof cwd === 'string' && cwd !== '') {
-        const granted = await writeGrant.ensureWritableRoot(activation.childId, cwd, { wait: true, taskId, phase: 'spawn' })
-        // 竞态兜底：判定在授予前又变了 → 尽力收掉刚起的子会话，再抛同一 code（不留白占并发位的孤儿）。
-        if (granted.ok !== true && granted.denied === true) {
-          try { await activation.dispose?.() } catch (error) { onWarn(`dsh-orchestrator: 写域被拒后收子会话失败：${errorText(error)}`) }
-          registry.forgetChild(activation.childId)
-          throw writeDomainError(granted.text)
-        }
-        if (granted.ok !== true) onWarn(`dsh-orchestrator: 登记 target 可写根失败：${granted.text}`)
-      }
-      if (writableAtSpawn) writeGrant.grantArtifactRoot(activation.childId, taskId)
-      // G1：子会话起来后声明式建 goal（create + disarm，不驱动续轮）；不 await，桥内部吞错。
-      if (goalBridge !== undefined && typeof goalBridge.attach === 'function' && typeof goal === 'string' && goal.trim() !== '') {
-        void Promise.resolve(goalBridge.attach(taskId, activation.childId, goal)).catch(error => onWarn(`dsh-orchestrator: 创建子会话目标失败：${errorText(error)}`))
-      }
-      return SpawnResultSchema.parse({ id: activation.childId, name: spec.label, sessionId: activation.childId, target: activation.childId })
-    },
-    // access 是尾部可选参数（新参数只追加不改位置：老调用方按位置传 readOnly/objective 不受影响）。
-    // options（第 9 参）：planApproved；planPhase（'workspace-write' | 'read-only'，只在 readOnly===true 时生效）；
-    //   messageId / attemptKey（同一逻辑投递的重放 → 只重试授予，不再投递）；coordinatorSession（0.36.0）。
-    async send(target: string, message: string, signal: AbortSignal | undefined, targetDir: string | undefined, taskId: string | undefined, readOnly: boolean | undefined, objective: string | undefined, access: string | undefined, options: SendOptions = {}): Promise<unknown> {
-      const opts = SendOptionsSchema.parse(options)
-      const coordinatorSession = opts.coordinatorSession !== '' && opts.coordinatorSession !== undefined ? opts.coordinatorSession : undefined
-      const parentFor = (): AgentLike => requireAgent(coordinatorSession)
-      // 续派档位一次推导：只读（或计划阶段的 scratch 可写）/ 完整访问 / 计划已批准 / 普通。
-      const writable = readOnly !== true
-      const planApproved = opts.planApproved === true && writable
-      const sendMode: SendMode = !writable
-        ? (opts.planPhase === 'workspace-write' ? 'plan-workspace' : 'read-only')
-        : access === 'full' ? 'full-access' : planApproved ? 'plan-approved' : 'workspace-write'
-      if (writable) guardArtifactProtection(taskId, () => childSessionOf(target) ?? parentFor().session, targetDir, access)
-      // 0) 幂等：已有一条「同一次投递」的记录 → 只按运行期事实补授予并返回原 messageId，绝不二次 sendMessage。
-      //    只读/计划未批准的任务在这里不授予（P0-3）：否则重放一次就能绕过「批准前不切可写」。
-      if (opts.messageId !== undefined && opts.messageId !== '') {
-        await writeGrant.replayGrant(target, { taskId, targetDir, readOnly, messageId: opts.messageId })
-        return opts.messageId
-      }
-      if (opts.attemptKey !== undefined && opts.attemptKey !== '' && registry.sentCache.has(opts.attemptKey)) {
-        const messageId = registry.sentCache.get(opts.attemptKey)
-        await writeGrant.replayGrant(target, { taskId, targetDir, readOnly, messageId })
-        return messageId
-      }
-      const parent = parentFor()
-      // 1) 投递前 preflight：写域判定被拒 → 消息**不外发**（投递之后注册失败只能 warn，无法回滚）。
-      // 无 target 的任务按「父会话 cwd」归一：否则两条无 target 的任务会同时从同一个 cwd 写。
-      if (writable) {
-        const denied = writeGrant.deniedChild(taskId, targetDir ?? parent.session?.header?.cwd, target)
-        if (denied !== undefined) throw denied
-      }
-      // 2) 已批准计划任务：先关 plan mode / 释放 guard，再把「写入意图」登记成 switching（等 post-send 授予）。
-      //    顺序写死：必须在档位被清之前取 wasPlan，否则 planEvents 里永远没有 set(false)。失败只记事件，不阻断投递。
-      if (planApproved) {
-        try {
-          if (registry.modes.get(target) === 'plan' || planMode.isApplied(target)) {
-            const applied = planMode.apply(target, false)
-            releasePlan(target)
-            safeEvent('subagent.plan-mode.approved', { sessionId: target, detail: planModeDetail(applied) })
-          }
-          writeGrant.beginApproval(target, { targetDir: targetDir ?? parent.session?.header?.cwd ?? '', taskId })
-        } catch (error) {
-          onWarn(`dsh-orchestrator: 续派前关 plan mode 失败（不影响投递）：${errorText(error)}`)
-        }
-      }
-      // 3) 只有 sendMessage 失败才算「未投递」。
-      const raw = await subagents.sendMessage(parent, target, [{ type: 'text', text: message }], { signal: signal ?? new AbortController().signal })
-      const messageId = normalizeMessageId(raw)
-      // 4) post-send：消息已是事实。从这里到 return 整段 try/catch，任何异常只 warn，绝不外抛（option ①）。
-      //    否则 action 层会把「已投递」当「失败」、sendReliable 还可能重发同一条消息。
-      try {
-        // 投递已经是事实：第一件事是把「已投递」告诉调用方（sendReliable 的已投递标记）。
-        try { opts.onDelivered?.(messageId) } catch { /* 标记回调失败不影响已投递 */ }
-        // 投递成功先记事件（代码顺序：投递 → 注册），日志时间序可自证「注册在投递之后」。
-        safeEvent('task.message.sent', { taskId, sessionId: target, detail: { targetDir: targetDir ?? null } })
-        if (opts.attemptKey !== undefined && opts.attemptKey !== '' && messageId !== undefined) {
-          registry.sentCache.set(opts.attemptKey, messageId)
-          registry.trimSentCache()
-        }
-        if (planApproved) writeGrant.setApprovalMessageId(target, messageId)
-        // 续派后幂等补一次沙箱（resume 出的新 Session 投影可能还没读回模式；已有则跳过）。
-        // 计划阶段同样「不注册可写根」，但模式补成 workspace-write；漏传 planPhase 就落回 read-only（安全方向的降级）。
-        if (sendMode !== 'plan-approved') ensureModeReady(target, SPAWN_SANDBOX[SEND_MODE[sendMode]])
-        if (writable) await applyPostSendGrant(target, targetDir, taskId, planApproved)
-        // G1：续派后目标文本可能变化 → edit（桥内部比较文本；agent 冷恢复晚出现时等一会儿）。
-        if (goalBridge !== undefined && typeof goalBridge.update === 'function' && typeof objective === 'string' && objective.trim() !== '') {
-          void Promise.resolve(goalBridge.update(taskId, target, objective)).catch(error => onWarn(`dsh-orchestrator: 更新子会话目标失败：${errorText(error)}`))
-        }
-      } catch (error) {
-        onWarn(`dsh-orchestrator: 投递后记账/授予失败（不影响已投递）：${errorText(error)}`)
-      }
-      return messageId ?? raw
-    },
-    async sendReliable(target: string, message: string, signal: AbortSignal | undefined, targetDir: string | undefined, taskId: string | undefined, readOnly: boolean | undefined, objective: string | undefined, access: string | undefined, options: SendOptions = {}): Promise<unknown> {
-      let lastError: unknown
-      for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
-        // 已投递标记：由 send 在 `sendMessage` 成功的那一刻回调置位（投递是事实，之后任何异常都不许重发）。
-        let delivered = false
-        const attemptOptions = { ...SendOptionsSchema.parse(options), onDelivered: (): void => { delivered = true } }
-        try {
-          const sent = await this.send(target, message, signal, targetDir, taskId, readOnly, objective, access, attemptOptions)
-          delivered = true
-          return sent
-        } catch (error) {
-          if (delivered) throw error
-          lastError = error
-          // 写域被拒是「等别人收尾」的确定结果，重试只会把拒绝文案糊成「投递失败」。
-          if (errorCodeOf(error) === WRITE_DOMAIN_DENIED) throw error
-          if (attempt < retryDelaysMs.length) {
-            onWarn(`续派第 ${attempt + 1} 次投递失败：${errorMessage(error)}`)
-            await sleep(retryDelaysMs[attempt] ?? 0)
-          }
-        }
-      }
-      const failure: Error & { code?: string } = new Error(`投递失败：${errorMessage(lastError)}`)
-      const lastCode = recordOf(lastError)?.code
-      if (typeof lastCode === 'string') failure.code = lastCode
-      throw failure
-    },
-    /**
-     * 已批准计划任务的「重试授予」入口（`task_message({action:'approve'})` 在已 approved 时走这里）。
-     * 不投递、不重写审计；底层按当前 live Session 重新判写域 + 切 workspace-write + 注册可写根。
-     */
+  const ctx: DispatchContext = {
+    subagents, provider, workerPreset, retryDelaysMs, onWarn, safeEvent, goalBridge, artifactProtectionJudge, registry, planMode, writeGrant,
+    requireAgent, parentSessionId, listChildren, validateWorker, childSessionOf: sandbox.childSessionOf,
+    ensureSandboxMode: sandbox.ensureSandboxMode, sandboxModeFor: sandbox.sandboxModeFor, ensureModeReady: sandbox.ensureModeReady,
+    track, slugify: createSlugify(), rolePresetOf,
+  }
+  if (onAgentCreated !== undefined) subscribeAgentCreated(ctx, onAgentCreated)
+  const api = {
+    slug: (title: unknown): string => ctx.slugify(title),
+    spawn: (rawOptions: SpawnOptions = {}): Promise<SpawnResult> => spawnChild(ctx, rawOptions),
+    send: (...args: SendArgs): Promise<unknown> => sendMessageTo(ctx, ...args),
+    sendReliable: (...args: SendArgs): Promise<unknown> => sendReliably(ctx, api.send, ...args),
     retryPlanGrant: (target: string, input: RetryPlanGrantInput = {}): PlanWriteInfo => writeGrant.retryPlanGrant(target, input),
-    freezeWork(target: string): { ok: boolean } {
-      const session = childSessionOf(target)
-      if (!session || typeof session.append !== 'function') return { ok: false }
-      writeGrant.release(target)
-      try {
-        session.append('sandbox/mode', { mode: 'read-only' })
-        return { ok: true }
-      } catch { return { ok: false } }
-    },
+    freezeWork: (target: string): { ok: boolean } => freezeWork(ctx, target),
     /** 计划写入意图的只读快照（task_detail/诊断）。 */
     planWriteInfo: (target: string): PlanWriteInfo => writeGrant.planWriteInfo(target),
-    /** 有本地 activation 直接 dispose（提前取消）；没有（重启后）走 interrupt。两种都释放可写根。 */
-    async stop(target: string, taskId?: string, coordinatorSession?: string): Promise<unknown> {
-      try {
-        const activation = registry.live.get(target)
-        if (activation !== undefined) {
-          await activation.dispose()
-          registry.live.delete(target)
-          return undefined
-        }
-        // rc.3：interrupt(target, authority)，authority 只认 { kind: 'ancestor' | 'user' }；工具层 stop 是用户动作。
-        if (typeof subagents.interrupt === 'function') return subagents.interrupt(target, { kind: 'user' })
-        // rc.1：interruptByParent(childId, parentSessionId, mode)。停止是清理动作：创建者没打开时不能因此失败。
-        let parentId: string | undefined
-        try { parentId = parentSessionId(coordinatorSession) } catch { parentId = parentSessionId() }
-        return subagents.interruptByParent(target, parentId, 'continuable')
-      } finally {
-        writeGrant.release(target)
-        releasePlan(target)
-        // 幂等缓存按 taskId 段清（stop 拿得到 taskId；releaseWritableRoots 只有 session，靠容量上限兜底）。
-        registry.clearSentCacheFor(taskId)
-        // G1：停止 = 放弃该目标，清掉平台 goal（不留下「active」误导后续续派/面板）。
-        if (goalBridge !== undefined && typeof goalBridge.clear === 'function') {
-          void Promise.resolve(goalBridge.clear(taskId, target)).catch(error => onWarn(`dsh-orchestrator: 清除子会话目标失败：${errorText(error)}`))
-        }
-      }
-    },
+    stop: (target: string, taskId?: string, coordinatorSession?: string): Promise<unknown> => stopChild(ctx, target, taskId, coordinatorSession),
     /** 任务进入终态（done/cancelled/orphaned/failed）时由上层调用，释放该会话的可写根。 */
-    releaseWritableRoots(target: string): void {
-      writeGrant.release(target)
-      releasePlan(target)
-    },
+    releaseWritableRoots(target: string): void { writeGrant.release(target); releasePlan(ctx, target) },
     /** 子会话目录：0.36.0 起可按协调者会话取（对账要按名单并集）。 */
-    async catalog(coordinatorSessionId?: string): Promise<unknown[]> {
-      return listChildren(parentSessionId(coordinatorSessionId))
-    },
+    catalog: async (coordinatorSessionId?: string): Promise<unknown[]> => listChildren(parentSessionId(coordinatorSessionId)),
     has: (target: string): boolean => registry.live.has(target),
     /** 角色预设通道：把注入的解析器透给队列（没注入就是 undefined，队列不传 agentPreset）。 */
     rolePresetOf: (task: unknown): string | undefined => rolePresetOf?.(task),
   }
+  return api
 }
 
 export type Dispatcher = ReturnType<typeof createSubagentDispatcher>

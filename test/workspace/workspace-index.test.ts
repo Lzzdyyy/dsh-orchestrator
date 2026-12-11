@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tempDir } from '../helpers.ts'
@@ -50,21 +49,16 @@ test('只扫描登记名单，单项非仓库/不存在/无权限继续，git只
   assert.ok(calls.every(([args]) => !args.some(arg => ['fetch', 'pull', 'status', 'add', 'commit'].includes(arg))))
 })
 
-test('spawn blocked (EPERM) falls back to fs and still reports real git state', async () => {
+test('子进程起不来（沙箱 EPERM）时标记 unavailable 并写明原因，不再用 fs 猜 git 事实', async () => {
   const root = tempDir('orch-index-fs-')
   const repo = join(root, 'repo')
   execFileSync('git', ['init', '-q', repo])
-  execFileSync('git', ['-C', repo, 'config', 'user.email', 't@e.st'])
-  execFileSync('git', ['-C', repo, 'config', 'user.name', 't'])
-  execFileSync('git', ['-C', repo, 'commit', '-q', '--allow-empty', '-m', 'init'])
-  const plain = join(root, 'plain')
-  mkdirSync(plain, { recursive: true })
-  const list = [{ id: 'git', title: 'repo', path: repo }, { id: 'p', title: 'plain', path: plain }]
+  const list = [{ id: 'git', title: 'repo', path: repo }, { id: 'p', title: 'plain', path: join(root, 'plain') }]
   const blocked = async () => ({ ok: false, spawnError: 'EPERM', stdout: '', stderr: '', exitCode: null, killed: false })
   const snapshot = await scanWorkspaces(list, { git: blocked })
-  assert.deepEqual(snapshot.entries.map(e => e.status), ['git', 'not_git'])
-  assert.equal(snapshot.entries[0].repoRoot, repo)
-  assert.ok(snapshot.entries[0].head && snapshot.entries[0].head.length >= 7)
+  assert.deepEqual(snapshot.entries.map(e => e.status), ['unavailable', 'unavailable'])
+  assert.equal(snapshot.entries[0].reason, 'git 探测不可用：子进程无法启动（EPERM）')
+  assert.equal(snapshot.entries[0].repoRoot, undefined)
 })
 
 test('名单持久化到 settings：别名/采样保留、验证覆盖/身份、写失败原子回滚、坏 JSON 按没有', async () => {
