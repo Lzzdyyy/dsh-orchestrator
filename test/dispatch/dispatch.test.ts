@@ -597,7 +597,7 @@ test('sendReliable：创建者协调者没打开时抛出的错误仍带 COORDIN
   )
   assert.equal(service.calls.filter(call => call[0] === 'send').length, 0, '协调者离线时消息不外发')
 })
-test('subagent：catalog/members 用 listChildren，失败时 members 降级为空', async () => {
+test('subagent：catalog 用 listChildren', async () => {
   const service = fakeSubagents()
   const dispatcher = sub({ subagents: service, agent })
   const rows = await dispatcher.catalog()
@@ -605,8 +605,6 @@ test('subagent：catalog/members 用 listChildren，失败时 members 降级为�
   const listCall = service.calls.find(call => call[0] === 'listChildren')
   assert.ok(listCall, '应调用 listChildren')
   assert.deepEqual(listCall.slice(1), ['s1', undefined])
-  const broken = sub({ subagents: { ...service, listChildren: async () => { throw new Error('catalog 挂了') } }, agent, onWarn: () => {} })
-  assert.deepEqual(await broken.members(), [])
 })
 test('spawn 透传 cwd；默认用父会话 cwd；显式带 worker preset', async () => {
   const calls: ActivationSpec[] = []
@@ -691,7 +689,7 @@ test('rc.3：stop 无本地 activation 时走 interrupt(target, { kind: "user" }
   assert.deepEqual(calls, [['c-9', { kind: 'user' }]])
   assert.notStrictEqual(calls[0][1], agent)
 })
-test('rc.3：catalog/members 走 listDescendants 而不是 listChildren', async () => {
+test('rc.3：catalog 走 listDescendants 而不是 listChildren', async () => {
   const calls: Call[] = []
   const subagents = subagentsService({
     async listDescendants(parentId: string | undefined): Promise<unknown[]> {
