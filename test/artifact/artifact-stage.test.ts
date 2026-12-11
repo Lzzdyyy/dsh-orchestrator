@@ -7,6 +7,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
 import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
 import { collectArtifactStage, inspectGit } from '../../packages/runtime/src/artifact/stage.ts'
+import type { GitState } from '../../packages/runtime/src/artifact/stage.ts'
 import type { GitRunner, GitRunResult } from '../../packages/runtime/src/worktree/service.ts'
 import { tempDir, sampleBrief, linkDirectory, canCreateDirectoryLink, DIRECTORY_LINK_SKIP_REASON } from '../helpers.ts'
 
@@ -23,6 +24,9 @@ const gitResult = (overrides: Partial<GitRunResult> = {}): GitRunResult => ({
 
 /** 非 Git 工作目录的探测结果。 */
 const nonGit: GitRunner = async () => gitResult({ stderr: 'not a git repository' })
+
+/** 判别联合收窄：只有 git 模式才有 changes（非 git 分支为空）。 */
+const gitChangesOf = (state: GitState): string[] => (state.mode === 'git' ? state.changes : [])
 
 test('历史摘要不能替代本轮摘要，显式交付截断记录为不完整', async () => {
   const cwd = tempDir()
@@ -173,7 +177,7 @@ test('Git 模式只记录 tracked 与未跟踪未忽略的路径，ignored/.git 
   // `--ignored` 不再传给 git status：ignored 条目根本不会出现在 changes 里。
   const statusCall = foundOf(calls.find(call => call.args[0] === 'status'))
   assert.deepEqual(statusCall.args, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
-  assert.deepEqual(foundOf(stage.git.changes), ['?? new-file.md'])
+  assert.deepEqual(gitChangesOf(stage.git), ['?? new-file.md'])
   // files[] 只剩未跟踪的新文件（status 仍是 git-reference），ignored 目录不进清单。
   assert.deepEqual(stage.files.map(file => file.source), [join(cwd, 'new-file.md')])
   assert.equal(stage.files[0].status, 'git-reference')
@@ -218,9 +222,9 @@ test('真实仓库：.gitignore 掉的 node_modules 不进 manifest，未跟踪�
     changedFiles: ['node_modules/dep/index.js', 'new-file.md', 'package.json'],
   })
   assert.equal(stage.mode, 'git')
-  assert.equal(foundOf(stage.git.changes).some(entry => entry.includes('node_modules')), false)
-  assert.equal(foundOf(stage.git.changes).some(entry => entry.includes('!!')), false)
-  assert.ok(foundOf(stage.git.changes).includes('?? new-file.md'))
+  assert.equal(gitChangesOf(stage.git).some(entry => entry.includes('node_modules')), false)
+  assert.equal(gitChangesOf(stage.git).some(entry => entry.includes('!!')), false)
+  assert.ok(gitChangesOf(stage.git).includes('?? new-file.md'))
   assert.deepEqual(stage.files.map(file => relative(repo, file.source).split(sep).join('/')), ['new-file.md', 'package.json'])
   assert.deepEqual(stage.files.map(file => file.status), ['git-reference', 'git-reference'])
   assert.deepEqual(foundOf(stage.excluded).map(item => [relative(repo, item.source).split(sep).join('/'), item.reason]), [

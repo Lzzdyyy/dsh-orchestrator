@@ -12,22 +12,24 @@ import { errorCodeOf } from '../../../kernel/src/cause.ts'
 import { isInside } from './location.ts'
 import { getTask, setTaskArtifactStage, setTaskArtifacts } from '../ledger.ts'
 import type { Task, TaskArtifact } from '../ledger/tasks.ts'
-import { isObject, parseJsonValue, recordOf } from '../../../kernel/src/util.ts'
+import { idOf, isObject, messageFieldOf, parseJsonValue, recordOf } from '../../../kernel/src/util.ts'
 
 /** git 探测的三种模式。 */
 export type GitMode = 'git' | 'non-git' | 'unknown'
 
-/** `inspectGit` 的结果（非 git 分支只有 mode/unarchived）。 */
-export interface GitState {
-  mode: GitMode
-  root?: string
-  head?: string | null
-  branch?: string | null
-  checked?: boolean
-  unarchived: boolean
-  changes?: string[]
-  ignoreProbe?: 'failed'
-}
+/** `inspectGit` 的结果（判别联合：非 git 分支只有 mode/unarchived，不再用可选字段兜底）。 */
+export type GitState =
+  | {
+      mode: 'git'
+      root: string
+      head: string | null
+      branch: string | null
+      checked: boolean
+      unarchived: boolean
+      changes: string[]
+      ignoreProbe?: 'failed'
+    }
+  | { mode: 'non-git' | 'unknown'; unarchived: true }
 
 /** 清单里一条文件记录的落盘状态（生产值只有这几个，见 materializeFiles / materializeDocuments）。 */
 export type StageFileStatus =
@@ -96,10 +98,7 @@ export interface CollectArtifactStageOptions {
   run?: GitRunner
 }
 
-const errorTextOf = (error: unknown): unknown =>
-  error !== null && typeof error === 'object' && 'message' in error ? (error as { message?: unknown }).message : undefined
-
-const errorReasonOf = (error: unknown): unknown => errorCodeOf(error) ?? errorTextOf(error)
+const errorReasonOf = (error: unknown): unknown => errorCodeOf(error) ?? messageFieldOf(error)
 
 const workspaceChangesOf = (value: unknown): WorkspaceChangesService | undefined =>
   value !== null && typeof value === 'object' ? value as WorkspaceChangesService : undefined
@@ -167,7 +166,7 @@ async function keptPaths({ root, rels, run }: { root: string, rels: string[], ru
  */
 async function excludedGitCandidates({ git, candidates, run }: { git: GitState, candidates: Map<string, string>, run: GitRunner }): Promise<Map<string, string>> {
   const excluded = new Map<string, string>()
-  if (git.root === undefined || git.root === '') return excluded
+  if (git.mode !== 'git' || git.root === '') return excluded
   const repoRoot = resolve(git.root)
   const relById = new Map<string, string>()
   for (const source of candidates.keys()) {
@@ -268,13 +267,14 @@ export async function collectArtifactStage({
     taskId: task.id, title: task.title, attempt: task.attempts ?? 0, key, cwd,
     createdAt: Date.now(), mode: git.mode, git, interrupted,
     protection: task.access === 'full' ? 'unprotected-full-access' : 'private-store',
-    complete: !interrupted && git.mode !== 'unknown' && (git.mode !== 'git' || git.checked === true), coverage: coverage.available ? 'host-captured' : 'explicit-only',
+    // complete 先占位，等文件落盘后由 stageComplete 一次判定（见下）。
+    complete: false, coverage: coverage.available ? 'host-captured' : 'explicit-only',
     omitted: coverage.auto.omitted, documentsOmitted: artifactsOmitted, eventSeq: coverage.required ?? null,
     missingSummarySeqs: coverage.missingSummarySeqs, files: [], artifacts: [], path: manifestPath,
   }
-  if ((git.mode !== 'git' && !coverage.available) || coverage.auto.omitted > 0 || artifactsOmitted > 0) stage.complete = false
   await materializeFiles({ stage, auto: coverage.auto, changedFiles, git, cwd, root, task, temp, finalDir, run })
   materializeDocuments({ stage, artifacts, cwd, root, task, id })
+  stage.complete = stageComplete({ interrupted, git, coverage, artifactsOmitted, files: stage.files })
   publishStage({ temp, finalDir, stage })
   return register(stage)
 }
@@ -287,10 +287,27 @@ interface StageCoverage {
   available: boolean
 }
 
-const sessionIdOf = (session: unknown): string | undefined =>
-  session !== null && typeof session === 'object' && 'id' in session && typeof (session as { id?: unknown }).id === 'string'
-    ? (session as { id: string }).id
-    : undefined
+/** 落成状态：这三种表示「没有失败证据」，其余（unstable / missing-or-deleted / rejected）都算不完整。 */
+const SAVED_STATUSES: ReadonlySet<StageFileStatus> = new Set(['saved', 'git-reference', 'unknown'])
+
+/**
+ * 阶段是否完整（唯一判定点）：探测可信 + 覆盖率完整 + 每个文件都落成。
+ * 不完整时禁止据此清理来源目录，所以这里只读事实、由同一条表达式给出结论。
+ */
+const stageComplete = ({ interrupted, git, coverage, artifactsOmitted, files }: {
+  interrupted: boolean
+  git: GitState
+  coverage: StageCoverage
+  artifactsOmitted: number
+  files: readonly { status: StageFileStatus }[]
+}): boolean =>
+  !interrupted
+  && git.mode !== 'unknown'
+  && (git.mode !== 'git' || git.checked === true)
+  && !(git.mode !== 'git' && !coverage.available)
+  && coverage.auto.omitted === 0
+  && artifactsOmitted === 0
+  && files.every(file => SAVED_STATUSES.has(file.status))
 
 /** 覆盖率与摘要：同一批事件只取一次；summary 按 seq 记忆化，自动收集与缺口判定共用。 */
 function stageCoverage({ session, workspaceChanges, fallbackCwd, eventSeq }: { session: unknown, workspaceChanges: WorkspaceChangesService | undefined, fallbackCwd: string, eventSeq: unknown }): StageCoverage {
@@ -300,7 +317,7 @@ function stageCoverage({ session, workspaceChanges, fallbackCwd, eventSeq }: { s
     if (!summaries.has(seq)) {
       let value: unknown
       try {
-        value = workspaceChanges?.summary?.(sessionIdOf(session), seq)
+        value = workspaceChanges?.summary?.(idOf(session), seq)
       } catch {
         value = undefined
       }
@@ -360,11 +377,9 @@ async function materializeFiles({ stage, auto, changedFiles, git, cwd, root, tas
       record.status = copyOrdinaryFile(cwd, source, target, root)
       record.path = join(finalDir, relative(temp, target))
       if (record.status === 'saved') stage.artifacts.push({ path: record.path, label: basename(source), exists: true })
-      else stage.complete = false
     } catch (error) {
       record.status = errorCodeOf(error) === 'ENOENT' ? 'missing-or-deleted' : 'rejected'
       record.reason = errorReasonOf(error)
-      stage.complete = false
     }
   }
 }
@@ -391,7 +406,6 @@ function materializeDocuments({ stage, artifacts, cwd, root, task, id }: { stage
       stage.artifacts.push({ ...record, path: dest, exists: true })
     } catch (error) {
       stage.files.push({ source, origin: 'document', status: 'rejected', reason: errorReasonOf(error), path: null })
-      stage.complete = false
     }
   }
 }

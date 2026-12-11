@@ -3,8 +3,9 @@
 // 平台在每回合 stopping 时追加一条 `workspace/changes` 事件，摘要服务
 // `workspaceChanges.summary(sessionId, seq)` 只对仍然存活的会话可读。这里不猜
 // 文件名：遍历子会话自己的事件，逐条取摘要，按绝对路径去重合并。
-import { statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
+import { idOf, pathOf } from '../../../kernel/src/util.ts'
 import { sessionEventsOf, type SessionEvent } from '../../../kernel/src/session-events.ts'
 
 /** 产物库单任务上限（与 ledger.MAX_TASK_ARTIFACTS 对齐；本模块不反向依赖 ledger）。 */
@@ -60,15 +61,6 @@ export interface CollectArtifactsOptions {
   summaryFor?: (seq: number) => unknown
 }
 
-const existsAt = (path: string): boolean => {
-  try {
-    const stats = statSync(path)
-    return stats.isFile() || stats.isDirectory()
-  } catch {
-    return false
-  }
-}
-
 const fileOf = (file: unknown): WorkspaceFileSummary =>
   file !== null && typeof file === 'object' ? file as WorkspaceFileSummary : {}
 
@@ -100,20 +92,17 @@ export function changedEventsOf(session: unknown): ChangedEvent[] {
  */
 export function collectWorkspaceArtifacts({ session, workspaceChanges, fallbackCwd, max = MAX_AUTO_ARTIFACTS, events, summaryFor }: CollectArtifactsOptions = {}): CollectArtifactsResult {
   const empty: CollectArtifactsResult = { artifacts: [], turns: 0, omitted: 0 }
-  const sessionId = session !== null && typeof session === 'object' && 'id' in session
-    ? (session as { id?: unknown }).id
-    : undefined
+  const sessionId = idOf(session)
   // 注入 `summaryFor` 时由调用方负责「可读性」判定；否则保持原判据（服务缺席/会话不存在都返回空）。
   if (typeof summaryFor !== 'function' && (workspaceChanges === null || workspaceChanges === undefined || typeof workspaceChanges.summary !== 'function')) return empty
-  if (sessionId === undefined || sessionId === null) return empty
-  const service = workspaceChanges
+  if (sessionId === undefined) return empty
   const source = Array.isArray(events) ? events as ChangedEvent[] : changedEventsOf(session)
   const readSummary: (seq: number) => unknown = typeof summaryFor === 'function'
     ? summaryFor
+    // 上面的闸门已保证服务与 summary 都在；闭包里仍用可选调用兜住读取期的能力变化。
     : seq => {
-        if (service === null || service === undefined || typeof service.summary !== 'function') return undefined
         try {
-          return service.summary(String(sessionId), seq)
+          return workspaceChanges?.summary?.(sessionId, seq)
         } catch {
           return undefined
         }
@@ -135,7 +124,7 @@ export function collectWorkspaceArtifacts({ session, workspaceChanges, fallbackC
       if (isAbsolute(raw)) absolute = raw
       else if (typeof cwd === 'string' && cwd !== '') absolute = resolve(cwd, raw)
       else continue
-      byPath.set(absolute, { path: absolute, label: labelOf(file), exists: existsAt(absolute) })
+      byPath.set(absolute, { path: absolute, label: labelOf(file), exists: existsSync(absolute) })
     }
   }
   const all = [...byPath.values()]
@@ -147,20 +136,14 @@ export function collectWorkspaceArtifacts({ session, workspaceChanges, fallbackC
   }
 }
 
-/** 读出元素上的 `path` 字符串（非对象/非字符串一律视为没有）。 */
-const pathOf = (item: unknown): unknown =>
-  item !== null && typeof item === 'object' && 'path' in item ? (item as { path?: unknown }).path : undefined
-
 /** 只把当前产物里没有的路径追加进去（保留显式产物的标签，不覆盖）。 */
 export function appendMissingArtifacts(current: unknown, incoming: unknown): unknown[] {
-  const existing = new Set<string>()
-  for (const item of Array.isArray(current) ? current : []) {
-    const path = pathOf(item)
-    if (typeof path === 'string' && path !== '') existing.add(path)
-  }
+  const existing = new Set(
+    (Array.isArray(current) ? current : []).flatMap(item => pathOf(item) ?? []),
+  )
   return (Array.isArray(incoming) ? incoming : [])
     .filter(item => {
       const path = pathOf(item)
-      return typeof path === 'string' && path !== '' && !existing.has(path)
+      return path !== null && !existing.has(path)
     })
 }
