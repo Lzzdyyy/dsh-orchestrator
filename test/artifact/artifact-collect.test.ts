@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { collectWorkspaceArtifacts, appendMissingArtifacts, changedEventsOf } from '../../packages/runtime/src/artifact/collect.ts'
+import { collectWorkspaceArtifacts, changedEventsOf } from '../../packages/runtime/src/artifact/collect.ts'
 import { tempDir } from '../helpers.ts'
 
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }
@@ -68,9 +68,6 @@ test('collectWorkspaceArtifacts：超过上限截断并报告 omitted；cwd 缺�
   assert.equal(absolute.artifacts[0].path, absolutePath)
 })
 
-test('changedEventsOf 兼容 events 数组；appendMissingArtifacts 不覆盖已有路径', () => {
+test('changedEventsOf 兼容 events 数组', () => {
   assert.equal(changedEventsOf({ events: [changeEvent(1), changeEvent(2)] }).length, 2)
-  assert.deepEqual(appendMissingArtifacts([{ path: 'a', label: '显式' }], [
-    { path: 'a', label: '自动' }, { path: 'b', label: '自动' },
-  ]), [{ path: 'b', label: '自动' }])
 })

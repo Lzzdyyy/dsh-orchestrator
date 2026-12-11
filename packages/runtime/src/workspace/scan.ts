@@ -1,25 +1,20 @@
 // Registered-workspace read-only index: worker scan, task_report persists to settings; no user memory writes.
 // When the git child process cannot start (spawnError EPERM/EACCES/ENOENT, e.g. a restricted shell),
 // fall back to plain fs reads of .git metadata instead of silently marking every entry unavailable.
-// Status semantics and persistence logic are otherwise unchanged.
 import { statSync, readFileSync, existsSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { runGit } from '../worktree.ts'
 import { z } from 'zod'
+import { runGit } from '../worktree.ts'
 import { getSetting, setSetting, type Task } from '../ledger.ts'
 import { parseJsonValue, recordOf } from '../../../kernel/src/util.ts'
 
 const WORKSPACE_INDEX_KEY = 'workspace_repo_index'
 export const INDEX_TITLE = '工作区与仓库索引'
 
-/** 一条已登记工作区（scan 输入）。 */
-export interface WorkspaceLike {
-  id?: string
-  title?: string
-  path: string
-  [key: string]: unknown
-}
+/** 一条已登记工作区（scan 输入）：路径必填，其余字段原样带出。 */
+const workspaceSchema = z.looseObject({ id: z.string().optional(), title: z.string().optional(), path: z.string() })
+export type WorkspaceLike = z.input<typeof workspaceSchema>
 
 /** 一条索引快照条目（scan 输出，逐字段可追溯）。 */
 export interface WorkspaceIndexEntry {
@@ -48,25 +43,20 @@ interface GitRunResult {
   ok: boolean
   stdout: string
   stderr: string
-  exitCode: number | null
   spawnError: string | null
-  killed: boolean
 }
 
-type GitRunner = (args: string[], options?: { cwd?: string; signal?: AbortSignal; timeout?: number }) => Promise<GitRunResult>
+type GitRunner = (args: string[], options?: { cwd?: string }) => Promise<GitRunResult>
 
 /** 扫描时回填的 git 字段名。 */
 type WorkspaceField = 'branch' | 'head' | 'origin' | 'commonDir'
 
-/** 纯 fs 兜底读出的工作区事实。 */
-interface FsFacts {
-  status: string
-  repoRoot?: string
-  branch?: string | null
-  head?: string | null
-  origin?: string | null
-  commonDir?: string
-}
+const PROBES: ReadonlyArray<readonly [WorkspaceField, string[]]> = [
+  ['branch', ['branch', '--show-current']],
+  ['head', ['rev-parse', '--verify', 'HEAD']],
+  ['origin', ['config', '--get', 'remote.origin.url']],
+  ['commonDir', ['rev-parse', '--path-format=absolute', '--git-common-dir']],
+]
 
 export const workspaceIndexSavedKey = (taskId: string): string => `workspace_index_saved:${taskId}`
 
@@ -84,10 +74,13 @@ export function redactRemote(value: unknown): string {
 }
 
 export function registeredWorkspaces(service?: { list?: () => unknown }): Array<{ id: string; title: string; path: string }> {
-  const list = service?.list?.()
-  if (!Array.isArray(list)) throw new Error('workspaceRegistry.list 不可用，请稍后重试')
-  return list.filter(item => typeof item?.id === 'string' && typeof item?.path === 'string' && isAbsolute(item.path))
-    .map((item: { id: string; title?: unknown; path: string }) => ({ id: item.id, title: typeof item.title === 'string' ? item.title : '', path: item.path }))
+  const list = z.array(z.unknown(), { error: 'workspaceRegistry.list 不可用，请稍后重试' }).safeParse(service?.list?.())
+  if (!list.success) throw new Error(list.error.issues[0]?.message ?? 'workspaceRegistry.list 不可用，请稍后重试')
+  const itemSchema = z.looseObject({ id: z.string(), title: z.unknown().optional(), path: z.string().refine(isAbsolute) })
+  return list.data.flatMap((item) => {
+    const parsed = itemSchema.safeParse(item)
+    return parsed.success ? [{ id: parsed.data.id, title: typeof parsed.data.title === 'string' ? parsed.data.title : '', path: parsed.data.path }] : []
+  })
 }
 
 // ---------- FS_FALLBACK_PATCH_v1 起始 ----------
@@ -96,20 +89,13 @@ const fsIsDir = (p: string): boolean => { try { return statSync(p).isDirectory()
 const fsRead = (p: string): string | null => { try { return readFileSync(p, 'utf8') } catch { return null } }
 
 /** 找到最近的 `.git`（目录或 worktree 的 gitdir 指针文件）。 */
-interface GitDir {
-  gitdir: string
-  worktree: boolean
-}
-
-function gitDirOf(dir: string): GitDir | null {
+function gitDirOf(dir: string): { gitdir: string, worktree: boolean } | null {
   let cur = resolve(dir)
   for (;;) {
     const dotgit = resolve(cur, '.git')
     if (existsSync(dotgit)) {
       if (fsIsDir(dotgit)) return { gitdir: dotgit, worktree: false }
-      const m = fsTrim(fsRead(dotgit) ?? '').match(/^gitdir:\s*(.+)$/m)
-      // 正则含 (.+)，匹配成功时第一捕获组必然存在。
-      const tail = m?.[1]
+      const tail = fsTrim(fsRead(dotgit) ?? '').match(/^gitdir:\s*(.+)$/m)?.[1]
       if (tail !== undefined) return { gitdir: resolve(cur, tail), worktree: true }
     }
     const parent = resolve(cur, '..')
@@ -118,49 +104,40 @@ function gitDirOf(dir: string): GitDir | null {
   }
 }
 
-// 严格：.git 内必须有 HEAD 与 config，排除 C:\.git 空目录伪影。
-function isRealRepo(gitdir: string): boolean {
-  return existsSync(resolve(gitdir, 'HEAD')) && existsSync(resolve(gitdir, 'config'))
-}
+/** 严格：.git 内必须有 HEAD 与 config，排除 C:\.git 空目录伪影。 */
+const isRealRepo = (gitdir: string): boolean => existsSync(resolve(gitdir, 'HEAD')) && existsSync(resolve(gitdir, 'config'))
 
 function headOf(gitdir: string): { branch?: string; headSha?: string | null } {
   const head = fsTrim(fsRead(resolve(gitdir, 'HEAD')) ?? '')
   if (head === '') return {}
-  if (head.startsWith('ref:')) {
-    const ref = fsTrim(head.slice(4))
-    const branch = ref.replace(/^refs\/heads\//, '')
-    let sha = fsTrim(fsRead(resolve(gitdir, ...ref.split('/'))) ?? '')
-    if (sha === '') {
-      const packed = fsTrim(fsRead(resolve(gitdir, 'packed-refs')) ?? '')
-      const line = packed.split(/\r?\n/).find(l => l && !l.startsWith('#') && !l.startsWith('^') && l.endsWith(` ${ref}`))
-      sha = line ? (line.split(' ')[0] ?? '') : ''
-    }
-    return { branch, headSha: sha || null }
+  if (!head.startsWith('ref:')) return { branch: 'HEAD', headSha: head.slice(0, 40) }
+  const ref = fsTrim(head.slice(4))
+  let sha = fsTrim(fsRead(resolve(gitdir, ...ref.split('/'))) ?? '')
+  if (sha === '') {
+    const line = fsTrim(fsRead(resolve(gitdir, 'packed-refs')) ?? '').split(/\r?\n/)
+      .find(l => l && !l.startsWith('#') && !l.startsWith('^') && l.endsWith(` ${ref}`))
+    sha = line ? (line.split(' ')[0] ?? '') : ''
   }
-  return { branch: 'HEAD', headSha: head.slice(0, 40) }
+  return { branch: ref.replace(/^refs\/heads\//, ''), headSha: sha || null }
 }
 
 function originOf(gitdir: string): string | null {
-  const config = fsRead(resolve(gitdir, 'config')) ?? ''
   let inOrigin = false
-  for (const line of config.split(/\r?\n/)) {
+  for (const line of (fsRead(resolve(gitdir, 'config')) ?? '').split(/\r?\n/)) {
     const t = line.trim()
     if (/^\[remote\s+["'][^"']+["']\]$/.test(t)) { inOrigin = /["']origin["']/.test(t); continue }
     if (/^\[/.test(t)) { inOrigin = false; continue }
-    if (inOrigin) { const m = t.match(/^url\s*=\s*(.+)$/); if (m) return redactRemote(m[1]) }
+    const url = inOrigin ? t.match(/^url\s*=\s*(.+)$/) : null
+    if (url) return redactRemote(url[1])
   }
   return null
 }
 
-function commonDirOf(gitdir: string): string {
-  const cd = fsTrim(fsRead(resolve(gitdir, 'commondir')) ?? '')
-  return cd === '' ? gitdir : resolve(gitdir, cd)
-}
-
 /** 纯 fs 读一个工作区；返回与 git 路径同形的字段集，status 只可能是 git/not_git/unavailable。 */
-function fromFs(workspace: WorkspaceLike): FsFacts {
+function fromFs(workspace: WorkspaceLike): Record<string, unknown> {
   const found = gitDirOf(workspace.path)
   if (!found || !isRealRepo(found.gitdir)) return { status: 'not_git' }
+  const commonDir = fsTrim(fsRead(resolve(found.gitdir, 'commondir')) ?? '')
   const { branch, headSha } = headOf(found.gitdir)
   return {
     status: 'git',
@@ -168,21 +145,23 @@ function fromFs(workspace: WorkspaceLike): FsFacts {
     branch: branch ?? null,
     head: headSha,
     origin: originOf(found.gitdir),
-    commonDir: commonDirOf(found.gitdir),
+    commonDir: commonDir === '' ? found.gitdir : resolve(found.gitdir, commonDir),
   }
 }
 
 /** 判定是否是「子进程根本起不来」的 spawn 错误（沙箱 EPERM / 缺 git 等）。 */
-function isSpawnBlocked(result: GitRunResult): boolean {
-  const code = result?.spawnError
-  return code === 'EPERM' || code === 'EACCES' || code === 'ENOENT'
-}
+const isSpawnBlocked = (result: GitRunResult): boolean =>
+  result.spawnError === 'EPERM' || result.spawnError === 'EACCES' || result.spawnError === 'ENOENT'
 // ---------- FS_FALLBACK_PATCH_v1 结束 ----------
 
-export async function scanWorkspaces(
-  workspaces: WorkspaceLike[],
-  { git = runGit, isDirectory = (path: string) => statSync(path).isDirectory() }: { git?: GitRunner; isDirectory?: (path: string) => boolean } = {},
-): Promise<{ entries: WorkspaceIndexEntry[] }> {
+/** `scanWorkspaces` 的可注入依赖（缺省由 schema 给）。 */
+const scanOptionsSchema = z.object({
+  git: z.custom<GitRunner>().default(() => runGit),
+  isDirectory: z.custom<(path: string) => boolean>().default(() => (path: string) => statSync(path).isDirectory()),
+})
+
+export async function scanWorkspaces(workspaces: WorkspaceLike[], options: z.input<typeof scanOptionsSchema> = {}): Promise<{ entries: WorkspaceIndexEntry[] }> {
+  const { git, isDirectory } = scanOptionsSchema.parse(options)
   const entries: WorkspaceIndexEntry[] = []
   for (const workspace of workspaces) {
     const entry: WorkspaceIndexEntry = { ...workspace, sampledAt: new Date().toISOString(), status: 'unavailable' }
@@ -192,24 +171,15 @@ export async function scanWorkspaces(
       const root = await git(['rev-parse', '--show-toplevel'], { cwd: workspace.path })
       if (!root.ok) {
         // FS_FALLBACK_PATCH_v1：子进程被沙箱拒绝时改走纯 fs，不再静默 unavailable。
-        if (isSpawnBlocked(root)) {
-          Object.assign(entry, fromFs(workspace))
-          continue
-        }
-        entry.status = /not a git repository/i.test(root.stderr ?? '') ? 'not_git' : 'unavailable'
+        if (isSpawnBlocked(root)) Object.assign(entry, fromFs(workspace))
+        else entry.status = /not a git repository/i.test(root.stderr ?? '') ? 'not_git' : 'unavailable'
         continue
       }
       entry.status = 'git'
       entry.repoRoot = root.stdout.trim()
       // FS_FALLBACK_PATCH_v1：后续四查若 spawn 被拒，整体改用 fs 重算，避免半截数据。
       let blocked = false
-      const probes: Array<[WorkspaceField, string[]]> = [
-        ['branch', ['branch', '--show-current']],
-        ['head', ['rev-parse', '--verify', 'HEAD']],
-        ['origin', ['config', '--get', 'remote.origin.url']],
-        ['commonDir', ['rev-parse', '--path-format=absolute', '--git-common-dir']],
-      ]
-      for (const [field, args] of probes) {
+      for (const [field, args] of PROBES) {
         const result = await git(args, { cwd: workspace.path })
         if (isSpawnBlocked(result)) { blocked = true; break }
         entry[field] = result.ok ? (field === 'origin' ? redactRemote(result.stdout) : result.stdout.trim()) : null
@@ -227,49 +197,51 @@ const workspaceIndexShape = z.object({
   entries: z.array(z.object({ path: z.string(), sampledAt: z.string(), status: z.string() }).loose()),
 }).loose()
 
-function parseWorkspaceIndex(raw: string): WorkspaceIndexSnapshot | null {
+export function loadWorkspaceIndex(db: DatabaseSync): WorkspaceIndexSnapshot | null {
+  const raw = getSetting(db, WORKSPACE_INDEX_KEY)
+  if (raw === undefined || raw === '') return null
   const parsed = workspaceIndexShape.safeParse(parseJsonValue(raw))
   return parsed.success ? parsed.data : null
 }
 
-/** `saveWorkspaceIndex` 的入参 JSON（条目形状由随后逐项覆盖校验继续收紧）。 */
-function parseWorkspaceIndexPayload(value: string): { entries?: unknown } {
-  const parsed = recordOf(parseJsonValue(value))
-  if (parsed === undefined) throw new Error('workspace_index 必须是合法 JSON')
-  return parsed
-}
-
-export function loadWorkspaceIndex(db: DatabaseSync): WorkspaceIndexSnapshot | null {
-  const raw = getSetting(db, WORKSPACE_INDEX_KEY)
-  return raw === undefined || raw === '' ? null : parseWorkspaceIndex(raw)
-}
+/** 回报载荷：JSON 对象、entries 是数组（issue 文案就是既有拒绝文案）。 */
+const payloadSchema = z.unknown()
+  .refine(value => typeof value === 'string' && value.length <= 500_000, { error: 'workspace_index 必须是至多 500000 字的 JSON' })
+  .refine(value => recordOf(parseJsonValue(value)) !== undefined, { error: 'workspace_index 必须是合法 JSON' })
+  .transform(value => z.array(z.unknown()).safeParse(recordOf(parseJsonValue(value))?.entries).data)
+const reportedEntrySchema = z.looseObject({
+  id: z.unknown().optional(),
+  path: z.unknown().optional(),
+  status: z.enum(['git', 'not_git', 'unavailable'], { error: '索引状态不合法' }),
+  sampledAt: z.unknown().refine(value => Number.isFinite(Date.parse(String(value))), { error: '索引缺少采样时间' }).transform(value => String(value)),
+  repoRoot: z.string().refine(isAbsolute, { error: '仓库根必须为绝对路径' }).optional(),
+  branch: z.unknown().optional(),
+  head: z.unknown().optional(),
+  origin: z.unknown().optional(),
+  commonDir: z.unknown().optional(),
+})
+const expectedWorkspaceSchema = z.array(z.looseObject({ id: z.string().optional(), title: z.string().optional(), path: z.string() }))
 
 export function saveWorkspaceIndex(db: DatabaseSync, task: Task, value: unknown): WorkspaceIndexSnapshot {
-  const expected = task.brief?.workspaceIndexEntries
-  if (!task.read_only || !Array.isArray(expected)) throw new Error('只有只读工作区索引任务可回报索引')
-  if (typeof value !== 'string' || value.length > 500_000) throw new Error('workspace_index 必须是至多 500000 字的 JSON')
-  const parsed = parseWorkspaceIndexPayload(value)
-  if (!Array.isArray(parsed?.entries) || parsed.entries.length !== expected.length) throw new Error('索引必须逐项覆盖创建时工作区名单')
-  const entries: WorkspaceIndexEntry[] = expected.map((workspace: { id?: string; title?: string; path: string }) => {
-    const matches = parsed.entries as Array<{ id?: unknown; path?: unknown } | null | undefined>
-    const exact = matches.filter(entry => entry?.id === workspace.id && entry?.path === workspace.path)
+  const expected = expectedWorkspaceSchema.safeParse(task.brief?.workspaceIndexEntries)
+  if (!task.read_only || !expected.success) throw new Error('只有只读工作区索引任务可回报索引')
+  const payload = payloadSchema.safeParse(value)
+  if (!payload.success) throw new Error(payload.error.issues[0]?.message ?? 'workspace_index 必须是合法 JSON')
+  if (payload.data === undefined || payload.data.length !== expected.data.length) throw new Error('索引必须逐项覆盖创建时工作区名单')
+  const entries: WorkspaceIndexEntry[] = expected.data.map((workspace) => {
+    const exact = (payload.data ?? []).filter(entry => recordOf(entry)?.id === workspace.id && recordOf(entry)?.path === workspace.path)
     if (exact.length !== 1) throw new Error('索引工作区不匹配或重复')
-    const result = exact[0] as {
-      status?: unknown; sampledAt?: unknown; repoRoot?: unknown
-      branch?: unknown; head?: unknown; origin?: unknown; commonDir?: unknown
+    const reported = reportedEntrySchema.safeParse(exact[0])
+    if (!reported.success) throw new Error(reported.error.issues[0]?.message ?? '索引状态不合法')
+    const entry: WorkspaceIndexEntry = { ...workspace, sampledAt: reported.data.sampledAt, status: reported.data.status }
+    if (reported.data.status !== 'git') return entry
+    if (reported.data.repoRoot === undefined) throw new Error('仓库根必须为绝对路径')
+    entry.repoRoot = reported.data.repoRoot
+    for (const field of ['branch', 'head', 'origin', 'commonDir'] as const) {
+      const v = reported.data[field]
+      entry[field] = typeof v === 'string' ? v.slice(0, 4096) : null
     }
-    if (!['git', 'not_git', 'unavailable'].includes(String(result.status))) throw new Error('索引状态不合法')
-    if (!Number.isFinite(Date.parse(String(result.sampledAt)))) throw new Error('索引缺少采样时间')
-    const entry: WorkspaceIndexEntry = { ...workspace, sampledAt: String(result.sampledAt), status: String(result.status) }
-    if (result.status === 'git') {
-      if (typeof result.repoRoot !== 'string' || !isAbsolute(result.repoRoot)) throw new Error('仓库根必须为绝对路径')
-      entry.repoRoot = result.repoRoot
-      for (const field of ['branch', 'head', 'origin', 'commonDir']) {
-        const v = result[field as keyof typeof result]
-        entry[field] = typeof v === 'string' ? v.slice(0, 4096) : null
-      }
-      entry.origin = entry.origin === null ? null : redactRemote(entry.origin)
-    }
+    entry.origin = entry.origin === null ? null : redactRemote(entry.origin)
     return entry
   })
   const snapshot: WorkspaceIndexSnapshot = { recordedAt: new Date().toISOString(), sourceTaskId: task.id, entries }

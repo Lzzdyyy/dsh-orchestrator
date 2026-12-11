@@ -14,6 +14,7 @@
 // reports/plans/ 目录是用户直接看的地方，任务名比任何编号都好读；编号/token 只用于调用工具。
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { z } from 'zod'
 // 计划文案单源（P1-C）：落盘后的「下一步」与 task_detail / 工具回执用同一句。
 import { planSavedNextStep } from '../../kernel/src/copy.ts'
 import { messageFieldOf, recordOf, text } from '../../kernel/src/util.ts'
@@ -50,18 +51,10 @@ const CONTROL_CHARS = /[\u0000-\u0008\u000A-\u001F\u007F\u2028\u2029]/g
 const ILLEGAL_CHARS = /[\\/:*?"<>|]/g
 
 /** 计划文档的一条任务快照（外部对象按 unknown 收窄）。 */
-export interface PlanDocumentTask {
-  title?: unknown
-  goal?: unknown
-  ref?: unknown
-  plan_path?: unknown
-  id?: unknown
-}
+export interface PlanDocumentTask { title?: unknown, goal?: unknown, ref?: unknown, plan_path?: unknown, id?: unknown }
 
 /** `planDocPath` 的结果。 */
-export type PlanDocPathResult =
-  | { ok: true, path: string, dir: string, name: string }
-  | { ok: false, error: string }
+export type PlanDocPathResult = { ok: true, path: string, dir: string, name: string } | { ok: false, error: string }
 
 /** `writePlanDocument` 的结果。 */
 export type WritePlanDocumentResult =
@@ -72,76 +65,59 @@ export type WritePlanDocumentResult =
 const taskOf = (task: unknown): PlanDocumentTask => recordOf(task) ?? {}
 
 /**
- * 文件名安全化流水线（§7.1，11 步）：NFC → trim → 删控制符 → 非法字符换 `-` → 空白换 `-` →
+ * 文件名安全化流水线（§7.1）：NFC → trim → 删控制符 → 非法字符换 `-` → 空白换 `-` →
  * 折叠/去首尾 `-_.` → 去前导 `.` → 空名兜底 → 保留名前缀 → 截断 stem ≤ 60 → 补 `.md`。
  *
  * 纯函数（不碰文件系统）：**只看标题，不看目录里有什么**——重名去重是 `planFileName` 的事。
  *
- * @param {string} title 任务标题
- * @returns {string} 形如 `任务名.md`
+ * @param title 任务标题
+ * @returns 形如 `任务名.md`
  */
 export function sanitizePlanStem(title: unknown): string {
-  let text = typeof title === 'string' ? title : ''
-  // 1. Unicode NFC + 首尾 trim（组合字符与全角空格在跨平台文件名里最容易出岔子）。
-  text = text.normalize('NFC').trim()
-  // 2. 删控制字符（换行/制表/行分隔符）：文件名里不能有，砸成 `-` 会把标题读断，直接删。
-  text = text.replace(CONTROL_CHARS, '')
-  // 3. ASCII 非法集 → `-`（`..\..\etc\x` 这一步就变成 `..-..-etc-x`，逃逸闸是第二道）。
-  text = text.replace(ILLEGAL_CHARS, '-')
-  // 4. 空白（半角/全角空格 U+3000/Tab）→ `-`。
-  text = text.replace(/[\s\u3000]+/g, '-')
-  // 5. 连续 `-` 折叠；首尾 `-`、`_`、`.`、空格去掉。
-  text = text.replace(/-{2,}/g, '-').replace(/^[-_.\s]+/, '').replace(/[-_.\s]+$/, '')
-  // 6. 前导 `.` 去掉（`normalize` 之后可能又出现，如 `.-A`）。
-  text = text.replace(/^\.+/, '')
-  // 7. 清洗后为空 / 只剩符号 → 兜底名（不拒绝落盘：文件名失败而丢掉计划的代价更大）。
-  if (text === '' || /^-+$/.test(text)) text = PLAN_FALLBACK_NAME
-  // 8. Windows 保留名加前缀（`CON`/`con.md`/`NUL`… 直接写会失败）。
-  if (RESERVED_NAME.test(text)) text = `任务-${text}`
-  // 9. 截断 stem（不留在代理对中间：`slice` 后若末尾是孤立高代理就再退一位）。
-  if (text.length > PLAN_STEM_MAX) {
-    text = text.slice(0, PLAN_STEM_MAX)
-    if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1)
-    text = text.replace(/[-_.\s]+$/, '')
+  let stem = (typeof title === 'string' ? title : '')
+    .normalize('NFC').trim() // 组合字符与全角空格在跨平台文件名里最容易出岔子
+    .replace(CONTROL_CHARS, '') // 换行等控制符直接删：砸成 `-` 会把标题读断
+    .replace(ILLEGAL_CHARS, '-') // `..\..\etc\x` 这一步就变成 `..-..-etc-x`
+    .replace(/[\s\u3000]+/g, '-') // \u534a\u89d2/\u5168\u89d2\u7a7a\u683c/Tab
+    .replace(/-{2,}/g, '-').replace(/^[-_.\s]+/, '').replace(/[-_.\s]+$/, '')
+    .replace(/^\.+/, '') // `normalize` 之后可能又出现，如 `.-A`
+  // 清洗后为空 / 只剩符号 → 兜底名（不拒绝落盘：文件名失败而丢掉计划的代价更大）；Windows 保留名加前缀。
+  if (stem === '' || /^-+$/.test(stem)) stem = PLAN_FALLBACK_NAME
+  if (RESERVED_NAME.test(stem)) stem = `任务-${stem}`
+  if (stem.length > PLAN_STEM_MAX) {
+    // 不留在代理对中间：`slice` 后若末尾是孤立高代理就再退一位；截断露出的尾部符号再去掉。
+    stem = stem.slice(0, PLAN_STEM_MAX)
+    if (/[\uD800-\uDBFF]$/.test(stem)) stem = stem.slice(0, -1)
+    stem = stem.replace(/[-_.\s]+$/, '')
   }
-  if (text === '') text = PLAN_FALLBACK_NAME
-  // 10. 补扩展名：标题自己以 `.md` 结尾时不重复拼（`con.md` 只能是 `任务-con.md`，不是 `…\\-con.md.md`）。
-  text = text.replace(/\.md$/i, '')
-  if (text === '') text = PLAN_FALLBACK_NAME
-  return `${text}${PLAN_EXT}`
+  stem = stem.replace(/\.md$/i, '')
+  return `${stem === '' ? PLAN_FALLBACK_NAME : stem}${PLAN_EXT}`
 }
 
 /**
  * 生成计划文档文件名（安全化 + 重名去重），大小写不敏感。
  *
- * @param {string} title 任务标题
- * @param {{taken?: Iterable<string>, maxSuffix?: number}} [options]
+ * @param title 任务标题
+ * @param options
  *   taken = 已被占用的文件名（**小写**即可，调用方负责把「磁盘上的文件」与「别的任务的 plan_path」
  *   都并进来）；maxSuffix 超限后回落 `未命名任务-<n>.md`。
- * @returns {string}
  */
 export function planFileName(title: unknown, { taken = [], maxSuffix = PLAN_SUFFIX_MAX }: { taken?: Iterable<unknown>, maxSuffix?: number } = {}): string {
   const first = sanitizePlanStem(title)
   const used = new Set<string>()
-  for (const name of taken) {
-    if (typeof name === 'string' && name !== '') used.add(name.toLowerCase())
-  }
+  for (const name of taken) if (typeof name === 'string' && name !== '') used.add(name.toLowerCase())
   if (!used.has(first.toLowerCase())) return first
   const limit = Number.isFinite(maxSuffix) && maxSuffix > 0 ? Math.floor(maxSuffix) : PLAN_SUFFIX_MAX
-  const stem = first.slice(0, -PLAN_EXT.length)
-  for (let n = 2; n <= limit; n += 1) {
-    const candidate = `${stem}-${n}${PLAN_EXT}`
-    if (!used.has(candidate.toLowerCase())) return candidate
+  const free = (base: string): string | undefined => {
+    for (let n = 2; n <= limit; n += 1) {
+      const candidate = `${base}-${n}${PLAN_EXT}`
+      if (!used.has(candidate.toLowerCase())) return candidate
+    }
+    return undefined
   }
   // 极端情况：同名任务超过上限。回落兜底名继续找空位，仍找不到就用时间戳后缀（永不与已有文件同名）。
-  const fallback = PLAN_FALLBACK_NAME
-  for (let n = 2; n <= limit; n += 1) {
-    const candidate = `${fallback}-${n}${PLAN_EXT}`
-    if (!used.has(candidate.toLowerCase())) return candidate
-  }
-  return `${fallback}-${Date.now()}${PLAN_EXT}`
+  return free(first.slice(0, -PLAN_EXT.length)) ?? free(PLAN_FALLBACK_NAME) ?? `${PLAN_FALLBACK_NAME}-${Date.now()}${PLAN_EXT}`
 }
-
 
 /** 逃逸判定用的相对路径检查：空、以 `..` 开头、绝对路径、跨目录，全算逃逸。 */
 export function escapesDir(dir: string, path: string): boolean {
@@ -152,24 +128,23 @@ export function escapesDir(dir: string, path: string): boolean {
   return rel.includes(sep) || rel.includes('/')
 }
 
-/** 文件名是否可用于拼路径：非空、无分隔符、无控制符、不是 `.`/`..`、不是绝对路径。 */
-export function isSafePlanFileName(name: unknown): boolean {
-  const value = text(name)
-  if (value === '' || value === '.' || value === '..') return false
-  if (value !== basename(value)) return false
-  if (/[\\/:*?"<>|\u0000-\u001F\u007F]/.test(value)) return false
-  return value.endsWith(PLAN_EXT)
-}
+const NAME_ILLEGAL = [String.fromCharCode(92), '/', ':', '*', '?', '"', '<', '>', '|']
+
+/** 文件名是否可用于拼路径（schema 真源）：非空、无分隔符/控制符、不是 `.`/`..`、以 `.md` 结尾。 */
+const planFileNameSchema = z.unknown().transform(text).refine(value => value !== '' && value !== '.' && value !== '..'
+  && value === basename(value) && value.endsWith(PLAN_EXT)
+  && ![...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)
+  && !NAME_ILLEGAL.some(char => value.includes(char)), { error: '计划文档文件名不合法' })
+
+export const isSafePlanFileName = (name: unknown): boolean => planFileNameSchema.safeParse(name).success
 
 /**
  * 推导计划文档的绝对路径：`<主会话工作区>/reports/plans/<任务名>.md`。
  *
- * 没有 `path` 参数可传：调用方只能给文件名（由 `planFileName` 生成），路径由插件算。三道闸：
+ * 没有 `path` 参数可传：调用方只能给文件名（由 `planFileName` 生成），路径由插件算。两道闸：
  * 1. 文件名白名单（`isSafePlanFileName`：不含 `/`、`\`、控制符，不是 `.`/`..`）；
  * 2. 路径预算：绝对路径 > 240 字符时继续截断 stem（不加省略号，保留 `-n` 后缀与扩展名）；
- * 3. `relative()` 包含性校验（防主会话目录本身是符号链接/相对路径/带 `..` 时的意外逃逸）。
- *
- * @returns {{ok: true, path: string, dir: string, name: string} | {ok: false, error: string}}
+ * 最后 `escapesDir` 确认结果就是 `plans/` 的直接子文件（目录由常量 `PLAN_SUBDIR` 拼出，不会跑出主会话工作区）。
  */
 export function planDocPath(mainDir: unknown, fileName: unknown): PlanDocPathResult {
   const root = text(mainDir)
@@ -179,16 +154,9 @@ export function planDocPath(mainDir: unknown, fileName: unknown): PlanDocPathRes
   if (!isSafePlanFileName(name)) {
     return { ok: false, error: `计划文档文件名不合法（不能含路径分隔符/控制符）：${name}` }
   }
-  const base = resolve(root)
-  const dir = resolve(base, PLAN_SUBDIR)
-  // 目录本身必须是主会话工作区的子目录。
-  const relDir = relative(base, dir)
-  if (isAbsolute(relDir) || relDir === '..' || relDir.startsWith(`..${sep}`)) {
-    return { ok: false, error: `计划路径逃逸被拒绝：${dir}` }
-  }
+  const dir = resolve(root, PLAN_SUBDIR)
   const path = resolve(dir, fitFileName(dir, name))
-  if (escapesDir(dir, path)) return { ok: false, error: `计划路径逃逸被拒绝：${path}` }
-  return { ok: true, path, dir, name: basename(path) }
+  return escapesDir(dir, path) ? { ok: false, error: `计划路径逃逸被拒绝：${path}` } : { ok: true, path, dir, name: basename(path) }
 }
 
 /**
@@ -217,36 +185,48 @@ function fitFileName(dir: string, name: string, limit = PLAN_PATH_MAX): string {
  * 两路都要看：磁盘上有可能是历史 `t-xxxx.md` 或用户手工放的文件（不能覆盖），台账上有可能是
  * 文件还没写出来但路径已被认领（并发/重试）。两者都按**大小写不敏感**比较（Windows 语义）。
  */
+const planRowSchema = z.looseObject({ id: z.unknown(), plan_path: z.unknown() })
+
 async function takenPlanNames(db: unknown, dir: string, ownTaskId: unknown): Promise<Set<string>> {
   const taken = new Set<string>()
   try {
     for (const name of await readdir(dir)) taken.add(String(name).toLowerCase())
   } catch { /* 目录还不存在：没有磁盘占用 */ }
-  if (db !== null && db !== undefined && typeof db === 'object' && 'prepare' in db && typeof (db as { prepare?: unknown }).prepare === 'function') {
-    try {
-      const query = (db as { prepare: (sql: string) => { all?: () => unknown } }).prepare('SELECT id, plan_path FROM tasks WHERE plan_path IS NOT NULL')
-      const rows = typeof query.all === 'function' ? query.all() : undefined
-      for (const row of Array.isArray(rows) ? rows : []) {
-        const item = row !== null && typeof row === 'object' ? row as { id?: unknown, plan_path?: unknown } : {}
-        // 自己的路径不算占用：那是「二次落盘覆写原文件」的正常路径。
-        if (String(item.id) === String(ownTaskId)) continue
-        taken.add(basename(String(item.plan_path)).toLowerCase())
-      }
-    } catch { /* 老库没有 plan_path 列（未迁移）：只按磁盘判重 */ }
-  }
+  const prepare = recordOf(db)?.prepare
+  if (typeof prepare !== 'function') return taken
+  try {
+    const query = prepare.call(db, 'SELECT id, plan_path FROM tasks WHERE plan_path IS NOT NULL')
+    const all = recordOf(query)?.all
+    const rows = typeof all === 'function' ? all.call(query) : undefined
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const item = planRowSchema.safeParse(row)
+      if (!item.success) continue
+      // 自己的路径不算占用：那是「二次落盘覆写原文件」的正常路径。
+      if (String(item.data.id) === String(ownTaskId)) continue
+      taken.add(basename(String(item.data.plan_path)).toLowerCase())
+    }
+  } catch { /* 老库没有 plan_path 列（未迁移）：只按磁盘判重 */ }
   return taken
 }
 
+const renderPlanSchema = z.object({
+  task: z.unknown().optional(),
+  content: z.unknown().optional(),
+  savedAt: z.number().finite().optional().catch(undefined),
+})
+
 /** 文档头：让用户单独打开这个 md 也知道「这是哪个任务的计划、什么时候落的」。 */
-export function renderPlanDocument({ task = {}, content = '', savedAt = Date.now() }: { task?: PlanDocumentTask, content?: unknown, savedAt?: number } = {}): string {
-  const title = text(task.title) || PLAN_FALLBACK_NAME
-  const goal = text(task.goal).split('\n')[0]
-  const when = new Date(Number.isFinite(savedAt) ? savedAt : Date.now()).toISOString()
+export function renderPlanDocument(options: z.input<typeof renderPlanSchema> = {}): string {
+  const { task, content, savedAt } = renderPlanSchema.parse(options)
+  const view = recordOf(task) ?? {}
+  const title = text(view.title) || PLAN_FALLBACK_NAME
+  const goal = text(view.goal).split('\n')[0]
+  const when = new Date(savedAt ?? Date.now()).toISOString()
   const lines = [
     `# 计划：${title}`,
     '',
     // 用户面口径：标题行只写任务名；引用写 tk-（不写台账内部编号，见版本 B《ID 出口网关》）。
-    `- 任务引用：${text(task.ref) || '（未生成）'}`,
+    `- 任务引用：${text(view.ref) || '（未生成）'}`,
   ]
   if (goal !== '') lines.push(`- 目标：${goal}`)
   lines.push(`- 落盘时间：${when}`, '', '---', '')
@@ -267,16 +247,18 @@ export function renderPlanDocument({ task = {}, content = '', savedAt = Date.now
  * @returns {{ok: true, path: string, chars: number, bytes: number, reused: boolean}
  *   | {ok: false, error: string, path?: string}}
  */
-/** `writePlanDocument` 的入参。 */
-export interface WritePlanDocumentOptions {
-  db?: unknown
-  mainDir?: unknown
-  task?: PlanDocumentTask
-  content?: unknown
-  savedAt?: number
-}
+/** `writePlanDocument` 的入参（可选参数缺省由 schema 给）。 */
+const writePlanSchema = z.object({
+  db: z.unknown().optional(),
+  mainDir: z.unknown().optional(),
+  task: z.unknown().optional(),
+  content: z.unknown().optional(),
+  savedAt: z.number().finite().optional().catch(undefined),
+})
+export type WritePlanDocumentOptions = z.input<typeof writePlanSchema>
 
-export async function writePlanDocument({ db, mainDir, task, content = '', savedAt = Date.now() }: WritePlanDocumentOptions = {}): Promise<WritePlanDocumentResult> {
+export async function writePlanDocument(options: WritePlanDocumentOptions = {}): Promise<WritePlanDocumentResult> {
+  const { db, mainDir, task, content, savedAt } = writePlanSchema.parse(options)
   const root = text(mainDir)
   if (root === '') return { ok: false, error: '没有主会话工作区可用（主会话目录为空）' }
   const dir = resolve(root, PLAN_SUBDIR)

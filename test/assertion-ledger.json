@@ -720,6 +720,16 @@
       },
       "replacements": [],
       "reason": "chain 运行时校验已删，非字符串 chain 不再拒绝；sandbox/gate/role/group 的同类边界拒绝仍由本用例断言。"
+    },
+    {
+      "removed": {
+        "file": "test/artifact/artifact-collect.test.ts",
+        "line": 73,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "appendMissingArtifacts 无生产消费者，随重写删除；该能力的行为断言一并删除，保留的 changedEventsOf 断言仍在同用例内。"
     }
   ]
 }
