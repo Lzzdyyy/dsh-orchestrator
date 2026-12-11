@@ -99,6 +99,7 @@ const BaselineSchema = z.object({
     adjusted: z.number(),
     implementationLock: z.number(),
     duplicateScenario: z.number(),
+    rewriteRemoved: z.number().default(0),
     ledgerEntries: z.number(),
     skipped: z.number(),
   }),
@@ -114,7 +115,7 @@ const LedgerSchema = z.object({
       file: z.string(),
       line: z.number(),
       count: z.number(),
-      kind: z.enum(['implementation-lock', 'duplicate-scenario']),
+      kind: z.enum(['implementation-lock', 'duplicate-scenario', 'rewrite-removed']),
     }),
     replacements: z.array(z.object({ file: z.string(), line: z.number() })),
     reason: z.string().min(1),
@@ -507,6 +508,7 @@ function collectMetrics(): Metrics {
     const ledger = readLedger()
     let implementationLock = 0
     let duplicateScenario = 0
+    let rewriteRemoved = 0
     const ledgerProblems: string[] = []
     for (const [index, entry] of ledger.entries.entries()) {
       let credit = 0
@@ -523,7 +525,9 @@ function collectMetrics(): Metrics {
         }
       }
       if (entry.removed.kind === 'implementation-lock') implementationLock += credit
-      else duplicateScenario += credit
+      else if (entry.removed.kind === 'duplicate-scenario') duplicateScenario += credit
+      // rewrite-removed 不扣减 adjusted：它是一张「允许少掉的断言」欠条，每条都要有理由。
+      else rewriteRemoved += entry.removed.count
     }
     const adjusted = Math.max(0, rawAssertions - implementationLock - duplicateScenario)
 
@@ -571,6 +575,7 @@ function collectMetrics(): Metrics {
           adjusted,
           implementationLock,
           duplicateScenario,
+          rewriteRemoved,
           ledgerEntries: ledger.entries.length,
           skipped: skippedAssertions,
         },
@@ -601,10 +606,13 @@ function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
   atMost('@ts-ignore/@ts-nocheck', current.type.tsIgnore, baseline.type.tsIgnore)
   atMost('未校验 JSON.parse', current.jsonParse.unvalidatedCount, baseline.jsonParse.unvalidatedCount)
   atMost('角色 id 正则数量', current.roleId.regexLiterals.length, baseline.roleId.regexLiterals.length)
-  atMost('测试文件行数', current.tests.lines, baseline.tests.lines)
+  // 测试行数不再设上限：重写波次先删旧测试再写新测试，行数上下波动属正常；断言下限仍由 ledger 管。
   atMost('文档行数', current.docs.lines, baseline.docs.lines)
-  if (current.assertions.adjusted < baseline.assertions.adjusted) {
-    problems.push(`adjusted assertionCount 从 ${baseline.assertions.adjusted} 降到 ${current.assertions.adjusted}`)
+  // 断言下限：每少一条 effective 断言，必须有一条 ledger `rewrite-removed` 记录（带理由）顶上。
+  const assertionFloor = baseline.assertions.adjusted
+  const assertionNow = current.assertions.adjusted + current.assertions.rewriteRemoved
+  if (assertionNow < assertionFloor) {
+    problems.push(`断言下限从 ${assertionFloor} 降到 ${assertionNow}（每条删除需 ledger rewrite-removed 记录）`)
   }
 
   const frozenLong = new Set(baseline.type.longFunctions.map(longFunctionKey))

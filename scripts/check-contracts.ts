@@ -7,6 +7,10 @@
 // 工具名/错误码/事件/配置键/技能名集合变化、handoff wire 字段顺序变化。
 // 允许：内部导出目标路径迁移（只要键还在且目标存在），`files` 增量（但必备资产不能少）。
 //
+// 可修订面：工具名/错误码/事件/配置键/技能名/handoff wire/必备资产/cordis 挂载。修订这些面时在
+// `test/architecture/contract-migrations.json` 登记一条 {label, reason}，门禁放行并打印该记录；
+// 其余面（包名、入口、exports、plugin/presetTools 形状、资产存在性）不可登记豁免。
+//
 // 用法：
 //   node scripts/check-contracts.ts            # 与基线比较（pretest，build:server 之后）
 //   node scripts/check-contracts.ts --update   # 冻结/更新基线
@@ -25,6 +29,54 @@ import { createTools } from '../packages/surfaces/src/tools.ts'
 import { ROOT, isMainModule } from './lib.ts'
 
 const BASELINE_PATH = join(ROOT, 'test/architecture/contract-baseline.json')
+const MIGRATIONS_PATH = join(ROOT, 'test/architecture/contract-migrations.json')
+
+/** 可登记修订的契约面（问题文本以 `label ` 开头）。 */
+const WAIVABLE_LABELS = [
+  '工具名', '错误码', '事件名', '配置键', 'handoff 字段顺序', 'handoff contract version',
+  'acceptedBy 取值', '随包技能名', 'files 必备资产', 'cordis 插件名', 'cordis id', 'cordis 工具挂载',
+] as const
+
+const MigrationsSchema = z.object({
+  version: z.literal(1),
+  entries: z.array(z.object({ label: z.string(), reason: z.string().min(8) })),
+})
+export type ContractMigration = z.infer<typeof MigrationsSchema>['entries'][number]
+
+/** 校验修订记录；标签不在可修订面内直接报错（不能靠登记豁免包名/入口/导出）。 */
+export function parseContractMigrations(raw: unknown): ContractMigration[] {
+  const parsed = MigrationsSchema.parse(raw)
+  const unknown = parsed.entries.filter(entry => !(WAIVABLE_LABELS as readonly string[]).includes(entry.label))
+  if (unknown.length > 0) {
+    throw new Error(`contract-migrations 含不可修订的契约面：${unknown.map(entry => entry.label).join('、')}`)
+  }
+  return parsed.entries
+}
+
+/** 读取已登记的契约修订。 */
+export function loadContractMigrations(): ContractMigration[] {
+  if (!existsSync(MIGRATIONS_PATH)) return []
+  return parseContractMigrations(JSON.parse(readFileSync(MIGRATIONS_PATH, 'utf8')))
+}
+
+/** 把比较结果拆成「仍报错」与「已登记修订」。 */
+export function partitionWaived(
+  problems: readonly string[],
+  migrations: readonly ContractMigration[],
+): { problems: string[]; waived: Array<{ label: string; reason: string; problem: string }> } {
+  const byLabel = new Map(migrations.map(entry => [entry.label, entry.reason]))
+  const waived: Array<{ label: string; reason: string; problem: string }> = []
+  const rest: string[] = []
+  for (const problem of problems) {
+    const label = [...byLabel.keys()].find(name => problem.startsWith(`${name} `))
+    if (label === undefined) {
+      rest.push(problem)
+      continue
+    }
+    waived.push({ label, reason: byLabel.get(label) ?? '', problem })
+  }
+  return { problems: rest, waived }
+}
 
 const ExportTargets = z.object({
   keys: z.array(z.string()),
@@ -381,7 +433,9 @@ function main(): void {
     return
   }
   const baseline = ContractBaselineSchema.parse(JSON.parse(readFileSync(BASELINE_PATH, 'utf8')))
-  const problems = [...compareContracts(baseline, current), ...targetProblems]
+  const { problems: compared, waived } = partitionWaived(compareContracts(baseline, current), loadContractMigrations())
+  for (const entry of waived) console.log(`check-contracts: 已登记修订 ${entry.label}（${entry.reason}）`)
+  const problems = [...compared, ...targetProblems]
   if (problems.length > 0) {
     console.error(`check-contracts: ${problems.length} 项契约变化：`)
     for (const problem of problems) console.error(`  - ${problem}`)

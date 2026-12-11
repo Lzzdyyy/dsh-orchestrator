@@ -5,7 +5,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ROOT } from '../../scripts/lib.ts'
-import { ContractBaselineSchema, collectContract, compareContracts } from '../../scripts/check-contracts.ts'
+import {
+  ContractBaselineSchema, collectContract, compareContracts, loadContractMigrations, parseContractMigrations,
+  partitionWaived,
+} from '../../scripts/check-contracts.ts'
 import type { ContractBaseline } from '../../scripts/check-contracts.ts'
 
 const baseline = ContractBaselineSchema.parse(
@@ -13,8 +16,9 @@ const baseline = ContractBaselineSchema.parse(
 )
 const current = collectContract()
 
-test('当前契约与基线一致', () => {
-  assert.deepEqual(compareContracts(baseline, current), [])
+test('当前契约与基线一致（已登记修订除外）', () => {
+  const { problems } = partitionWaived(compareContracts(baseline, current), loadContractMigrations())
+  assert.deepEqual(problems, [])
 })
 
 test('篡改契约会被逐项检出', () => {
@@ -36,4 +40,24 @@ test('篡改契约会被逐项检出', () => {
     const problems = compareContracts(baseline, broken)
     for (const fragment of fragments) assert.ok(problems.some(problem => problem.includes(fragment)), `${label}：${fragment}`)
   }
+})
+
+test('登记修订只豁免对应契约面，不可修订面不能登记', () => {
+  const broken: ContractBaseline = {
+    ...current,
+    tools: {
+      ...current.tools,
+      names: current.tools.names.filter(name => name !== 'task_create'),
+      errorCodes: current.tools.errorCodes.slice(1),
+    },
+  }
+  const { problems, waived } = partitionWaived(compareContracts(baseline, broken), [
+    { label: '工具名', reason: '重写工具注册表：task_create 并入 task_message' },
+  ])
+  assert.deepEqual(waived.map(entry => entry.label), ['工具名'])
+  assert.ok(problems.some(problem => problem.includes('错误码')))
+  assert.throws(() => parseContractMigrations({
+    version: 1,
+    entries: [{ label: 'package.name', reason: '想靠登记豁免改包名' }],
+  }), /不可修订/)
 })
