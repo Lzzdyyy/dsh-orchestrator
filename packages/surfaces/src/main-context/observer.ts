@@ -1,19 +1,140 @@
 // 观测 + 提醒面：`createContextObserver`（唯一提醒出口，**不代压、不自动切换**）。
 import type { DatabaseSync } from 'node:sqlite'
-import { getSetting, setSetting } from '../../../runtime/src/ledger.ts'
-import { errorText, millisOf, pct } from './coerce.ts'
+import { deleteSetting, getSetting, setSetting } from '../../../runtime/src/ledger.ts'
+import { statusesWith } from '../../../kernel/src/status-facts.ts'
 import {
-  ALERT_OPTION_CONTINUE, ALERT_OPTION_CREATE, ALERT_OPTION_LATER, CONTEXT_PRESSURE_THRESHOLD_DEFAULT,
-  CONTEXT_PRESSURE_THRESHOLD_MAX, CONTEXT_PRESSURE_THRESHOLD_MIN, decideAlert, readAlertState, writeAlertState,
-} from './alert.ts'
-import {
-  defaultStatFile, probeCompaction, readCompactionStats, readContextPressure, readLogSize,
+  defaultStatFile, errorText, millisOf, parseObject, pct, probeCompaction, readCompactionStats, readContextPressure, readLogSize,
 } from './facts.ts'
 import type {
   AgentPresetsLike, CompactionProbe, CompactionStats, ContextLog, ContextPressureResult, PersistenceLike,
   SessionLike, SessionQueryLike, StatFile, TokenMeter,
 } from './facts.ts'
-import type { AlertDecision, AlertState } from './alert.ts'
+
+// ── 压力提醒：阈值常量 + 去重状态读写 + 判定（`decideAlert` 是纯函数） ───────────
+
+/** 压力提醒的去重状态（只存这一条事实，不存判定结论）。 */
+export const MAIN_CONTEXT_ALERT_KEY = 'main_context_alert'
+
+/** 提醒阈值默认值 / 区间（与 src/config-fields.js 的字段规格同源，由单测守）。 */
+export const CONTEXT_PRESSURE_THRESHOLD_DEFAULT = 0.4
+export const CONTEXT_PRESSURE_THRESHOLD_MIN = 0.1
+export const CONTEXT_PRESSURE_THRESHOLD_MAX = 0.95
+
+/** band 步长与滞回：0.4 → 0.5 → 0.6 各问一次；回落到 阈值−0.05 才重新武装。 */
+const ALERT_BAND_STEP = 0.1
+const ALERT_HYSTERESIS = 0.05
+
+/**
+ * 「有任务在跑就不要换主会话」的状态集合（t-a79e12d8）：`active` 能力去掉 `delivered`
+ *（已交付待确认，子会话已结束，没有回报会再投回主会话）。
+ */
+export const DEFERRED_TASK_STATUSES = Object.freeze(
+  statusesWith('active').filter(status => status !== 'delivered'),
+)
+
+/** 问题卡三个选项（label 就是答案值，改文案时同步 src/copy.ts 与文档）。 */
+export const ALERT_OPTION_CREATE = '新建协调者会话'
+export const ALERT_OPTION_CONTINUE = '继续当前会话'
+export const ALERT_OPTION_LATER = '稍后再说'
+
+/** 提醒去重状态（settings `main_context_alert` 的一行）。 */
+export interface AlertState {
+  at: number | null
+  ratio: number | null
+  band: number | null
+  state: string
+}
+
+/** 提醒判定结果。`action`：ask 弹卡 / defer 有任务在跑先不问 / clear 压力回落后清状态 / skip 不动。 */
+export interface AlertDecision {
+  action: 'ask' | 'defer' | 'clear' | 'skip'
+  reason: string
+  band: number | null
+  threshold: number
+  at?: number
+  taskIds?: string[]
+}
+
+/** 读提醒去重状态（缺键/坏值一律 null，按「没提过」处理）。 */
+export function readAlertState(db: DatabaseSync): AlertState | null {
+  const record = parseObject(getSetting(db, MAIN_CONTEXT_ALERT_KEY))
+  if (record === null) return null
+  return {
+    at: millisOf(record.at),
+    ratio: typeof record.ratio === 'number' && Number.isFinite(record.ratio) ? record.ratio : null,
+    band: typeof record.band === 'number' && Number.isFinite(record.band) ? record.band : null,
+    state: typeof record.state === 'string' ? record.state : 'asked',
+  }
+}
+
+/** 写提醒状态；传 null 删除（压力回落/已处理时清）。 */
+function writeAlertState(db: DatabaseSync, value: { at?: unknown; ratio?: unknown; band?: unknown; state?: unknown } | null | undefined): AlertState | null {
+  if (value === null || value === undefined) {
+    deleteSetting(db, MAIN_CONTEXT_ALERT_KEY)
+    return null
+  }
+  const record: AlertState = {
+    at: typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : Date.now(),
+    ratio: typeof value.ratio === 'number' && Number.isFinite(value.ratio) ? value.ratio : null,
+    band: typeof value.band === 'number' && Number.isFinite(value.band) ? value.band : null,
+    state: typeof value.state === 'string' ? value.state : 'asked',
+  }
+  setSetting(db, MAIN_CONTEXT_ALERT_KEY, JSON.stringify(record))
+  return record
+}
+
+/** 该行是不是「还在跑」的任务（字符串 id 也认）。 */
+const isDeferredTask = (task: unknown): boolean => {
+  if (task === null || task === undefined || typeof task !== 'object') return false
+  const status = (task as { status?: unknown }).status
+  return DEFERRED_TASK_STATUSES.some(deferred => deferred === status)
+}
+
+/**
+ * 判定这次要不要弹问题卡（纯函数）。
+ *
+ * - 压力未知 / 低于阈值 → 不弹；低于 `阈值 − 滞回` 且此前有 alert → 清 alert（重新武装）；
+ * - 同一 band 只问一次；`declined`（继续当前会话）在本 band 内不再问，下一 band 会再问；
+ * - `snoozed`（稍后再说）在本段压力内不再问，直到压力回落后重新武装；
+ * - `failed`（代建/切指针失败）把 band 降到上一档记录，下一次打开允许重试；
+ * - **有非终态任务 → `defer`**（t-a79e12d8）：本该 `ask` 时若还有 `DEFERRED_TASK_STATUSES` 的任务，
+ *   返回 `{action:'defer', reason:'tasks-active', taskIds}`，调用方只记审计、不写 settings。
+ */
+export function decideAlert({
+  ratio, threshold, previous, now, activeTasks,
+}: {
+  ratio?: unknown
+  threshold?: unknown
+  previous?: AlertState | null
+  now?: unknown
+  activeTasks?: Array<unknown> | null
+} = {}): AlertDecision {
+  const limit = typeof threshold === 'number' && Number.isFinite(threshold) ? threshold : CONTEXT_PRESSURE_THRESHOLD_DEFAULT
+  const at = typeof now === 'number' && Number.isFinite(now) ? now : Date.now()
+  const busy = (Array.isArray(activeTasks) ? activeTasks : [])
+    .filter(task => typeof task === 'string' ? task !== '' : isDeferredTask(task))
+    .map(task => (typeof task === 'string' ? task : (task as { id?: unknown }).id))
+    .filter((id): id is string => typeof id === 'string' && id !== '')
+  // 所有「问」的出口都先过这道闸：有在跑的任务就改成延后（不占 band、不写 asked）。
+  const ask = (reason: string, band: number): AlertDecision => (busy.length > 0
+    ? { action: 'defer', reason: 'tasks-active', band, threshold: limit, at, taskIds: busy }
+    : { action: 'ask', reason, band, threshold: limit, at })
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) {
+    return { action: 'skip', reason: 'pressure-unknown', band: null, threshold: limit }
+  }
+  if (ratio < limit - ALERT_HYSTERESIS) {
+    return previous === null || previous === undefined
+      ? { action: 'skip', reason: 'below-threshold', band: null, threshold: limit }
+      : { action: 'clear', reason: 'pressure-dropped', band: null, threshold: limit }
+  }
+  if (ratio < limit) return { action: 'skip', reason: 'below-threshold', band: null, threshold: limit }
+  const band = Math.floor(ratio / ALERT_BAND_STEP)
+  if (previous === null || previous === undefined) return ask('raised', band)
+  if (previous.state === 'snoozed') return { action: 'skip', reason: 'snoozed', band, threshold: limit }
+  if (previous.band === null || band > previous.band) return ask('next-band', band)
+  return { action: 'skip', reason: 'already-asked', band, threshold: limit }
+}
+
 
 /** 日志软阈值（MiB）：超过它给一次「该换新会话了」的提示（提示过就记标记，不重复弹）。 */
 const MAIN_LOG_HINT_MIB = 16
@@ -485,6 +606,3 @@ export function createContextObserver({
 
   return { observe, observeAndRemind, remind, snapshot, pressure, probe: probeCompaction, clearAlert }
 }
-
-/** 提醒状态再导出（装配方只用类型时不必深入 alert）。 */
-export type { AlertState }

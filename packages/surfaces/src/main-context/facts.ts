@@ -1,6 +1,32 @@
 // 观测事实（全部**只读**，失败一律降级为「未知」而不抛）：压力 / 日志体积 / 压缩次数 / 压缩能力探测。
 import { stat } from 'node:fs/promises'
-import { errorText } from './coerce.ts'
+import { errorMessage } from '../../../kernel/src/util.ts'
+
+/** 错误转可读文本（**不带 code 前缀**：这里的 degraded / warn 文案按原样给用户看）。 */
+export const errorText = (error: unknown): string => errorMessage(error)
+
+/** 时间戳归一：数字 / 数字串 → 毫秒；其余一律 null。 */
+export const millisOf = (value: unknown): number | null => {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (typeof value !== 'string' || value.trim() === '') return null
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric : null
+}
+
+/** 比例转百分比整数（文案用）；非数字 → null。 */
+export const pct = (value: unknown): number | null =>
+  (typeof value === 'number' && Number.isFinite(value) ? Math.round(value * 100) : null)
+
+/** settings 里的 JSON 串解析成对象；坏值 / 非对象一律 null（按「没写过」处理）。 */
+export const parseObject = (value: unknown): Record<string, unknown> | null => {
+  if (typeof value !== 'string' || value.trim() === '') return null
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return parsed !== null && typeof parsed === 'object' ? parsed as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
 
 const MIB = 1024 * 1024
 
