@@ -17,7 +17,7 @@ import { idOf, isObject, messageFieldOf, parseJsonValue, recordOf } from '../../
 /** git 探测的三种模式。 */
 export type GitMode = 'git' | 'non-git' | 'unknown'
 
-/** `inspectGit` 的结果（判别联合：非 git 分支只有 mode/unarchived，不再用可选字段兜底）。 */
+/** `inspectGit` 的结果（判别联合：git 支才有 root/head/branch/checked；非 git 支 changes 恒为空）。 */
 export type GitState =
   | {
       mode: 'git'
@@ -29,7 +29,7 @@ export type GitState =
       changes: string[]
       ignoreProbe?: 'failed'
     }
-  | { mode: 'non-git' | 'unknown'; unarchived: true }
+  | { mode: 'non-git' | 'unknown'; unarchived: true; changes: readonly string[] }
 
 /** 清单里一条文件记录的落盘状态（生产值只有这几个，见 materializeFiles / materializeDocuments）。 */
 export type StageFileStatus =
@@ -108,7 +108,13 @@ const artifactLikeOf = (artifact: unknown): Record<string, unknown> =>
 
 export async function inspectGit(cwd: string, run: GitRunner = runGit): Promise<GitState> {
   const repo = await run(['rev-parse', '--show-toplevel'], { cwd })
-  if (!repo.ok) return { mode: !repo.spawnError && /not a git repository/i.test(repo.stderr ?? '') ? 'non-git' : 'unknown', unarchived: true }
+  if (!repo.ok) {
+    return {
+      mode: !repo.spawnError && /not a git repository/i.test(repo.stderr ?? '') ? 'non-git' : 'unknown',
+      unarchived: true,
+      changes: [],
+    }
+  }
   const root = repo.stdout.trim()
   // 三个探测互不依赖（都不读对方输出），并发不改变结果；`--show-toplevel` 仍是前置（决定 mode）。
   const [head, branch, status] = await Promise.all([
