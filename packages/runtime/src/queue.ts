@@ -151,7 +151,10 @@ export function createQueue({
   const judge = (taskId: string, directory: string | undefined): WriteDomainVerdict | undefined => {
     if (typeof writableRootJudge !== 'function') return undefined
     try {
-      return VerdictSchema.parse(writableRootJudge({ taskId, directory }))
+      const raw = writableRootJudge({ taskId, directory })
+      // 声明口径（writableRootJudge? → Verdict | undefined）：null/undefined = 不判，直接放行。
+      // 只有对象才交给 schema 归一，避免 `.catch({})` 把「没判」误读成「拒绝」。
+      return raw == null ? undefined : VerdictSchema.parse(raw)
     } catch (error) {
       log('task.spawn.write-judge-failed', { taskId, detail: { error: errorMessage(error) } })
       return undefined

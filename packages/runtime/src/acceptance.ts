@@ -126,8 +126,8 @@ const CheckSchema = z.object({
 
 /** 一条检查的执行结果（台账行；`ok` 只在真正跑过时给）。 */
 const CheckResultSchema = z.object({
-  name: z.string().nullish().catch(null),
-  command: z.string().nullish().catch(null),
+  name: z.string().catch(''),
+  command: z.string().catch(''),
   argv: z.array(z.string()).catch([]),
   exitCode: z.number().nullish().catch(null),
   signal: z.string().nullish().catch(null),
@@ -197,13 +197,13 @@ export interface RunOneOptions {
 const RunChecksSchema = z.object({
   checks: z.array(CheckSchema).catch([]),
   cwd: z.string().trim().optional().catch(undefined),
-  spawnImpl: z.custom<typeof spawnProcess>(isFunction).optional(),
-  now: z.custom<() => number>(isFunction).optional(),
+  spawnImpl: z.custom<typeof spawnProcess>(isFunction).optional().catch(undefined),
+  now: z.custom<() => number>(isFunction).optional().catch(undefined),
   killGraceMs: z.number().catch(KILL_GRACE_MS),
   maxOutputBytes: z.number().catch(MAX_OUTPUT_BYTES),
   platform: z.string().catch(process.platform),
   env: z.record(z.string(), z.string().optional()).default(process.env).catch(process.env),
-  isFile: z.custom<(path: string) => boolean>(isFunction).optional(),
+  isFile: z.custom<(path: string) => boolean>(isFunction).optional().catch(undefined),
 })
 
 export type RunChecksOptions = z.infer<typeof RunChecksSchema>
@@ -297,7 +297,7 @@ export function specOf(checks: unknown): CheckSpec[] {
 export function executionDirOf(task: AcceptanceTaskLike | null | undefined): string {
   const parsed = AcceptanceTaskSchema.safeParse(task)
   if (!parsed.success) return ''
-  return parsed.data.worktree_path ?? parsed.data.target_dir ?? ''
+  return parsed.data.worktree_path || parsed.data.target_dir || ''
 }
 
 // 只留尾部：输出可能很大（构建日志），全存会把台账撑爆。
@@ -565,7 +565,7 @@ export function acceptanceCountText(result: unknown): string {
   const record = readRecord(result)
   if (record === undefined || record.total === 0) return '验收：未配置可执行检查'
   const suffix = record.skipped > 0 ? `（跳过 ${record.skipped} 条）` : ''
-  const failedNames = failedOf(record).map(item => item.name ?? '?')
+  const failedNames = failedOf(record).map(item => item.name || '?')
   if (record.ok) return `验收：${record.passed}/${record.total} 通过${suffix}`
   return `验收：${record.passed}/${record.total} 通过（未通过 ${failedNames.length === 0 ? '?' : failedNames.join('、')}）${suffix}`
 }

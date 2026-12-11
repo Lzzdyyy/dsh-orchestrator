@@ -739,7 +739,7 @@
         "kind": "rewrite-removed"
       },
       "replacements": [],
-      "reason": "chain 运行时校验已删（chain:auto 自 2026-12-05 起不改变行为，非法值不再拒绝）；参数面只留工具 schema 枚举，由契约快照锁定。"
+      "reason": "chain 运行时校验的用例按授权删除；重写后 normalizeTaskCreate 仍原位拒绝非法值（chain-invalid，只接受 'auto'），行为保留但无可指向的同义断言。"
     },
     {
       "removed": {
@@ -749,7 +749,7 @@
         "kind": "rewrite-removed"
       },
       "replacements": [],
-      "reason": "chain 运行时校验已删，非字符串 chain 不再拒绝；sandbox/gate/role/group 的同类边界拒绝仍由本用例断言。"
+      "reason": "chain 运行时校验用例删除；chain 非法值（含非字符串）仍被 TASK_CREATE_ATOMS 的形状校验拒绝；sandbox/gate/role/group 的同类边界拒绝仍由本用例断言。"
     },
     {
       "removed": {

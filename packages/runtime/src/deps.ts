@@ -22,8 +22,9 @@ const DependsInput = z.array(
 )
 /** 归一后的台账 id 清单：上限按**去重后**计，与旧口径一致。 */
 const DependsIds = z.array(z.string()).max(MAX_DEPENDS, { error: `dependsOn 最多 ${MAX_DEPENDS} 个任务` })
-/** 台账 `depends_on` 列（历史行可能留数字）：坏数据当空，统一成字符串 id。 */
-const DependsOnRead = z.array(z.union([z.string(), z.number()])).catch([]).transform(ids => ids.map(id => String(id)))
+/** 台账 `depends_on` 列（历史行可能留数字）：坏元素单独丢弃（不整列作废），统一成字符串 id。 */
+const DependsOnRead = z.array(z.unknown()).catch([]).transform(items =>
+  items.flatMap(id => (typeof id === 'string' || typeof id === 'number' ? [String(id)] : [])))
 /** 依赖判定只读任务行的这一列（台账 Task 与测试夹具都满足）。 */
 const DependsTask = z.object({ depends_on: z.unknown().optional() })
 /** 前置任务摘要块只读产物路径。 */

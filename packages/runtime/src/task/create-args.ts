@@ -11,11 +11,11 @@
 //     group → checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）；
 //     顺序一变，用户看到的第一条错误就变了，而契约测试抓不到。
 //   - 只读、只记日志：不写台账、不 await（目录推断/依赖校验/Team 板只读校验由调用方注入）。
-//   - `chain:'auto'` 历史兼容开关已删除：它在 2026-12-05 起就不改变行为，传不传结果一样（schema 里保留该键
-//     只为工具面契约，归一与 brief 都不再读它）。
+//   - `chain:'auto'` 历史兼容开关：2026-12-05 起不改变行为；形状非法值仍在原位置明确拒绝，合法值不进 brief/日志/回执。
 import { z } from 'zod'
 import { normalizeChecks, type Check } from '../acceptance.ts'
 import { validateBrief, validateTargetDir } from '../brief.ts'
+import { CHAIN_AUTO } from '../delivered.ts'
 import { CHAIN_AUTO_TOOL_DESC, TASK_CHAIN_TOOL_DESC } from '../../../kernel/src/copy.ts'
 import type { RoleRow } from '../builtin-roles.ts'
 import { findRole, rolesOf } from '../roles.ts'
@@ -68,6 +68,11 @@ const TASK_CREATE_ATOMS = z.object({
     .refine(value => Number.isInteger(value) && value >= 0 && value <= GOAL_ROUNDS_MAX, { error: GOAL_ROUNDS_ERROR })
     .nullish()
     .transform(value => value ?? 0),
+  // 兼容参数：合法值（'' / 'auto'）不进 draft/brief/日志/回执，非法值在原位置明确拒绝。
+  chain: z.preprocess(
+    (value: unknown) => (typeof value === 'string' ? value.trim() : String(value ?? '').trim()),
+    z.enum(['', CHAIN_AUTO]),
+  ),
   group: z.preprocess(trimOrEmpty, z.string().min(1, { error: 'group 不能为空' })),
   teamTaskId: z.preprocess(trimOrEmpty, z.string()),
   target: z.preprocess(trimOrEmpty, z.string()),
@@ -336,6 +341,12 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
   if (goalRounds > 0 && planFirst) {
     return reject('goal-rounds-plan-conflict', '计划闸门（gate:"plan"）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
       + '先用 gate:"plan" 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。')
+  }
+  // chain 只作兼容保留——传不传行为完全一样，所以只做形状校验（其余值明确拒绝），不进 brief/日志/回执。
+  const chainParsed = TASK_CREATE_ATOMS.shape.chain.safeParse(args.chain)
+  if (!chainParsed.success) {
+    return reject('chain-invalid', `chain 只接受 "${CHAIN_AUTO}"（兼容保留：传与不传行为完全一样——交付时若仍有下游在等就自动确认完成）；`
+      + `收到的是 ${JSON.stringify(args.chain)}。`, { value: args.chain ?? null })
   }
   log('task.create.requested', { agentId, detail: { title: args.title, goal: args.goal, readOnly, planFirst, access: fullAccess ? 'full' : null, goalRounds, callId } })
   const errors = validateBrief(args)
