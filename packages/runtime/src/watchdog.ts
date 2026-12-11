@@ -17,6 +17,7 @@ import { listTasks, type Task } from './ledger.ts'
 import { statusesWith, type TaskStatus } from '../../kernel/src/status-facts.ts'
 import { noticeIdentity } from './notify.ts'
 import { asArray, errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
+import { isThenable } from './shared.ts'
 
 // 只看 running（`watchdog` 能力）：waiting_user / waiting_auth 是故意停下的，终态不在巡检范围。
 const WATCHDOG_STATUSES: Set<TaskStatus> = new Set(statusesWith('watchdog'))
@@ -40,8 +41,7 @@ export type ActivityTaskLike = z.infer<typeof ActivityTaskSchema>
 
 /** 判定数据源：心跳 / 消息 / 状态变化三源取最新（毫秒时间戳；没有消息时 MAX() 是 null，按 0 计）。 */
 export function lastActivityAt(db: DatabaseSync, task: unknown): number {
-  const row = ActivityTaskSchema.catch({}).parse(task)
-  const taskId = z.string().nullable().catch(null).parse(row?.id)
+  const row = ActivityTaskSchema.catch({}).parse(task); const taskId = z.string().nullable().catch(null).parse(row?.id)
   const messageAt = db.prepare('SELECT MAX(at) AS at FROM messages WHERE task_id = ?').get(taskId)?.at
   return Math.max(FiniteField.parse(row?.last_event_at), FiniteField.parse(row?.updated_at), FiniteField.parse(messageAt))
 }
@@ -57,8 +57,7 @@ export function findIdleTasks({ db, now = Date.now(), idleMinutes = DEFAULT_WATC
   db: DatabaseSync, now?: number, idleMinutes?: number
 }): IdleEntry[] {
   const cutoff = now - IdleMinutesField.parse(idleMinutes) * MINUTE_MS
-  return runningTasks(db)
-    .map(task => ({ task, lastActivity: lastActivityAt(db, task) }))
+  return runningTasks(db).map(task => ({ task, lastActivity: lastActivityAt(db, task) }))
     .filter(entry => entry.lastActivity <= cutoff)
     .map(entry => ({ ...entry, idleMs: Math.max(0, now - entry.lastActivity) }))
 }
@@ -78,7 +77,6 @@ export function idleSummary(entries: unknown, {
   const lineOf = (entry: Record<string, unknown>): string => {
     const task = recordOf(entry.task)
     const title = typeof labelFor === 'function' ? labelFor(task) : String(task?.title ?? '').trim() || '任务'
-    // 版本 B 出口清洗：只写名称 + 引用，不写裸编号（编号只在台账/日志里出现）。
     const ref = typeof task?.ref === 'string' && task.ref !== '' ? `（${task.ref}）` : ''
     return `- ${title}${ref}（已 ${minutesOf(entry.idleMs)} 分钟无动静）`
   }
@@ -92,10 +90,6 @@ export function idleSummary(entries: unknown, {
 }
 export type IdleSummaryOptions = Parameters<typeof idleSummary>[1]
 
-/** 可 then 的值：命中时走异步分支，同步返回值必须当场处理（去重状态在调用后立即被断言）。 */
-const isThenable = (value: unknown): value is PromiseLike<unknown> =>
-  value !== null && typeof (value as { then?: unknown }).then === 'function'
-
 /** 看门狗通知器（`summary` 合并上报；没有 summary 时逐条 push）。 */
 export interface WatchdogNotifier {
   summary?: (items: Array<Record<string, unknown>>, text: string | null, target?: string) => unknown
@@ -108,24 +102,14 @@ export interface WatchdogLogger {
 }
 
 export interface CreateIdleWatchdogOptions {
-  db: DatabaseSync
-  notifier?: WatchdogNotifier
-  logger?: WatchdogLogger
-  onWarn?: (message: string) => void
-  labelFor?: (task: unknown) => string
-  idleMinutes?: number
-  intervalMinutes?: number
-  intervalMs?: number
-  enabled?: boolean
-  now?: () => number
-  maxSummary?: number
+  db: DatabaseSync; notifier?: WatchdogNotifier; logger?: WatchdogLogger; onWarn?: (message: string) => void
+  labelFor?: (task: unknown) => string; idleMinutes?: number; intervalMinutes?: number; intervalMs?: number
+  enabled?: boolean; now?: () => number; maxSummary?: number
 }
 
 /** 巡检一轮的结果（zod 真源；内部各出口经 `scanResult` 收敛）。 */
 const IdleWatchdogScanSchema = z.object({
-  checked: z.number(),
-  idle: z.array(z.string()),
-  alerted: z.array(z.string()),
+  checked: z.number(), idle: z.array(z.string()), alerted: z.array(z.string()),
   skipped: z.enum(['disabled', 'error', 'nothing-idle', 'already-alerted']).optional(),
 })
 export type IdleWatchdogScan = z.infer<typeof IdleWatchdogScanSchema>
@@ -160,25 +144,19 @@ export function createIdleWatchdog({
     if (notifier === undefined) return { delivered: false, reason: 'no-notifier' }
     const items = entries.map(({ task, idleMs }) => ({
       ...noticeIdentity(task, typeof labelFor === 'function' ? labelFor(task) : task.title),
-      status: 'stalled',
+      status: 'stalled', system: true,
       summary: `running 已 ${minutesOf(idleMs)} 分钟没有心跳/消息/状态变化，可能卡住（看门狗只告警，不改状态）`,
-      // system:true 让 index 的 send 接受「没有子会话 sender」的系统通知（与启动对账一致）。
-      system: true,
     }))
     try {
       if (typeof notifier.summary === 'function') return notifier.summary(items, text, target) ?? { delivered: false, reason: 'unknown' }
       for (const item of items) notifier.push?.(item)
       return { delivered: true }
-    } catch (error) {
-      return { delivered: false, reason: errorMessage(error) }
-    }
+    } catch (error) { return { delivered: false, reason: errorMessage(error) } }
   }
 
   const reportOutcome = (outcome: unknown, count: number): void => {
-    const record = recordOf(outcome)
-    log(record?.delivered === true ? 'task.idle.watchdog' : 'task.idle.watchdog.skipped', {
-      detail: { count, ...(record?.delivered === true ? {} : { reason: record?.reason ?? null }) },
-    })
+    const record = recordOf(outcome); const delivered = record?.delivered === true
+    log(delivered ? 'task.idle.watchdog' : 'task.idle.watchdog.skipped', { detail: { count, ...(delivered ? {} : { reason: record?.reason ?? null }) } })
   }
 
   /**
@@ -187,23 +165,17 @@ export function createIdleWatchdog({
   const scan = (): IdleWatchdogScan => {
     if (enabled !== true) return scanResult({ checked: 0, idle: [], alerted: [], skipped: 'disabled' })
     const at = now()
-    let running: Task[]
-    let idle: IdleEntry[]
+    let running: Task[]; let idle: IdleEntry[]
     try {
-      running = runningTasks(db)
-      idle = findIdleTasks({ db, now: at, idleMinutes: idleThreshold })
+      running = runningTasks(db); idle = findIdleTasks({ db, now: at, idleMinutes: idleThreshold })
     } catch (error) {
-      onWarn(`dsh-orchestrator: 空闲看门狗巡检失败：${errorMessage(error)}`)
-      return scanResult({ checked: 0, idle: [], alerted: [], skipped: 'error' })
+      onWarn(`dsh-orchestrator: 空闲看门狗巡检失败：${errorMessage(error)}`); return scanResult({ checked: 0, idle: [], alerted: [], skipped: 'error' })
     }
     // 任务离开 running（完成/取消/丢失）就不再占去重表。
     const runningIds = new Set(running.map(task => task.id))
     for (const taskId of [...alerted.keys()]) if (!runningIds.has(taskId)) alerted.delete(taskId)
     // 同一段空闲只报一次；活动水位比上次告警时更新 → 视为「有活动重置过」，允许再报。
-    const fresh = idle.filter(entry => {
-      const watermark = alerted.get(entry.task.id)
-      return watermark === undefined || entry.lastActivity > watermark
-    })
+    const fresh = idle.filter(entry => { const watermark = alerted.get(entry.task.id); return watermark === undefined || entry.lastActivity > watermark })
     const idleIds = idle.map(entry => entry.task.id)
     if (fresh.length === 0) {
       return scanResult({ checked: running.length, idle: idleIds, alerted: [], skipped: idle.length === 0 ? 'nothing-idle' : 'already-alerted' })
@@ -214,32 +186,21 @@ export function createIdleWatchdog({
     const groups = new Map<string, IdleEntry[]>()
     for (const entry of fresh) {
       const owner = typeof entry.task.coordinator_session === 'string' ? entry.task.coordinator_session.trim() : ''
-      const list = groups.get(owner)
-      if (list === undefined) groups.set(owner, [entry])
-      else list.push(entry)
+      const list = groups.get(owner); if (list === undefined) groups.set(owner, [entry]); else list.push(entry)
     }
     for (const [owner, entries] of groups) {
       const count = entries.length
       try {
         const outcome = deliver(entries, idleSummary(entries, { max: maxSummary, labelFor, idleMinutes: idleThreshold }), owner === '' ? undefined : owner)
-        if (isThenable(outcome)) {
-          // 异步通知通道：结果只用于日志，不阻塞巡检。
-          void outcome.then(value => reportOutcome(value, count), error => reportOutcome({ delivered: false, reason: errorMessage(error) }, count))
-        } else {
-          reportOutcome(outcome, count)
-        }
-      } catch (error) {
-        onWarn(`dsh-orchestrator: 空闲看门狗告警失败：${errorMessage(error)}`)
-      }
+        if (isThenable(outcome)) void outcome.then(value => reportOutcome(value, count), error => reportOutcome({ delivered: false, reason: errorMessage(error) }, count))
+        else reportOutcome(outcome, count)
+      } catch (error) { onWarn(`dsh-orchestrator: 空闲看门狗告警失败：${errorMessage(error)}`) }
     }
     return scanResult({ checked: running.length, idle: idleIds, alerted: fresh.map(entry => entry.task.id) })
   }
 
   const stop = (): void => {
-    if (timer !== null) {
-      clearInterval(timer)
-      timer = null
-    }
+    if (timer !== null) { clearInterval(timer); timer = null }
     alerted.clear()
   }
 
