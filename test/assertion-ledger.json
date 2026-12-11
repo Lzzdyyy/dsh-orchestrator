@@ -760,6 +760,56 @@
       },
       "replacements": [],
       "reason": "appendMissingArtifacts 无生产消费者，随重写删除；该能力的行为断言一并删除，保留的 changedEventsOf 断言仍在同用例内。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/prompt-layers.test.ts",
+        "line": 30,
+        "count": 31,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/prompt-layers.test.ts",
+          "line": 34
+        },
+        {
+          "file": "test/prompt/prompt-layers.test.ts",
+          "line": 84
+        },
+        {
+          "file": "test/prompt/prompt-layers.test.ts",
+          "line": 136
+        },
+        {
+          "file": "test/prompt/prompt-layers.test.ts",
+          "line": 152
+        },
+        {
+          "file": "test/prompt/prompt-layers.test.ts",
+          "line": 164
+        }
+      ],
+      "reason": "PROMPT_LAYERS 六层判据表、LAYER_NAME 与 layerViolations 探针属手写分层元数据（无生产消费者，只被测试用来断言自身），随重写删除；各层渲染行为断言（L1 规则、W1 句子单源、L2/L3 不复述、brief/detail 不含 W1 句子、通知与 present 上限）保留。"
+    },
+    {
+      "removed": {
+        "file": "test/prompt/parallel-policy.test.ts",
+        "line": 85,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [
+        {
+          "file": "test/prompt/parallel-policy.test.ts",
+          "line": 87
+        },
+        {
+          "file": "test/prompt/parallel-policy.test.ts",
+          "line": 92
+        }
+      ],
+      "reason": "PROMPT_LAYERS 的 L1 owns 登记随元数据表删除；并行策略「属 L1、brief/task_detail 不复述」的行为断言保留。"
     }
   ]
 }
