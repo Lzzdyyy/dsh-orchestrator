@@ -281,6 +281,26 @@ export interface StartupReconciler {
   pendingCount: () => number
 }
 
+/** 孤儿收口：写占位 / goal / 检出按同一份释放计划收口（失败只 warn，任务已落库 orphaned）。 */
+const releaseOrphanOf = (
+  task: Task,
+  ports: Pick<StartupReconcilerOptions, 'releaseWriteHold' | 'onOrphaned' | 'cleanupWorktree' | 'onWarn'>,
+): void => {
+  const { releaseWriteHold = () => {}, onOrphaned = () => {}, cleanupWorktree = () => {}, onWarn = () => {} } = ports
+  try {
+    applyReleasePlan(planRelease(task, task.status), {
+      writeHold: op => releaseWriteHold(op.taskId),
+      goal: op => onOrphaned(op.task),
+      checkout: op => cleanupWorktree(op.task),
+    }, {
+      onError: (error, op) => onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口（${op.kind}）失败：${errorMessage(error)}`),
+    })
+  } catch (error) {
+    // 收口失败不影响对账结果本身（任务已落库 orphaned）。
+    onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口失败：${errorMessage(error)}`)
+  }
+}
+
 /**
  * 启动对账器：标记孤儿 + 汇总上报。
  * - 同一个任务只进一次汇总（重复 reconcile 不会重复通知）；
@@ -375,23 +395,12 @@ export function createStartupReconciler({
     // 跳过（没任务/没协调者）时没有扫描载荷；待发汇总仍要按下面同一判据补发。
     const ran = 'skipped' in result ? undefined : result
     if (ran !== undefined && ran.tasks.length > 0) {
-      const known = new Set(pending.map(task => task.id))
-      for (const task of ran.tasks) if (!known.has(task.id)) pending.push(task)
       // G1：孤儿是终态，清掉平台 goal；agent 此时通常已不在注册表，桥只收口台账镜像。
       // S10' / P9：写占位与检出也按同一份释放计划收口（可写根已在 reconcileOrphans 里放过）。
+      const known = new Set(pending.map(task => task.id))
       for (const task of ran.tasks) {
-        try {
-          applyReleasePlan(planRelease(task, task.status), {
-            writeHold: op => releaseWriteHold(op.taskId),
-            goal: op => onOrphaned(op.task),
-            checkout: op => cleanupWorktree(op.task),
-          }, {
-            onError: (error, op) => onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口（${op.kind}）失败：${errorMessage(error)}`),
-          })
-        } catch (error) {
-          // 收口失败不影响对账结果本身（任务已落库 orphaned）。
-          onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口失败：${errorMessage(error)}`)
-        }
+        if (!known.has(task.id)) pending.push(task)
+        releaseOrphanOf(task, { releaseWriteHold, onOrphaned, cleanupWorktree, onWarn })
       }
     }
     // 跳过的那轮也要补发上一轮没送出去的汇总（待发是进程内事实，不随扫描范围清空）。

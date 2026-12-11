@@ -116,11 +116,16 @@ interface VerdictFields {
   text: string
 }
 
+/** 判定结果按 `action` 分叉成判别联合（字段两支相同，便于收窄与同源渲染）。 */
+type VerdictOf<A extends 'pass' | 'reject'> = VerdictFields & { action: A }
+
 /** 建任务判定的结果。 */
-export type WriteGuardVerdict = VerdictFields & { action: 'pass' | 'reject' }
+export type WriteGuardVerdict = VerdictOf<'pass'> | VerdictOf<'reject'>
 
 /** 重新拿写根判定的结果（比建任务多一组检出冲突）。 */
-export type RegrantVerdict = VerdictFields & { action: 'pass' | 'reject'; checkoutConflicts: CheckoutConflict[] }
+export type RegrantVerdict =
+  | (VerdictOf<'pass'> & { checkoutConflicts: CheckoutConflict[] })
+  | (VerdictOf<'reject'> & { checkoutConflicts: CheckoutConflict[] })
 
 /** 两个写域是否重叠（相等或一方是另一方的父目录）。 */
 export function scopesOverlap(left: unknown, right: unknown): boolean {
@@ -473,8 +478,11 @@ export interface DecideWriteGuardOptions {
   holds?: readonly HoldViewLike[]
 }
 
-const verdictOf = (action: 'pass' | 'reject', fields: VerdictFields): WriteGuardVerdict => ({ action, ...fields })
-const regrantVerdictOf = (action: 'pass' | 'reject', fields: VerdictFields & { checkoutConflicts: CheckoutConflict[] }): RegrantVerdict => ({ action, ...fields })
+const verdictOf = <A extends 'pass' | 'reject'>(action: A, fields: VerdictFields): VerdictOf<A> => ({ action, ...fields })
+const regrantVerdictOf = <A extends 'pass' | 'reject'>(
+  action: A,
+  fields: VerdictFields & { checkoutConflicts: CheckoutConflict[] },
+): VerdictOf<A> & { checkoutConflicts: CheckoutConflict[] } => ({ action, ...fields })
 
 /**
  * 一次性判定：把「冲突 + 档位 + 覆盖开关」折成动作。

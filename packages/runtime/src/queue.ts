@@ -368,16 +368,19 @@ export function createQueue({
   const spawnAttempt = async (task: Task, id: string, cwd: string | undefined): Promise<SpawnAttempt> => {
     const worker = resolveWorkerOf(task)
     const agentPreset = typeof dispatcher.rolePresetOf === 'function' ? dispatcher.rolePresetOf(task) : undefined
+    // 纯计算先于副作用：渲染/命名抛错属于队列层故障（留给 runPump 的外层 catch），不算「派发失败」。
+    const name = dispatcher.slug?.(task.title) ?? task.title
+    const prompt = renderBriefForTask(task)
     const canStart = (): boolean => {
       const current = getTask(db, id)
       return !stopped && current?.status === 'pending' && current.session_id === null
     }
     try {
       const member = await dispatcher.spawn({
-        name: dispatcher.slug?.(task.title) ?? task.title,
+        name,
         label: task.title,
         // T1/P1：派发提示词就是 brief 本身，按任务行现渲染（同一函数、确定性输出）。
-        prompt: renderBriefForTask(task),
+        prompt,
         signal: abort.signal,
         taskId: id,
         cwd,

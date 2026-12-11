@@ -363,6 +363,36 @@ export function createSubagentDispatcher({
     }
   }
 
+  /**
+   * post-send 授予（续派可写根 / 计划批准落地）：投递已是事实，失败只改 switching 并记事件。
+   * 冷恢复/续派时子会话在发送前还取不到，sendMessage 之后才 resolve 出**新的 Session 对象**；
+   * 权威授予在这里（hook 只是尽力提前）：投递前的 preflight 已判过，这里失败只改 switching。
+   */
+  const applyPostSendGrant = async (
+    target: string, targetDir: string | undefined, taskId: string | undefined, planApproved: boolean,
+  ): Promise<void> => {
+    if (planApproved) {
+      const session = childSessionOf(target)
+      if (session === undefined) {
+        writeGrant.markApprovalSwitching(target, 'post-send-no-session')
+        safeEvent('subagent.writable-root.no-session', { taskId, sessionId: target, phase: 'post-send' })
+        return
+      }
+      const granted = writeGrant.applyApprovedGrant(target, session, targetDir, taskId, { compensateOnFailure: true })
+      if (granted.ok === true) writeGrant.grantArtifactRoot(target, taskId)
+      return
+    }
+    const granted = await writeGrant.ensureWritableRoot(target, targetDir, { taskId, phase: 'post-send' })
+    if (granted.ok === true) writeGrant.grantArtifactRoot(target, taskId)
+    if (granted.ok !== true) {
+      safeEvent('subagent.writable-root.post-send-failed', {
+        taskId,
+        sessionId: target,
+        detail: { reason: granted.code ?? granted.skipped ?? null, text: granted.text ?? null },
+      })
+    }
+  }
+
   // activation 结算跟踪（activation.ts）：settled / failed 事件与登记簿清理都在那里。
   const { track } = createActivationTracker({ registry, planMode, onEvent })
 
@@ -599,30 +629,7 @@ export function createSubagentDispatcher({
           case 'plan-approved': break
           default: assertNever(sendMode)
         }
-        // 冷恢复/续派时子会话在发送前还取不到，sendMessage 之后才 resolve 出**新的 Session 对象**；
-        // 权威授予在这里（hook 只是尽力提前）：投递前的 preflight 已判过，这里失败只改 switching。
-        if (writable) {
-          if (planApproved) {
-            const session = childSessionOf(target)
-            if (session === undefined) {
-              writeGrant.markApprovalSwitching(target, 'post-send-no-session')
-              safeEvent('subagent.writable-root.no-session', { taskId, sessionId: target, phase: 'post-send' })
-            } else {
-              const granted = writeGrant.applyApprovedGrant(target, session, targetDir, taskId, { compensateOnFailure: true })
-              if (granted.ok === true) writeGrant.grantArtifactRoot(target, taskId)
-            }
-          } else {
-            const granted = await writeGrant.ensureWritableRoot(target, targetDir, { taskId, phase: 'post-send' })
-            if (granted.ok === true) writeGrant.grantArtifactRoot(target, taskId)
-            if (granted.ok !== true) {
-              safeEvent('subagent.writable-root.post-send-failed', {
-                taskId,
-                sessionId: target,
-                detail: { reason: granted.code ?? granted.skipped ?? null, text: granted.text ?? null },
-              })
-            }
-          }
-        }
+        if (writable) await applyPostSendGrant(target, targetDir, taskId, planApproved)
         // G1：续派后目标文本可能变化 → edit（桥内部比较文本；agent 冷恢复晚出现时等一会儿）。
         if (goalBridge !== undefined && typeof goalBridge.update === 'function' && typeof objective === 'string' && objective.trim() !== '') {
           void Promise.resolve(goalBridge.update(taskId, target, objective)).catch(error => {

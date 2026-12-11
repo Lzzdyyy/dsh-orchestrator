@@ -605,7 +605,8 @@ const FAILURE_LABELS: Readonly<Record<string, string>> = {
 
 /** 未通过原因的一句话标签（回执与台账共用一套口径）。 */
 const failureLabel = (item: Record<string, unknown>): string => {
-  const known = typeof item.error === 'string' ? FAILURE_LABELS[item.error] : undefined
+  // hasOwn：`error` 来自外部记录，`constructor`/`__proto__` 这类名字不能命中原型链。
+  const known = typeof item.error === 'string' && Object.hasOwn(FAILURE_LABELS, item.error) ? FAILURE_LABELS[item.error] : undefined
   if (known !== undefined) return known
   if (item.timedOut === true) return '超时被杀'
   return item.exitCode === null ? '未拿到退出码' : `退出码 ${String(item.exitCode)}`
