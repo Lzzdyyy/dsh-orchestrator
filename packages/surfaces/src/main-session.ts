@@ -624,6 +624,18 @@ export function createMainSession({
     return result
   }
 
+  /** live 主协调者的复用判定（纯）：台账标记与读回预设的组合只在这里分叉。 */
+  const reuseDecision = (marker: string | undefined, preset: string | undefined): {
+    kind: 'reopened'; mismatch: boolean
+  } | { kind: 'adopt' } | { kind: 'recreate'; reason: 'preset-unknown' | 'preset-mismatch' | 'marker-mismatch' } => {
+    if (marker === PRESET_ID) return { kind: 'reopened', mismatch: preset !== undefined && preset !== PRESET_ID }
+    if (marker === undefined && preset === PRESET_ID) return { kind: 'adopt' }
+    return {
+      kind: 'recreate',
+      reason: marker === undefined ? (preset === undefined ? 'preset-unknown' : 'preset-mismatch') : 'marker-mismatch',
+    }
+  }
+
   const openOnce = async (): Promise<MainSessionOpenResult> => {
     const override = config?.coordinatorSession
     if (override !== undefined) {
@@ -666,10 +678,10 @@ export function createMainSession({
     if (live !== undefined && id !== undefined) {
       const marker = getMainSessionPreset(db)
       const preset = sessionPreset(live)
+      const decision = reuseDecision(marker, preset)
       // 台账为准：我们创建时记过协调者预设就复用，不再因读回漂移而重建（重建会换 id、通知漂移）。
-      if (marker === PRESET_ID) {
-        const mismatch = preset !== undefined && preset !== PRESET_ID
-        if (mismatch) {
+      if (decision.kind === 'reopened') {
+        if (decision.mismatch) {
           log('main.session.preset-mismatch', {
             sessionId: id,
             marker,
@@ -686,13 +698,13 @@ export function createMainSession({
           sessionId: id,
           created: false,
           agentPreset: PRESET_ID,
-          presetMismatch: mismatch,
+          presetMismatch: decision.mismatch,
           permissionRestored: permission === 'pinned',
           onboardingError: null,
         }, live)
       }
       // 旧版主会话没有台账标记：能明确读到协调者预设就认领复用，否则重建一次。
-      if (marker === undefined && preset === PRESET_ID) {
+      if (decision.kind === 'adopt') {
         setMainSessionPreset(db, PRESET_ID)
         pinPermission(id, live.session)
         log('main.session.preset-adopted', { sessionId: id, preset })
@@ -702,10 +714,7 @@ export function createMainSession({
         }, live)
       }
       log('main.session.recreate', {
-        sessionId: id,
-        reason: marker === undefined ? (preset === undefined ? 'preset-unknown' : 'preset-mismatch') : 'marker-mismatch',
-        marker: marker ?? null,
-        preset: preset ?? null,
+        sessionId: id, reason: decision.reason, marker: marker ?? null, preset: preset ?? null,
       })
     }
     const engines = resolve(sessionController)
