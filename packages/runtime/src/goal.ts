@@ -23,19 +23,6 @@ export interface GoalService {
   [name: string]: unknown
 }
 
-/** 平台 goal 视图（只读镜像；字段按 unknown 收窄）。 */
-export interface GoalView {
-  id?: unknown
-  revision?: unknown
-  objective?: unknown
-  phase?: unknown
-  activation?: unknown
-  roundsStarted?: unknown
-  maxGoalRounds?: unknown
-  updatedAt?: unknown
-  [key: string]: unknown
-}
-
 /** 台账镜像的形状（面板/台账读这些字段）。 */
 export interface GoalMirror {
   id: unknown
@@ -49,11 +36,11 @@ export interface GoalMirror {
   [key: string]: unknown
 }
 
+/** 平台 goal 视图（只读镜像；字段按 unknown 收窄，平台对象允许缺字段）。 */
+export type GoalView = Partial<GoalMirror>
+
 /** 一条 goal 引用的最小形状（edit/complete/clear 的入参）。 */
-export interface GoalRef {
-  id: unknown
-  revision: unknown
-}
+export type GoalRef = Pick<GoalMirror, 'id' | 'revision'>
 
 /** 动态取到的方法（服务本身保证调用方已确认能力齐全）。 */
 type GoalMethod = (agent: unknown, ...args: unknown[]) => unknown
@@ -336,10 +323,10 @@ export function createGoalBridge({
 
     /** 面板/台账只读展示：live agent 有 goal 就用最新视图，否则读台账镜像。 */
     stateOf(taskId, sessionId) {
-      if (!available()) return previousState(taskId)
-      const agent = agentOf(sessionId)
+      const agent = available() ? agentOf(sessionId) : undefined
       if (agent === undefined) return previousState(taskId)
       try {
+        // 平台没返回视图（undefined）才回落台账镜像；返回 null 表示「没有 goal」，照旧原样传出。
         const view = method('get')(agent)
         return view === undefined ? previousState(taskId) : goalStateOf(view)
       } catch {

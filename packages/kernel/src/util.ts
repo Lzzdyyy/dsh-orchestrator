@@ -23,6 +23,18 @@ export { errorMessage, errorText, messageFieldOf, messageOf } from './cause.ts'
 export const recordOf = (value: unknown): Record<string, unknown> | undefined =>
   isObject(value) ? value : undefined
 
+/** 对象上的字符串 `id`（没有 / 非字符串 → undefined）。 */
+export const idOf = (value: unknown): string | undefined => {
+  const id = recordOf(value)?.id
+  return typeof id === 'string' ? id : undefined
+}
+
+/** 对象上的非空 `path` 字符串（产物条目共用同一读取口径）。 */
+export const pathOf = (value: unknown): string | null => {
+  const path = recordOf(value)?.path
+  return typeof path === 'string' && path !== '' ? path : null
+}
+
 /** 日志口的安全包装：审计/诊断日志写失败绝不打断主流程（各模块共用同一口径）。 */
 export const safeLogOf = (
   logger?: { log?: (event: string, fields?: Record<string, unknown>) => unknown },

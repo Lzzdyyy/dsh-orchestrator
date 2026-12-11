@@ -330,7 +330,7 @@
       },
       {
         "file": "packages/kernel/src/util.ts",
-        "line": 29,
+        "line": 48,
         "classification": "best-effort",
         "reason": "parseJsonValue：坏 JSON 回落 undefined，读取路径不抛错"
       },
