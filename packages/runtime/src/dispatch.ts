@@ -22,6 +22,7 @@ import { createWriteGrant } from './dispatch/write-grant.ts'
 import { assertNever } from '../../kernel/src/result.ts'
 import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
 import { errorMessage, errorText, recordOf } from '../../kernel/src/util.ts'
+import { errorCodeOf } from '../../kernel/src/cause.ts'
 import type { ActivationHandle } from './dispatch/activation.ts'
 import type { PlanModeApplyResult } from './dispatch/plan-mode.ts'
 import type { AgentLike, AgentsService, SandboxPolicyLike, ServiceSource, SessionLike, SessionsService, SubagentsService } from './dispatch/parent.ts'
@@ -140,6 +141,12 @@ export interface SpawnOptions {
   canStart?: () => boolean | undefined
   agentPreset?: string
 }
+
+/** spawn 的权限/隔离档位：入参只推导一次，后续分支按 kind 匹配。 */
+type SpawnMode = 'read-only' | 'plan' | 'full-access' | 'default'
+
+/** 续派时的沙箱档位：只读 / 计划阶段 / 计划已批准 / 完整访问 / 普通。 */
+type SendMode = 'read-only' | 'plan-workspace' | 'full-access' | 'plan-approved' | 'workspace-write'
 
 /** `spawn` 的返回（队列按 id 继续投递/停止）。 */
 export interface SpawnResult {
@@ -378,15 +385,19 @@ export function createSubagentDispatcher({
         if (canStart?.() === false || requireAgent(coordinatorSession) !== parent) throw workerError('WORKER_START_CANCELLED')
       }
       const childId = randomUUID()
-      // 只读任务：在开始创建前记下 childId，agent/created 时立刻设沙箱；激活返回后再补一次幂等设置。
-      if (readOnly === true) readOnlyChildren.add(childId)
-      // 完整访问（access:'full'）：同一条注入路径换成 danger-full-access。只认显式 'full'。
-      const fullAccess = access === 'full' && readOnly !== true && planFirst !== true
-      if (fullAccess) fullAccessChildren.add(childId)
-      // P8 计划任务：同一机制（只读沙箱是硬拦），另外在 agent 作用域置 plan mode + 装 exit guard。
-      if (planFirst === true) planChildren.add(childId)
-      // 普通任务：显式钉 workspace-write（主会话可能被钉成 read-only，宿主会把父会话覆盖种进来）。
-      if (readOnly !== true && planFirst !== true && !fullAccess) defaultChildren.add(childId)
+      // 权限档位一次推导；下面只按 kind 登记与注入（只读 > 计划 > 完整访问 > 普通，与 task_create 的互斥一致）。
+      const mode: SpawnMode = readOnly === true
+        ? 'read-only'
+        : planFirst === true ? 'plan' : access === 'full' ? 'full-access' : 'default'
+      const writableAtSpawn = mode === 'default' || mode === 'full-access'
+      // agent/created 可能早于激活返回：先按 childId 登记，激活后再补一次幂等设置。
+      switch (mode) {
+        case 'read-only': readOnlyChildren.add(childId); break
+        case 'plan': planChildren.add(childId); break
+        case 'full-access': fullAccessChildren.add(childId); break
+        case 'default': defaultChildren.add(childId); break
+        default: assertNever(mode)
+      }
       // 目标目录优先；没给就沿用父会话 cwd（保持旧行为）。
       const baseCwd = cwd ?? parent.session?.header?.cwd
       const activationPrompt: ActivationMessage[] = [{ type: 'text', text: String(prompt ?? '') }]
@@ -413,7 +424,7 @@ export function createSubagentDispatcher({
       let activation: ActivationHandle
       // 写域 chokepoint：起子会话之前最后判一次（动作层 guard 是快速失败，这里才是唯一授予点）。
       // 拒绝 → 一个子会话都不起，直接把可读拒绝抛给 queue（走既有非可重试分支标 failed + 通知）。
-      if (readOnly !== true && planFirst !== true) {
+      if (writableAtSpawn) {
         guardArtifactProtection(taskId, () => parent.session, cwd, access)
         const denied = writeGrant.deniedChild(taskId, cwd)
         if (denied !== undefined) throw denied
@@ -448,27 +459,27 @@ export function createSubagentDispatcher({
       // 结算事件带上 taskId：台账按任务精确回写，不依赖 session_id 反查。
       activation.taskId = taskId
       track(activation)
-      if (readOnly === true) ensureModeReady(activation.childId, 'read-only')
-      // 完整访问：同一入口（ensureModeReady），只读/计划优先，互斥由 tools 层在创建期就拦住。
-      if (fullAccess) ensureModeReady(activation.childId, 'danger-full-access')
-      // 普通任务：激活返回后再幂等补一次（agent/created 可能早于会话入表；已有同模式会跳过）。
-      if (defaultChildren.has(activation.childId)) ensureModeReady(activation.childId, 'workspace-write')
-      // P8：计划阶段走 workspace-write（$TMPDIR/scratch 可写），但 target 可写根**批准前不注册**（见下方
-      // ensureWritableRoot 的条件）——仓库因此物理不可写。plan mode 与 guard 尽量在激活返回时就装上，
-      // agent 还没进表时由 agent/created 那条路补（不阻塞派发）。
-      if (planFirst === true) {
-        ensurePlanReady(activation.childId)
-        planMode.installGuard(activation.childId)
-        const applied = planMode.apply(activation.childId, true)
-        onEvent('subagent.plan-mode.entered', {
-          sessionId: activation.childId,
-          detail: planModeDetail(applied),
-        })
+      switch (mode) {
+        case 'read-only': ensureModeReady(activation.childId, 'read-only'); break
+        case 'full-access': ensureModeReady(activation.childId, 'danger-full-access'); break
+        // 普通任务：激活返回后再幂等补一次（agent/created 可能早于会话入表；已有同模式会跳过）。
+        case 'default': ensureModeReady(activation.childId, 'workspace-write'); break
+        // P8：计划阶段走 workspace-write（$TMPDIR/scratch 可写），但 target 可写根**批准前不注册**——
+        // 仓库因此物理不可写。agent 还没进表时由 agent/created 那条路补（不阻塞派发）。
+        case 'plan':
+          ensurePlanReady(activation.childId)
+          planMode.installGuard(activation.childId)
+          onEvent('subagent.plan-mode.entered', {
+            sessionId: activation.childId,
+            detail: planModeDetail(planMode.apply(activation.childId, true)),
+          })
+          break
+        default: assertNever(mode)
       }
       // 目标目录才需要补可写根；只读任务绝不能注册可写根（否则「只读」有后门）。
       // 计划任务同理：批准前不注册，批准后的续派由 send() 按 readOnly=false 补。
       // 完整访问任务照旧注册（danger-full-access 下它用不上，只当注入失败时的兜底可写面）。
-      if (readOnly !== true && planFirst !== true && typeof cwd === 'string' && cwd !== '') {
+      if (writableAtSpawn && typeof cwd === 'string' && cwd !== '') {
         const granted = await writeGrant.ensureWritableRoot(activation.childId, cwd, { wait: true, taskId, phase: 'spawn' })
         // 竞态兜底：判定在授予前又变了 → 尽力收掉刚起的子会话，再抛同一 code（不留白占并发位的孤儿）。
         if (granted.ok !== true && granted.denied === true) {
@@ -482,7 +493,7 @@ export function createSubagentDispatcher({
         }
         if (granted.ok !== true) onWarn(`dsh-orchestrator: 登记 target 可写根失败：${granted.text}`)
       }
-      if (readOnly !== true && planFirst !== true) writeGrant.grantArtifactRoot(activation.childId, taskId)
+      if (writableAtSpawn) writeGrant.grantArtifactRoot(activation.childId, taskId)
       // G1：子会话起来后声明式建 goal（create + disarm，不驱动续轮）。
       // 不 await：goal 服务不可用/子 agent 晚出现都不能拖慢派发；桥内部吞错。
       if (goalBridge !== undefined && typeof goalBridge.attach === 'function' && typeof goal === 'string' && goal.trim() !== '') {
@@ -507,7 +518,13 @@ export function createSubagentDispatcher({
         ? opts.coordinatorSession
         : undefined
       const parentFor = () => requireAgent(coordinatorSession)
-      if (readOnly !== true) {
+      // 续派档位一次推导：只读（或计划阶段的 scratch 可写）/ 完整访问 / 计划已批准 / 普通。
+      const writable = readOnly !== true
+      const planApproved = opts.planApproved === true && writable
+      const sendMode: SendMode = !writable
+        ? (opts.planPhase === 'workspace-write' ? 'plan-workspace' : 'read-only')
+        : access === 'full' ? 'full-access' : planApproved ? 'plan-approved' : 'workspace-write'
+      if (writable) {
         guardArtifactProtection(taskId, () => childSessionOf(target) ?? parentFor().session, targetDir, access)
       }
       // 0) 幂等：已有一条「同一次投递」的记录 → 只按运行期事实补授予并返回原 messageId，绝不二次 sendMessage。
@@ -524,11 +541,10 @@ export function createSubagentDispatcher({
       const parent = parentFor()
       // 1) 投递前 preflight：写域判定被拒 → 消息**不外发**（投递之后注册失败只能 warn，无法回滚）。
       // 无 target 的任务按「父会话 cwd」归一：否则两条无 target 的任务会同时从同一个 cwd 写。
-      if (readOnly !== true) {
+      if (writable) {
         const denied = writeGrant.deniedChild(taskId, targetDir ?? parent.session?.header?.cwd, target)
         if (denied !== undefined) throw denied
       }
-      const planApproved = opts.planApproved === true && readOnly !== true
       // 2) 已批准计划任务：先关 plan mode / 释放 guard，再把「写入意图」登记成 switching（等 post-send 授予）。
       //    顺序写死（v7）：必须在 planChildren 被删之前取 wasPlan，否则 planEvents 里永远没有 set(false)。
       //    失败只记事件/日志，**不阻断投递**（plan mode 是软引导；只读由 grant 决定）。
@@ -572,19 +588,20 @@ export function createSubagentDispatcher({
           trimSentCache()
         }
         if (planApproved) writeGrant.setApprovalMessageId(target, messageId)
-        // 只读任务续派：resume 后按同一会话日志仍应保留 read-only；这里幂等补一次（已有则跳过）。
-        // 计划阶段（opts.planPhase==='workspace-write'）：同样「不注册可写根」，但模式补成 workspace-write
-        // （$TMPDIR/scratch 可写）。漏传 planPhase 就回落到 read-only —— 安全方向的降级，不会变成仓库可写。
-        if (readOnly === true) {
-          if (opts.planPhase === 'workspace-write') ensurePlanReady(target)
-          else ensureSandboxMode(target, 'read-only')
+        // 续派后幂等补一次沙箱（resume 出的新 Session 对象投影可能还没读回模式；已有则跳过）。
+        // 计划阶段同样「不注册可写根」，但模式补成 workspace-write（$TMPDIR/scratch 可写）；
+        // 漏传 planPhase 就回落到 read-only —— 安全方向的降级，不会变成仓库可写。
+        switch (sendMode) {
+          case 'read-only': ensureSandboxMode(target, 'read-only'); break
+          case 'plan-workspace': ensurePlanReady(target); break
+          case 'full-access': ensureModeReady(target, 'danger-full-access'); break
+          case 'workspace-write': ensureModeReady(target, 'workspace-write'); break
+          case 'plan-approved': break
+          default: assertNever(sendMode)
         }
-        // 完整访问续派同理（resume 出的新 Session 对象投影可能还没读回模式；已有则跳过）。
-        if (access === 'full' && readOnly !== true) ensureModeReady(target, 'danger-full-access')
-        if (readOnly !== true && !planApproved && access !== 'full') ensureModeReady(target, 'workspace-write')
         // 冷恢复/续派时子会话在发送前还取不到，sendMessage 之后才 resolve 出**新的 Session 对象**；
         // 权威授予在这里（hook 只是尽力提前）：投递前的 preflight 已判过，这里失败只改 switching。
-        if (readOnly !== true) {
+        if (writable) {
           if (planApproved) {
             const session = childSessionOf(target)
             if (session === undefined) {
@@ -632,7 +649,7 @@ export function createSubagentDispatcher({
           if (delivered) throw error
           lastError = error
           // 写域被拒是「等别人收尾」的确定结果，重试 3 次只会把拒绝文案糊成「投递失败」。
-          if (recordOf(error)?.code === WRITE_DOMAIN_DENIED) throw error
+          if (errorCodeOf(error) === WRITE_DOMAIN_DENIED) throw error
           if (attempt < retryDelaysMs.length) {
             onWarn(`续派第 ${attempt + 1} 次投递失败：${errorMessage(error)}`)
             // 上一行已保证 attempt 是有效下标。
