@@ -172,6 +172,73 @@ export function commandText(argv: unknown): string {
   return (Array.isArray(argv) ? argv : []).map(arg => quoteArg(String(arg))).join(' ')
 }
 
+type CheckNormalization = { ok: true; check: Check } | { ok: false; error: string }
+const invalidChecks = (error: string): NormalizeChecksResult => ({ ok: false, error })
+const invalidCheck = (error: string): CheckNormalization => ({ ok: false, error })
+
+/** 单个 argv 元素的校验（纯）：字符串或错误文案。 */
+const parseArg = (arg: unknown, where: string): { ok: true; value: string } | { ok: false; error: string } => {
+  if (typeof arg !== 'string') return { ok: false, error: `${where} 必须是字符串` }
+  if (text(arg) === '') return { ok: false, error: `${where} 不能为空` }
+  if (arg.includes('\u0000')) return { ok: false, error: `${where} 含 NUL 字符` }
+  if (arg.length > MAX_ARG_CHARS) return { ok: false, error: `${where} 太长（${arg.length} 字，单项上限 ${MAX_ARG_CHARS}）` }
+  return { ok: true, value: arg }
+}
+
+/** 单条检查的归一（纯）：不合法时给带下标的错误文案；`names` 用于同表内查重。 */
+function normalizeCheck(raw: unknown, index: number, names: Set<string>): CheckNormalization {
+  const at = (field: string): string => `checks[${index}].${field}`
+  const item = recordOf(raw)
+  if (item === undefined) return invalidCheck(`checks[${index}] 必须是对象`)
+  const unknown = Object.keys(item).filter(key => !CHECK_FIELDS.has(key))
+  if (unknown.length > 0) {
+    return invalidCheck(`checks[${index}] 有不认识的字段 ${unknown.join('、')}（只接受 name / command / timeoutMs / skipIfMissing）`)
+  }
+  if (item.name !== undefined && item.name !== null && typeof item.name !== 'string') {
+    return invalidCheck(`${at('name')} 必须是字符串`)
+  }
+  const name = text(item.name) === '' ? `check-${index + 1}` : text(item.name)
+  if (name.length > MAX_NAME_CHARS) {
+    return invalidCheck(`${at('name')} 太长（${name.length} 字，上限 ${MAX_NAME_CHARS}）`)
+  }
+  if (names.has(name)) {
+    return invalidCheck(`checks 里 name 重复：${name}（台账按 name 记结果，必须唯一）`)
+  }
+  names.add(name)
+  if (!Array.isArray(item.command)) {
+    return invalidCheck(`${at('command')} 必须是 argv 数组（如 ["node","--test"]）；不接受 shell 字符串——`
+      + '命令在插件进程里按参数直接执行，不经过 cmd/sh，没有拼串注入面')
+  }
+  const command = item.command as unknown[]
+  if (command.length === 0) return invalidCheck(`${at('command')} 不能是空数组`)
+  if (command.length > MAX_ARGV_ITEMS) {
+    return invalidCheck(`${at('command')} 最多 ${MAX_ARGV_ITEMS} 个参数（收到 ${command.length} 个）`)
+  }
+  const argv: string[] = []
+  let totalChars = 0
+  for (const [position, arg] of command.entries()) {
+    const parsed = parseArg(arg, `${at('command')}[${position}]`)
+    if (parsed.ok !== true) return parsed
+    totalChars += parsed.value.length
+    argv.push(parsed.value)
+  }
+  if (totalChars > MAX_COMMAND_CHARS) {
+    return invalidCheck(`${at('command')} 太长（${totalChars} 字，总长上限 ${MAX_COMMAND_CHARS}）`)
+  }
+  const timeoutMs = item.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs)) {
+    return invalidCheck(`${at('timeoutMs')} 必须是数字（毫秒）`)
+  }
+  if (!Number.isInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
+    return invalidCheck(`${at('timeoutMs')} 必须在 ${MIN_TIMEOUT_MS}..${MAX_TIMEOUT_MS} 之间（收到 ${timeoutMs}）`)
+  }
+  const skipIfMissing = item.skipIfMissing ?? false
+  if (typeof skipIfMissing !== 'boolean') {
+    return invalidCheck(`${at('skipIfMissing')} 必须是布尔值`)
+  }
+  return { ok: true, check: { name, argv, timeoutMs, skipIfMissing } }
+}
+
 /**
  * 规范化并校验 checks（纯函数）。
  *
@@ -180,69 +247,16 @@ export function commandText(argv: unknown): string {
  */
 export function normalizeChecks(input: unknown): NormalizeChecksResult {
   if (input === undefined || input === null) return { ok: true, checks: [] }
-  if (!Array.isArray(input)) return { ok: false, error: `checks 必须是数组；收到的是 ${input === null ? 'null' : typeof input}` }
+  if (!Array.isArray(input)) return invalidChecks(`checks 必须是数组；收到的是 ${input === null ? 'null' : typeof input}`)
   const list: unknown[] = input
   if (list.length === 0) return { ok: true, checks: [] }
-  if (list.length > MAX_CHECKS) return { ok: false, error: `checks 最多 ${MAX_CHECKS} 条（收到 ${list.length} 条）` }
+  if (list.length > MAX_CHECKS) return invalidChecks(`checks 最多 ${MAX_CHECKS} 条（收到 ${list.length} 条）`)
   const checks: Check[] = []
   const names = new Set<string>()
   for (const [index, raw] of list.entries()) {
-    const item = recordOf(raw)
-    if (item === undefined) return { ok: false, error: `checks[${index}] 必须是对象` }
-    const unknown = Object.keys(item).filter(key => !CHECK_FIELDS.has(key))
-    if (unknown.length > 0) {
-      return { ok: false, error: `checks[${index}] 有不认识的字段 ${unknown.join('、')}（只接受 name / command / timeoutMs / skipIfMissing）` }
-    }
-    if (item.name !== undefined && item.name !== null && typeof item.name !== 'string') {
-      return { ok: false, error: `checks[${index}].name 必须是字符串` }
-    }
-    const name = text(item.name) === '' ? `check-${index + 1}` : text(item.name)
-    if (name.length > MAX_NAME_CHARS) {
-      return { ok: false, error: `checks[${index}].name 太长（${name.length} 字，上限 ${MAX_NAME_CHARS}）` }
-    }
-    if (names.has(name)) {
-      return { ok: false, error: `checks 里 name 重复：${name}（台账按 name 记结果，必须唯一）` }
-    }
-    names.add(name)
-    if (!Array.isArray(item.command)) {
-      return {
-        ok: false,
-        error: `checks[${index}].command 必须是 argv 数组（如 ["node","--test"]）；不接受 shell 字符串——`
-          + '命令在插件进程里按参数直接执行，不经过 cmd/sh，没有拼串注入面',
-      }
-    }
-    const command = item.command as unknown[]
-    if (command.length === 0) return { ok: false, error: `checks[${index}].command 不能是空数组` }
-    if (command.length > MAX_ARGV_ITEMS) {
-      return { ok: false, error: `checks[${index}].command 最多 ${MAX_ARGV_ITEMS} 个参数（收到 ${command.length} 个）` }
-    }
-    const argv: string[] = []
-    let totalChars = 0
-    for (const [position, arg] of command.entries()) {
-      if (typeof arg !== 'string') return { ok: false, error: `checks[${index}].command[${position}] 必须是字符串` }
-      if (text(arg) === '') return { ok: false, error: `checks[${index}].command[${position}] 不能为空` }
-      if (arg.includes('\u0000')) return { ok: false, error: `checks[${index}].command[${position}] 含 NUL 字符` }
-      if (arg.length > MAX_ARG_CHARS) {
-        return { ok: false, error: `checks[${index}].command[${position}] 太长（${arg.length} 字，单项上限 ${MAX_ARG_CHARS}）` }
-      }
-      totalChars += arg.length
-      argv.push(arg)
-    }
-    if (totalChars > MAX_COMMAND_CHARS) {
-      return { ok: false, error: `checks[${index}].command 太长（${totalChars} 字，总长上限 ${MAX_COMMAND_CHARS}）` }
-    }
-    const timeoutMs = item.timeoutMs ?? DEFAULT_TIMEOUT_MS
-    if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs)) {
-      return { ok: false, error: `checks[${index}].timeoutMs 必须是数字（毫秒）` }
-    }
-    if (!Number.isInteger(timeoutMs) || timeoutMs < MIN_TIMEOUT_MS || timeoutMs > MAX_TIMEOUT_MS) {
-      return { ok: false, error: `checks[${index}].timeoutMs 必须在 ${MIN_TIMEOUT_MS}..${MAX_TIMEOUT_MS} 之间（收到 ${timeoutMs}）` }
-    }
-    const skipIfMissing = item.skipIfMissing ?? false
-    if (typeof skipIfMissing !== 'boolean') {
-      return { ok: false, error: `checks[${index}].skipIfMissing 必须是布尔值` }
-    }
-    checks.push({ name, argv, timeoutMs, skipIfMissing })
+    const normalized = normalizeCheck(raw, index, names)
+    if (normalized.ok !== true) return { ok: false, error: normalized.error }
+    checks.push(normalized.check)
   }
   return { ok: true, checks }
 }
@@ -550,10 +564,12 @@ export async function runChecks({
 }
 
 function summarize({ ranAt, cwd, results }: { ranAt: number; cwd: string | null; results: CheckResult[] }): AcceptanceSummary {
-  const passed = results.filter(item => item.ok === true).length
-  const skipped = results.filter(item => item.skipped === true).length
-  const failed = results.filter(item => item.ok !== true && item.skipped !== true).length
-  return { ok: failed === 0, ranAt, cwd, total: results.length, passed, skipped, failed, results }
+  const counts = results.reduce((acc, item) => ({
+    passed: acc.passed + (item.ok === true ? 1 : 0),
+    skipped: acc.skipped + (item.skipped === true ? 1 : 0),
+    failed: acc.failed + (item.ok !== true && item.skipped !== true ? 1 : 0),
+  }), { passed: 0, skipped: 0, failed: 0 })
+  return { ok: counts.failed === 0, ranAt, cwd, total: results.length, ...counts, results }
 }
 
 /** 验收结果里的条目（坏数据当空）。 */
@@ -581,6 +597,27 @@ const lastLines = (value: unknown, count: number): string[] => {
   return lines.slice(-count)
 }
 
+const FAILURE_LABELS: Readonly<Record<string, string>> = {
+  CWD_MISSING: '未执行（目录问题）',
+  ENOENT: '命令不存在（ENOENT）',
+  UNSAFE_ARG: '未执行（参数无法安全传给 cmd.exe）',
+}
+
+/** 未通过原因的一句话标签（回执与台账共用一套口径）。 */
+const failureLabel = (item: Record<string, unknown>): string => {
+  const known = typeof item.error === 'string' ? FAILURE_LABELS[item.error] : undefined
+  if (known !== undefined) return known
+  if (item.timedOut === true) return '超时被杀'
+  return item.exitCode === null ? '未拿到退出码' : `退出码 ${String(item.exitCode)}`
+}
+
+/** task_status 里的单条状态标签。 */
+const resultState = (item: Record<string, unknown>): string => {
+  if (item.ok === true) return '通过'
+  if (item.skipped === true) return item.missing === true ? '已跳过（命令未找到）' : '已跳过'
+  return item.timedOut === true ? '超时' : `失败(${String(item.exitCode ?? item.error ?? '?')})`
+}
+
 /** 失败回执正文：失败清单 + 输出尾部 + 怎么继续。任务状态不变，所以必须说清楚。 */
 export function acceptanceFailureText(result: unknown): string {
   const record = recordOf(result)
@@ -592,14 +629,7 @@ export function acceptanceFailureText(result: unknown): string {
   const failed = failedResultsOf(record)
   for (const raw of failed) {
     const item = recordOf(raw) ?? {}
-    const bits: string[] = []
-    if (item.error === 'CWD_MISSING') bits.push('未执行（目录问题）')
-    else if (item.error === 'ENOENT') bits.push('命令不存在（ENOENT）')
-    else if (item.error === 'UNSAFE_ARG') bits.push('未执行（参数无法安全传给 cmd.exe）')
-    else if (item.timedOut === true) bits.push('超时被杀')
-    else if (item.exitCode === null) bits.push('未拿到退出码')
-    else bits.push(`退出码 ${String(item.exitCode)}`)
-    bits.push(`耗时 ${String(item.durationMs)}ms`)
+    const bits: string[] = [failureLabel(item), `耗时 ${String(item.durationMs)}ms`]
     if (item.truncated === true) bits.push('输出已截断')
     lines.push(`- ${String(item.name)}「${String(item.command)}」：${bits.join('｜')}`)
     const tailLines = lastLines(item.outputTail, FAILURE_OUTPUT_LINES)
@@ -657,12 +687,7 @@ export function acceptanceStatusLines(record: unknown): string[] {
   const lines = [`${acceptanceCountText(record)}｜${at}${source.cwd ? `｜目录 ${String(source.cwd)}` : ''}`]
   for (const raw of resultsOf(source)) {
     const item = recordOf(raw) ?? {}
-    const state = item.ok === true
-      ? '通过'
-      : (item.skipped === true
-        ? (item.missing === true ? '已跳过（命令未找到）' : '已跳过')
-        : (item.timedOut === true ? '超时' : `失败(${String(item.exitCode ?? item.error ?? '?')})`))
-    lines.push(`- ${String(item.name)}（${String(item.command)}）：${state}｜${String(item.durationMs)}ms${item.truncated === true ? '｜输出已截断' : ''}`)
+    lines.push(`- ${String(item.name)}（${String(item.command)}）：${resultState(item)}｜${String(item.durationMs)}ms${item.truncated === true ? '｜输出已截断' : ''}`)
   }
   return lines
 }
