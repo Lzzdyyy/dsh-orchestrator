@@ -54,49 +54,14 @@ export interface GateTask {
   delivery_pending?: unknown
 }
 
-/** 续派门控原因。 */
+/** 续派门控原因（调用方按 reason 做穷尽映射）。 */
 export type FollowupReason =
   | 'not_found' | 'ended' | 'waiting_dep' | 'queued' | 'pending' | 'no_session' | 'failed' | 'not_followable'
 
-/** 续派门控结果（ok 为 true 时 reason 恒为 null）。 */
-export type FollowupGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: FollowupReason }
-
-/** 确认交付门控结果。 */
-export type CloseGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: 'not_found' | 'not_delivered' }
-
-/** 删除门控结果。 */
-export type DeleteGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: 'not_found' | 'active' | 'not_terminal' | 'has_dependents' }
-
-/** 排期门控结果。 */
-export type PlanSetGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: 'not_found' | 'ended' | 'invalid_time' }
-
-/** 组改名门控结果。 */
-export type GroupSaveGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: 'not_found' | 'archived' | 'name_invalid' }
-
-/** 归档门控结果。 */
-export type GroupArchiveGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: 'not_found' | 'not_confirmed' }
-
-/** 自动化门控结果。 */
+/** 自动化门控结果（跨模块消费，显式声明）。 */
 export type AutomationGateResult =
   | { ok: true; reason: null }
   | { ok: false; reason: 'not_found' | 'unavailable' | 'not_confirmed' }
-
-/** 停止门控结果。 */
-export type StopGateResult =
-  | { ok: true; already: boolean; reason: null }
-  | { ok: false; already: false; reason: 'not_found' }
 
 const statusOf = (task: GateTask | null | undefined): string => String(task?.status ?? '')
 const hasTarget = (task: GateTask | null | undefined): boolean =>
@@ -106,7 +71,7 @@ const hasTarget = (task: GateTask | null | undefined): boolean =>
  * 续派门控。
  * reason 供两个通道映射各自的错误码/文案；ok 为 true 时 reason 恒为 null。
  */
-export function followupGate(task: GateTask | null | undefined): FollowupGateResult {
+export function followupGate(task: GateTask | null | undefined): { ok: true; reason: null } | { ok: false; reason: FollowupReason }{
   if (task === undefined || task === null) return { ok: false, reason: 'not_found' }
   const status = statusOf(task)
   if (task.delivery_pending) return { ok: false, reason: 'not_followable' }
@@ -133,7 +98,7 @@ export const canFollowup = (task: GateTask | null | undefined): boolean => follo
  * 确认交付门控：只有 delivered（已交付待确认）能收成 done。
  * 与工具 task_message action:close 同源；已 done 的重复确认按幂等成功处理（closeDelivered 内部判断）。
  */
-export function closeGate(task: GateTask | null | undefined): CloseGateResult {
+export function closeGate(task: GateTask | null | undefined){
   if (task === undefined || task === null) return { ok: false, reason: 'not_found' }
   if (statusOf(task) === 'done') return { ok: true, reason: null }
   if (!CLOSABLE.has(statusOf(task))) return { ok: false, reason: 'not_delivered' }
@@ -151,7 +116,7 @@ export interface DeleteGateContext {
  * 删除门控：只有终态能删；活跃任务必须先 task_message(action:stop)/面板「停止」；
  * 有活跃下游依赖时也不能删（删了前置，下游会按「前置不存在」直接失败，见 deps.ts）。
  */
-export function deleteGate(task: GateTask | null | undefined, { activeDependents = 0 }: DeleteGateContext = {}): DeleteGateResult {
+export function deleteGate(task: GateTask | null | undefined, { activeDependents = 0 }: DeleteGateContext = {}){
   if (task === undefined || task === null) return { ok: false, reason: 'not_found' }
   const status = statusOf(task)
   if (ACTIVE.has(status)) return { ok: false, reason: 'active' }
@@ -179,7 +144,7 @@ export const stopIsIdempotent = (task: GateTask | null | undefined): boolean => 
 /**
  * 停止门控：正在跑/排队/等人都能停；已经收尾的状态按幂等成功处理。
  */
-export function stopGate(task: GateTask | null | undefined): StopGateResult {
+export function stopGate(task: GateTask | null | undefined){
   if (task === undefined || task === null) return { ok: false, already: false, reason: 'not_found' }
   return { ok: true, already: stopIsIdempotent(task), reason: null }
 }
@@ -196,7 +161,7 @@ export interface PlanSetGateContext {
 /**
  * 排期门控（L1 planned_at）：只有非终态任务能排期——终态任务排了也永远不会跑，只会让日历说谎。
  */
-export function planSetGate(task: GateTask | null | undefined, { plannedAt = null }: PlanSetGateContext = {}): PlanSetGateResult {
+export function planSetGate(task: GateTask | null | undefined, { plannedAt = null }: PlanSetGateContext = {}){
   if (task === undefined || task === null) return { ok: false, reason: 'not_found' }
   if (TERMINAL.has(statusOf(task))) return { ok: false, reason: 'ended' }
   if (plannedAt !== null && !(typeof plannedAt === 'number' && Number.isFinite(plannedAt))) {
@@ -222,7 +187,7 @@ export interface GateGroup {
 /**
  * 组改名门控：组必须存在（元数据行或已有任务在用这个 group_id）、未归档、名字 1–40 字。
  */
-export function groupSaveGate(group: GateGroup | null | undefined, { name, exists = true }: GroupSaveGateContext = {}): GroupSaveGateResult {
+export function groupSaveGate(group: GateGroup | null | undefined, { name, exists = true }: GroupSaveGateContext = {}){
   if (exists !== true) return { ok: false, reason: 'not_found' }
   if (group !== undefined && group !== null && group.archived === true) return { ok: false, reason: 'archived' }
   const text = typeof name === 'string' ? name.trim() : ''
@@ -238,7 +203,7 @@ export interface GroupArchiveGateContext {
 /**
  * 归档门控：归档是软删（任务不受影响），必须二次确认。
  */
-export function groupArchiveGate(group: GateGroup | null | undefined, { confirm = false }: GroupArchiveGateContext = {}): GroupArchiveGateResult {
+export function groupArchiveGate(group: GateGroup | null | undefined, { confirm = false }: GroupArchiveGateContext = {}){
   if (group === undefined || group === null) return { ok: false, reason: 'not_found' }
   if (confirm !== true) return { ok: false, reason: 'not_confirmed' }
   return { ok: true, reason: null }

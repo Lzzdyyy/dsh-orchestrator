@@ -10,8 +10,7 @@ import {
   createWorkbench, groupRollups, calendarWindow, normalizeTiming, timingText, dayKeyOf, localZone,
   nextPlanned, defaultPrompt, WORKBENCH_LIMITS, reviewStats, failureReasonOf, artifactKindOf,
 } from '../../packages/surfaces/src/workbench.ts'
-import type { AutomationRowView, Workbench } from '../../packages/surfaces/src/workbench.ts'
-import type { CalendarAutomationInput } from '../../packages/surfaces/src/workbench/projection.ts'
+import type { AutomationRowView, CalendarAutomationInput, Workbench } from '../../packages/surfaces/src/workbench.ts'
 import type { PanelFailure } from '../../packages/kernel/src/action-errors.ts'
 import { planSetGate, groupSaveGate, groupArchiveGate, automationGate } from '../../packages/surfaces/src/panel-gates.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'

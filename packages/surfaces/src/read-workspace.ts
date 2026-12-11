@@ -10,7 +10,6 @@
 // （`task/detail.ts` 的 WRITE_HINT），而 target 通常不在主会话工作区里——真实台账 78.7% 的产物
 // 因此读不到。把「已登记产物」（台账 `tasks.artifacts_json`）作为第二个判据，读取面仍然只有
 // 「工作区 + 已登记集合」，比「放开所有 target」小得多，且 `present` 与 `read_workspace` 从此同源。
-// 登记表的构造与语义在 `src/artifact/location.ts`（本模块只消费它）。
 //
 // 职责切分：本模块只做纯路径判定 + 一次有界读（不写、不删、不列全盘）；
 // 主会话身份校验、日志、文案在 src/tools.ts。
@@ -21,10 +20,8 @@ import { formatBytes } from '../../runtime/src/last-message.ts'
 import { isInside, isRegisteredPath, registeredMatch } from '../../runtime/src/artifact/location.ts'
 import { errorMessage, text } from '../../kernel/src/util.ts'
 
-// ── 路径判定 / 读取结果的显式形状 ─────────────────────────────────────────────
-
 /** 已登记产物索引里的一条归属（`artifact/location.registeredArtifacts` 的 owners 值）。 */
-export interface RegisteredArtifact {
+interface RegisteredArtifact {
   taskId?: string
   ref?: string
   label?: string
@@ -32,7 +29,7 @@ export interface RegisteredArtifact {
 }
 
 /** 已登记产物索引（台账 `tasks.artifacts_json` 的归一结果）。 */
-export interface RegisteredIndex {
+interface RegisteredIndex {
   files: Set<string>
   dirs: string[]
   owners: Map<string, RegisteredArtifact>
@@ -40,24 +37,8 @@ export interface RegisteredIndex {
 }
 
 /** `registered` 可给索引本身，也可给返回它的 thunk（用到才求值）。 */
-export type RegisteredSource = RegisteredIndex | (() => RegisteredIndex | undefined)
-
-/** 解析成功的目标：真实路径 + 放行依据。 */
-export interface ResolvedTarget {
-  ok: true
-  root: string
-  path: string
-  via?: 'workspace' | 'registered'
-  artifact?: RegisteredArtifact
-}
-
-/** 解析失败：带可读的拒绝原因。 */
-export interface ResolveFailure {
-  ok: false
-  error: string
-}
-
-export type WorkspaceTargetResult = ResolvedTarget | ResolveFailure
+type RegisteredSource = RegisteredIndex | (() => RegisteredIndex | undefined)
+type RegistryGetter = () => RegisteredIndex
 
 /** 目录条目：名字/类型/体积/是否可读。 */
 export interface DirectoryEntry {
@@ -95,7 +76,12 @@ export interface TextReadResult {
   artifact?: RegisteredArtifact
 }
 
-export interface BinaryReadResult {
+export interface ReadFailure {
+  ok: false
+  error: string
+}
+
+type BinaryReadResult = {
   ok: true
   kind: 'binary'
   path: string
@@ -105,12 +91,10 @@ export interface BinaryReadResult {
   artifact?: RegisteredArtifact
 }
 
-export interface ReadFailure {
-  ok: false
-  error: string
-}
-
 export type WorkspaceReadResult = DirectoryReadResult | TextReadResult | BinaryReadResult | ReadFailure
+
+type ResolvedTarget = { ok: true; root: string; path: string; via?: 'workspace' | 'registered'; artifact?: RegisteredArtifact }
+type WorkspaceTargetResult = ResolvedTarget | ReadFailure
 
 /** 类型守卫：JS 模块（artifact/location）返回的登记信息按结构收窄。 */
 const artifactOf = (value: unknown): RegisteredArtifact | undefined => {
@@ -129,34 +113,18 @@ const codeOf = (error: unknown): unknown =>
 
 /** 单次返回正文上限（字符）：再长就截断并给续读 offset，避免一次把上下文烧光。 */
 export const MAX_READ_CHARS = 64 * 1024
-
 /** 整体读入上限：超过直接拒绝（不整块读进内存），提示让子会话把摘要写进产物。 */
 export const MAX_FILE_BYTES = 4 * 1024 * 1024
-
 /** 默认/最大返回行数。 */
 export const DEFAULT_LINES = 400
 export const MAX_LINES = 2000
-
 /** 目录列表最多列多少条。 */
 export const MAX_ENTRIES = 200
 
-/**
- * 登记表取值器：对象入参照旧（测试与其它模块直接给表），函数入参（thunk）才构建。
- *
- * 惰性且单次调用只构建一次：本函数**不**调用 thunk，只有真正用到登记表的分支调 `registry()`
- * 时才构建——工作区内命中的读（审计实测 48%）因此一次表都不建。同一份 registry 在
- * `readWorkspaceFile` 内共享，保持「一次调用里登记表不变」的既有语义。
- */
-type RegistryGetter = () => RegisteredIndex
-
 /** 没有登记表时的空索引：与 `artifact/location` 的 null/undefined 分支同义（一律不命中）。 */
-const EMPTY_REGISTRY: RegisteredIndex = {
-  files: new Set(),
-  dirs: [],
-  owners: new Map(),
-  missing: new Set(),
-}
+const EMPTY_REGISTRY: RegisteredIndex = { files: new Set(), dirs: [], owners: new Map(), missing: new Set() }
 
+/** 登记表取值器：对象入参照旧，函数入参（thunk）惰性且单次调用只构建一次。 */
 const registryOf = (registered: RegisteredSource | undefined): RegistryGetter => {
   if (typeof registered !== 'function') return () => registered ?? EMPTY_REGISTRY
   let built: RegisteredIndex | undefined
@@ -170,11 +138,13 @@ const registryOf = (registered: RegisteredSource | undefined): RegistryGetter =>
   }
 }
 
+/** 越界文案：同时说清两个判据，别让模型以为「工作区外的产物一律读不到」。 */
+const outOfScope = (target: string, base: string): string =>
+  `越界被拒绝：${target} 不在主会话工作区（${base}）内，也不是本插件已登记的产物。`
+  + '只能读工作区里的文件，或任务回报过 artifacts 的产物（登记表在台账 tasks.artifacts_json）。'
 
 /**
  * 把调用方给的路径解析成可读的**真实路径**。
- *
- * 边界（审计 §2.1 方案 C）：工作区包含性 **OR** 已登记产物。
  *
  * 判定顺序（每一道都要能说清拒绝原因，别把安全边界说成普通错误）：
  * 1. 形状：空、NUL、`~` 一律拒绝（不做家目录展开，避免「看起来在工作区里」的错觉）；
@@ -183,13 +153,6 @@ const registryOf = (registered: RegisteredSource | undefined): RegistryGetter =>
  * 3. 真实路径在工作区内 → 允许（原行为，一个字节都没放宽）；
  * 4. 否则查**已登记产物**：命中（文件本身，或已登记目录的子树）→ 允许；
  * 5. 两者都不命中 → 拒绝，并区分「越界（未登记）」「符号链接指向未登记位置」「不存在」。
- *
- * @param {string} root 主会话工作区
- * @param {string} input 调用方给的路径（相对工作区或绝对）
- * @param {{registered?: object|Function}} [options] `registered` 是 `artifact/location.registeredArtifacts()`
- *   的结果或返回它的 thunk（用到才求值）
- * @returns {{ok: true, root: string, path: string, via?: 'workspace'|'registered', artifact?: {taskId?: string}}
- *   | {ok: false, error: string}}
  */
 export function resolveWorkspaceTarget(
   root: unknown,
@@ -232,26 +195,7 @@ export function resolveWorkspaceTarget(
     : { ok: false, error: outOfScope(target, base) }
 }
 
-/** 越界文案：同时说清两个判据，别让模型以为「工作区外的产物一律读不到」。 */
-const outOfScope = (target: string, base: string): string =>
-  `越界被拒绝：${target} 不在主会话工作区（${base}）内，也不是本插件已登记的产物。`
-  + '只能读工作区里的文件，或任务回报过 artifacts 的产物（登记表在台账 tasks.artifacts_json）。'
-
-/** 行窗口的切分结果。 */
-interface SliceWindow {
-  lines: string[]
-  nextOffset: number
-  more: boolean
-  byteCapped: boolean
-  truncatedLine: boolean
-}
-
-/**
- * 行号/行数归一：先 `Number()` 再判有限，越界夹紧。
- *
- * 调用方可能给字符串（`offset: '401'`，模型常见写法）：`Number.isFinite('401')` 是 false，
- * 直接判会把字符串**静默**当成没给——调用方以为在续读，实际又从第 1 行读了一遍。
- */
+/** 行号/行数归一：先 `Number()` 再判有限，越界夹紧（字符串 `offset:'401'` 不能静默当成没给）。 */
 const toFinite = (value: unknown): number | undefined => {
   const numeric = typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')
   const parsed = numeric ? Number(value) : NaN
@@ -261,19 +205,19 @@ const toFinite = (value: unknown): number | undefined => {
 const lineWindow = ({ offset, limit }: { offset?: unknown; limit?: unknown } = {}): { start: number; count: number } => {
   const rawStart = toFinite(offset)
   const rawCount = toFinite(limit)
-  const start = rawStart === undefined ? 1 : Math.max(1, Math.floor(rawStart))
-  const count = rawCount === undefined ? DEFAULT_LINES : Math.max(1, Math.min(MAX_LINES, Math.floor(rawCount)))
-  return { start, count }
+  return {
+    start: rawStart === undefined ? 1 : Math.max(1, Math.floor(rawStart)),
+    count: rawCount === undefined ? DEFAULT_LINES : Math.max(1, Math.min(MAX_LINES, Math.floor(rawCount))),
+  }
 }
 
 /**
- * 按行窗口切正文，同时守住字符上限。
- *
- * 单行超上限时截断该行（不会返回空内容），但 `nextOffset` 仍指向**下一行**——续读是按行的，
- * 截断的是这一行，不是「读不下去了」。调用方靠 `truncatedLine` 知道这一行不全，靠 `nextOffset`
- * 知道从哪接着读，两个信号不冲突（返回 null 会让人误以为文件到头或读取失败）。
+ * 按行窗口切正文，同时守住字符上限。单行超上限时截断该行（不会返回空内容），但 `nextOffset`
+ * 仍指向**下一行**——续读是按行的，截断的是这一行，不是「读不下去了」。
  */
-function sliceLines(lines: string[], start: number, count: number): SliceWindow {
+function sliceLines(lines: string[], start: number, count: number): {
+  lines: string[]; nextOffset: number; more: boolean; byteCapped: boolean; truncatedLine: boolean
+} {
   const from = start - 1
   const wanted = lines.slice(from, from + count)
   const kept: string[] = []
@@ -297,8 +241,13 @@ function sliceLines(lines: string[], start: number, count: number): SliceWindow 
     kept.push(line)
     chars += cost
   }
-  const more = from + wanted.length < lines.length
-  return { lines: kept, nextOffset: from + kept.length + 1, more, byteCapped: false, truncatedLine: false }
+  return {
+    lines: kept,
+    nextOffset: from + kept.length + 1,
+    more: from + wanted.length < lines.length,
+    byteCapped: false,
+    truncatedLine: false,
+  }
 }
 
 /** 目录条目：只列名字/类型/体积，不递归（递归枚举留给子任务）。`registry` 是登记表取值器。 */
@@ -314,9 +263,7 @@ function listDirectory(entry: ResolvedTarget, registry: RegistryGetter): Directo
     const full = resolve(entry.path, dirent.name)
     let size: number | null = null
     let kind: DirectoryEntry['kind'] = dirent.isDirectory() ? 'dir' : (dirent.isSymbolicLink() ? 'link' : 'file')
-    // 链接先按真实路径判一次：指向「工作区外且未登记」的，标 readable:false——列出来不等于读得到，
-    // 否则调用方会顺着条目再读一次，拿一个「越界被拒绝」的错误。
-    // 判据与 resolveWorkspaceTarget 同源（工作区 OR 已登记产物），否则标记与真实判定会打架。
+    // 链接先按真实路径判一次：指向「工作区外且未登记」的，标 readable:false——列出来不等于读得到。
     let readable = true
     try {
       const stats = statSync(full)
@@ -328,7 +275,7 @@ function listDirectory(entry: ResolvedTarget, registry: RegistryGetter): Directo
       }
       // 不可读就不报体积：标了「读不到」还给出工作区外文件的字节数，是自相矛盾的信息泄漏。
       if (!readable) size = null
-    } catch { /* 断链/无权限：仍列名字，体积未知；读不到就标不可读 */ readable = false; size = null }
+    } catch { readable = false; size = null }
     items.push({ name: dirent.name, kind, size, readable })
   }
   return {
@@ -341,19 +288,7 @@ function listDirectory(entry: ResolvedTarget, registry: RegistryGetter): Directo
   }
 }
 
-/**
- * 读一个路径：文件按行窗口返回正文，目录返回条目清单，二进制只报类型。
- *
- * @param {{root?: string, path?: string, offset?: number, limit?: number, registered?: object|Function}} [options]
- *   `registered` 是已登记产物索引（`artifact/location.registeredArtifacts`）：工作区外的产物靠它放行。
- *   也接受返回该索引的 thunk：同一次调用里只求值一次，且只在真正用到登记表的分支求值。
- * @returns {{ok: true, kind: 'text'|'binary'|'directory', path: string, size?: number, text: string,
- *   via?: 'workspace'|'registered', artifact?: {taskId?: string}, total?: number, omitted?: number,
- *   items?: Array<{name: string, kind: string, size: number|null, readable: boolean}>,
- *   totalLines?: number, start?: number, end?: number, more?: boolean, byteCapped?: boolean,
- *   truncatedLine?: boolean, nextOffset?: number}
- *   | {ok: false, error: string}}
- */
+/** 读一个路径：文件按行窗口返回正文，目录返回条目清单，二进制只报类型。 */
 export function readWorkspaceFile({ root, path, offset, limit, registered }: {
   root?: unknown
   path?: unknown
@@ -372,8 +307,7 @@ export function readWorkspaceFile({ root, path, offset, limit, registered }: {
   }
   if (stats.isDirectory()) {
     const listing = listDirectory(target, registry)
-    if (listing.ok !== true) return listing
-    return { ...listing, via: target.via, artifact: target.artifact }
+    return listing.ok !== true ? listing : { ...listing, via: target.via, artifact: target.artifact }
   }
   if (!stats.isFile()) return { ok: false, error: `不是普通文件：${target.path}（只支持文件与目录）` }
   if (stats.size > MAX_FILE_BYTES) {
@@ -420,12 +354,11 @@ export function readWorkspaceFile({ root, path, offset, limit, registered }: {
 const kindLabel = (result: WorkspaceReadResult | undefined): string =>
   (result?.ok === true && result.via === 'registered' ? '已登记产物' : '工作区')
 
-/** 已登记产物的归属后缀（哪条任务登记的），没有就空串。 */
+/** 已登记产物的归属后缀（哪条任务登记的），没有就空串；只写任务引用，不回退裸编号。 */
 const ownerSuffix = (result: WorkspaceReadResult | undefined): string => {
   const owner = result?.ok === true ? result.artifact : undefined
   if (owner === null || owner === undefined) return ''
   const dir = owner.viaDir === undefined ? '' : '（目录产物）'
-  // 版本 B：归属只写**任务引用**（tk-）；拿不到引用时宁可不写归属，也不回退显示裸编号。
   const ref = typeof owner.ref === 'string' ? owner.ref.trim() : ''
   return ref === '' ? dir : `｜任务 ${ref} 登记${dir}`
 }
