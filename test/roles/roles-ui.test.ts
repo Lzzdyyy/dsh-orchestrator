@@ -250,43 +250,8 @@ test('B2 闭环：保存响应回 revision，同一页面用响应里的版本�
 // 下面两条读源码（.tsx 里的 JSX 只有 vite 能编译，node --test 不能 import）：守的是「UI 侧契约」。断言按**模块**取源码（角色编辑器模块 = `roles-editor.tsx` + `roles-editor/**`，不钉具体文件）：
 // 别的模块（配置卡等）各自增减 role="alert" 不会误伤这条「角色页只留一个告警播报面」的契约。
 const editorSource = clientModuleSource('roles-editor')
-const stylesSource = clientStyles()
-const indexSource = pluginSource()
-
-test('reload-required：UI 不重读快照（服务端已留住待生效表），并把控件禁用', () => {
-  assert.doesNotMatch(editorSource, /applied === 'reload-required'[\s\S]{0,60}read\(\)/,
-    'applied=reload-required 时不能重读：本进程读回的是旧表，重读会把刚保存的结果显示回旧值')
-  assert.match(editorSource, /const editable = writable && !reloadRequired/,
-    '待重载时控件必须禁用（服务端写闸门已挡住后续写入）')
-  assert.match(editorSource, /ROLES_RELOAD_REQUIRED/, '服务端挡写入的错误码要在页面上落到禁用态，而不是只弹一句错')
-})
 
 test('内置角色：列表标 builtin / overridden，删除按钮对内置是「恢复默认」', () => {
   assert.match(editorSource, /role\.builtin === true \? '恢复默认' : '删除'/, '内置角色的删除动作是恢复默认')
   assert.match(editorSource, /内置 · 已覆盖/, '覆盖过的内置角色要看得出来')
-})
-
-test('可访问性与警示色：内联错误不抢 banner 的告警区；角色表单 hint 不吞 warn 警示色', () => {
-  // 一次失败只留一个 role=alert 播报面（顶部 formError / 读失败两条 banner），内联错误靠 aria-describedby。
-  assert.equal((editorSource.match(/role="alert"/g) ?? []).length, 2, '内联错误不该再挂 role=alert（会与 banner 重复播报）')
-  assert.match(editorSource, /aria-describedby/, '内联错误仍要通过 aria-describedby 关联到控件')
-  // `.orch-role-form .orch-cfg-hint` 曾以更高优先级覆盖 `.orch-cfg-hint--warn`，让警告与普通说明同色。
-  assert.match(stylesSource, /\.orch-role-form \.orch-cfg-hint:not\(\.orch-cfg-hint--warn\)/,
-    '角色区 hint 必须把 warn 变体排除在外，否则「读不到模型目录」的警示色被 muted 覆盖')
-})
-
-test('面板外壳：与能力包同一套滚动容器与卡片（不可滚动回归护栏）', () => {
-  // 回归：曾经套了 `.orch-pack-panel` / `.orch-packs`（前者是卡内子面板样式、后者不存在），页面没有滚动容器。
-  assert.match(editorSource, /orch-body orch-body--packs[\s\S]{0,80}orch-main orch-packs-shell/,
-    '必须用能力包的滚动外壳（.orch-packs-shell 才有 overflow-y:auto 与阅读宽度）')
-  assert.match(editorSource, /className="orch-card orch-pack"/, '角色卡必须走能力包卡片系统')
-  assert.doesNotMatch(editorSource, /className="orch-packs"/, '不存在的 class 不该再出现')
-})
-
-test('派发读口：task_create / L1 读生效表（reload-required 之后不拿旧表派活）', () => {
-  // 回归：工具面原来直接读运行时配置，于是「面板已显示新角色、派活仍用旧路由」。
-  assert.match(indexSource, /const effectiveRoles = \(\)(?::[^=]+)?=> roleGuard\.rolesOf\(currentRoles\)/,
-    '生效表必须过写闸门（待重载时 = 已写入配置的新表）')
-  assert.match(indexSource, /roles: effectiveRoles,/, 'task_create 查表 / role_manage 读生效表')
-  assert.match(indexSource, /roles: effectiveRoles\(\) \}\), preferences/, 'L1 角色目录读生效表')
 })

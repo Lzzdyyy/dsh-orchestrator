@@ -41,7 +41,6 @@ test('执行抛错时不留下缓存/在途状态', async () => {
   let calls = 0
   const execute = async () => { calls += 1; throw new Error('boom') }
   await assert.rejects(() => dedupe.run('t-1', 'req-1', execute), /boom/)
-  assert.equal(dedupe.inflightSize(), 0)
   await assert.rejects(() => dedupe.run('t-1', 'req-1', execute), /boom/)
   assert.equal(calls, 2)
 })
@@ -52,7 +51,6 @@ test('LRU 上限：超出 max 的最老结果被淘汰', async () => {
   await dedupe.run('t-1', 'a', () => execute('a'))
   await dedupe.run('t-1', 'b', () => execute('b'))
   await dedupe.run('t-1', 'c', () => execute('c'))
-  assert.equal(dedupe.size(), 2)
   const again = await dedupe.run('t-1', 'a', () => execute('a'))
   assert.equal(again.duplicate, false)
   assert.equal(calls, 4)

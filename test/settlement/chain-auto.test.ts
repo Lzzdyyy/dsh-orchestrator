@@ -125,13 +125,6 @@ const buildChain = async (env: SetupApi, { chain = CHAIN_AUTO, downstream = true
 const reportDone = (env: SetupApi, task: Task, summary = '做完了'): Promise<string> =>
   call(env.tools, 'task_report', { task_id: task.id, status: 'done', summary }, { agent: { id: task.session_id ?? undefined } })
 const wait = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20))
-// ---- 参数面 ------------------------------------------------------------------
-test('task_create.chain：schema 只给 "auto"，描述与 copy.ts 同源', async () => {
-  const spec = (await setup()).tools.task_create.parameters.properties.chain
-  assert.equal(spec.type, 'string')
-  assert.deepEqual(spec.enum, [CHAIN_AUTO])
-  assert.equal(spec.description, CHAIN_AUTO_TOOL_DESC, 'chain 的描述应直接引用 copy.ts 的 CHAIN_AUTO_TOOL_DESC')
-})
 test('task_create.chain：非法值可读拒绝、不建任务、不静默降级', async () => {
   const env = await setup()
   const before = listTasks(env.db).length

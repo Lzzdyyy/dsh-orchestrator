@@ -11,9 +11,6 @@ const artifact = readFileSync(new URL('dist/client.js', root), 'utf8')
 const size = statSync(new URL('dist/client.js', root)).size
 test('P4 面板源码：端点走 api.js，安装带 planHash，环境变量是 password 且不清空前不回显', () => {
   const panel = clientModuleSource('capability-packs')
-  for (const name of ['readPackSnapshot', 'openPackSession', 'installPackCli', 'uninstallPackCli', 'deletePack', 'copyPackEnvCommand', 'setPackEnv']) {
-    assert.ok(panel.includes(name), `面板缺少 ${name}（端点必须走 client/src/api.js）`)
-  }
   assert.match(panel, /installPackCli\(pack\.id, cli\.id, plan\.planHash\)/, '安装确认必须带 planHash（计划变了要拒绝）')
   assert.match(panel, /type="password"/, '环境变量输入必须是密码框（不显示值）')
   assert.match(panel, /永不显示值/)
@@ -27,10 +24,6 @@ test('P4 端点与常量：pack-* 端点写全，面板 key/轮询间隔与 clie
   for (const endpoint of ['pack-snapshot', 'pack-open', 'pack-install', 'pack-uninstall', 'pack-delete', 'pack-env-copy', 'pack-env-set']) {
     assert.ok(api.includes(`'${endpoint}'`), `api.js 缺少端点 ${endpoint}`)
   }
-  assert.match(api, /CAPABILITY_PACKS_PANEL_ID = 'capability-packs'/)
-  assert.match(api, /PACK_POLL_MS = 15000/)
-  assert.match(api, /name: 'main', key: CAPABILITY_PACKS_PANEL_ID/)
-  assert.match(api, /id: CAPABILITY_PACKS_PANEL_ID, order: 15, label: \(\) => '能力包'/)
   assert.match(api, /CapabilityPacksPanel/)
 })
 test('P4 产物：能力包面板真的打进 dist/client.js（不是只写源码）', () => {

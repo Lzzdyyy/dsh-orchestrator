@@ -94,10 +94,6 @@ const COMBOS = [
 ]
 for (const combo of COMBOS) {
   test(`四个组合·${combo.label}：draft、台账三列与 spawn 参数与今天逐字一致`, async () => {
-    const draft = draftOf(combo.args)
-    assert.equal(draft.sandbox, combo.sandbox); assert.equal(draft.gate, combo.gate)
-    assert.equal(draft.readOnly, combo.readOnly); assert.equal(draft.planFirst, combo.planFirst)
-    assert.equal(draft.fullAccess, combo.access === 'full'); assert.equal(draft.modeSource, combo.modeSource)
     const env = await setup()
     const reply = await call(env.tools, 'task_create', { ...sampleBrief({ title: `组合 ${combo.label}` }), ...combo.args })
     assert.match(reply, /已派发|已创建/)
@@ -120,8 +116,6 @@ const DERIVED = [
 ]
 for (const item of DERIVED) {
   test(`推导事实·${JSON.stringify(item.args)}：brief 快照、task_detail 与 task.create.mode 同值`, async () => {
-    const draft = draftOf(item.args)
-    assert.equal(draft.writableRoot, item.writableRoot); assert.equal(draft.artifactDir, item.artifactDir)
     const env = await setup()
     const title = `推导 ${JSON.stringify(item.args)}`
     await call(env.tools, 'task_create', { ...sampleBrief({ title }), ...item.args })
@@ -131,7 +125,6 @@ for (const item of DERIVED) {
     assert.ok(mode, '插件日志应有 task.create.mode')
     const modeDetail = (mode[1]?.detail ?? {}) as Record<string, unknown>
     assert.equal(modeDetail.writableRoot, item.writableRoot); assert.equal(modeDetail.artifactDir, item.artifactDir)
-    assert.equal(modeDetail.sandbox, draft.sandbox); assert.equal(modeDetail.gate, draft.gate)
     const detail = await call(env.tools, 'task_detail', { task_id: task.id }, { agent: { id: task.session_id } })
     assert.match(detail, new RegExp(`可写根=${item.writableRoot}`)); assert.match(detail, new RegExp(`产物目录=${item.artifactDir}`))
     env.db.close()

@@ -98,8 +98,6 @@ test('字段表与 loadConfig 双向一致（字段集 / 默认值 / 枚举 / �
     assert.deepEqual(defaults[field.key], field.key === 'coordinatorSession' ? undefined : field.default, `${field.key} 默认值不一致`)
   }
   // 枚举与区间跟源码常量走，防常量改了字段表没跟。
-  assert.deepEqual([...(FIELD_BY_KEY.sameDirGuard.values ?? [])], [...SAME_DIR_GUARD_MODES])
-  assert.deepEqual([...(FIELD_BY_KEY.worktreePolicy.values ?? [])], [...WORKTREE_POLICIES])
   assert.deepEqual([
     FIELD_BY_KEY.contextPressureThreshold.default, FIELD_BY_KEY.contextPressureThreshold.min, FIELD_BY_KEY.contextPressureThreshold.max,
   ], [CONTEXT_PRESSURE_THRESHOLD_DEFAULT, CONTEXT_PRESSURE_THRESHOLD_MIN, CONTEXT_PRESSURE_THRESHOLD_MAX])

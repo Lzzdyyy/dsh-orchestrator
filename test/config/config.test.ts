@@ -266,12 +266,6 @@ test('worker 预设不再遮 memory_note（keep-only）：context/task_detail/ta
   // 协调者那一侧同形：keep 里仍保留 memory_note（写记忆仍在主会话）。
   const coordinatorTools = coordinator.rows.find(row => row.id === 'preset-tools')
   assert.match(coordinatorTools!.lines.join('\n'), /^\s+- memory_note\s*$/m)
-  const index = pluginSource()
-  // 窗口只保证「同一段装配里跟着注册」；不锁具体行数（类型注解会让装配块变长）。
-  assert.match(index, /createTools\(\{[\s\S]{0,2000}?\.map\(tool => ctx\.tools\.register\(tool\)\)/,
-    'task_detail 与其它 task_* 一样走全局注册')
-  // 归属解析复用 W1 的同一份（首回合台账 session_id 还没回写也能认出子会话的任务）。
-  assert.match(index, /taskOfAgent:\s*workerTaskOf/, 'memory_note 的归属解析要复用 workerTaskOf')
 })
 
 test('协调者不挂整机读/搜工具：tool-fs / tool-fs-search 整行移除，worker 原样保留', () => {

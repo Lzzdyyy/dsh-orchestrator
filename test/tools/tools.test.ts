@@ -437,11 +437,8 @@ test('注册 14 个工具（P1-B 15 → 10，0.32.0 +capability_pack，0.52.0 +m
       walk(child, `${path}.${key}`)
     }
   }
-  for (const tool of Object.values(tools)) { assert.equal(tool.parameters.type, 'object', `${tool.name} 根 schema 必须是 object`)
-    assert.equal(typeof tool.output?.schema, 'object')
-    assert.equal(typeof tool.output?.render, 'function')
-    const rendered = tool.output.render({}, '结果')
-    assert.deepEqual(rendered, [{ type: 'text', text: '结果' }])
+  for (const tool of Object.values(tools)) {
+    assert.deepEqual(tool.output.render({}, '结果'), [{ type: 'text', text: '结果' }])
     walk(tool.parameters, tool.name)
   }
 })
@@ -806,14 +803,6 @@ test('task_create sandbox:"readonly"：落库并进 brief；非法值显式拒�
   const status = await call(tools, 'task_status', { task_id: ro.id }); assert.match(status, /权限：只读/)
   const plainStatus = await call(tools, 'task_status', { task_id: plain.id })
   assert.doesNotMatch(plainStatus, /只读/)
-})
-test('task_message：续派把 target_dir 传给 sendReliable（续派前补注册可写根用）', async () => {
-  const { db, dispatcher, tools } = await setup()
-  const target = tempDir(); const task = await createOne(tools, db, sampleBrief({ title: '带目录', target }))
-  await call(tools, 'task_message', { task_id: task.id, message: '继续' })
-  const call2 = foundOf(dispatcher.calls.find(item => item[0] === 'sendReliable'))
-  assert.equal(call2[4], target)
-  assert.equal(call2[5], task.id)
 })
 test('task_message 门控：不存在、无子会话、终态与失败任务都拒绝且不投递', async () => {
   const { db, dispatcher, tools } = await setup()

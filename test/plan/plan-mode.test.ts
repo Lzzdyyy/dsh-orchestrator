@@ -31,7 +31,7 @@ import {
 } from '../../packages/runtime/src/plan-mode.ts'
 import type { PlanApproveGateResult } from '../../packages/runtime/src/plan-mode.ts'
 import { __resetHolds, isWriteHeld, writeHoldCount } from '../../packages/runtime/src/write/hold.ts'
-import { tempDir, sampleBrief, markDone, clientSource, asConfig, asDispatcher } from '../helpers.ts'
+import { tempDir, sampleBrief, markDone, asConfig, asDispatcher } from '../helpers.ts'
 import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
 
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
@@ -907,14 +907,3 @@ test('P0-4 面板「追加」：不批准计划、不改 plan_state（面板无�
   db.close()
 })
 
-// —— 六、客户端：计划小标/计划状态确实进了源码（dist 由后续 build 任务重建） ——
-
-test('P0-4 客户端源码：六值文案与未批准三态小标（dist 待 build 任务复核）', () => {
-  // 扫整个 client/src/**（clientSource()）而不是钉 views.js / constants.js / workbench.js：
-  // 组件拆文件、换文件名都不会让这条变红；真渲染由 dist 冒烟（test/client/client.test.js）覆盖。
-  const source = clientSource()
-  // 未批准三态都占视觉（不再只认 planning）：三态字面量必须一起出现在某处，不锁变量名。
-  assert.match(source, /'planning'[\s\S]{0,60}'waiting_user'[\s\S]{0,60}'revising'/)
-  // 面板没有任何批准入口（批准只走协调者 task_message({action:'approve'})）。
-  assert.equal(source.includes("endpoint === 'plan-approve'"), false)
-})

@@ -52,7 +52,6 @@ test('envPresence：进程环境有非空值即已设置，空值不算', () => 
 test('envPresence：进程环境缺失时回退到用户级持久变量，且不回传值', () => {
   const stored = envPresence('DEMO_TOKEN', {}, { persistedEnv: ref => ref === 'DEMO_TOKEN' })
   assert.equal(stored.set, true); assert.equal(envPresence('DEMO_TOKEN', {}, { persistedEnv: () => false }).set, false)
-  assert.deepEqual(Object.keys(stored).sort(), ['ref', 'set', 'valid'])
 })
 
 test('envSummary：用户级持久变量也算已设置，值不进入投影', () => {

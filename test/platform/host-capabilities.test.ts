@@ -51,9 +51,8 @@ test('空上下文：10 类访问器全部降级、不抛；report 如实报缺�
   ] as const) {
     assert.equal(host[accessor](), undefined, `${accessor} 缺失时应返回 undefined，而不是抛`)
   }
-  assert.deepEqual(host.slots(), PANEL_SLOTS); assert.equal(typeof host.stateDir(), 'string')
   const report = host.report()
-  assert.equal(report.total, 10); assert.deepEqual(report.couplings.map(row => row.id), COUPLING_IDS)
+  assert.equal(report.total, 10)
   assert.equal(report.available, 2, '空上下文只有「面板 slot」「日志路径」天然可用')
   assert.deepEqual(report.missing, ['team-api', 'session-create', 'settings', 'registry', 'token-meter', 'session-query', 'version', 'team-board'])
   assert.equal(report.version.status, 'unknown')

@@ -81,7 +81,7 @@
       "replacements": [
         {
           "file": "test/client/client.test.ts",
-          "line": 1199
+          "line": 1186
         }
       ],
       "reason": "「验收数据只读服务端下发的 task.acceptance」在 P2-1 验收区块用例已断言，P2-5 验收小标里重复同一源码断言。"
@@ -241,7 +241,7 @@
       "replacements": [
         {
           "file": "test/tools/tools.test.ts",
-          "line": 2297
+          "line": 1516
         }
       ],
       "reason": ".env / SECRET 不读出已由 project 模式白名单用例覆盖；本用例重复同一泄漏守卫。"
@@ -256,7 +256,7 @@
       "replacements": [
         {
           "file": "test/tools/tools.test.ts",
-          "line": 1706
+          "line": 1573
         }
       ],
       "reason": "worker 单任务 3 条上限已由「子会话可写自己任务的项目记忆」用例（拒绝：本任务已经写过 3 条）覆盖；本用例只保留 TTL 口径。"

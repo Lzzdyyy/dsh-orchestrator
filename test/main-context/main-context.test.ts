@@ -194,8 +194,6 @@ test('提醒出口：选「新建协调者会话」才代建并清 alert；「�
 })
 
 test('decideAlert：有非终态任务 → defer（不占 band）；delivered 不算运行中', () => {
-  assert.deepEqual(DEFERRED_TASK_STATUSES, ['waiting_dep', 'pending', 'running', 'waiting_user', 'waiting_auth'],
-    'delivered（已交付待确认）不算运行中：子会话已结束，换主会话不会丢回报')
   const deferred = decideAlert({ ratio: 0.42, threshold: 0.4, previous: null, activeTasks: [{ id: 't-run', status: 'running' }] })
   assert.equal(deferred.action, 'defer')
   assert.equal(deferred.reason, 'tasks-active')

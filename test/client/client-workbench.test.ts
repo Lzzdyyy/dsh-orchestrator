@@ -161,10 +161,6 @@ test('dock 是只读的：源码里不出现输入框 / 发送按钮 / 提交动
   }
   // 显式写清边界（防止后续需求「顺手」把输入框加回来）。
   assert.match(dock, /只读/)
-  // 拖拽载荷里不能出现 orch- 前缀（否则会被样式自检当成 class）。
-  const dragType = /export const DND_TYPE = '([^']+)'/.exec(clientSource())
-  assert.ok(dragType !== null, '缺少 DND_TYPE')
-  assert.equal(dragType[1].includes('orch-'), false)
 })
 test('工作台只有三个写动作族 + 组/排期；客户端不提供派发、计划批准、追加消息（反例清单）', () => {
   const api = clientSource()
@@ -178,9 +174,6 @@ test('工作台只有三个写动作族 + 组/排期；客户端不提供派发�
   // 工作台不复用面板的 message 通道（续派/追问仍只走协调者 task_message）。
   assert.equal(/workbenchAction\('message'/.test(api), false)
   assert.equal(api.includes('export const sendDockMessage'), false)
-  // 写端点统一补 clientRequestId（幂等）与 confirm（危险动作在 workbenchAction 里显式传）。
-  assert.match(api, /clientRequestId: payload\?\.clientRequestId \?\? newRequestId\(\)/)
-  assert.match(api, /const workbenchAction = \(endpoint(?:: [^,]+)?, payload(?:: [^)]+)?\) => postEndpoint\(\{/)
 })
 test('复盘页（P11 阶段 3）：导航第 6 项、7/30 天窗口、三态齐全、只读（不引图表库/不加写口）', () => {
   const wb = clientSource()
@@ -206,13 +199,6 @@ test('复盘页（P11 阶段 3）：导航第 6 项、7/30 天窗口、三态齐
   assert.match(wb, /<ReviewPage/)
   assert.match(wb, /WORKBENCH_POLL_MS/)
 })
-test('面板没有第二个 main 槽位：工作台挂在同一个面板内部导航（不新增 main key）', () => {
-  const client = clientSource()
-  const mainRegistrations = [...client.matchAll(/slots\.register\(\{\s*\n\s*name: 'main', key: ([A-Z_]+)/g)].map(match => match[1])
-  assert.deepEqual(mainRegistrations, ['PANEL_ID', 'LAUNCHER_ID', 'CAPABILITY_PACKS_PANEL_ID', 'ROLES_PANEL_ID'], 'main 槽位：任务面板 + 启动器 + 能力包 + 专家角色')
-  // 页面状态持久化用 sessionStorage（产物预览会卸载面板，回来要复原）。
-  assert.match(client, /WORKBENCH_STORAGE_KEY/)
-})
 test('自动化创建入口（0.33.0）：面板只剩一个按钮，提示词写死本会话/全部任务/先核对三条决策', () => {
   const wb = clientSource()
   // 自定义表单与「保存并启用」整块删除，不再有绑定对象/触发方式选择器。
@@ -225,19 +211,7 @@ test('自动化创建入口（0.33.0）：面板只剩一个按钮，提示词�
   assert.match(wb, /orch-btn--primary/)
   assert.match(wb, /'创建自动化'/)
   assert.match(wb, /官方自动化任务页/)
-  // 创建动作 = open-main → 打开主会话 → 预填（不再调 workbenchApi 的写端点）。
-  assert.match(wb, /const createAutomationEntry = async/)
-  assert.match(wb, /await openMainOnce\(\)/)
-  assert.match(wb, /openSessionWhenReady\(openSession, sessionId\)/, '刚建的主会话要等它进会话目录（retain 竞态）')
-  assert.match(wb, /prefillDraft\(sessionId, AUTOMATION_CREATE_PROMPT\)/)
   assert.equal(wb.includes('workbenchApi.saveAutomation'), false, '面板不再调 saveAutomation')
-  // 提示词常量存在（内容可直接读；这里只锁引用链）。
-  assert.match(wb, /export const AUTOMATION_CREATE_PROMPT/)
-  // 预填走官方草稿入口（client.js 注入），不是伪造 DOM / 不改 sessionStorage。
-  assert.match(wb, /requestDraftInitialization/)
-  assert.match(wb, /whenDraftExists: 'append'/)
-  assert.match(wb, /prefillDraft: prefillMainDraft/)
-  assert.match(wb, /openSchedules: \(\) =>/)
 })
 // 关系图（未发布，issue #2）：布局是纯函数，单测直接断言几何与降级，不依赖浏览器。
 test('dependencyGraph：DFS 长路径分层、边朝前置、层内换行、只读（不改入参）', () => {

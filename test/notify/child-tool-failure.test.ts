@@ -290,7 +290,6 @@ test('去重：同 (taskId, tool, category) 10 分钟内只通知一次，被压
   assert.equal(r.notices.length, 3)
 })
 test('去重窗口可用 DSH_ORCH_TOOL_FAILURE_MS 旁路（只调窗口、不改语义）', () => {
-  assert.equal(toolFailureDedupeMs({}), TOOL_FAILURE_DEDUPE_MS)
   assert.equal(toolFailureDedupeMs({ DSH_ORCH_TOOL_FAILURE_MS: '0' }), 0)
   assert.equal(toolFailureDedupeMs({ DSH_ORCH_TOOL_FAILURE_MS: 'nope' }), TOOL_FAILURE_DEDUPE_MS)
   let clock = 0

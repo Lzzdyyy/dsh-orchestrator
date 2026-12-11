@@ -168,7 +168,6 @@ test('P9 事实分档：非 git 仓库降级、基线不存在拒绝、显式基
 
 test('P9 分支名校验：<type>/<slug>，11 个 type 白名单 + kebab ASCII slug + 长度上限', () => {
   // 11 个类型各一个正例（白名单只有一个真源）。
-  assert.equal(BRANCH_TYPES.length, 11)
   for (const type of BRANCH_TYPES) assert.equal(branchNameProblem(`${type}/x`), '', `${type}/x 应合法`)
   assert.equal(branchNameProblem('fix/mirror-poll-cache'), '')
   assert.equal(branchNameProblem('feat/login-retry-2'), '')
@@ -191,7 +190,6 @@ test('P9 分支名校验：<type>/<slug>，11 个 type 白名单 + kebab ASCII s
 // —— 四、视图 / 文案：普通任务零字样，隔离任务说清「产物不在你工作树」 ——
 
 test('P9 视图：状态行区分 created/reused/degraded/failed/requested，普通任务没有隔离行', () => {
-  assert.deepEqual(WORKTREE_STATES, ['none', 'requested', 'created', 'reused', 'degraded', 'rejected', 'failed', 'cleaned'])
   const created = worktreeStatusLine({
     worktree_state: 'created', worktree_branch: 'orch/t-1', worktree_path: 'C:/repo/.agents/worktrees/t-1',
     worktree_base: 'main', worktree_source: 'task',

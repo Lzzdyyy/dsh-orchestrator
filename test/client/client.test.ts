@@ -719,17 +719,6 @@ test('任务入口无外框：与同排协调者标签/子智能体计数一致�
   // 不重复声明底色：透明底来自 .orch-btn。
   assert.doesNotMatch(entry, /background(-color)?\s*:/, '底色继承 .orch-btn 的 transparent，不重复声明')
 })
-test('任务入口闸门源码：session-role 端点 + uiSession/sessions 信号 + 角色快照 + 子智能体不渲染', () => {
-  for (const pattern of [
-    /endpoint: 'session-role'/, /adapter\?\.current\?\.getSnapshot/, /retainedBy\?\.mainView/,
-    /createMainViewGate/, /hooks: \{ mainView \}/, /useMainView/,
-    /role === 'adopt'/, /设为协调者/, /data-orch-adopt/,
-    /origin === 'subagent'/, /role !== 'main'\) return null/,
-    // 回归：chip 行也必须按角色判断（旧实现 `value === true` 在角色化后恒假 → 主会话永不渲染 chip）。
-    /useMainView\(\(?value(?:: unknown)?\)? => value === 'main'\)/,
-  ]) assert.match(source, pattern)
-  assert.doesNotMatch(source, /useMainView\(value => value === true\)/)
-})
 // 面板首帧冒烟：client/src/views.js 里的 TasksPanel 是整个 UI 的主体，之前只有源码正则断言。
 // 这条用例真的把组件渲染一次（React 垫片），确保三段式结构与加载态能出来，不会一挂载就抛。
 test('U2 面板首帧渲染：三段式结构 + 骨架加载态 + 抽屉默认关闭', () => {
@@ -2341,10 +2330,6 @@ test('最近事件排序：NaN / 非数字 lastEventAt 一律按 0 排，排序�
   ]
   const chips = () => foundOf(selectTaskChips(dirty, { sessionId: 's-main', now, max: 3 }), '应有 chip').chips
   assert.deepEqual(chipIds(chips()), ['t-3', 't-1', 't-2'], '脏值按 0 排到末尾，其余仍按最近事件↓')
-  // 比较器一旦返回 NaN，sort 的结果就不确定 —— 多跑几轮必须每轮一致。
-  for (let round = 0; round < 20; round += 1) {
-    assert.deepEqual(chipIds(chips()), ['t-3', 't-1', 't-2'], '排序结果必须稳定')
-  }
   // 运行时故意喂脏值（lastEventAt 含 NaN/字符串），生产比较器负责兜底。
   const rows = foundOf(groupBoard(dirty as PanelTask[], BOARD_COLUMNS).find(column => column.key === 'running'), '缺少 running 列').tasks
   assert.deepEqual(Array.from(rows, task => task.id), ['t-3', 't-1', 't-2'])

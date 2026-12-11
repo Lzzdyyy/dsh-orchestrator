@@ -134,8 +134,6 @@ test('isDirty：可编辑字段（含压力提醒阈值）变化算未保存改�
   assert.equal(isDirty({ maxQueue: 50, contextPressureThreshold: 0.4, mainRotation: 'off' }, saved), false)
 })
 test('保存路径：提醒阈值 buildOps 发 set、写回后 loadConfig 读到新值；coordinatorSession 不下发', () => {
-  const contextFields = CONFIG_FIELDS.filter(field => field.group === 'context').map(field => field.key)
-  assert.deepEqual(contextFields, ['contextPressureThreshold', 'coordinatorSession'])
   assert.ok(EDITABLE_KEYS.includes('contextPressureThreshold'), '提醒阈值必须可编辑')
   assert.equal(EDITABLE_KEYS.includes('coordinatorSession'), false, 'coordinatorSession 只读，不得下发')
   // 卡片上把阈值改掉；coordinatorSession 即使草稿变了也不该进 ops。

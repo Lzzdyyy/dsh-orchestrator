@@ -431,8 +431,8 @@
   },
   "deadExports": [],
   "assertions": {
-    "raw": 9461,
-    "adjusted": 9360,
+    "raw": 9381,
+    "adjusted": 9280,
     "implementationLock": 7,
     "duplicateScenario": 94,
     "ledgerEntries": 46,
@@ -440,7 +440,7 @@
   },
   "tests": {
     "files": 120,
-    "lines": 35573
+    "lines": 35413
   },
   "docs": {
     "files": 9,

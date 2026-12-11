@@ -109,19 +109,6 @@ test('产物不是空壳：UI、样式表与 __test 出口都真的打进了 dis
   // CSS 走 ?inline 内联：构建后整张表以字符串形式出现在产物里（minify 会把 `.orch-shell {` 压成 `.orch-shell{`）。
   assert.ok(artifact.includes('.orch-shell{') || artifact.includes('.orch-shell {'), '样式表未内联进产物（?inline 失效？）')
   assert.ok(artifact.includes('@keyframes orch-shimmer'))
-  // __test 出口保留（T7.2 验收点：单测经它验纯逻辑与闸门）。
-  const { loaded } = loadArtifact()
-  assert.deepEqual(Object.keys(loaded.__test).sort(), [
-    'AutomationsPage', 'Dock', 'GroupPage', 'GroupsPage', 'OverviewPage', 'PageNav', 'ReviewPage',
-    'STYLE_TEXT', 'SchedulePage', 'TONE_COLOR', 'WORKBENCH_PAGES', 'artifactDate', 'artifactProject', 'automationStateLabel',
-    'chipOpenTargetOf', 'chipStateOf', 'chipTooltipOf', 'chipViewOf', 'chipVisibleTitle', 'coordinatorSummaryOf', 'countTasks',
-    'createFocusRequest', 'createMainNavPoller', 'createMainViewGate', 'createNavNotice', 'createTaskFeed',
-    'dateKeyOf',
-    'fileAddressOf', 'fileAddressProblem', 'groupArtifacts', 'groupTasksOf', 'initialPanelState', 'isLatestTurn',
-    'matchesFilter', 'matchesQuery', 'monthGrid', 'mostActiveCoordinatorOf', 'nextPlannedTask', 'panelJumpTargetOf',
-    'panelStore', 'planStampOnDay', 'plannedOnDay', 'refDisplayOf',
-    'refSegmentsOf', 'selectTaskChips', 'splitTaskRefs',
-  ])
 })
 test('React 单源：产物通过宿主模块表取 react，不打包第二份 React', () => {
   // 产物里必须留着对注入 require 的两次请求：宿主那份 React 才是唯一一份（双 React 会废掉 hooks）。

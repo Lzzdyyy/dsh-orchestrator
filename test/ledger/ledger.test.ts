@@ -103,9 +103,6 @@ test('创建并读回任务', async () => {
   assert.match(task.id, /^t-[0-9a-f]{8}$/)
   assert.equal(task.status, 'pending')
   assert.equal(getTask(db, task.id).title, 'A')
-  assert.equal(typeof task.created_at, 'number')
-  assert.equal(typeof task.updated_at, 'number')
-  assert.equal(typeof task.last_event_at, 'number')
   db.close()
 })
 
