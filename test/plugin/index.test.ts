@@ -455,10 +455,10 @@ test('profile 没有 agentTeams 也能 apply：工具/路由照常注册，subag
   assert.equal(f.warnings.some(message => /agentTeams|waiting for service/.test(message)), false)
 }))
 
-test('旧配置键（backend）仍能加载：warn 一次、工具照常注册、按默认值运行', withHome(async () => {
+test('旧配置键（backend）静默忽略：不告警、仍能加载', withHome(async () => {
   const f = fakeCtx({ withAgentTeams: false })
   await assert.doesNotReject(() => apply(f.ctx, { backend: 'team' }))
-  assert.ok(f.warnings.some(message => /配置键 backend 已删除/.test(message)), f.warnings.join(' | '))
+  assert.equal(f.warnings.some(message => /配置键 backend 已删除/.test(message)), false, '旧键不再逐键告警')
 }))
 
 test('缺 systemPrompt / tools.guard 时 warn 不崩，其余照常装配', withHome(async () => {
@@ -1629,7 +1629,6 @@ test('注册 /api/orchestrator 只读路由：POST + buffered + snapshot', withH
     live: true,
     anyLive: true,
     coordinators: [{ id: 's-1', primary: true, live: true }],
-    context: null,
   })
   assert.equal(body.teamBoard?.enabled, false)
   assert.deepEqual(body.teamBoard?.rows, [])

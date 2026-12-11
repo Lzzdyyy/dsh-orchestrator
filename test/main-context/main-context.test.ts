@@ -74,11 +74,6 @@ const observerFixture = async (sessionId: string, options: ObserverFixtureOption
     db,
     config: { contextPressureThreshold: 0.4 },
     tokenMeter: options.tokenMeter ?? live?.tokenMeter,
-    persistence: { locate: () => ({ path: 'C:/log/session.jsonl.zstd' }) },
-    statFile: async () => ({ size: 1024, mtimeMs: 0 }),
-    sessionQuery: { observeSession: async () => ({ events: [], [Symbol.dispose]: () => {} }) },
-    agentPresets: { serviceFor: () => undefined },
-    sessions: { get: () => live?.session },
     userQuestions: { ask: options.ask ?? answerWith(options.answer ?? ALERT_OPTION_CONTINUE, asks) },
     requestNewCoordinator: options.requestNewCoordinator,
     activeTasks: options.activeTasks,
@@ -90,13 +85,9 @@ const observerFixture = async (sessionId: string, options: ObserverFixtureOption
 
 /** 构造一次观测结果（remind 只读 pressure.ratio / pressure.threshold；其余按「没观测到」填）。 */
 const observationOf = (sessionId: string, ratio: number, threshold: number): ContextObservation => ({
-  at: 0, source: 'test', sessionId, live: false,
-  pressure: { pressureTokens: 8000, contextWindow: 16000, ratio, threshold, degraded: [] },
-  logMiB: null, logPath: null,
-  compactions: { manual: null, auto: null, lastAt: null, lastKind: null, lastShadowedTokens: null, degraded: null },
-  probe: { available: false, compactNow: false, thresholdRatio: 0.8, thresholdSource: 'host-default', auto: null, reason: null },
-  hint: { visible: false, text: '' },
-  alert: { active: false, state: null, band: null, ratio: null, decision: 'skip', reason: 'none' },
+  sessionId,
+  pressure: { ratio, threshold },
+  alert: { decision: 'skip', reason: 'none' },
 })
 
 test('readContextPressure：压力 = prompt token / 窗口，缺服务时降级不抛', () => {
@@ -221,7 +212,6 @@ test('提醒延后：有运行中任务时不弹卡、不写 asked/不占 band�
   assert.deepEqual(detailOf(deferredEvents()[0]).taskIds, ['t-running'])
   assert.equal(detailOf(deferredEvents()[0]).band, 5, '压力 0.5 → band 5（只用于审计，不写进 settings）')
   assert.equal(getSetting(db, MAIN_CONTEXT_ALERT_KEY), undefined, '不写 asked、不占 band（否则收尾后不会再问）')
-  assert.equal(foundOf(observer.snapshot()).alert.decision, 'defer', 'snapshot 如实给出 defer 判定')
   // 同一批任务、同一段压力再打开：不重复记审计（也不弹）。
   await observer.observeAndRemind({ mainSessionId: 's-main', liveAgent: agent })
   assert.equal(asks.length, 0)

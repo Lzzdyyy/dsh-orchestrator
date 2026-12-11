@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
-  openLedger, createTask as createTaskUnchecked, transition as transitionUnchecked, markQueued, setTaskArtifacts,
+  openLedger, createTask as createTaskUnchecked, transition as transitionUnchecked, markQueued, setTaskArtifacts, insertAutomation,
 } from '../../packages/runtime/src/ledger.ts'
 import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
@@ -95,8 +95,7 @@ withSetup('snapshot 返回任务安全字段与协调者状态', async ({ db, ha
     live: true,
     anyLive: true,
     coordinators: [{ id: 's-1', primary: true, live: null }],
-    context: null,
-  }, '主会话状态（0.36.0 增加 ids/anyLive/coordinators；0.25.0 的只读 context 观测槽保留）')
+  }, '主会话状态（0.36.0 增加 ids/anyLive/coordinators）')
   assert.equal(body.tasks.length, 1)
   const row = body.tasks[0]
   assert.equal(row.id, task.id)
@@ -322,7 +321,7 @@ withDb('线格式快照：session-role / main-nav-ack 响应体与 mainSession �
   const body = await snapshotOf(handler(request({ endpoint: 'snapshot' })))
   assert.equal(JSON.stringify(body.mainSession),
     '{"id":"s-main","ids":["s-main","s-side"],"live":true,"anyLive":true,'
-    + '"coordinators":[{"id":"s-main","primary":true,"live":true},{"id":"s-side","primary":false,"live":false}],"context":null}')
+    + '"coordinators":[{"id":"s-main","primary":true,"live":true},{"id":"s-side","primary":false,"live":false}]}')
 })
 withDb('adopt-session：回传 ids/primary/added（多协调者加入语义）；空 sessionId 409', async db => {
   const calls: string[] = []
@@ -599,6 +598,7 @@ withDb('未注入 panel 时返回 PANEL_ACTIONS_UNAVAILABLE', async db => {
   })
 })
 withDb('open-main 失败路径都带错误码', async db => {
+
   const unavailable = createHostRoute({ db })
   const missing = await unavailable(request({ endpoint: 'open-main' }))
   assert.equal(missing.status, 500)
@@ -839,18 +839,11 @@ withWorkbench('group-save / group-archive：危险动作要 confirm，归档后�
   assert.equal(rename.status, 409)
   assert.equal((await jsonOf(rename)).code, 'GROUP_ARCHIVED')
 })
-test('automation-save / toggle / delete：confirm 门控、目标强制主会话、全链路成功', async () => {
+withWorkbench('automation-toggle / delete：confirm 门控、宿主 edit、删除不撤回已排队消息', async () => {
   const calls: Call[] = []
   const rows = new Map<string, Row>()
-  let seq = 0
   const schedule: ScheduleHost = {
-    async create(request) {
-      calls.push(['create', request])
-      const id = `schedule-${++seq}`
-      const row: Row = { id, ...request, status: 'active', scheduledAt: '2026-11-22T01:00:00.000Z', updatedAt: `u${seq}` }
-      rows.set(id, row)
-      return row
-    },
+    async create(request) { calls.push(['create', request]); return { id: 'schedule-1' } },
     async view({ id }) { return rows.get(id) ?? { id, code: 'schedule_not_found' } },
     async edit(req) {
       calls.push(['edit', req])
@@ -864,33 +857,130 @@ test('automation-save / toggle / delete：confirm 门控、目标强制主会话
     },
   }
   const { db, handler } = await workbenchSetup({ schedule })
-  createTask(db, { brief: sampleBrief({ title: '甲' }), coordinatorSession: 's-main', groupId: 'gzh' })
-  const missingConfirm = await handler(request({ endpoint: 'automation-save', kind: 'group', refId: 'gzh', timing: { kind: 'daily', time: '09:00' } }))
-  assert.equal(missingConfirm.status, 409)
-  assert.equal((await jsonOf(missingConfirm)).code, 'AUTOMATION_NOT_CONFIRMED')
-  const created = await handler(request({
-    endpoint: 'automation-save', kind: 'group', refId: 'gzh', timing: { kind: 'daily', time: '09:00' }, confirm: true, clientRequestId: 'a-1',
-  }))
-  assert.equal(created.status, 200)
-  const createdBody = await jsonOf(created)
-  const automation = recordOf(createdBody.automation)
-  assert.equal(automation.kind, 'group')
-  assert.deepEqual(recordOf(recordOf(foundOf(calls[0])[1]).target), { kind: 'session', sessionId: 's-main' })
-  const list = await jsonOf(handler(request({ endpoint: 'automations' })))
-  assert.equal(list.available, true)
-  assert.equal(rowsOf(list.rows).length, 1)
-  const toggled = await handler(request({ endpoint: 'automation-toggle', id: automation.id, active: false, confirm: true }))
+  rows.set('schedule-1', { id: 'schedule-1', status: 'active', scheduledAt: '2026-11-22T01:00:00.000Z', updatedAt: 'u1' })
+  insertAutomation(db, {
+    id: 'a-1', kind: 'group', refId: 'gzh', title: '早班', prompt: 'p',
+    timing: { kind: 'daily', daily: { time: '09:00:00.000', time_zone: 'Asia/Shanghai' } },
+    scheduleId: 'schedule-1', targetSession: 's-main', authorizedBy: 'user', expectedUpdatedAt: 'u1', now: 1,
+  })
+  const noConfirm = await handler(request({ endpoint: 'automation-toggle', id: 'a-1', active: false }))
+  assert.equal(noConfirm.status, 409)
+  assert.equal((await jsonOf(noConfirm)).code, 'AUTOMATION_NOT_CONFIRMED')
+  const toggled = await handler(request({ endpoint: 'automation-toggle', id: 'a-1', active: false, confirm: true }))
   assert.equal(toggled.status, 200)
-  const removed = await handler(request({ endpoint: 'automation-delete', id: automation.id, confirm: true }))
+  assert.equal(recordOf((await jsonOf(toggled)).automation).active, false)
+  assert.deepEqual(calls.map(call => call[0]), ['edit'])
+  const removed = await handler(request({ endpoint: 'automation-delete', id: 'a-1', confirm: true }))
   assert.equal(removed.status, 200)
   assert.equal((await jsonOf(removed)).deleted, true)
   db.close()
 })
 withWorkbench('工作台写动作在宿主没有 schedule 时返回 502（可读降级，不是 500）', async ({ db, handler }) => {
-  createTask(db, { brief: sampleBrief({ title: '甲' }), coordinatorSession: 's-main', groupId: 'gzh' })
-  const response = await handler(request({
-    endpoint: 'automation-save', kind: 'group', refId: 'gzh', timing: { kind: 'daily', time: '09:00' }, confirm: true,
-  }))
+  insertAutomation(db, {
+    id: 'a-1', kind: 'group', refId: 'gzh', title: '早班', prompt: 'p',
+    timing: { kind: 'daily', daily: { time: '09:00:00.000', time_zone: 'Asia/Shanghai' } },
+    scheduleId: 'schedule-1', targetSession: 's-main', authorizedBy: 'user', expectedUpdatedAt: null, now: 1,
+  })
+  const response = await handler(request({ endpoint: 'automation-toggle', id: 'a-1', active: false, confirm: true }))
   assert.equal(response.status, 502)
   assert.equal((await jsonOf(response)).code, 'AUTOMATION_UNAVAILABLE')
+})
+withWorkbench('工作台只读端点：groups / group / calendar / automations 都可读，且不需要 panel', async ({ db, handler }) => {
+  createTask(db, { brief: sampleBrief({ title: '甲' }), coordinatorSession: 's-main', groupId: 'gzh', status: 'pending' })
+  const groups = await handler(request({ endpoint: 'groups' }))
+  assert.equal(groups.status, 200)
+  const groupBody = await jsonOf(groups)
+  assert.equal(groupBody.ok, true)
+  assert.equal(foundOf(rowsOf(groupBody.groups)[0]).id, 'gzh')
+  const detail = await jsonOf(handler(request({ endpoint: 'group', groupId: 'gzh' })))
+  assert.equal(detail.ok, true)
+  assert.equal(rowsOf(detail.tasks).length, 1)
+  const missing = await handler(request({ endpoint: 'group', groupId: 'nope' }))
+  assert.equal(missing.status, 404)
+  assert.equal((await jsonOf(missing)).code, 'GROUP_NOT_FOUND')
+  const calendar = await jsonOf(handler(request({ endpoint: 'calendar', from: '2026-11-01T00:00:00.000Z', to: '2026-11-30T00:00:00.000Z' })))
+  assert.equal(calendar.ok, true)
+  const automations = await jsonOf(handler(request({ endpoint: 'automations' })))
+  assert.equal(automations.ok, true)
+  assert.equal(automations.available, false, '没有 schedule 服务时如实降级')
+})
+withWorkbench('stats 端点：复盘页只读统计（days 缺省 7、上限 62、非法回落 7），不需要 panel', async ({ db, handler }) => {
+  const task = createTask(db, { brief: sampleBrief({ title: '复盘' }), coordinatorSession: 's-main', groupId: 'gzh' })
+  transition(db, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+  transition(db, task.id, 'delivered')
+  // 台账时间戳对齐 workbenchSetup 的固定 now（2026-11-21T10:00+08:00）→ 落在 30/7 天窗口内。
+  const at = Date.parse('2026-11-21T10:00:00+08:00')
+  db.prepare('UPDATE tasks SET created_at = ?, delivered_at = ?, updated_at = ? WHERE id = ?')
+    .run(at - 2 * 24 * 60 * 60 * 1000, at - 24 * 60 * 60 * 1000, at - 60 * 60 * 1000, task.id)
+  const response = await handler(request({ endpoint: 'stats', days: 30 }))
+  assert.equal(response.status, 200)
+  const body = await jsonOf(response)
+  assert.equal(body.ok, true)
+  assert.equal(body.days, 30)
+  assert.ok(Number.isFinite(Number(body.from)) && Number.isFinite(Number(body.to)) && Number(body.to) > Number(body.from))
+  for (const key of ['delivered', 'accepted', 'failed', 'messages']) assert.equal(typeof body[key], 'number', key)
+  for (const key of ['failures', 'artifacts', 'groups']) assert.ok(Array.isArray(body[key]), key)
+  assert.equal(foundOf(rowsOf(body.groups)[0]).id, 'gzh')
+  // 缺省 7 天；超上限夹到 62；非法值回落 7。
+  assert.equal((await jsonOf(handler(request({ endpoint: 'stats' })))).days, 7)
+  assert.equal((await jsonOf(handler(request({ endpoint: 'stats', days: 999 })))).days, 62)
+  assert.equal((await jsonOf(handler(request({ endpoint: 'stats', days: 'x' })))).days, 7)
+  // 只读：任务状态没被统计读改写。
+  assert.equal(recordOf(foundOf(db.prepare('SELECT status FROM tasks WHERE id = ?').get(task.id))).status, 'delivered')
+})
+withDb('工作台端点未装配时返回 500，未知端点仍 400；反例端点不存在', async db => {
+  const handler = createHostRoute({ db })
+  const unavailable = await handler(request({ endpoint: 'groups' }))
+  assert.equal(unavailable.status, 500)
+  assert.equal((await jsonOf(unavailable)).code, 'PANEL_ACTIONS_UNAVAILABLE')
+  // 设计稿 §5.3 的反例清单：这些端点一个都不许存在（派发/批准/批量确认/通用 patch）。
+  for (const endpoint of ['task-create', 'plan-approve', 'close-all', 'patch-task', 'message-all']) {
+    const response = await handler(request({ endpoint }))
+    assert.equal(response.status, 400, endpoint)
+    assert.equal((await jsonOf(response)).code, 'UNKNOWN_ENDPOINT', endpoint)
+  }
+})
+withWorkbench('plan-set：写 planned_at → snapshot 下发 plannedAt/canPlan；终态 409；clientRequestId 幂等', async ({ db, handler }) => {
+  const task = createTask(db, { brief: sampleBrief({ title: '排期' }), coordinatorSession: 's-main', groupId: 'gzh' })
+  transition(db, task.id, 'running', { sessionId: 'c-1', target: 'c-1' })
+  const when = '2026-11-22T20:00:00+08:00'
+  const first = await handler(request({ endpoint: 'plan-set', taskId: task.id, plannedAt: when, clientRequestId: 'r-1' }))
+  assert.equal(first.status, 200)
+  assert.equal((await jsonOf(first)).plannedAt, Date.parse(when))
+  const snapshot = await snapshotOf(handler(request({ endpoint: 'snapshot' })))
+  const row = foundOf(snapshot.tasks.find(item => item.id === task.id))
+  assert.equal(row.plannedAt, Date.parse(when))
+  assert.equal(row.canPlan, true)
+  // 同一个 clientRequestId 重发：命中缓存，回 already + duplicate，只写一次。
+  const repeat = await handler(request({ endpoint: 'plan-set', taskId: task.id, plannedAt: when, clientRequestId: 'r-1' }))
+  const repeatBody = await jsonOf(repeat)
+  assert.equal(repeat.status, 200)
+  assert.equal(repeatBody.already, true)
+  assert.equal(repeatBody.duplicate, true)
+  // 终态任务不能排期。
+  const done = createTask(db, { brief: sampleBrief({ title: '完了' }), coordinatorSession: 's-main' })
+  transition(db, done.id, 'running', { sessionId: 'c-2', target: 'c-2' })
+  transition(db, done.id, 'delivered')
+  transition(db, done.id, 'done')
+  const ended = await handler(request({ endpoint: 'plan-set', taskId: done.id, plannedAt: when }))
+  assert.equal(ended.status, 409)
+  assert.equal((await jsonOf(ended)).code, 'PLAN_TASK_ENDED')
+  const badTime = await handler(request({ endpoint: 'plan-set', taskId: task.id, plannedAt: 'nope' }))
+  assert.equal(badTime.status, 400)
+  assert.equal((await jsonOf(badTime)).code, 'PLAN_TIME_INVALID')
+})
+withWorkbench('group-save / group-archive：危险动作要 confirm，归档后不能改名，组键不变', async ({ db, handler }) => {
+  const task = createTask(db, { brief: sampleBrief({ title: '甲' }), coordinatorSession: 's-main', groupId: 'gzh' })
+  const saved = await handler(request({ endpoint: 'group-save', id: 'gzh', name: '公众号文章组' }))
+  assert.equal(saved.status, 200)
+  assert.equal(recordOf((await jsonOf(saved)).group).name, '公众号文章组')
+  assert.equal(recordOf(foundOf(db.prepare('SELECT group_id FROM tasks WHERE id = ?').get(task.id))).group_id, 'gzh')
+  const noConfirm = await handler(request({ endpoint: 'group-archive', id: 'gzh', archived: true }))
+  assert.equal(noConfirm.status, 409)
+  assert.equal((await jsonOf(noConfirm)).code, 'GROUP_NOT_CONFIRMED')
+  const archived = await handler(request({ endpoint: 'group-archive', id: 'gzh', archived: true, confirm: true, clientRequestId: 'g-1' }))
+  assert.equal(recordOf((await jsonOf(archived)).group).archived, true)
+  const rename = await handler(request({ endpoint: 'group-save', id: 'gzh', name: '改不了' }))
+  assert.equal(rename.status, 409)
+  assert.equal((await jsonOf(rename)).code, 'GROUP_ARCHIVED')
 })

@@ -2,13 +2,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { deleteSetting, getSetting, setSetting } from '../../../runtime/src/ledger.ts'
 import { statusesWith } from '../../../kernel/src/status-facts.ts'
-import {
-  defaultStatFile, errorText, millisOf, parseObject, pct, probeCompaction, readCompactionStats, readContextPressure, readLogSize,
-} from './facts.ts'
-import type {
-  AgentPresetsLike, CompactionProbe, CompactionStats, ContextLog, ContextPressureResult, PersistenceLike,
-  SessionLike, SessionQueryLike, StatFile, TokenMeter,
-} from './facts.ts'
+import { errorText, millisOf, parseObject, pct, readContextPressure } from './facts.ts'
+import type { ContextLog, ContextPressureResult, SessionLike, TokenMeter } from './facts.ts'
 
 // ── 压力提醒：阈值常量 + 去重状态读写 + 判定（`decideAlert` 是纯函数） ───────────
 
@@ -55,14 +50,17 @@ export interface AlertDecision {
   taskIds?: string[]
 }
 
+/** 有限数或 null。 */
+const numberOrNull = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
+
 /** 读提醒去重状态（缺键/坏值一律 null，按「没提过」处理）。 */
 export function readAlertState(db: DatabaseSync): AlertState | null {
   const record = parseObject(getSetting(db, MAIN_CONTEXT_ALERT_KEY))
   if (record === null) return null
   return {
     at: millisOf(record.at),
-    ratio: typeof record.ratio === 'number' && Number.isFinite(record.ratio) ? record.ratio : null,
-    band: typeof record.band === 'number' && Number.isFinite(record.band) ? record.band : null,
+    ratio: numberOrNull(record.ratio),
+    band: numberOrNull(record.band),
     state: typeof record.state === 'string' ? record.state : 'asked',
   }
 }
@@ -74,9 +72,9 @@ function writeAlertState(db: DatabaseSync, value: { at?: unknown; ratio?: unknow
     return null
   }
   const record: AlertState = {
-    at: typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : Date.now(),
-    ratio: typeof value.ratio === 'number' && Number.isFinite(value.ratio) ? value.ratio : null,
-    band: typeof value.band === 'number' && Number.isFinite(value.band) ? value.band : null,
+    at: numberOrNull(value.at) ?? Date.now(),
+    ratio: numberOrNull(value.ratio),
+    band: numberOrNull(value.band),
     state: typeof value.state === 'string' ? value.state : 'asked',
   }
   setSetting(db, MAIN_CONTEXT_ALERT_KEY, JSON.stringify(record))
@@ -136,20 +134,9 @@ export function decideAlert({
 }
 
 
-/** 日志软阈值（MiB）：超过它给一次「该换新会话了」的提示（提示过就记标记，不重复弹）。 */
-const MAIN_LOG_HINT_MIB = 16
-
-/** 「16 MiB 提示已弹过」的 settings 键。 */
-const MAIN_LOG_HINT_KEY = 'main_log_hint_shown'
-
 /** 配置里观测只读这一项（其余键一律不看）。 */
 export interface ObserverConfig {
   contextPressureThreshold?: unknown
-}
-
-/** 会话仓库（只 read `get`）。 */
-export interface SessionsStore {
-  get?: (id: string) => SessionLike | null | undefined
 }
 
 /** 宿主 userQuestions 服务（只 read `ask`）。 */
@@ -184,52 +171,17 @@ export interface LiveAgent {
   id?: unknown
 }
 
-/** 压力分区快照。 */
-export interface PressureSnapshot {
-  pressureTokens: number | null
-  contextWindow: number | null
-  ratio: number | null
-  threshold: number
-  degraded: string[]
-}
-
-/** 提醒分区快照。 */
-export interface AlertSnapshot {
-  active: boolean
-  state: string | null
-  band: number | null
-  ratio: number | null | undefined
-  decision: string
-  reason: string
-  taskIds?: string[]
-}
-
-/** 日志提示（一次性的 16 MiB 提示）。 */
-export interface LogHint {
-  visible: boolean
-  text: string
-}
-
-/** 一次观测结果（缓存给 snapshot 端点）。 */
+/** 一次观测结果（只保留提醒判定所需事实）。 */
 export interface ContextObservation {
-  at: number
-  source: string
   sessionId: string
-  live: boolean
-  pressure: PressureSnapshot
-  logMiB: number | null
-  logPath: string | null
-  compactions: CompactionStats
-  probe: CompactionProbe
-  hint: LogHint
-  alert: AlertSnapshot
+  pressure: { ratio: number | null; threshold: number }
+  alert: { decision: string; reason: string }
 }
 
 /** 观测入口输入。 */
 export interface ObserveInput {
   mainSessionId?: unknown
   liveAgent?: LiveAgent | null
-  source?: string
 }
 
 /** 提醒结果（六个 action；create 的成败各成一个成员）。 */
@@ -253,15 +205,10 @@ export interface ContextObserverOptions {
   db: DatabaseSync
   config?: ObserverConfig | (() => ObserverConfig | undefined)
   tokenMeter?: TokenMeter | (() => TokenMeter | undefined)
-  persistence?: PersistenceLike | (() => PersistenceLike | undefined)
-  sessionQuery?: SessionQueryLike | (() => SessionQueryLike | undefined)
-  agentPresets?: AgentPresetsLike | (() => AgentPresetsLike | undefined)
-  sessions?: SessionsStore | (() => SessionsStore | undefined)
   userQuestions?: UserQuestionsService | (() => UserQuestionsService | undefined)
   requestNewCoordinator?: RequestNewCoordinator
   activeTasks?: Array<unknown> | (() => Array<unknown>)
   now?: () => number
-  statFile?: StatFile
   log?: ContextLog
   onWarn?: (message: string) => void
 }
@@ -282,15 +229,10 @@ export function createContextObserver({
   db,
   config = {},
   tokenMeter,
-  persistence,
-  sessionQuery,
-  agentPresets,
-  sessions,
   userQuestions,
   requestNewCoordinator,
   activeTasks,
   now = () => Date.now(),
-  statFile = defaultStatFile,
   log = () => {},
   onWarn,
 }: ContextObserverOptions) {
@@ -314,7 +256,6 @@ export function createContextObserver({
     if (typeof raw !== 'number' || !Number.isFinite(raw)) return CONTEXT_PRESSURE_THRESHOLD_DEFAULT
     return Math.min(CONTEXT_PRESSURE_THRESHOLD_MAX, Math.max(CONTEXT_PRESSURE_THRESHOLD_MIN, raw))
   }
-  let latest: ContextObservation | null = null
   let reminding = false
   // 最近一次观测到的**存活**协调者 agent（提醒要用它做作用域路由，见 remind() 的注释）。
   // 带 sessionId 一起存：新建主会话时那条观测还没有 agent，不能把旧主会话的 agent 拿来用。
@@ -322,117 +263,30 @@ export function createContextObserver({
   // 延后提醒的审计去重键（band + 任务集合）：同一次压力段、同一批任务只记一条 deferred。
   let deferredKey: string | null = null
 
-  /** 按 sessionId 取压力（存活会话；未加载返回未知）。任意会话都能用，不绑主会话。 */
-  const pressure = ({ sessionId, session }: PressureInput = {}): ContextPressureResult => {
-    let target: SessionLike | null | undefined = session
-    if (target === undefined && typeof sessionId === 'string' && sessionId !== '') {
-      try {
-        const store = resolve(sessions)
-        target = store?.get?.(sessionId)
-      } catch { target = undefined }
-    }
-    return readContextPressure({ session: target, tokenMeter: resolve(tokenMeter) })
-  }
-
-  /** 一次性提示：日志超过软阈值时给一次，写标记后不再弹。 */
-  const hintOf = (logMiB: number | null): LogHint => {
-    if (typeof logMiB !== 'number' || !Number.isFinite(logMiB) || logMiB < MAIN_LOG_HINT_MIB) {
-      return { visible: false, text: '' }
-    }
-    let shown = false
-    try { shown = millisOf(getSetting(db, MAIN_LOG_HINT_KEY)) !== null } catch { shown = false }
-    if (shown) return { visible: false, text: '' }
-    try { setSetting(db, MAIN_LOG_HINT_KEY, String(now())) } catch { /* 写不进就只本次显示 */ }
-    log('main.context.log-hint', { detail: { logMiB, thresholdMiB: MAIN_LOG_HINT_MIB } })
-    return {
-      visible: true,
-      text: `主会话日志已 ${Math.round(logMiB)} MiB（≥ ${MAIN_LOG_HINT_MIB} MiB）：压缩只减请求、不减日志。`
-        + '需要更轻的会话就在当前工作区（或任意已登记工作区）新建会话、选「协调者」预设，再点会话头的「设为协调者」；旧会话可自行归档。',
-    }
-  }
-
   /** 观测一次主会话（异步、只读、永不抛）。结果写进内存缓存供 snapshot 端点读取。 */
-  const observe = async ({ mainSessionId, liveAgent, source = 'open' }: ObserveInput = {}): Promise<ContextObservation | null> => {
+  const observe = async ({ mainSessionId, liveAgent }: ObserveInput = {}): Promise<ContextObservation | null> => {
     if (typeof mainSessionId !== 'string' || mainSessionId === '') return null
     try {
       const at = now()
       const session = liveAgent?.session
       const press = readContextPressure({ session, tokenMeter: resolve(tokenMeter) })
-      const size = await readLogSize({ session, persistence: resolve(persistence), statFile })
-      const compactions = await readCompactionStats({ sessionId: mainSessionId, sessionQuery: resolve(sessionQuery), log })
-      const probe = probeCompaction({
-        agent: liveAgent,
-        agentPresets: resolve(agentPresets),
-        tokenMeter: resolve(tokenMeter),
-      })
-      const hint = hintOf(size.logMiB)
       const limit = threshold()
       const alert = readAlertState(db)
       const tasks = busyTasks()
-      const decision = decideAlert({
-        ratio: press.ratio, threshold: limit, previous: alert, now: at, activeTasks: tasks,
-      })
-      const live = liveAgent !== undefined && liveAgent !== null
-      if (live) latestLive = { sessionId: mainSessionId, agent: liveAgent }
-      latest = {
-        at,
-        source,
+      const decision = decideAlert({ ratio: press.ratio, threshold: limit, previous: alert, now: at, activeTasks: tasks })
+      if (liveAgent !== undefined && liveAgent !== null) latestLive = { sessionId: mainSessionId, agent: liveAgent }
+      const observation: ContextObservation = {
         sessionId: mainSessionId,
-        live,
-        pressure: {
-          pressureTokens: press.pressureTokens,
-          contextWindow: press.contextWindow,
-          ratio: press.ratio,
-          threshold: limit,
-          degraded: press.degraded,
-        },
-        logMiB: size.logMiB,
-        logPath: size.logPath,
-        compactions,
-        probe,
-        hint,
-        alert: {
-          active: alert !== null,
-          state: alert?.state ?? null,
-          band: alert?.band ?? null,
-          ratio: alert?.ratio ?? null,
-          decision: decision.action,
-          reason: decision.reason,
-        },
+        pressure: { ratio: press.ratio, threshold: limit },
+        alert: { decision: decision.action, reason: decision.reason },
       }
-      log('main.context.observed', {
-        detail: {
-          source,
-          sessionId: mainSessionId,
-          live: latest.live,
-          ratio: press.ratio,
-          threshold: limit,
-          pressureTokens: press.pressureTokens,
-          contextWindow: press.contextWindow,
-          logMiB: size.logMiB,
-          manualCompactions: compactions.manual,
-          autoCompactions: compactions.auto,
-          hostAutoCompactionThreshold: probe.thresholdRatio,
-          hostAutoCompactionDisabled: probe.auto === false,
-          alertDecision: decision.action,
-          alertReason: decision.reason,
-          // 只在 defer 时有值：这次被「有任务在跑」挡住的任务 id 个数（排查提醒为什么不出现）。
-          deferTaskCount: decision.taskIds?.length ?? 0,
-        },
-      })
-      return latest
+      await remind({ observation, mainSessionId })
+      return observation
     } catch (error) {
       warn(`dsh-orchestrator: 主会话上下文观测失败（不影响打开主会话）：${errorText(error)}`)
-      log('main.context.observe-failed', { detail: { source, error: errorText(error) } })
-      return latest
+      log('main.context.observe-failed', { detail: { error: errorText(error) } })
+      return null
     }
-  }
-
-  /** 观测结果 + 提醒（open 主会话后调用；fire-and-forget）。 */
-  const observeAndRemind = async ({ mainSessionId, liveAgent, source = 'open' }: ObserveInput = {}): Promise<ContextObservation | null> => {
-    const observation = await observe({ mainSessionId, liveAgent, source })
-    if (observation !== null) await remind({ observation, mainSessionId })
-    return observation
   }
 
   /**
@@ -460,19 +314,12 @@ export function createContextObserver({
       const decision: AlertDecision = decideAlert({ ratio, threshold: limit, previous, now: now(), activeTasks: tasks })
       if (decision.action === 'clear') {
         writeAlertState(db, null)
-        log('main.context.alert.cleared', { detail: { reason: decision.reason, ratio } })
-        if (latest !== null) latest.alert = { active: false, state: null, band: null, ratio: null, decision: 'clear', reason: decision.reason }
         return { action: 'clear' }
       }
       if (decision.action === 'defer') {
         // 延后：**不写 settings**（不写 asked、不占 band），任务收尾后下一次 open 自然还会问。
         // 审计按「band + 这批任务」去重：同一次打开/同一批任务只记一条，任务换了一批再记一条。
         const taskIds = decision.taskIds ?? []
-        if (latest !== null) {
-          latest.alert = {
-            active: false, state: null, band: null, ratio, decision: 'defer', reason: decision.reason, taskIds,
-          }
-        }
         const key = `${typeof mainSessionId === 'string' ? mainSessionId : ''}|${decision.band}|${taskIds.join(',')}`
         if (deferredKey !== key) {
           deferredKey = key
@@ -559,7 +406,6 @@ export function createContextObserver({
           log('main.context.alert.resolved', {
             detail: { action: 'created', newId: outcome.sessionId ?? null, oldId: mainSessionId, ratio },
           })
-          if (latest !== null) latest.alert = { active: false, state: null, band: null, ratio: null, decision: 'resolved-created', reason: 'created' }
           const createdSessionId = typeof outcome.sessionId === 'string' ? outcome.sessionId : null
           return { action: 'create', ok: true, sessionId: createdSessionId }
         }
@@ -576,12 +422,10 @@ export function createContextObserver({
       }
       if (chosen === ALERT_OPTION_LATER) {
         writeAlertState(db, { at: now(), ratio, band: decision.band, state: 'snoozed' })
-        log('main.context.alert.snoozed', { detail: { ratio, band: decision.band } })
         return { action: 'later' }
       }
       // 默认「继续当前会话」（含用户关闭卡片没选）：抬 band，本档内不再问。
       writeAlertState(db, { at: now(), ratio, band: decision.band, state: 'declined' })
-      log('main.context.alert.declined', { detail: { ratio, band: decision.band } })
       return { action: 'continue' }
     } catch (error) {
       warn(`dsh-orchestrator: 压力提醒失败（不影响使用）：${errorText(error)}`)
@@ -592,17 +436,12 @@ export function createContextObserver({
     }
   }
 
-  /** 最近一次观测结果（同步；没观测过返回 null）。 */
-  const snapshot = (): ContextObservation | null => latest
-
   /** adopt 成功后清提醒（手动「设为协调者」也算用户处理过）。 */
   const clearAlert = ({ reason = 'adopted' }: { reason?: string } = {}): void => {
     try {
       writeAlertState(db, null)
-      log('main.context.alert.cleared', { detail: { reason } })
-      if (latest !== null) latest.alert = { active: false, state: null, band: null, ratio: null, decision: 'clear', reason }
     } catch { /* 清失败不影响 adopt 结果 */ }
   }
 
-  return { observe, observeAndRemind, remind, snapshot, pressure, probe: probeCompaction, clearAlert }
+  return { observeAndRemind: observe, remind, clearAlert }
 }

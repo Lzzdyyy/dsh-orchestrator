@@ -12,7 +12,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Automation, GroupMeta, GroupStatusCounts, Task } from '../../runtime/src/ledger.ts'
 import {
-  countMessagesBetween, getAutomation, getGroupMeta, getMainSessionId, getTask, groupStatusCounts, insertAutomation,
+  countMessagesBetween, getAutomation, getGroupMeta, getMainSessionId, getTask, groupStatusCounts,
   listAutomations, listGroupKeys, listGroupMeta, listTasks, setGroupArchived, setTaskPlannedAt, updateAutomationRow,
   upsertGroupMeta,
 } from '../../runtime/src/ledger.ts'
@@ -22,7 +22,7 @@ import { statusesWith } from '../../kernel/src/status-facts.ts'
 import { statusLabel } from '../../kernel/src/state.ts'
 import { taskLabel, taskLabelWithRef } from '../../kernel/src/task/label.ts'
 import { taskRefTokenOfAny } from '../../kernel/src/task/ref.ts'
-import { pad, text } from '../../kernel/src/util.ts'
+import { text } from '../../kernel/src/util.ts'
 import { dayKeyOf } from '../../kernel/src/workbench/date.ts'
 import { automationGate, groupArchiveGate, groupSaveGate, planSetGate } from './panel-gates.ts'
 import type { AutomationGateResult } from './panel-gates.ts'
@@ -41,8 +41,6 @@ export const WORKBENCH_LIMITS = Object.freeze({
   reviewArtifacts: 8,
   graphExternalDeps: 60,
 })
-const AUTOMATION_TITLE_MAX = 120
-const AUTOMATION_PROMPT_MAX = 2000
 const DAY_MS = 24 * 60 * 60 * 1000
 const PLAN_WINDOW_MS = 366 * DAY_MS * 2
 
@@ -56,70 +54,6 @@ const bump = (counts: Map<string, number>, key: string): void => {
 }
 
 // ── 时间选择器 ───────────────────────────────────────────────────────────────
-
-/** 宿主 `ScheduleTiming` 的白名单形状（只允许每天/每周/cron，rrule 直通）。 */
-export type ScheduleTiming =
-  | { kind: 'daily'; daily: { time: string; time_zone: string } }
-  | { kind: 'weekly'; weekly: { time: string; time_zone: string; weekdays: number[] } }
-  | { kind: 'cron'; cron: { expression: string; time_zone: string } }
-  | { kind: 'rrule'; rrule: string }
-
-/** 归一结果：成功给宿主 timing，失败给可读原因。 */
-export type TimingResult = { ok: true; timing: ScheduleTiming } | { ok: false; reason: string }
-
-/** 本地时区名（宿主没有 zone 服务；与日报 `digest.ts` 同口径，取系统时区）。 */
-export function localZone(): string {
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-  } catch {
-    return 'UTC'
-  }
-}
-
-/** `HH:MM` / `HH:MM:SS` → 宿主要求的 `HH:MM:SS.SSS`；非法返回 null。 */
-function normalizeTime(value: unknown): string | null {
-  const match = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?$/.exec(text(value))
-  if (match === null) return null
-  const hour = Number(match[1])
-  const minute = Number(match[2])
-  const second = match[3] === undefined ? 0 : Number(match[3])
-  return hour <= 23 && minute <= 59 && second <= 59 ? `${pad(hour)}:${pad(minute)}:${pad(second)}.000` : null
-}
-
-const CRON_FIELD = /^[0-9*/,LW#-]+$/i
-
-/** 把面板发来的时间选择器归一成宿主 `ScheduleTiming`（**只允许**白名单三种 + rrule 直通）。 */
-export function normalizeTiming(input: unknown, { zone }: { zone?: unknown } = {}): TimingResult {
-  const raw = typeof input === 'object' && input !== null ? input as Record<string, unknown> : {}
-  const timeZone = text(raw.time_zone) || text(zone) || localZone()
-  const kind = text(raw.kind)
-  const time = normalizeTime(raw.time)
-  if (kind === 'daily') {
-    if (time === null) return { ok: false, reason: '每天触发需要一个 HH:MM 时间' }
-    return { ok: true, timing: { kind: 'daily', daily: { time, time_zone: timeZone } } }
-  }
-  if (kind === 'weekly') {
-    if (time === null) return { ok: false, reason: '每周触发需要一个 HH:MM 时间' }
-    const weekdaysRaw: unknown[] = Array.isArray(raw.weekdays) ? raw.weekdays : []
-    const weekdays = [...new Set(weekdaysRaw.map(Number))]
-      .filter(day => Number.isSafeInteger(day) && day >= 1 && day <= 7).sort((a, b) => a - b)
-    if (weekdays.length === 0) return { ok: false, reason: '每周触发至少要选一天（周一到周日）' }
-    return { ok: true, timing: { kind: 'weekly', weekly: { time, time_zone: timeZone, weekdays } } }
-  }
-  if (kind === 'cron') {
-    const expression = text(raw.expression).split(/\s+/).filter(Boolean)
-    if (expression.length !== 5 || expression.some(field => !CRON_FIELD.test(field))) {
-      return { ok: false, reason: 'cron 需要 5 段（分 时 日 月 周），例如 0 9 * * 1-5' }
-    }
-    return { ok: true, timing: { kind: 'cron', cron: { expression: expression.join(' '), time_zone: timeZone } } }
-  }
-  if (kind === 'rrule') {
-    const rrule = text(raw.rrule).replace(/\s+/g, ' ')
-    if (!/^FREQ=/i.test(rrule)) return { ok: false, reason: 'rrule 需要以 FREQ= 开头，例如 FREQ=DAILY' }
-    return { ok: true, timing: { kind: 'rrule', rrule } }
-  }
-  return { ok: false, reason: '支持的触发方式：每天 / 每周 / cron / rrule' }
-}
 
 const WEEKDAY_TEXT = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 
@@ -141,22 +75,6 @@ export function timingText(timing: unknown): string {
   if (kind === 'cron' && cron) return `cron ${String(cron.expression ?? '')}`
   if (kind === 'rrule') return `rrule ${String(record.rrule ?? '')}`
   return '（未知节奏）'
-}
-
-/** 到期发给协调者的话术：只描述意图（交给协调者自己 task_list 核对后 task_create）。 */
-export function defaultPrompt({ kind, refId, what = '' }: { kind?: unknown; refId?: unknown; what?: unknown } = {}): string {
-  const ask = text(what) === '' ? '推进这里还没完成的事' : text(what)
-  if (kind === 'group') {
-    const group = text(refId).replace(/[\r\n]+/g, ' ')
-    return [
-      `到点了：请处理任务组「${group}」——${ask}。`,
-      `先 task_list({ group: '${group}' }) 看组内现状，只补需要推进的任务（task_create({ group: '${group}', ... })），已存在或已完成的不重复派；没有要做的就只回一句「无需派单」。`,
-    ].join('\n')
-  }
-  if (kind === 'task') {
-    return `到点了：请跟进任务 ${text(refId)}——${ask}。先 task_status 看进展，需要续派用 task_message，不要新建重复任务；不需要动作就只回一句「无需派单」。`
-  }
-  return `到点了：${ask}。先 task_list({ view: 'inbox' }) 与 task_list 看现状，只补需要推进的任务（task_create），已存在的不重复派；没有要做的就只回一句「无需派单」。`
 }
 
 /** 宿主时间戳字符串 → 毫秒；空值/非法值返回 null。 */
@@ -458,8 +376,6 @@ export interface ScheduleHost {
 }
 
 /** 自动化目标解析结果（名单外 → 稳定错误码）。 */
-type AutomationTarget = { ok: true; id: string } | { ok: false; code: 'AUTOMATION_TARGET_INVALID' }
-
 /** 面板上的一条自动化（镜像行 + 宿主状态 + 进程内缓存的下次触发）。 */
 export interface AutomationRowView {
   id: string
@@ -497,7 +413,6 @@ interface WorkbenchContext {
   mainIdOf: () => string | undefined
   coordinatorList: () => string[]
   isCoordinatorSession: (id: unknown) => boolean
-  targetIdOf: (requested: unknown) => AutomationTarget
   isAvailable: () => boolean
   hostView: (id: unknown) => Promise<HostScheduleView | null>
   automationRow: (row: Automation, host: HostScheduleView | null | undefined) => AutomationRowView
@@ -518,10 +433,6 @@ export type Workbench = ReturnType<typeof createWorkbench>
 
 /** 面板动作的原始入参（JSON body 的字段按 unknown 收窄）。 */
 type ActionBody = Record<string, unknown>
-
-const KIND_NAMES = ['group', 'task', 'global'] as const
-type AutoKind = typeof KIND_NAMES[number]
-const kindOf = (value: unknown): AutoKind => (KIND_NAMES.includes(value as AutoKind) ? value as AutoKind : 'global')
 
 /** 错误转可读原因（不带 code 前缀；与面板文案口径一致）。 */
 const errorReason = (error: unknown): string => {
@@ -814,98 +725,6 @@ function planWrite(ctx: WorkbenchContext) {
   }
 }
 
-function saveAutomationWrite(ctx: WorkbenchContext) {
-  const { db, now, log, groupExists, scheduleService, targetIdOf, isAvailable, automationRow } = ctx
-  return {
-    /** 写：创建/编辑自动化（宿主 schedule + 镜像 + 授权审计）。 */
-    async saveAutomation(body: ActionBody = {}) {
-      const available = isAvailable()
-      const confirmed = body.confirm === true
-      const editing = typeof body.id === 'string' && body.id !== ''
-      const existing = editing ? getAutomation(db, body.id) : undefined
-      if (editing && existing === undefined) return panelFailure('AUTOMATION_NOT_FOUND', { id: body.id })
-      const denied = gateFailureOf(automationGate({ available, confirmed, exists: !editing || existing !== undefined }), body.id)
-      if (denied !== undefined) return denied
-      const target = targetIdOf(body.sessionId)
-      if (target.ok !== true) return panelFailure('AUTOMATION_TARGET_INVALID')
-      const mainId = target.id
-      const kind = kindOf(body.kind)
-      const refId = kind === 'global' ? null : text(body.refId)
-      if (kind === 'group') {
-        const groupRef = refId ?? ''
-        if (groupRef === '' || !groupExists(groupRef)) return panelFailure('GROUP_NOT_FOUND', { groupId: groupRef })
-        const meta = getGroupMeta(db, groupRef)
-        if (meta !== undefined && meta.archived === true) return panelFailure('GROUP_ARCHIVED', { groupId: groupRef })
-      }
-      if (kind === 'task') {
-        const taskRef = refId ?? ''
-        if (taskRef === '' || getTask(db, taskRef) === undefined) return panelFailure('PLAN_TASK_NOT_FOUND', { taskId: taskRef })
-      }
-      const normalized = normalizeTiming(body.timing ?? {}, {})
-      if (!normalized.ok) return panelFailure('AUTOMATION_TIMING_INVALID', { reason: normalized.reason })
-      const defaults: Record<AutoKind, string> = {
-        group: refId ? `组「${refId}」自动派单` : '自动派单',
-        task: refId ? `任务 ${refId} 跟进` : '跟进',
-        global: '任务台自动巡检',
-      }
-      const title = (text(body.title) || defaults[kind]).slice(0, AUTOMATION_TITLE_MAX)
-      const prompt = (text(body.prompt) || defaultPrompt({ kind, refId, what: body.what })).slice(0, AUTOMATION_PROMPT_MAX)
-      const service = scheduleService()
-      if (service === undefined) return panelFailure('AUTOMATION_UNAVAILABLE')
-      if (editing && existing !== undefined) {
-        try {
-          const result = await service.edit({
-            id: existing.schedule_id, action: 'update',
-            patch: { title, prompt, timing: normalized.timing },
-            ...expectedOf(existing),
-          })
-          if (resultCode(result) === 'schedule_conflict') return panelFailure('AUTOMATION_CONFLICT')
-          // 宿主侧已不存在：允许用新 id 重建（不静默假装成功）。
-          if (resultCode(result) === 'schedule_not_found') return panelFailure('AUTOMATION_FAILED', { reason: '宿主侧已找不到这条自动化，请删除后重建' })
-          const saved = updateAutomationRow(db, existing.id, {
-            title,
-            prompt,
-            timing: normalized.timing,
-            expectedUpdatedAt: typeof result?.updatedAt === 'string' ? result.updatedAt : undefined,
-          })
-          if (saved === undefined) return panelFailure('AUTOMATION_NOT_FOUND', { id: existing.id })
-          log('ui.automation.saved', { detail: { id: saved.id, edited: true, kind, refId } })
-          return { ok: true, automation: automationRow(saved, result) }
-        } catch (error) {
-          return panelFailure('AUTOMATION_FAILED', { reason: errorReason(error) })
-        }
-      }
-      try {
-        const created = await service.create({
-          title,
-          prompt,
-          timing: normalized.timing,
-          // 硬约束：只投递唯一主会话（this_session 语义），不做 new / new_once。
-          target: { kind: 'session', sessionId: mainId },
-        })
-        const row = insertAutomation(db, {
-          id: `a-${Math.random().toString(36).slice(2, 10)}`,
-          kind,
-          refId,
-          title,
-          prompt,
-          timing: normalized.timing,
-          scheduleId: typeof created?.id === 'string' ? created.id : null,
-          targetSession: mainId,
-          authorizedBy: 'user',
-          expectedUpdatedAt: typeof created?.updatedAt === 'string' ? created.updatedAt : null,
-          now: now(),
-        })
-        if (row === undefined) return panelFailure('AUTOMATION_FAILED', { reason: '写入自动化镜像失败' })
-        log('ui.automation.created', { detail: { id: row.id, kind, refId, scheduleId: row.schedule_id } })
-        return { ok: true, automation: automationRow(row, created) }
-      } catch (error) {
-        return panelFailure('AUTOMATION_FAILED', { reason: errorReason(error) })
-      }
-    },
-  }
-}
-
 function automationWrites(ctx: WorkbenchContext) {
   const { db, now, log, scheduleService, isAvailable, automationRow } = ctx
 
@@ -1006,12 +825,6 @@ export function createWorkbench({
   }
   const isCoordinatorSession = (id: unknown): boolean =>
     typeof id === 'string' && id !== '' && coordinatorList().includes(id)
-  const targetIdOf = (requested: unknown): AutomationTarget => {
-    const wanted = typeof requested === 'string' ? requested.trim() : ''
-    if (wanted !== '') return isCoordinatorSession(wanted) ? { ok: true, id: wanted } : { ok: false, code: 'AUTOMATION_TARGET_INVALID' }
-    const primary = mainIdOf()
-    return typeof primary === 'string' && primary !== '' ? { ok: true, id: primary } : { ok: false, code: 'AUTOMATION_TARGET_INVALID' }
-  }
   const isAvailable = (): boolean => {
     const service = scheduleService()
     return service !== undefined
@@ -1079,7 +892,7 @@ export function createWorkbench({
 
   const ctx: WorkbenchContext = {
     db, now, log, allTasks, groupExists, cachedFireAt, scheduleService, mainIdOf, coordinatorList,
-    isCoordinatorSession, targetIdOf, isAvailable, hostView, automationRow,
+    isCoordinatorSession, isAvailable, hostView, automationRow,
   }
   return {
     ...readGroupList(ctx),
@@ -1087,7 +900,6 @@ export function createWorkbench({
     ...readProjections(ctx),
     ...groupWrites(ctx),
     ...planWrite(ctx),
-    ...saveAutomationWrite(ctx),
     ...automationWrites(ctx),
   }
 }

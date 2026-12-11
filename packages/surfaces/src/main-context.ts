@@ -4,7 +4,7 @@
 //   - **压缩**完全归宿主 compaction-basic（`agent/pre-step` 压力 / `agent/request-error` 溢出恢复，
 //     阈值 thresholdRatio 默认 0.8，挂在每个 agent 预设的 isolate 组里）。插件**不调用 compactNow、
 //     不写宿主阈值、不重试**。
-//   - **插件只做两件事**：①观测（压力 / 日志体积 / 压缩次数）②压力达到**插件自己的提醒阈值**
+//   - **插件只做两件事**：①观测压力 ②压力达到**插件自己的提醒阈值**
 //     （配置键 `contextPressureThreshold`，默认 0.4）时**弹一张问题卡**问用户「要不要换新协调者会话」。
 //   - 用户的答案只有三个出口：去新建（插件代建并 adopt）、继续当前会话（抬 band）、稍后再说（静默）。
 //
@@ -13,7 +13,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { deleteSetting, getSetting } from '../../runtime/src/ledger.ts'
 
-export { probeCompaction, readContextPressure } from './main-context/facts.ts'
+export { readContextPressure } from './main-context/facts.ts'
 export {
   ALERT_OPTION_CONTINUE, ALERT_OPTION_CREATE, ALERT_OPTION_LATER, CONTEXT_PRESSURE_THRESHOLD_DEFAULT,
   CONTEXT_PRESSURE_THRESHOLD_MAX, CONTEXT_PRESSURE_THRESHOLD_MIN, DEFERRED_TASK_STATUSES, MAIN_CONTEXT_ALERT_KEY,
