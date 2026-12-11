@@ -15,49 +15,22 @@ import type { ArtifactStage, BriefSnapshot } from '../ledger/tasks.ts'
 
 /** 详情渲染只需要任务行的这些字段（测试夹具可以只给一部分）。 */
 export interface TaskDetailInput {
-  id?: string | null
-  title?: string | null
-  goal?: string | null
-  status: string
-  ref?: string | null
-  brief?: BriefSnapshot | null
-  read_only?: boolean | null
-  plan_first?: boolean | null
-  plan_state?: string | null
-  access?: string | null
-  target_dir?: string | null
-  worktree_state?: string | null
-  team_task_id?: string | null
-  group_id?: string | null
-  priority?: number | null
-  write_scopes?: unknown
-  artifacts?: unknown
-  depends_on?: unknown
-  last_failure?: unknown
-  artifact_dir?: string | null
-  artifact_store_dir?: string | null
-  delivery_pending?: unknown
+  id?: string | null; title?: string | null; goal?: string | null; status: string; ref?: string | null
+  brief?: BriefSnapshot | null; read_only?: boolean | null; plan_first?: boolean | null; plan_state?: string | null
+  access?: string | null; target_dir?: string | null; worktree_state?: string | null; team_task_id?: string | null
+  group_id?: string | null; priority?: number | null; write_scopes?: unknown; artifacts?: unknown; depends_on?: unknown
+  last_failure?: unknown; artifact_dir?: string | null; artifact_store_dir?: string | null; delivery_pending?: unknown
   artifact_stage?: ArtifactStage | null
 }
 
 /** 创建期检索到的记忆（指针或内联块）。 */
-export interface DetailExperience {
-  path?: unknown
-  count?: unknown
-  inline?: unknown
-}
+export interface DetailExperience { path?: unknown; count?: unknown; inline?: unknown }
 
 /** 产物条目（只消费 path/label，存在性现算）。 */
-export interface DetailArtifact {
-  path?: unknown
-  label?: unknown
-}
+export interface DetailArtifact { path?: unknown; label?: unknown }
 
 export interface TaskDetailOptions {
-  dependencies?: string
-  experience?: DetailExperience | null
-  artifacts?: readonly DetailArtifact[]
-  preferences?: string
+  dependencies?: string; experience?: DetailExperience | null; artifacts?: readonly DetailArtifact[]; preferences?: string
 }
 
 const WRITE_HINT = '所有产出只写到该目录内，不要写到父会话目录或其他绝对路径；完成后汇报时把文件路径落到该目录下。'

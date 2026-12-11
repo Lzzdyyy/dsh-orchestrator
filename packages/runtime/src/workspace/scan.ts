@@ -18,33 +18,16 @@ export type WorkspaceLike = z.input<typeof workspaceSchema>
 
 /** 一条索引快照条目（scan 输出，逐字段可追溯）。 */
 export interface WorkspaceIndexEntry {
-  id?: string
-  title?: string
-  path: string
-  sampledAt: string
-  status: string
-  repoRoot?: string
-  branch?: string | null
-  head?: string | null
-  origin?: string | null
-  commonDir?: string | null
+  id?: string; title?: string; path: string; sampledAt: string; status: string
+  repoRoot?: string; branch?: string | null; head?: string | null; origin?: string | null; commonDir?: string | null
   [key: string]: unknown
 }
 
 /** 落盘的索引快照（`workspace_repo_index`）。 */
-export interface WorkspaceIndexSnapshot {
-  recordedAt: string
-  sourceTaskId: string
-  entries: WorkspaceIndexEntry[]
-}
+export interface WorkspaceIndexSnapshot { recordedAt: string; sourceTaskId: string; entries: WorkspaceIndexEntry[] }
 
 /** 一条 git 命令的结果（与 worktree/runGit 同形）。 */
-interface GitRunResult {
-  ok: boolean
-  stdout: string
-  stderr: string
-  spawnError: string | null
-}
+interface GitRunResult { ok: boolean; stdout: string; stderr: string; spawnError: string | null }
 
 type GitRunner = (args: string[], options?: { cwd?: string }) => Promise<GitRunResult>
 
@@ -192,8 +175,7 @@ export async function scanWorkspaces(workspaces: WorkspaceLike[], options: z.inp
 
 /** 快照形状：落盘自写，但读取侧仍逐字段校验（旧库/手改库不能让 entries.map/filter 崩）。 */
 const workspaceIndexShape = z.object({
-  recordedAt: z.string(),
-  sourceTaskId: z.string(),
+  recordedAt: z.string(), sourceTaskId: z.string(),
   entries: z.array(z.object({ path: z.string(), sampledAt: z.string(), status: z.string() }).loose()),
 }).loose()
 
@@ -210,15 +192,10 @@ const payloadSchema = z.unknown()
   .refine(value => recordOf(parseJsonValue(value)) !== undefined, { error: 'workspace_index 必须是合法 JSON' })
   .transform(value => z.array(z.unknown()).safeParse(recordOf(parseJsonValue(value))?.entries).data)
 const reportedEntrySchema = z.looseObject({
-  id: z.unknown().optional(),
-  path: z.unknown().optional(),
-  status: z.enum(['git', 'not_git', 'unavailable'], { error: '索引状态不合法' }),
+  id: z.unknown().optional(), path: z.unknown().optional(), status: z.enum(['git', 'not_git', 'unavailable'], { error: '索引状态不合法' }),
   sampledAt: z.unknown().refine(value => Number.isFinite(Date.parse(String(value))), { error: '索引缺少采样时间' }).transform(value => String(value)),
   repoRoot: z.string().refine(isAbsolute, { error: '仓库根必须为绝对路径' }).optional(),
-  branch: z.unknown().optional(),
-  head: z.unknown().optional(),
-  origin: z.unknown().optional(),
-  commonDir: z.unknown().optional(),
+  branch: z.unknown().optional(), head: z.unknown().optional(), origin: z.unknown().optional(), commonDir: z.unknown().optional(),
 })
 const expectedWorkspaceSchema = z.array(z.looseObject({ id: z.string().optional(), title: z.string().optional(), path: z.string() }))
 

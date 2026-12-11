@@ -210,9 +210,7 @@ async function takenPlanNames(db: unknown, dir: string, ownTaskId: unknown): Pro
 }
 
 const renderPlanSchema = z.object({
-  task: z.unknown().optional(),
-  content: z.unknown().optional(),
-  savedAt: z.number().finite().optional().catch(undefined),
+  task: z.unknown().optional(), content: z.unknown().optional(), savedAt: z.number().finite().optional().catch(undefined),
 })
 
 /** 文档头：让用户单独打开这个 md 也知道「这是哪个任务的计划、什么时候落的」。 */
@@ -249,11 +247,8 @@ export function renderPlanDocument(options: z.input<typeof renderPlanSchema> = {
  */
 /** `writePlanDocument` 的入参（可选参数缺省由 schema 给）。 */
 const writePlanSchema = z.object({
-  db: z.unknown().optional(),
-  mainDir: z.unknown().optional(),
-  task: z.unknown().optional(),
-  content: z.unknown().optional(),
-  savedAt: z.number().finite().optional().catch(undefined),
+  db: z.unknown().optional(), mainDir: z.unknown().optional(), task: z.unknown().optional(),
+  content: z.unknown().optional(), savedAt: z.number().finite().optional().catch(undefined),
 })
 export type WritePlanDocumentOptions = z.input<typeof writePlanSchema>
 

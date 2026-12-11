@@ -18,16 +18,10 @@ const dayKey = (now: number): string => {
 const sqlString = (value: unknown): string => `'${String(value).replace(/'/g, "''")}'`
 
 /** 快照需要的台账能力（`VACUUM INTO` 走 `exec`；其余交给 SQLite）。 */
-export interface SnapshotDatabase {
-  exec: (sql: string) => unknown
-}
+export interface SnapshotDatabase { exec: (sql: string) => unknown }
 
 /** 一份快照的结果（`pruned` 是本次删掉的旧快照文件名）。 */
-export interface SnapshotResult {
-  path: string
-  created: boolean
-  pruned: string[]
-}
+export interface SnapshotResult { path: string; created: boolean; pruned: string[] }
 
 /** `takeDailySnapshot` 的可注入时钟 / 保留天数（可选参数缺省由 schema 给）。 */
 const snapshotOptionsSchema = z.object({

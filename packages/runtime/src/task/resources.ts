@@ -16,11 +16,8 @@ export type ResourceAction = 'keep' | 'release' | 'complete' | 'clear' | 'cleanu
 
 /** 资源判定只依赖任务行的这几个字段（台账任务行 / 测试夹具都能传）。 */
 export interface ResourceTask {
-  id?: string | null
-  session_id?: string | null
-  target?: string | null
-  goal_state?: { phase?: string } | null
-  worktree_state?: string | null
+  id?: string | null; session_id?: string | null; target?: string | null
+  goal_state?: { phase?: string } | null; worktree_state?: string | null
 }
 
 /** 任务此刻可能占着哪些资源。 */
@@ -28,12 +25,8 @@ export interface HeldResources { writeHold: boolean; writeRoots: boolean; goal: 
 
 /** 释放计划的一步。 */
 export interface ReleaseOp {
-  kind: ResourceKind
-  action: ResourceAction
-  status: string
-  taskId: string | null
-  sessionId: string | null
-  task: ResourceTask
+  kind: ResourceKind; action: ResourceAction; status: string
+  taskId: string | null; sessionId: string | null; task: ResourceTask
 }
 
 /**

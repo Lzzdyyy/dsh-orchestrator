@@ -28,7 +28,6 @@ export interface BriefOfInput {
   /** 只读索引任务的工作区名单。 */
   workspaceIndexEntries?: unknown
 }
-
 /**
  * 任务 brief 快照（台账 `brief_json` 的原文来源；子会话只能读到它，不能改它）。
  */
@@ -67,16 +66,10 @@ export function briefOf({ args, draft, experience, workspaceIndexEntries }: Brie
 
 /** 调用方算好的四条 note（依赖/冲突/检出/失效提示）。 */
 export interface ReceiptNotes {
-  dependency?: string | readonly string[]
-  conflict?: string | readonly string[]
-  worktree?: readonly string[]
-  invalidHint?: string | readonly string[]
+  dependency?: string | readonly string[]; conflict?: string | readonly string[]; worktree?: readonly string[]; invalidHint?: string | readonly string[]
 }
 
-interface NoteInput {
-  draft: TaskCreateDraft
-  notes: ReceiptNotes
-}
+interface NoteInput { draft: TaskCreateDraft; notes: ReceiptNotes }
 
 type NoteText = string | readonly string[] | undefined
 

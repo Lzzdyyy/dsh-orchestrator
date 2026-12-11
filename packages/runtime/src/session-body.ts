@@ -34,16 +34,10 @@ const stampShape = { seq: z.unknown().optional().transform(numberOf), time: z.un
 /** 一个 text 内容块（其他块——thinking / tool——不计入正文）。 */
 const textBlockSchema = z.looseObject({ type: z.literal('text'), text: z.string() })
 
-const userMessageSchema = z.looseObject({
-  ...stampShape,
-  type: z.literal('user/message'),
-  data: z.looseObject({ content: z.unknown() }),
-})
+const userMessageSchema = z.looseObject({ ...stampShape, type: z.literal('user/message'), data: z.looseObject({ content: z.unknown() }) })
 
 const assistantMessageSchema = z.looseObject({
-  ...stampShape,
-  type: z.literal('assistant/message'),
-  data: z.looseObject({ message: z.looseObject({ content: z.unknown() }) }),
+  ...stampShape, type: z.literal('assistant/message'), data: z.looseObject({ message: z.looseObject({ content: z.unknown() }) }),
 })
 
 // task_report 的工具名与渲染口径必须与 tools.ts / settlement.ts 一致：
@@ -51,9 +45,7 @@ const assistantMessageSchema = z.looseObject({
 const REPORT_TOOL = 'task_report'
 
 const reportCallSchema = z.looseObject({
-  ...stampShape,
-  type: z.literal('tool/call'),
-  data: z.looseObject({ name: z.literal(REPORT_TOOL), arguments: z.unknown() }),
+  ...stampShape, type: z.literal('tool/call'), data: z.looseObject({ name: z.literal(REPORT_TOOL), arguments: z.unknown() }),
 })
 
 const reportArgsSchema = z.looseObject({}).transform(args => ({

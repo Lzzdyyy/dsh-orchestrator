@@ -47,11 +47,7 @@ export function lastActivityAt(db: DatabaseSync, task: unknown): number {
 }
 
 /** 一条空闲任务（`findIdleTasks` 的结果元素）。 */
-export interface IdleEntry {
-  task: Task
-  lastActivity: number
-  idleMs: number
-}
+export interface IdleEntry { task: Task; lastActivity: number; idleMs: number }
 
 /**
  * 扫描空闲任务：running 且最新活动 ≤ now - idleMinutes。

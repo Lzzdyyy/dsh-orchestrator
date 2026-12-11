@@ -64,35 +64,23 @@ const TimestampField = z.number().positive().transform(value => Math.round(value
 
 /** 归一化后的偏好条目（zod 真源；缺省字段由 `.catch` 补齐）。 */
 const PreferenceEntrySchema = z.object({
-  id: z.string().trim().regex(ID_PATTERN),
-  category: CategorySchema.catch('general'),
-  rule: RuleSchema,
+  id: z.string().trim().regex(ID_PATTERN), category: CategorySchema.catch('general'), rule: RuleSchema,
   scope: z.string().trim().catch('').transform(value => (value === '' ? 'global' : value)),
   appliesTo: AppliesToSchema.catch('coordinator'),
   priority: z.number().transform(value => Math.min(1000, Math.max(0, Math.round(value)))).catch(50),
-  enabled: z.boolean().catch(true),
-  source: SourceSchema.catch('user'),
-  addedAt: z.number().catch(0),
-  expiresAt: TimestampField,
-  disabledAt: TimestampField,
+  enabled: z.boolean().catch(true), source: SourceSchema.catch('user'), addedAt: z.number().catch(0),
+  expiresAt: TimestampField, disabledAt: TimestampField,
 })
 export type PreferenceEntry = z.infer<typeof PreferenceEntrySchema>
 
 /** 出厂种子（只写必要字段；scope/appliesTo/enabled 由归一化补默认值）。 */
 const PresetPreferenceSchema = z.object({
-  id: z.string().regex(ID_PATTERN),
-  category: CategorySchema,
-  priority: z.number(),
-  source: z.literal('preset'),
-  rule: z.string(),
+  id: z.string().regex(ID_PATTERN), category: CategorySchema, priority: z.number(), source: z.literal('preset'), rule: z.string(),
 })
 export type PresetPreference = z.infer<typeof PresetPreferenceSchema>
 
 /** 渲染预算（字数/条数上限）。 */
-export interface PreferenceBudgetOptions {
-  maxItems?: number
-  maxChars?: number
-}
+export interface PreferenceBudgetOptions { maxItems?: number; maxChars?: number }
 
 /**
  * 出厂种子：**随版本分发**的通用偏好。
@@ -281,19 +269,12 @@ const codePoints = (value: unknown): number => [...String(value ?? '')].length
 const ruleKeyOf = (rule: unknown): string => String(rule ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 
 /** 派发时的一条项目偏好快照（zod 真源）。 */
-const TaskPreferenceItemSchema = z.object({
-  source: z.literal('project'),
-  rule: z.string(),
-  priority: z.number(),
-  addedAt: z.number(),
-})
+const TaskPreferenceItemSchema = z.object({ source: z.literal('project'), rule: z.string(), priority: z.number(), addedAt: z.number() })
 export type TaskPreferenceItem = z.infer<typeof TaskPreferenceItemSchema>
 
 /** 一条 memories 行（项目偏好 / 旧全局偏好共用：只读 id / text / created_at）。 */
 const MemoryRowSchema = z.looseObject({
-  id: z.union([z.string(), z.number()]).transform(String).catch(''),
-  text: z.string().trim().catch(''),
-  created_at: z.coerce.number().catch(0),
+  id: z.union([z.string(), z.number()]).transform(String).catch(''), text: z.string().trim().catch(''), created_at: z.coerce.number().catch(0),
 })
 
 /**
@@ -425,10 +406,7 @@ const sharedTokenCount = (left: unknown, right: unknown): number => (
 // 存量重复不能因为一次读就静默消失（与 `renderPreferenceBlock` 的 omitted 提示同一取向）。
 
 /** `findSimilarPreference` 的判定结果（zod 真源；只判定，动作由调用方决定）。 */
-const PreferenceDuplicateMatchSchema = z.object({
-  level: z.enum(['exact', 'near']).nullable(),
-  match: z.unknown(),
-})
+const PreferenceDuplicateMatchSchema = z.object({ level: z.enum(['exact', 'near']).nullable(), match: z.unknown() })
 export type PreferenceDuplicateMatch = z.infer<typeof PreferenceDuplicateMatchSchema>
 
 /**
@@ -483,27 +461,19 @@ function bestCorrectionTarget(entries: readonly unknown[], rule: string): number
 
 /** `migrateLegacyPreferences` 的可注入依赖。 */
 export interface MigrateLegacyPreferencesOptions {
-  db?: DatabaseSync
-  log?: (event: string, fields?: { detail?: Record<string, unknown> }) => void
-  now?: number
+  db?: DatabaseSync; log?: (event: string, fields?: { detail?: Record<string, unknown> }) => void; now?: number
 }
 
 /** `migrateLegacyPreferences` 的回执（zod 真源）。 */
 const MigrateResultSchema = z.object({
-  migrated: z.number(),
-  skipped: z.boolean(),
-  reason: z.string().optional(),
-  rules: z.array(z.string()).optional(),
-  deletedMemories: z.number().optional(),
-  superseded: z.array(z.string()).optional(),
+  migrated: z.number(), skipped: z.boolean(), reason: z.string().optional(), rules: z.array(z.string()).optional(),
+  deletedMemories: z.number().optional(), superseded: z.array(z.string()).optional(),
 })
 export type MigrateLegacyPreferencesResult = z.infer<typeof MigrateResultSchema>
 
 /** 迁移中的旧偏好候选（memories 的 global preference 行；zod 真源，`text` 列即规则文本）。 */
 const LegacyCandidateSchema = z.object({
-  id: z.union([z.string(), z.number()]).transform(String).catch(''),
-  text: z.string().trim().min(1),
-  created_at: z.number().catch(0),
+  id: z.union([z.string(), z.number()]).transform(String).catch(''), text: z.string().trim().min(1), created_at: z.number().catch(0),
 }).transform(row => ({ id: row.id, rule: row.text, createdAt: row.created_at }))
 type LegacyPreferenceCandidate = z.infer<typeof LegacyCandidateSchema>
 

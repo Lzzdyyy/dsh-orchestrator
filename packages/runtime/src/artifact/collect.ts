@@ -20,14 +20,10 @@ const fileSchema = z.looseObject({
   path: z.string().trim().min(1).optional(),
   binary: z.unknown().optional().transform(value => value === true ? true : undefined),
   oversized: z.unknown().optional().transform(value => value === true ? true : undefined),
-  added: z.number().finite().catch(0),
-  deleted: z.number().finite().catch(0),
+  added: z.number().finite().catch(0), deleted: z.number().finite().catch(0),
 }).catch({ path: undefined, binary: undefined, oversized: undefined, added: 0, deleted: 0 })
 
-const turnSchema = z.looseObject({
-  cwd: z.string().optional(),
-  files: z.array(fileSchema).catch([]).default([]),
-}).catch({ files: [] })
+const turnSchema = z.looseObject({ cwd: z.string().optional(), files: z.array(fileSchema).catch([]).default([]) }).catch({ files: [] })
 
 /** workspaceChanges 摘要服务（外部能力，方法可选）。 */
 const workspaceChangesSchema = z.object({
@@ -36,12 +32,9 @@ const workspaceChangesSchema = z.object({
 
 /** `collectWorkspaceArtifacts` 的入参（schema 真源；`max` 越界/类型不符都回落默认上限）。 */
 const collectOptionsSchema = z.object({
-  session: z.unknown().optional(),
-  workspaceChanges: workspaceChangesSchema.nullish(),
-  fallbackCwd: z.unknown().optional(),
+  session: z.unknown().optional(), workspaceChanges: workspaceChangesSchema.nullish(), fallbackCwd: z.unknown().optional(),
   max: z.number().finite().transform(value => Math.max(1, Math.floor(value))).catch(MAX_AUTO_ARTIFACTS).default(MAX_AUTO_ARTIFACTS),
-  events: z.array(changedEventSchema).optional(),
-  summaryFor: z.custom<(seq: number) => unknown>().optional(),
+  events: z.array(changedEventSchema).optional(), summaryFor: z.custom<(seq: number) => unknown>().optional(),
 })
 
 export type ChangedEvent = z.infer<typeof changedEventSchema>

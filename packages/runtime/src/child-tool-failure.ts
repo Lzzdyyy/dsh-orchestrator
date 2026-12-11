@@ -52,8 +52,7 @@ const TOOL_FAILURE_SEEN_MAX = 500
 
 /** 建议动作（zod 真源）：不是自动重试器，只表达下一步该怎么查。 */
 const FailureActionSchema = z.enum([
-  'escalate_sandbox', 'request_approval', 'inspect_acl_or_sandbox',
-  'wait_for_git_writer', 'fix_environment', 'report_only',
+  'escalate_sandbox', 'request_approval', 'inspect_acl_or_sandbox', 'wait_for_git_writer', 'fix_environment', 'report_only',
 ])
 export type FailureAction = z.infer<typeof FailureActionSchema>
 
@@ -65,9 +64,7 @@ export const FAILURE_ACTIONS = Object.freeze({
 /** code → 档位 / 类别 / 建议动作（zod 真源）：宿主结构化 code 与插件自造的 `SANDBOX_DENIED` 都在这里。 */
 const CodeMetaSchema = z.object({
   /** denied = 通知档；env = 只写日志；interrupt = 中断，既不告警也不算失败。 */
-  kind: z.enum(['denied', 'env', 'interrupt']),
-  category: z.string(),
-  action: FailureActionSchema,
+  kind: z.enum(['denied', 'env', 'interrupt']), category: z.string(), action: FailureActionSchema,
   /** 插件自造的 code（不是宿主 `error.info.code`）：不进导出的 code 清单，结构化通道也不认它。 */
   host: z.literal(false).optional(),
 })
@@ -123,11 +120,7 @@ const gitLockText = (text: string): boolean =>
 
 /** 一条工具失败判定（zod 真源；denied / env 两档）。 */
 const ToolFailureHitSchema = z.object({
-  kind: z.enum(['denied', 'env']),
-  code: z.string(),
-  category: z.string(),
-  retryable: z.boolean(),
-  action: FailureActionSchema,
+  kind: z.enum(['denied', 'env']), code: z.string(), category: z.string(), retryable: z.boolean(), action: FailureActionSchema,
   tool: z.string(),
   exitCode: z.number().optional(),
   sandboxMode: z.string().optional(),
