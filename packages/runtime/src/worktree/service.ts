@@ -202,163 +202,173 @@ const RemoveArgsSchema = CreateArgsSchema.extend({ mode: z.string().optional(), 
 type CreateArgs = z.input<typeof CreateArgsSchema>
 type RemoveArgs = z.input<typeof RemoveArgsSchema>
 
+/** 服务实例的运行期依赖：git runner、时钟与事件出口（建树/删树共用）。 */
+interface WorktreeRuntime {
+  run: GitRunner; now: () => number; recentDays: number
+  logEvent: (event: string, fields: z.input<typeof WorktreeEventSchema>) => void
+}
+
+const resolveDefaultBranch = async ({ run }: WorktreeRuntime, repoRoot: string, signal?: AbortSignal): Promise<string> => {
+  const symbolic = await run(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: repoRoot, signal })
+  if (symbolic.ok && trim(symbolic.stdout) !== '') return trim(symbolic.stdout).replace(/^origin\//, '')
+  const current = await run(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoRoot, signal })
+  const value = current.ok ? trim(current.stdout) : ''
+  return value !== '' && value !== 'HEAD' ? value : 'main'
+}
+
+/** 近 N 天 tip commit 的本地分支（按 committerdate 倒序）；n 是全量计数，返回最多 5 条。 */
+const recentBranches = async ({ run, now, recentDays }: WorktreeRuntime, repoRoot: string, signal?: AbortSignal): Promise<{ ok: boolean, code?: string, branches: Array<{ name: string, committerdate: number, subject: string }>, n: number }> => {
+  const out = await run(['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%00%(committerdate:unix)%00%(subject)', 'refs/heads'], { cwd: repoRoot, signal })
+  const since = Math.floor(now() / 1000) - Math.max(1, recentDays) * 86400
+  const branches: Array<{ name: string, committerdate: number, subject: string }> = []
+  if (!out.ok) return { ok: false, code: classifyGitFailure(out).code, branches, n: 0 }
+  for (const line of out.stdout.split('\n')) {
+    if (line.trim() === '') continue
+    const [name, seconds, subject] = line.split('\0')
+    const committed = Number.parseInt(seconds ?? '', 10)
+    if (Number.isFinite(committed) && committed >= since) branches.push({ name: trim(name), committerdate: committed, subject: trim(subject).slice(0, 120) })
+  }
+  return { ok: true, branches, n: branches.length }
+}
+
+/** 仓库事实（只在 worktree:true / continue 时探测；普通任务一次 git 都不调）。 */
+const probeRepo = async (runtime: WorktreeRuntime, dir: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<RepoFacts> => {
+  const start = trim(dir)
+  if (start === '') return { isRepo: false, code: 'NOT_A_REPO', message: '没有可探测的目标目录' }
+  const top = await runtime.run(['rev-parse', '--show-toplevel'], { cwd: start, signal })
+  if (!top.ok) {
+    const classified = classifyGitFailure(top)
+    return { isRepo: false, code: classified.code, message: classified.message }
+  }
+  const repoRoot = trim(top.stdout)
+  if (repoRoot === '') return { isRepo: false, code: 'NOT_A_REPO', message: failureText('NOT_A_REPO') }
+  const [head, defaultBranch, recent] = await Promise.all([
+    runtime.run(['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, signal }),
+    resolveDefaultBranch(runtime, repoRoot, signal), recentBranches(runtime, repoRoot, signal),
+  ])
+  const candidates = recent.branches.slice(0, 5)
+  // n=0 → 用默认分支；n=1 → 直接用那条；n≥2 → 交给协调者 ask_user_question（不落库）。
+  return RepoFactsSchema.parse({
+    isRepo: true, repoRoot, head: head.ok ? trim(head.stdout) : null, defaultBranch, n: recent.n, recentBranches: candidates,
+    suggestedBase: recent.n === 1 ? candidates[0]?.name : (recent.n === 0 ? defaultBranch : undefined), needsBranchChoice: recent.n >= 2,
+  })
+}
+
+const branchExists = async (run: GitRunner, repoRoot: unknown, name: unknown): Promise<boolean> =>
+  (await run(['show-ref', '--verify', '--quiet', `refs/heads/${String(name)}`], { cwd: typeof repoRoot === 'string' ? repoRoot : undefined })).ok
+const refExists = async (run: GitRunner, repoRoot: unknown, ref: unknown): Promise<boolean> => {
+  if (typeof ref !== 'string' || ref.trim() === '') return false
+  return (await run(['rev-parse', '--verify', '--quiet', `${ref.trim()}^{commit}`], { cwd: typeof repoRoot === 'string' ? repoRoot : undefined })).ok
+}
+
+/**
+ * 建检出：`git worktree add -b <branch> <path> <base>`。
+ * 「以某分支为基线」必须配 -b 新分支——直接检出已检出的基线会被 git 拒绝（§4.4.3）。
+ */
+const createCheckout = async (runtime: WorktreeRuntime, raw: CreateArgs = {}): Promise<CreateResult> => {
+  const { run, logEvent } = runtime
+  const { repoRoot, path, branch, base, signal } = CreateArgsSchema.parse(raw)
+  const root = trim(repoRoot)
+  const checkout = trim(path)
+  const name = trim(branch)
+  if (root === '') return failure('NOT_A_REPO', '缺少源仓库根')
+  if (checkout === '') return failure('FAILED', '缺少检出目录')
+  if (name === '') return failure('BRANCH_INVALID', '缺少分支名')
+  if (existsSync(checkout)) return failure('PATH_EXISTS', `检出目录已存在：${checkout}`)
+  const nameCheck = await run(['check-ref-format', '--branch', name], { cwd: root })
+  if (!nameCheck.ok) {
+    const classified = classifyGitFailure(nameCheck)
+    return classified.code === 'BRANCH_INVALID' ? { ...classified, message: `分支名不合法：${name}` } : classified
+  }
+  if (await branchExists(run, root, name)) return failure('BRANCH_EXISTS', `分支已存在：${name}（不自动改名：换名或改用 worktreeMode="continue"）`)
+  const baseRef = trim(base) === '' || base === 'default' ? await resolveDefaultBranch(runtime, root, signal) : String(base).trim()
+  if (!(await refExists(run, root, baseRef))) return failure('BASE_NOT_FOUND', `基线不存在：${baseRef}`)
+  try { mkdirSync(dirname(checkout), { recursive: true }) } catch (error) { return failure('FAILED', `创建检出父目录失败：${errorMessage(error)}`) }
+  const added = await run(['worktree', 'add', '-b', name, checkout, baseRef], { cwd: root, signal })
+  if (!added.ok) return classifyGitFailure(added)
+  logEvent('worktree.created', { repoRoot: root, detail: { path: checkout, branch: name, base: baseRef } })
+  const commit = await run(['rev-parse', '--short', `${baseRef}^{commit}`], { cwd: root, signal })
+  return { ok: true, path: checkout, branch: name, base: baseRef, baseCommit: commit.ok ? trim(commit.stdout) : null }
+}
+
+/**
+ * 清理三档：`checkout-only` 只删检出（分支保留，推荐）；`full` 连分支一起删。
+ * `full` 遇到未合并提交且没有显式确认时**保留分支**并返回提示（不静默丢提交）。
+ */
+const removeCheckout = async (runtime: WorktreeRuntime, raw: RemoveArgs = {}): Promise<RemoveResult> => {
+  const { run, logEvent } = runtime
+  const { repoRoot, path, branch, mode = 'checkout-only', confirm = false, signal } = RemoveArgsSchema.parse(raw)
+  if (mode === 'off') return { outcome: 'skipped', reason: 'off' }
+  const root = trim(repoRoot)
+  const checkout = trim(path)
+  const name = trim(branch)
+  if (root === '') return removeFailure(failure('NOT_A_REPO', '缺少源仓库根（台账 repo_root 为空）'))
+  if (checkout === '') return { outcome: 'skipped', reason: 'no-checkout' }
+  // 未归档/无法核验的检出一律保留：绝不丢用户未提交的工作。
+  if (existsSync(checkout)) {
+    const dirty = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored'], { cwd: checkout, signal })
+    if (!dirty.ok || dirty.stdout.trim() !== '') return removeFailure(failure('UNARCHIVED', '检出存在未归档内容或无法核验，已保留检出'))
+  }
+  if (mode === 'full' && name !== '') {
+    const merged = await run(['merge-base', '--is-ancestor', name, await resolveDefaultBranch(runtime, root, signal)], { cwd: root, signal })
+    if (!merged.ok) return removeFailure(failure('UNARCHIVED', '分支尚未合并或无法核验，已保留检出和分支'))
+  }
+  const removed = await run(['worktree', 'remove', '--force', checkout], { cwd: root, signal })
+  await run(['worktree', 'prune'], { cwd: root, signal })    // 目录本来就不在了：按已清理处理（幂等），不把它当失败。
+  if (!removed.ok) return existsSync(checkout) ? removeFailure(classifyGitFailure(removed)) : { outcome: 'present', checkout: true, branch: false, alreadyGone: true }
+  if (mode !== 'full' || name === '') return { outcome: 'removed', checkout: true, branch: false, unmerged: 0 }
+  // 分支上有多少提交没进默认分支（`full` 档要提醒用户别丢未合并提交）。
+  const defaultBranch = await resolveDefaultBranch(runtime, root, signal)
+  const count = await run(['rev-list', '--count', `${defaultBranch}..${name}`], { cwd: root, signal })
+  const parsed = Number.parseInt(trim(count.ok ? count.stdout : ''), 10)
+  const unmerged = Number.isFinite(parsed) ? parsed : 0
+  if (unmerged > 0 && confirm !== true) return { outcome: 'removed', checkout: true, branch: false, unmerged, hint: `分支 ${name} 有 ${unmerged} 个未合并提交，按未确认处理：只删检出，分支保留。` }
+  const deleted = await run(['branch', '-D', name], { cwd: root, signal })
+  if (!deleted.ok) return { outcome: 'removed', checkout: true, branch: false, unmerged, hint: `检出已删，分支 ${name} 删除失败：${classifyGitFailure(deleted).message}` }
+  logEvent('worktree.removed', { repoRoot: root, detail: { path: checkout, branch: name, mode, unmerged } })
+  return { outcome: 'removed', checkout: true, branch: true, unmerged }
+}
+
+/**
+ * 幂等确保 `.git/info/exclude` 含一行 `.agents/`（只检查 + 必要追加，绝不重写整个文件）。
+ * 行尾跟着文件走；末行没换行先补；已有等效行不写；**失败不抛**，由调用方降级成告警。
+ */
+const ensureExcluded = async (run: GitRunner, repoRoot: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<EnsureExcludedResult> => {
+  const root = LooseText.parse(repoRoot)
+  if (root === '') return { outcome: 'failed', reason: 'NOT_A_REPO' }
+  const gitPath = await run(['rev-parse', '--git-path', 'info/exclude'], { cwd: root, signal })
+  if (!gitPath.ok) return { outcome: 'failed', reason: classifyGitFailure(gitPath).code }
+  const relativePath = trim(gitPath.stdout)
+  if (relativePath === '') return { outcome: 'failed', reason: 'EXCLUDE_UNWRITABLE', message: 'git 没给出 info/exclude 路径' }
+  const file = resolve(root, relativePath)
+  let current = ''
+  try { current = readFileSync(file, 'utf8') } catch (error) {
+    // 文件不存在是正常情况（有些仓库没有 info/exclude），按空文件处理；其余（EACCES/EISDIR/EPERM…）是降级信号。
+    const code = error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
+    if (code !== 'ENOENT') return { outcome: 'failed', reason: 'EXCLUDE_UNWRITABLE', message: errorMessage(error) }
+  }
+  if (current.split(EXCLUDE_LINE_SPLIT).some(isAgentsExcludeLine)) return { outcome: 'present', path: file }
+  const eol = newlineOf(current)
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    appendFileSync(file, `${current === '' || ENDS_WITH_NEWLINE.test(current) ? '' : eol}${EXCLUDE_ENTRY}${eol}`)
+  } catch (error) { return { outcome: 'failed', reason: 'EXCLUDE_UNWRITABLE', message: errorMessage(error) } }
+  return { outcome: 'added', path: file }
+}
+
 /** git 能力服务。`exec` 可注入（测试用 fake，不碰真 git）；所有方法都返回普通对象，不抛。 */
 export function createWorktreeService({
   exec = runGit, now = Date.now, recentDays = 7, log = () => {},
 }: { exec?: GitRunner, now?: () => number, recentDays?: number, log?: LogFn } = {}) {
-  const logEvent = eventSink(log)
-  const run = (args: string[], options?: GitRunOptions): Promise<GitRunResult> => exec(args, options)
-  const resolveDefaultBranch = async (repoRoot: string, signal?: AbortSignal): Promise<string> => {
-    const symbolic = await run(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: repoRoot, signal })
-    if (symbolic.ok) {
-      const value = trim(symbolic.stdout)
-      if (value !== '') return value.replace(/^origin\//, '')
-    }
-    const current = await run(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: repoRoot, signal })
-    const value = current.ok ? trim(current.stdout) : ''
-    return value !== '' && value !== 'HEAD' ? value : 'main'
+  const runtime: WorktreeRuntime = { run: (args, options) => exec(args, options), now, recentDays, logEvent: eventSink(log) }
+  return {
+    probeRepo: (dir: unknown, options?: { signal?: AbortSignal }) => probeRepo(runtime, dir, options),
+    branchExists: (repoRoot: unknown, name: unknown) => branchExists(runtime.run, repoRoot, name),
+    refExists: (repoRoot: unknown, ref: unknown) => refExists(runtime.run, repoRoot, ref),
+    create: (raw?: CreateArgs) => createCheckout(runtime, raw),
+    remove: (raw?: RemoveArgs) => removeCheckout(runtime, raw),
+    ensureExcluded: (repoRoot: unknown, options?: { signal?: AbortSignal }) => ensureExcluded(runtime.run, repoRoot, options),
   }
-  /** 近 N 天 tip commit 的本地分支（按 committerdate 倒序）；n 是全量计数，返回最多 5 条。 */
-  const recentBranches = async (repoRoot: string, signal?: AbortSignal): Promise<{ ok: boolean, code?: string, branches: Array<{ name: string, committerdate: number, subject: string }>, n: number }> => {
-    const out = await run(['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%00%(committerdate:unix)%00%(subject)', 'refs/heads'], { cwd: repoRoot, signal })
-    const since = Math.floor(now() / 1000) - Math.max(1, recentDays) * 86400
-    const branches: Array<{ name: string, committerdate: number, subject: string }> = []
-    if (!out.ok) return { ok: false, code: classifyGitFailure(out).code, branches, n: 0 }
-    for (const line of out.stdout.split('\n')) {
-      if (line.trim() === '') continue
-      const [name, seconds, subject] = line.split('\0')
-      const committed = Number.parseInt(seconds ?? '', 10)
-      if (Number.isFinite(committed) && committed >= since) branches.push({ name: trim(name), committerdate: committed, subject: trim(subject).slice(0, 120) })
-    }
-    return { ok: true, branches, n: branches.length }
-  }
-  /** 仓库事实（只在 worktree:true / continue 时探测；普通任务一次 git 都不调）。 */
-  const probeRepo = async (dir: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<RepoFacts> => {
-    const start = trim(dir)
-    if (start === '') return { isRepo: false, code: 'NOT_A_REPO', message: '没有可探测的目标目录' }
-    const top = await run(['rev-parse', '--show-toplevel'], { cwd: start, signal })
-    if (!top.ok) {
-      const classified = classifyGitFailure(top)
-      return { isRepo: false, code: classified.code, message: classified.message }
-    }
-    const repoRoot = trim(top.stdout)
-    if (repoRoot === '') return { isRepo: false, code: 'NOT_A_REPO', message: failureText('NOT_A_REPO') }
-    const [head, defaultBranch, recent] = await Promise.all([
-      run(['rev-parse', '--short', 'HEAD'], { cwd: repoRoot, signal }), resolveDefaultBranch(repoRoot, signal), recentBranches(repoRoot, signal),
-    ])
-    const candidates = recent.branches.slice(0, 5)
-    // n=0 → 用默认分支；n=1 → 直接用那条；n≥2 → 交给协调者 ask_user_question（不落库）。
-    return RepoFactsSchema.parse({
-      isRepo: true, repoRoot, head: head.ok ? trim(head.stdout) : null, defaultBranch, n: recent.n, recentBranches: candidates,
-      suggestedBase: recent.n === 1 ? candidates[0]?.name : (recent.n === 0 ? defaultBranch : undefined), needsBranchChoice: recent.n >= 2,
-    })
-  }
-  const branchExists = async (repoRoot: unknown, name: unknown): Promise<boolean> => {
-    const out = await run(['show-ref', '--verify', '--quiet', `refs/heads/${String(name)}`], { cwd: typeof repoRoot === 'string' ? repoRoot : undefined })
-    return out.ok
-  }
-  const refExists = async (repoRoot: unknown, ref: unknown): Promise<boolean> => {
-    if (typeof ref !== 'string' || ref.trim() === '') return false
-    const out = await run(['rev-parse', '--verify', '--quiet', `${ref.trim()}^{commit}`], { cwd: typeof repoRoot === 'string' ? repoRoot : undefined })
-    return out.ok
-  }
-  /**
-   * 建检出：`git worktree add -b <branch> <path> <base>`。
-   * 「以某分支为基线」必须配 -b 新分支——直接检出已检出的基线会被 git 拒绝（§4.4.3）。
-   */
-  const create = async (raw: CreateArgs = {}): Promise<CreateResult> => {
-    const { repoRoot, path, branch, base, signal } = CreateArgsSchema.parse(raw)
-    const root = trim(repoRoot)
-    const checkout = trim(path)
-    const name = trim(branch)
-    if (root === '') return failure('NOT_A_REPO', '缺少源仓库根')
-    if (checkout === '') return failure('FAILED', '缺少检出目录')
-    if (name === '') return failure('BRANCH_INVALID', '缺少分支名')
-    if (existsSync(checkout)) return failure('PATH_EXISTS', `检出目录已存在：${checkout}`)
-    const nameCheck = await run(['check-ref-format', '--branch', name], { cwd: root })
-    if (!nameCheck.ok) {
-      const classified = classifyGitFailure(nameCheck)
-      return classified.code === 'BRANCH_INVALID' ? { ...classified, message: `分支名不合法：${name}` } : classified
-    }
-    if (await branchExists(root, name)) return failure('BRANCH_EXISTS', `分支已存在：${name}（不自动改名：换名或改用 worktreeMode="continue"）`)
-    const baseRef = trim(base) === '' || base === 'default' ? await resolveDefaultBranch(root, signal) : String(base).trim()
-    if (!(await refExists(root, baseRef))) return failure('BASE_NOT_FOUND', `基线不存在：${baseRef}`)
-    try {
-      mkdirSync(dirname(checkout), { recursive: true })
-    } catch (error) {
-      return failure('FAILED', `创建检出父目录失败：${errorMessage(error)}`)
-    }    const added = await run(['worktree', 'add', '-b', name, checkout, baseRef], { cwd: root, signal })
-    if (!added.ok) return classifyGitFailure(added)
-    logEvent('worktree.created', { repoRoot: root, detail: { path: checkout, branch: name, base: baseRef } })
-    const commit = await run(['rev-parse', '--short', `${baseRef}^{commit}`], { cwd: root, signal })
-    return { ok: true, path: checkout, branch: name, base: baseRef, baseCommit: commit.ok ? trim(commit.stdout) : null }
-  }  /**
-   * 清理三档：`checkout-only` 只删检出（分支保留，推荐）；`full` 连分支一起删。
-   * `full` 遇到未合并提交且没有显式确认时**保留分支**并返回提示（不静默丢提交）。
-   */
-  const remove = async (raw: RemoveArgs = {}): Promise<RemoveResult> => {
-    const { repoRoot, path, branch, mode = 'checkout-only', confirm = false, signal } = RemoveArgsSchema.parse(raw)
-    if (mode === 'off') return { outcome: 'skipped', reason: 'off' }
-    const root = trim(repoRoot)
-    const checkout = trim(path)
-    const name = trim(branch)
-    if (root === '') return removeFailure(failure('NOT_A_REPO', '缺少源仓库根（台账 repo_root 为空）'))
-    if (checkout === '') return { outcome: 'skipped', reason: 'no-checkout' }
-    // 未归档/无法核验的检出一律保留：绝不丢用户未提交的工作。
-    if (existsSync(checkout)) {
-      const dirty = await run(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored'], { cwd: checkout, signal })
-      if (!dirty.ok || dirty.stdout.trim() !== '') return removeFailure(failure('UNARCHIVED', '检出存在未归档内容或无法核验，已保留检出'))
-    }
-    if (mode === 'full' && name !== '') {
-      const base = await resolveDefaultBranch(root, signal)
-      const merged = await run(['merge-base', '--is-ancestor', name, base], { cwd: root, signal })
-      if (!merged.ok) return removeFailure(failure('UNARCHIVED', '分支尚未合并或无法核验，已保留检出和分支'))
-    }
-    const removed = await run(['worktree', 'remove', '--force', checkout], { cwd: root, signal })
-    await run(['worktree', 'prune'], { cwd: root, signal })    // 目录本来就不在了：按已清理处理（幂等），不把它当失败。
-    if (!removed.ok) return existsSync(checkout) ? removeFailure(classifyGitFailure(removed)) : { outcome: 'present', checkout: true, branch: false, alreadyGone: true }
-    if (mode !== 'full' || name === '') return { outcome: 'removed', checkout: true, branch: false, unmerged: 0 }
-    // 分支上有多少提交没进默认分支（`full` 档要提醒用户别丢未合并提交）。
-    const defaultBranch = await resolveDefaultBranch(root, signal)
-    const count = await run(['rev-list', '--count', `${defaultBranch}..${name}`], { cwd: root, signal })
-    const parsed = Number.parseInt(trim(count.ok ? count.stdout : ''), 10)
-    const unmerged = Number.isFinite(parsed) ? parsed : 0
-    if (unmerged > 0 && confirm !== true) {
-      return { outcome: 'removed', checkout: true, branch: false, unmerged, hint: `分支 ${name} 有 ${unmerged} 个未合并提交，按未确认处理：只删检出，分支保留。` }
-    }
-    const deleted = await run(['branch', '-D', name], { cwd: root, signal })
-    if (!deleted.ok) return { outcome: 'removed', checkout: true, branch: false, unmerged, hint: `检出已删，分支 ${name} 删除失败：${classifyGitFailure(deleted).message}` }
-    logEvent('worktree.removed', { repoRoot: root, detail: { path: checkout, branch: name, mode, unmerged } })
-    return { outcome: 'removed', checkout: true, branch: true, unmerged }
-  }
-  /**
-   * 幂等确保 `.git/info/exclude` 含一行 `.agents/`（只检查 + 必要追加，绝不重写整个文件）。
-   * 行尾跟着文件走；末行没换行先补；已有等效行不写；**失败不抛**，由调用方降级成告警。
-   */
-  const ensureExcluded = async (repoRoot: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<EnsureExcludedResult> => {
-    const root = LooseText.parse(repoRoot)
-    if (root === '') return { outcome: 'failed', reason: 'NOT_A_REPO' }
-    const gitPath = await run(['rev-parse', '--git-path', 'info/exclude'], { cwd: root, signal })
-    if (!gitPath.ok) return { outcome: 'failed', reason: classifyGitFailure(gitPath).code }
-    const relativePath = trim(gitPath.stdout)
-    if (relativePath === '') return { outcome: 'failed', reason: 'EXCLUDE_UNWRITABLE', message: 'git 没给出 info/exclude 路径' }
-    const file = resolve(root, relativePath)
-    let current = ''
-    try { current = readFileSync(file, 'utf8') } catch (error) {
-      // 文件不存在是正常情况（有些仓库没有 info/exclude），按空文件处理；其余（EACCES/EISDIR/EPERM…）是降级信号。
-      const code = error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
-      if (code !== 'ENOENT') return { outcome: 'failed', reason: 'EXCLUDE_UNWRITABLE', message: errorMessage(error) }
-    }
-    if (current.split(EXCLUDE_LINE_SPLIT).some(isAgentsExcludeLine)) return { outcome: 'present', path: file }
-    const eol = newlineOf(current)
-    try {
-      mkdirSync(dirname(file), { recursive: true })
-      appendFileSync(file, `${current === '' || ENDS_WITH_NEWLINE.test(current) ? '' : eol}${EXCLUDE_ENTRY}${eol}`)
-    } catch (error) {
-      return { outcome: 'failed', reason: 'EXCLUDE_UNWRITABLE', message: errorMessage(error) }
-    }    return { outcome: 'added', path: file }
-  }
-  return { probeRepo, branchExists, refExists, create, remove, ensureExcluded }
 }
 
 export type WorktreeService = ReturnType<typeof createWorktreeService>
@@ -382,10 +392,7 @@ export function retryWorktreeOf(raw: WorktreeRetryRow | null | undefined): Retry
   const checkout = trim(task.worktree_path)
   const root = trim(task.repo_root)
   if (checkout === '' && root === '') return null
-  const carried = {
-    branch: task.worktree_branch ?? null, repoRoot: root === '' ? null : root, base: task.worktree_base ?? null,
-    mode: 'new' as const, source: task.worktree_source ?? 'task',
-  }
+  const carried = { branch: task.worktree_branch ?? null, repoRoot: root === '' ? null : root, base: task.worktree_base ?? null, mode: 'new' as const, source: task.worktree_source ?? 'task' }
   return checkout !== '' && task.worktree_state !== 'cleaned' && existsSync(checkout)
     ? { ...carried, path: checkout, state: 'reused' }
     : { ...carried, path: null, state: 'requested' }
@@ -435,13 +442,9 @@ export async function prepareTaskWorktree({ db, task: raw, service, log = () => 
     return { ok: false, origin: 'failed', state: 'failed', failure: created }
   }
   const cwd = targetInCheckout(created.path, offset) || created.path  // 偏移目录建不出来就用检出根，不让它挡派发。
-  try {
-    if (cwd !== created.path) mkdirSync(cwd, { recursive: true })
-  } catch { /* 同上 */ }  setTaskWorktree(db, task.id, { state: 'created', path: created.path, branch: created.branch, base: created.base, targetDir: cwd })
-  logEvent('worktree.prepared', {
-    taskId: task.id,
-    detail: { path: created.path, branch: created.branch, base: created.base, baseCommit: created.baseCommit ?? null, cwd, excluded: excluded.outcome === 'added' },
-  })
+  try { if (cwd !== created.path) mkdirSync(cwd, { recursive: true }) } catch { /* 同上 */ }
+  setTaskWorktree(db, task.id, { state: 'created', path: created.path, branch: created.branch, base: created.base, targetDir: cwd })
+  logEvent('worktree.prepared', { taskId: task.id, detail: { path: created.path, branch: created.branch, base: created.base, baseCommit: created.baseCommit ?? null, cwd, excluded: excluded.outcome === 'added' } })
   return { ok: true, origin: 'created', state: 'created', cwd, branch: created.branch, path: created.path, base: created.base }
 }
 
@@ -461,11 +464,10 @@ export async function cleanupTaskWorktree({ db, task: raw, service, log = () => 
   // 清理前置：只有「有检出」的状态才谈得上清（created/reused；cleaned 已经清过了，幂等跳过）。
   if (!worktreeHasCap(task.worktree_state, 'liveCheckout') || trim(task.worktree_path) === '') return { outcome: 'skipped', reason: 'no-checkout' }
   let removed: RemoveResult
-  try {
-    removed = await service.remove({ repoRoot: task.repo_root, path: task.worktree_path, branch: mode === 'full' ? task.worktree_branch : undefined, mode, confirm: mode === 'full' })
-  } catch (error) {
+  try { removed = await service.remove({ repoRoot: task.repo_root, path: task.worktree_path, branch: mode === 'full' ? task.worktree_branch : undefined, mode, confirm: mode === 'full' }) } catch (error) {
     removed = { outcome: 'failed', code: 'FAILED', message: errorMessage(error) }
-  }  const result = cleanupResultOf(removed)
+  }
+  const result = cleanupResultOf(removed)
   if (result.outcome === 'cleaned') {
     setTaskWorktree(db, task.id, { state: 'cleaned' })
     logEvent('worktree.cleaned', {

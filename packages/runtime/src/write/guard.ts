@@ -12,6 +12,7 @@
 // 本模块只做纯计算与文案，不读库、不跑 git；全部判定收口在 `findConflicts` 一个纯函数里。
 import { z } from 'zod'
 import { taskLabelWithRef } from '../../../kernel/src/task/label.ts'
+import { assertNever } from '../../../kernel/src/result.ts'
 import { worktreeStatesWithout } from '../../../kernel/src/worktree/facts.ts'
 import { statusLabel } from '../../../kernel/src/state.ts'
 import { hasCap, type TaskStatus } from '../../../kernel/src/status-facts.ts'
@@ -237,9 +238,66 @@ function findConflicts(tasks: TaskLike[] | undefined, holds: readonly HoldViewLi
 }
 
 /** 冲突任务名 + 状态；降级任务额外标注（它看起来像开了隔离，实际仍在原工作树里写）。 */
-const conflictLine = ({ task, target }: { task: TaskLike, target?: string | null }): string => {
+const taskLine = ({ task, target }: { task: TaskLike, target?: unknown }): string => {
   const degraded = task?.worktree_state === 'degraded' ? '｜隔离已降级：目标不是 git 仓库，仍在原工作树写' : ''
   return `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：${LooseText.parse(target) || '目标目录未记录'}${degraded}`
+}
+const scopeLine = ({ task, scope, other }: ScopeConflict): string =>
+  `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：重叠 ${other}（本次 ${scope}）`
+type CheckoutLineInput = { task: TaskLike, path?: string | null }
+const checkoutLine = ({ task, path }: CheckoutLineInput): string =>
+  `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：同一个检出 ${LooseText.parse(path) || '(未记录)'}`
+
+/** 冲突类型（判别联合）：每个变体自带精确载荷；渲染只做穷尽匹配，不再回读调用方参数。 */
+type WriteConflict =
+  | { kind: 'checkout', path: string, conflicts: readonly CheckoutLineInput[] } | { kind: 'same-dir', target: string, conflicts: readonly TargetConflict[] }
+  | { kind: 'scope', scopes: readonly unknown[], conflicts: readonly ScopeConflict[] }
+  | { kind: 'regrant', target: string, label: string, conflicts: readonly TargetConflict[], scopes: readonly ScopeConflict[], checkouts: readonly CheckoutConflict[] }
+
+/** 检出被占用：两条出路（dependsOn 串行 / 新建检出）。 */
+const describeCheckoutConflict = ({ path, conflicts }: Extract<WriteConflict, { kind: 'checkout' }>): string => [
+  `未创建任务：worktreeMode:"continue" 要复用的检出 ${LooseText.parse(path) || '(未指定)'} 正被下面这些任务占着——两个子会话会同时写同一份检出，git 索引也会互相踩：`,
+  ...conflicts.map(checkoutLine), '两种做法（任选其一）：',
+  '1. 串行复用：把占用任务设为 dependsOn 前置（等它 done 再复用同一检出；已交付待确认的先 task_message({ action: \'close\' }) 确认），再重派；',
+  '2. 并行新建：改传 worktreeMode:"new"，让新任务在自己的分支/检出里跑（合并由你决定）。',
+].join('\n')
+
+/** 同 target：说清「为什么被拒 + 四条出路」。（delivered 交付即释放，不会出现在冲突方里。） */
+const describeSameDirConflict = ({ target, conflicts }: Extract<WriteConflict, { kind: 'same-dir' }>): string => [
+  `未创建任务：目标目录 ${LooseText.parse(target) || '(未指定)'} 与活跃任务相同或互相包含，且新任务没有 worktree 隔离——两个子会话会同时写同一份工作树。`,
+  '冲突任务（已在独立检出里跑的任务不在此列，它们不写这个目录）：', ...conflicts.map(taskLine),
+  '四种做法（任选其一）：',
+  '1. 先 task_message({ action: \'close\' }) 关闭旧任务（或 task_message({ action: \'stop\' }) 取消），再重派；',
+  '2. 有先后关系就传 dependsOn:[旧任务] 串行（等它 done 才派发，不并发写）；',
+  '3. 互不依赖就传 worktree:true 隔离并行（独立检出跑，合并由你决定；worktreeBranch 缺了报 BRANCH_REQUIRED，非 git 仓库降级仍占目录、回执再来，只能 dependsOn 串行或 allowConcurrent）；',
+  '4. 确认确实要并发写同一目录时，显式传 allowConcurrent:true 放行（冲突风险自负）。',
+].join('\n')
+
+/** 写域重叠：列出重叠路径与冲突任务。 */
+const describeScopeConflict = ({ scopes, conflicts }: Extract<WriteConflict, { kind: 'scope' }>): string => [
+  `未创建任务：写域 ${scopes.map(scope => `「${scope}」`).join('、')} 与活跃任务重叠，且双方都没有 worktree 隔离。`,
+  '冲突任务与重叠路径：', ...conflicts.map(scopeLine), '三种做法（任选其一）：',
+  '1. 先 task_message({ action: \'close\' }) 关闭旧任务，再重派；',
+  '2. 传 worktree:true 隔离，或用 dependsOn 把两个任务串起来（串行写入）；',
+  '3. 确认确实要并发写同一批文件时，显式传 allowConcurrent:true 放行（冲突风险自负）。',
+].join('\n')
+
+/** 重新拿写根：说清「谁占着 + 两条出路」，开头按动作区分。追问只能投回原会话，所以没有 allowConcurrent 那条路。 */
+const describeRegrantConflict = ({ target, label, conflicts, scopes, checkouts }: Extract<WriteConflict, { kind: 'regrant' }>): string => [
+  `不能${label}：目标目录 ${LooseText.parse(target) || '(未指定)'}${checkouts.length > 0 ? '（或它所在的检出）' : ''} 正被下面这些任务占着——现在${label}会让两个子会话同时写同一份工作树/检出：`,
+  ...conflicts.map(taskLine), ...scopes.map(scopeLine), ...checkouts.map(checkoutLine), '两种做法（任选其一）：',
+  '1. 等占用任务交付并确认（task_message({ action: \'close\' })）或取消（task_message({ action: \'stop\' })）之后再试；',
+  '2. 这次改动确实要并行 → 新派一个带 worktree:true 的任务（原会话无法中途加隔离，追问/续跑也不改变它的目录）。',
+].join('\n')
+
+const describeConflict = (conflict: WriteConflict): string => {
+  switch (conflict.kind) {
+    case 'checkout': return describeCheckoutConflict(conflict)
+    case 'same-dir': return describeSameDirConflict(conflict)
+    case 'scope': return describeScopeConflict(conflict)
+    case 'regrant': return describeRegrantConflict(conflict)
+    default: return assertNever(conflict)
+  }
 }
 
 /** 检出冲突查询的入参。 */
@@ -259,42 +317,16 @@ export function checkoutConflicts(tasks: TaskLike[] | undefined, options: Checko
 }
 
 /** 复用检出被占用时的拒绝文案（两条出路：dependsOn 串行 / 新建检出）。 */
-export function checkoutRejection({ path, conflicts = [] }: { path?: string | null, conflicts?: readonly { task: TaskLike, path?: string | null }[] } = {}): string {
-  return [
-    `未创建任务：worktreeMode:"continue" 要复用的检出 ${LooseText.parse(path) || '(未指定)'} 正被下面这些任务占着——两个子会话会同时写同一份检出，git 索引也会互相踩：`,
-    ...conflicts.map(({ task, path: other }) => `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：检出 ${LooseText.parse(other) || '(未记录)'}`),
-    '两种做法（任选其一）：',
-    '1. 串行复用：把占用任务设为 dependsOn 前置（等它 done 再复用同一检出；已交付待确认的先 task_message({ action: \'close\' }) 确认），再重派；',
-    '2. 并行新建：改传 worktreeMode:"new"，让新任务在自己的分支/检出里跑（合并由你决定）。',
-  ].join('\n')
-}
+export const checkoutRejection = (input: { path?: string | null, conflicts?: readonly CheckoutLineInput[] } = {}): string =>
+  describeConflict({ kind: 'checkout', path: LooseText.parse(input.path), conflicts: input.conflicts ?? [] })
 
 /** 同 target 拒绝文案：说清「为什么被拒 + 四条出路」。（delivered 交付即释放，不会出现在冲突方里。） */
-export function sameDirRejection({ target, conflicts = [] }: { target?: string | null, conflicts?: readonly TargetConflict[] } = {}): string {
-  return [
-    `未创建任务：目标目录 ${LooseText.parse(target) || '(未指定)'} 与活跃任务相同或互相包含，且新任务没有 worktree 隔离——两个子会话会同时写同一份工作树。`,
-    '冲突任务（已在独立检出里跑的任务不在此列，它们不写这个目录）：',
-    ...conflicts.map(conflictLine),
-    '四种做法（任选其一）：',
-    '1. 先 task_message({ action: \'close\' }) 关闭旧任务（或 task_message({ action: \'stop\' }) 取消），再重派；',
-    '2. 有先后关系就传 dependsOn:[旧任务] 串行（等它 done 才派发，不并发写）；',
-    '3. 互不依赖就传 worktree:true 隔离并行（独立检出跑，合并由你决定；worktreeBranch 缺了报 BRANCH_REQUIRED，非 git 仓库降级仍占目录、回执再来，只能 dependsOn 串行或 allowConcurrent）；',
-    '4. 确认确实要并发写同一目录时，显式传 allowConcurrent:true 放行（冲突风险自负）。',
-  ].join('\n')
-}
+export const sameDirRejection = (input: { target?: string | null, conflicts?: readonly TargetConflict[] } = {}): string =>
+  describeConflict({ kind: 'same-dir', target: LooseText.parse(input.target), conflicts: input.conflicts ?? [] })
 
 /** 写域重叠拒绝文案：列出重叠路径与冲突任务。 */
-export function scopeRejection({ scopes = [], conflicts = [] }: { scopes?: readonly unknown[], conflicts?: readonly ScopeConflict[] } = {}): string {
-  return [
-    `未创建任务：写域 ${scopes.map(scope => `「${scope}」`).join('、')} 与活跃任务重叠，且双方都没有 worktree 隔离。`,
-    '冲突任务与重叠路径：',
-    ...conflicts.map(({ task, scope, other }) => `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：重叠 ${other}（本次 ${scope}）`),
-    '三种做法（任选其一）：',
-    '1. 先 task_message({ action: \'close\' }) 关闭旧任务，再重派；',
-    '2. 传 worktree:true 隔离，或用 dependsOn 把两个任务串起来（串行写入）；',
-    '3. 确认确实要并发写同一批文件时，显式传 allowConcurrent:true 放行（冲突风险自负）。',
-  ].join('\n')
-}
+export const scopeRejection = (input: { scopes?: readonly unknown[], conflicts?: readonly ScopeConflict[] } = {}): string =>
+  describeConflict({ kind: 'scope', scopes: input.scopes ?? [], conflicts: input.conflicts ?? [] })
 
 /** 放行 / 降级时写进返回文本的风险标注（require 档被 allowConcurrent 放行、warn 档照常创建）。 */
 function concurrentRiskNote({ target, targetConflicts: same = [], scopeConflicts: scopes = [], checkoutConflicts: checkouts = [], mode = DEFAULT_SAME_DIR_GUARD, allowed = false }: {
@@ -306,20 +338,15 @@ function concurrentRiskNote({ target, targetConflicts: same = [], scopeConflicts
   allowed?: boolean
 } = {}): string {
   const lines: string[] = []
-  const head = allowed
-    ? '并发风险（allowConcurrent:true 已放行）'
-    : `并发风险（配置 sameDirGuard="${mode}"，本应拒绝，已降级为警告）`
+  const head = allowed ? '并发风险（allowConcurrent:true 已放行）' : `并发风险（配置 sameDirGuard="${mode}"，本应拒绝，已降级为警告）`
   if (same.length > 0) {
-    lines.push(`${head}：目标目录 ${LooseText.parse(target) || '(未指定)'} 与活跃任务重叠——两个子会话可能同时改同一份工作树，冲突要你/用户自己兜。`)
-    lines.push(...same.map(conflictLine))
+    lines.push(`${head}：目标目录 ${LooseText.parse(target) || '(未指定)'} 与活跃任务重叠——两个子会话可能同时改同一份工作树，冲突要你/用户自己兜。`, ...same.map(taskLine))
   }
   if (scopes.length > 0) {
-    lines.push(`${head}：写域 ${scopes.map(scope => `「${scope}」`).join('、')} 与活跃任务重叠——两个子会话可能同时改同一批文件。`)
-    lines.push(...scopes.map(({ task, scope, other }) => `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：重叠 ${other}（本次 ${scope}）`))
+    lines.push(`${head}：写域 ${scopes.map(scope => `「${scope}」`).join('、')} 与活跃任务重叠——两个子会话可能同时改同一批文件。`, ...scopes.map(scopeLine))
   }
   if (checkouts.length > 0) {
-    lines.push(`${head}：检出 ${LooseText.parse(checkouts[0]?.path) || '(未指定)'} 正被下面这些任务占着——两个子会话会同时写同一份检出，git 索引也会互相踩。`)
-    lines.push(...checkouts.map(({ task, path }) => `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：同一个检出 ${LooseText.parse(path) || '(未记录)'}`))
+    lines.push(`${head}：检出 ${LooseText.parse(checkouts[0]?.path) || '(未指定)'} 正被下面这些任务占着——两个子会话会同时写同一份检出，git 索引也会互相踩。`, ...checkouts.map(checkoutLine))
   }
   return lines.join('\n')
 }
@@ -357,7 +384,7 @@ export function decideWriteGuard(options: DecideWriteGuardOptions = {}): WriteGu
   return { action: 'reject', ...conflicts, text }
 }
 
-/** 重新拿写根的拒绝文案：说清「谁占着 + 两条出路」，开头按动作区分。追问只能投回原会话，所以没有 allowConcurrent 那条路。 */
+/** 重新拿写根的动作名（开头按动作区分；追问只能投回原会话，所以没有 allowConcurrent 那条路）。 */
 const REGRANT_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
   followup: '追问',
   resume: '续跑',
@@ -366,24 +393,6 @@ const REGRANT_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
   dispatch: '派发',
 })
 
-function regrantConflictText({ target, conflicts = [], scopes = [], checkouts = [], kind = 'followup' }: {
-  target?: string
-  conflicts?: readonly TargetConflict[]
-  scopes?: readonly ScopeConflict[]
-  checkouts?: readonly CheckoutConflict[]
-  kind?: string
-} = {}): string {
-  const label = REGRANT_KIND_LABELS[kind] ?? REGRANT_KIND_LABELS.followup
-  return [
-    `不能${label}：目标目录 ${LooseText.parse(target) || '(未指定)'}${checkouts.length > 0 ? '（或它所在的检出）' : ''} 正被下面这些任务占着——现在${label}会让两个子会话同时写同一份工作树/检出：`,
-    ...conflicts.map(conflictLine),
-    ...scopes.map(({ task, scope, other }) => `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：写域重叠 ${other}（本任务 ${scope}）`),
-    ...checkouts.map(({ task, path }) => `- 「${taskLabelWithRef(task)}」（${statusLabel(task.status)}）：同一个检出 ${LooseText.parse(path) || '(未记录)'}`),
-    '两种做法（任选其一）：',
-    '1. 等占用任务交付并确认（task_message({ action: \'close\' })）或取消（task_message({ action: \'stop\' })）之后再试；',
-    '2. 这次改动确实要并行 → 新派一个带 worktree:true 的任务（原会话无法中途加隔离，追问/续跑也不改变它的目录）。',
-  ].join('\n')
-}
 
 /** `decideRegrantGuard` 的入参。 */
 export const DecideRegrantGuardSchema = z.object({
@@ -423,7 +432,7 @@ export function decideRegrantGuard(options: DecideRegrantGuardOptions = {}): Reg
   if (hits.targets.length + hits.scopes.length + hits.checkouts.length === 0) return { action: 'pass', ...empty }
   return mode === 'warn'
     ? { action: 'pass', ...conflicts, note: concurrentRiskNote({ target, targetConflicts: hits.targets, scopeConflicts: hits.scopes, checkoutConflicts: hits.checkouts, mode, allowed: false }) }
-    : { action: 'reject', ...conflicts, text: regrantConflictText({ target, conflicts: hits.targets, scopes: hits.scopes, checkouts: hits.checkouts, kind }) }
+    : { action: 'reject', ...conflicts, text: describeConflict({ kind: 'regrant', target, label: REGRANT_KIND_LABELS[kind] ?? REGRANT_KIND_LABELS.followup ?? kind, conflicts: hits.targets, scopes: hits.scopes, checkouts: hits.checkouts }) }
 }
 
 /**

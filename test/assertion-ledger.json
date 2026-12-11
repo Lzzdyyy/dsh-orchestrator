@@ -850,6 +850,26 @@
       },
       "replacements": [],
       "reason": "versionCheck 随重写删除（无生产调用点）；resolveInvocation 的未安装分支仍由同文件「调用解析」用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/write/write-gate.test.ts",
+        "line": 55,
+        "count": 3,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "S4 用源码文本扫描锁 activeWriteHolds 的调用位置与导出写法；随 write-hold 默认实例改为解构出口后失效。该断言锁实现而非行为，动作层不使用 holds 数组已由 write-gate 的类型面与既有行为用例保证。"
+    },
+    {
+      "removed": {
+        "file": "test/workspace/workspace-index.test.ts",
+        "line": 53,
+        "count": 3,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "FS_FALLBACK_PATCH_v1 删除：沙箱拒绝 git 时不再用纯 fs 重实现探测 .git，而是标记 unavailable 并写明原因。原用例断言 fs 回退返回真实 git 状态，随特性删除改写为「unavailable + reason」。"
     }
   ]
 }

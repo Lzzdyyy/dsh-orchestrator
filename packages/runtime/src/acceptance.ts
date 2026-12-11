@@ -47,35 +47,18 @@ const ArgSchema = z
 
 const CheckItem = z.strictObject(
   {
-    name: z
-      .string({ error: '必须是字符串' })
-      .trim()
-      .max(MAX_NAME_CHARS, { error: issue => `太长（${String(issue.input).length} 字，上限 ${MAX_NAME_CHARS}）` })
-      .nullish(),
-    command: z
-      .array(ArgSchema, {
-        error: '必须是 argv 数组（如 ["node","--test"]）；不接受 shell 字符串——'
-          + '命令在插件进程里按参数直接执行，不经过 cmd/sh，没有拼串注入面',
-      })
-      .min(1, { error: '不能是空数组' })
+    name: z.string({ error: '必须是字符串' }).trim().max(MAX_NAME_CHARS, { error: issue => `太长（${String(issue.input).length} 字，上限 ${MAX_NAME_CHARS}）` }).nullish(),
+    command: z.array(ArgSchema, {
+      error: '必须是 argv 数组（如 ["node","--test"]）；不接受 shell 字符串——命令在插件进程里按参数直接执行，不经过 cmd/sh，没有拼串注入面',
+    }).min(1, { error: '不能是空数组' })
       .max(MAX_ARGV_ITEMS, { error: issue => `最多 ${MAX_ARGV_ITEMS} 个参数（收到 ${Array.isArray(issue.input) ? issue.input.length : '?'} 个）` }),
-    timeoutMs: z
-      .number({
-        error: issue => (typeof issue.input === 'number' && Number.isFinite(issue.input)
-          ? `必须在 ${MIN_TIMEOUT_MS}..${MAX_TIMEOUT_MS} 之间（收到 ${issue.input}）`
-          : '必须是数字（毫秒）'),
-      })
-      .int()
-      .min(MIN_TIMEOUT_MS)
-      .max(MAX_TIMEOUT_MS)
-      .nullish(),
+    timeoutMs: z.number({
+      error: issue => (typeof issue.input === 'number' && Number.isFinite(issue.input)
+        ? `必须在 ${MIN_TIMEOUT_MS}..${MAX_TIMEOUT_MS} 之间（收到 ${issue.input}）` : '必须是数字（毫秒）'),
+    }).int().min(MIN_TIMEOUT_MS).max(MAX_TIMEOUT_MS).nullish(),
     skipIfMissing: z.boolean({ error: '必须是布尔值' }).nullish(),
   },
-  {
-    error: issue => (issue.code === 'unrecognized_keys'
-      ? `有不认识的字段 ${(issue.keys ?? []).join('、')}（只接受 ${CHECK_FIELDS}）`
-      : '必须是对象'),
-  },
+  { error: issue => (issue.code === 'unrecognized_keys' ? `有不认识的字段 ${(issue.keys ?? []).join('、')}（只接受 ${CHECK_FIELDS}）` : '必须是对象') },
 )
 
 const ChecksSchema = z
@@ -84,22 +67,15 @@ const ChecksSchema = z
   })
   .max(MAX_CHECKS, { error: issue => `checks 最多 ${MAX_CHECKS} 条（收到 ${Array.isArray(issue.input) ? issue.input.length : '?'} 条）` })
   .transform(list => list.map((item, index) => ({
-    name: item.name === null || item.name === undefined || item.name === '' ? `check-${index + 1}` : item.name,
-    argv: item.command,
-    timeoutMs: item.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-    skipIfMissing: item.skipIfMissing ?? false,
+    name: item.name || `check-${index + 1}`, argv: item.command, timeoutMs: item.timeoutMs ?? DEFAULT_TIMEOUT_MS, skipIfMissing: item.skipIfMissing ?? false,
   })))
   .superRefine((checks, ctx) => {
     const names = new Set<string>()
     for (const [index, check] of checks.entries()) {
-      if (names.has(check.name)) {
-        ctx.addIssue({ code: 'custom', message: `checks 里 name 重复：${check.name}（台账按 name 记结果，必须唯一）` })
-      }
+      if (names.has(check.name)) ctx.addIssue({ code: 'custom', message: `checks 里 name 重复：${check.name}（台账按 name 记结果，必须唯一）` })
       names.add(check.name)
       const total = check.argv.reduce((sum, arg) => sum + arg.length, 0)
-      if (total > MAX_COMMAND_CHARS) {
-        ctx.addIssue({ code: 'custom', path: [index, 'command'], message: `太长（${total} 字，总长上限 ${MAX_COMMAND_CHARS}）` })
-      }
+      if (total > MAX_COMMAND_CHARS) ctx.addIssue({ code: 'custom', path: [index, 'command'], message: `太长（${total} 字，总长上限 ${MAX_COMMAND_CHARS}）` })
     }
   })
   .nullish()
@@ -217,20 +193,14 @@ export function acceptanceGapOf(task: AcceptanceTaskLike | null | undefined): { 
   if (raw === undefined || raw === null) return undefined
   const normalized = normalizeChecks(raw)
   if (normalized.ok !== true) {
-    return {
-      status: 'failed',
-      reason: `验收配置不可解析：${normalized.error}。本轮没有可执行的验收，拒绝交付（未落「已交付待确认」）；请协调者修正 checks 后用 task_message({ action: "retry" }) 重派`,
-    }
+    return { status: 'failed', reason: `验收配置不可解析：${normalized.error}。本轮没有可执行的验收，拒绝交付（未落「已交付待确认」）；请协调者修正 checks 后用 task_message({ action: "retry" }) 重派` }
   }
   if (normalized.checks.length === 0) return undefined
   const attempts = typeof parsed.data.attempts === 'number' && Number.isFinite(parsed.data.attempts) ? parsed.data.attempts : 0
   const sameRound = record !== null && record !== undefined && record.attempts === attempts
   if (sameRound && record.ok === true) return undefined
   if (sameRound) {
-    return {
-      status: 'failed',
-      reason: `本轮验收未通过（${acceptanceCountText(record)}）：交付被拒绝，未落「已交付待确认」；修完用 task_message({ action: "resume" }) 续跑补报 done（会重跑验收），或 task_message({ action: "retry" }) 重派`,
-    }
+    return { status: 'failed', reason: `本轮验收未通过（${acceptanceCountText(record)}）：交付被拒绝，未落「已交付待确认」；修完用 task_message({ action: "resume" }) 续跑补报 done（会重跑验收），或 task_message({ action: "retry" }) 重派` }
   }
   const names = normalized.checks.map(check => check.name).join('、')
   return {
@@ -244,8 +214,7 @@ export function acceptanceGapOf(task: AcceptanceTaskLike | null | undefined): { 
  * 只在这里转换：入参形状、brief 快照、验收记录三处永远是同一种写法，不会一边 argv 一边 command。
  */
 export function specOf(checks: unknown): CheckSpec[] {
-  return z.array(CheckSchema).catch([]).parse(checks)
-    .map(({ name, argv, timeoutMs, skipIfMissing }) => ({ name, command: [...argv], timeoutMs, skipIfMissing }))
+  return z.array(CheckSchema).catch([]).parse(checks).map(({ name, argv, timeoutMs, skipIfMissing }) => ({ name, command: [...argv], timeoutMs, skipIfMissing }))
 }
 
 /** 执行目录：隔离任务用检出目录，普通任务用 target 目录；不继承主会话目录。 */
@@ -256,25 +225,14 @@ export function executionDirOf(task: AcceptanceTaskLike | null | undefined): str
 }
 
 // 只留尾部：输出可能很大（构建日志），全存会把台账撑爆。
-// 预算按 UTF-8 字节计（与 MAX_OUTPUT_BYTES 的名字一致）；从尾部按码点回退，绝不切断代理对。
+// 预算按 UTF-8 字节计（与 MAX_OUTPUT_BYTES 的名字一致）；从尾部按字节回退，跳过被切断的多字节字符的续字节。
 const tail = (value: unknown, maxBytes: number): string => {
   const input = String(value ?? '')
-  if (Buffer.byteLength(input, 'utf8') <= maxBytes) return input
-  let bytes = 0
-  let start = input.length
-  while (start > 0) {
-    const low = input.charCodeAt(start - 1)
-    let width = 1
-    if (low >= 0xdc00 && low <= 0xdfff && start >= 2) {
-      const high = input.charCodeAt(start - 2)
-      if (high >= 0xd800 && high <= 0xdbff) width = 2
-    }
-    const size = Buffer.byteLength(input.slice(start - width, start), 'utf8')
-    if (bytes + size > maxBytes) break
-    bytes += size
-    start -= width
-  }
-  return input.slice(start)
+  const bytes = Buffer.from(input, 'utf8')
+  if (bytes.length <= maxBytes) return input
+  let start = bytes.length - maxBytes
+  while (start < bytes.length && ((bytes[start] ?? 0) & 0xc0) === 0x80) start += 1
+  return bytes.subarray(start).toString('utf8')
 }
 
 const failureBase = (check: Check): CheckResult => ({
@@ -448,28 +406,19 @@ export async function runChecks(input: Partial<RunChecksInput> = {}): Promise<Ac
   let dirError: string | undefined
   if (dir === '') dirError = '任务没有目标目录：验收命令只在任务自己的 target / worktree 目录里执行'
   else {
-    try {
-      if (statSync(dir).isDirectory() !== true) dirError = `任务目标目录不是目录：${dir}`
-    } catch {
-      dirError = `任务目标目录不存在：${dir}`
-    }
+    try { if (statSync(dir).isDirectory() !== true) dirError = `任务目标目录不是目录：${dir}` } catch { dirError = `任务目标目录不存在：${dir}` }
   }
   if (dirError !== undefined) {
-    for (const check of checks) {
-      results.push({ ...failureBase(check), error: 'CWD_MISSING', outputTail: `[未执行] ${dirError}` })
-    }
+    for (const check of checks) results.push({ ...failureBase(check), error: 'CWD_MISSING', outputTail: `[未执行] ${dirError}` })
     return summarize({ ranAt, cwd: dir === '' ? null : dir, results })
   }
-  for (const check of checks) {
-    results.push(await runOne(check, { cwd: dir, spawnImpl, killGraceMs, maxOutputBytes, now, platform, env, isFile }))
-  }
+  for (const check of checks) results.push(await runOne(check, { cwd: dir, spawnImpl, killGraceMs, maxOutputBytes, now, platform, env, isFile }))
   return summarize({ ranAt, cwd: dir, results })
 }
 
 function summarize({ ranAt, cwd, results }: { ranAt: number; cwd: string | null; results: CheckResult[] }): AcceptanceSummary {
   const counts = results.reduce((acc, item) => ({
-    passed: acc.passed + (item.ok === true ? 1 : 0),
-    skipped: acc.skipped + (item.skipped === true ? 1 : 0),
+    passed: acc.passed + (item.ok === true ? 1 : 0), skipped: acc.skipped + (item.skipped === true ? 1 : 0),
     failed: acc.failed + (item.ok !== true && item.skipped !== true ? 1 : 0),
   }), { passed: 0, skipped: 0, failed: 0 })
   return { ok: counts.failed === 0, ranAt, cwd, total: results.length, ...counts, results }
@@ -478,11 +427,9 @@ function summarize({ ranAt, cwd, results }: { ranAt: number; cwd: string | null;
 const readRecord = (value: unknown): AcceptanceSummary | undefined => AcceptanceSchema.safeParse(value).data
 
 /** 未通过的条目：跳过的不算失败。 */
-const failedOf = (record: AcceptanceSummary | undefined): CheckResult[] =>
-  record === undefined ? [] : record.results.filter(item => item.ok !== true && item.skipped !== true)
+const failedOf = (record: AcceptanceSummary | undefined): CheckResult[] => record === undefined ? [] : record.results.filter(item => item.ok !== true && item.skipped !== true)
 /** 被跳过的条目。 */
-const skippedOf = (record: AcceptanceSummary | undefined): CheckResult[] =>
-  record === undefined ? [] : record.results.filter(item => item.skipped === true)
+const skippedOf = (record: AcceptanceSummary | undefined): CheckResult[] => record === undefined ? [] : record.results.filter(item => item.skipped === true)
 
 /** 「验收：2/2 通过」；失败时点名未通过的检查（回执 / 通知 / 面板小标共用）。 */
 export function acceptanceCountText(result: unknown): string {

@@ -107,15 +107,14 @@ const PARSE_ISSUE_TEXT: Readonly<Record<string, string>> = Object.freeze({
   worktree: 'worktree 只接受布尔值 true/false：字符串 "true" 不生效，v1 的 "auto" 已取消（要不要隔离由你按用户指引判断后显式传）',
   worktreeBase: 'worktreeBase 必须是分支名/commit-ish 字符串（缺省 "default"）',
   worktreeBranch: `worktreeBranch 必须是字符串（形如 <type>/<slug>）。${BRANCH_FORMAT_HINT}`,
-  worktreeMode: `worktreeMode 只接受 ${WORKTREE_MODES.join(' / ')}`,
-  worktreeCleanup: `worktreeCleanup 只接受 ${WORKTREE_CLEANUPS.join(' / ')}`,
+  worktreeMode: `worktreeMode 只接受 ${WORKTREE_MODES.join(' / ')}`, worktreeCleanup: `worktreeCleanup 只接受 ${WORKTREE_CLEANUPS.join(' / ')}`,
 })
 
 /** `task_create` 的 worktree* 参数 → 结构化请求（类型错立刻拒绝，不猜）。 */
 export function parseWorktreeRequest(args: Record<string, unknown> = {}): ParseWorktreeRequestResult {
   const parsed = ParseArgsSchema.safeParse(args)
   if (!parsed.success) return { ok: false, error: PARSE_ISSUE_TEXT[String(parsed.error.issues[0]?.path[0])] ?? 'worktree 参数不合法' }
-  const { worktree = undefined, worktreeBase, worktreeBranch, worktreeMode, worktreeCleanup } = parsed.data
+  const { worktree, worktreeBase, worktreeBranch, worktreeMode, worktreeCleanup } = parsed.data
   const base = worktreeBase === null || worktreeBase === '' ? undefined : worktreeBase
   let branch = worktreeBranch === null || worktreeBranch === '' ? undefined : worktreeBranch
   if (branch !== undefined) {
@@ -157,8 +156,7 @@ export function decideWorktreeIntent({
     return {
       action: 'reuse', source, path: trim(existingCheckout.path), branch: trim(existingCheckout.branch),
       repoRoot: typeof existingCheckout.repoRoot === 'string' && existingCheckout.repoRoot !== '' ? existingCheckout.repoRoot : null,
-      reuseTaskId: existingCheckout.taskId ?? null,
-      hint: `复用已有检出 ${trim(existingCheckout.path)}（分支 ${trim(existingCheckout.branch) || '未知'}）`,
+      reuseTaskId: existingCheckout.taskId ?? null, hint: `复用已有检出 ${trim(existingCheckout.path)}（分支 ${trim(existingCheckout.branch) || '未知'}）`,
     }
   }
   // 缺省兜底：不传 → 按配置；显式 false 但配置 required → 只给 hint 不拦。
@@ -236,14 +234,13 @@ export function worktreeNoteLines(worktree: {
   state?: unknown, branch?: unknown, path?: unknown, base?: unknown, error?: unknown, hint?: unknown,
 } = {}): string[] {
   const { state } = worktree
-  const lines: string[] = []
-  if (state === 'requested') lines.push(`隔离：派发时新建分支 ${worktree.branch ?? '(待定)'}，检出 ${worktree.path ?? '(待定)'}，基线 ${worktree.base ?? 'default'}；产物在检出目录里，合并由你决定（插件不合并、不 push）。`)
-  else if (state === 'created') lines.push(`隔离：新分支 ${worktree.branch}，检出 ${worktree.path}，基线 ${worktree.base ?? 'default'}。合并到你的工作树由你/用户决定（插件不合并、不 push）。`)
-  else if (state === 'reused') lines.push(`隔离：复用已有检出 ${worktree.path}（分支 ${worktree.branch || '未知'}）。同一检出上的任务请用 dependsOn 串行，避免两个子会话写同一目录。`)
-  // 降级说明的唯一来源就是这一行（`decideWorktreeFacts` 给的 `hint` 是同一句 `DEGRADE_HINT`）。
-  else if (state === 'degraded') lines.push(`${DEGRADE_HINT}。`)
-  else if (state === 'failed') lines.push(`隔离创建失败：${worktree.error ?? '未知原因'}。任务按失败处理，没有静默降级。`)
-  else if (state === 'cleaned') lines.push(`隔离：检出已清理（${worktree.path ?? '-'}）。`)
+  const line = state === 'requested' ? `隔离：派发时新建分支 ${worktree.branch ?? '(待定)'}，检出 ${worktree.path ?? '(待定)'}，基线 ${worktree.base ?? 'default'}；产物在检出目录里，合并由你决定（插件不合并、不 push）。`
+    : state === 'created' ? `隔离：新分支 ${worktree.branch}，检出 ${worktree.path}，基线 ${worktree.base ?? 'default'}。合并到你的工作树由你/用户决定（插件不合并、不 push）。`
+    : state === 'reused' ? `隔离：复用已有检出 ${worktree.path}（分支 ${worktree.branch || '未知'}）。同一检出上的任务请用 dependsOn 串行，避免两个子会话写同一目录。`
+    : state === 'degraded' ? `${DEGRADE_HINT}。`
+    : state === 'failed' ? `隔离创建失败：${worktree.error ?? '未知原因'}。任务按失败处理，没有静默降级。`
+    : state === 'cleaned' ? `隔离：检出已清理（${worktree.path ?? '-'}）。` : undefined
+  const lines = line === undefined ? [] : [line]
   // `hint` 只补充状态行没说的别的事实；degraded 已在上面的状态行说完，再追加就是同一句出现两次。
   if (state !== 'degraded' && typeof worktree.hint === 'string' && worktree.hint !== '') lines.push(`${worktree.hint}。`)
   return lines

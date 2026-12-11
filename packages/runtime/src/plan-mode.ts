@@ -29,12 +29,8 @@ const planStateSchema = z.enum(PLAN_STATES)
 
 /** 面板 / `task_status` / `task_detail` 用的计划状态文案（客户端 constants.js 必须同值）。 */
 export const PLAN_STATE_LABEL = {
-  none: '无计划状态',
-  planning: '计划中（仓库只读探索）',
-  waiting_user: '计划待拍板（已提交计划）',
-  revising: '修订中（子会话只读改计划）',
-  approved: '已批准执行',
-  rejected: '计划未通过',
+  none: '无计划状态', planning: '计划中（仓库只读探索）', waiting_user: '计划待拍板（已提交计划）',
+  revising: '修订中（子会话只读改计划）', approved: '已批准执行', rejected: '计划未通过',
 } satisfies Readonly<Record<PlanState, string>>
 
 /**
@@ -132,8 +128,7 @@ export function planApproveGate(task: unknown): PlanApproveGateResult {
 
 /** `recordApproval` 的入参（可选参数缺省由 schema 给）。 */
 const recordApprovalSchema = z.object({
-  db: z.custom<DatabaseSync>(), task: z.unknown().optional(),
-  log: z.custom<(event: string, fields?: Record<string, unknown>) => void>().default(() => () => {}),
+  db: z.custom<DatabaseSync>(), task: z.unknown().optional(), log: z.custom<(event: string, fields?: Record<string, unknown>) => void>().default(() => () => {}),
   acceptedBy: z.string().default('coordinator'), now: z.number().finite().catch(() => Date.now()).default(Date.now),
 })
 export type RecordApprovalOptions = z.input<typeof recordApprovalSchema>

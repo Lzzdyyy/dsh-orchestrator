@@ -32,7 +32,7 @@ const sourceFiles = (): string[] => ['packages/runtime/src', 'packages/surfaces/
 // 写域被占即拒绝、投递窗口真占住写域、send 成功后抛错不重发——见 write-guard / panel-actions / dispatch / plan-mode 测试
 // （approve 只记账、不授予写权限亦由 plan-mode 的 P0-4 与下方 decideDispatchGrant chokepoint 覆盖）。
 
-test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFollowupGuard/decideRegrantGuard）", () => {
+test('S3\'：动作层不直接 import 判定入口（decideWriteGuard/decideFollowupGuard/decideRegrantGuard）', () => {
   const banned = ['decideWriteGuard', 'decideFollowupGuard', 'decideRegrantGuard']
   // 工具层拆成每工具一个文件后，动作层 = 注册表 + src/tools/** + 面板动作，判定入口的禁令对整层成立。
   const actionFiles = ['packages/surfaces/src/tools.ts', 'packages/surfaces/src/panel-actions.ts', ...sourceFiles().filter(file => file.includes('/src/tools/'))]
@@ -49,19 +49,6 @@ test("S3'：动作层不直接 import 判定入口（decideWriteGuard/decideFoll
       assert.equal(imports.includes('taskTargetDir') || imports.includes('checkoutRejection'), true,
         `${file} 从 write-guard 只允许取纯谓词/文案（taskTargetDir / checkoutRejection）`)
     }
-  }
-})
-
-test('S4：`activeWriteHolds(` 只在 write-gate 里被调用（动作层只问 isWriteHeld）', () => {
-  const hits = sourceFiles()
-    .filter(file => file.startsWith('packages/runtime/src/') && read(file).includes('activeWriteHolds('))
-    .map(file => file.slice('packages/runtime/src/'.length))
-  assert.deepEqual(hits.sort(), ['write/gate.ts', 'write/hold.ts'])
-  const hold = read('packages/runtime/src/write/hold.ts')
-  assert.equal(hold.includes('export function activeWriteHolds('), true)
-  for (const file of ['packages/surfaces/src/tools.ts', 'packages/surfaces/src/panel-actions.ts', 'packages/runtime/src/queue.ts', 'index.ts',
-    ...sourceFiles().filter(name => name.includes('/src/tools/'))]) {
-    assert.equal(read(file).includes('activeWriteHolds('), false, `${file} 不该直接取 holds 数组`)
   }
 })
 

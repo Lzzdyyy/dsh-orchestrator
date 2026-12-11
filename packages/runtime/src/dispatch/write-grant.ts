@@ -65,11 +65,11 @@ type PlanWriteEntry = ({ state: 'switching', reason: string } | { state: 'grante
   & { targetDir: string, taskId: TaskRef, messageId: string | null, updatedAt: number }
 type PlanWriteEvent = { kind: 'pending', reason: string } | { kind: 'result', result: GrantResult }
 
-const settle = (entry: PlanWriteEntry, event: PlanWriteEvent): PlanWriteEntry => {
-  if (event.kind === 'pending') return { ...entry, state: 'switching', reason: event.reason, updatedAt: Date.now() }
-  if (event.result.ok === true) return { ...entry, state: 'granted', reason: event.result.skipped ?? null, updatedAt: Date.now() }
-  return { ...entry, state: 'switching', reason: event.result.code ?? 'grant-failed', updatedAt: Date.now() }
-}
+const settle = (entry: PlanWriteEntry, event: PlanWriteEvent): PlanWriteEntry => event.kind === 'pending'
+  ? { ...entry, state: 'switching', reason: event.reason, updatedAt: Date.now() }
+  : event.result.ok === true
+    ? { ...entry, state: 'granted', reason: event.result.skipped ?? null, updatedAt: Date.now() }
+    : { ...entry, state: 'switching', reason: event.result.code ?? 'grant-failed', updatedAt: Date.now() }
 
 export function createWriteGrant(options: WriteGrantOptions) {
   const {
@@ -101,7 +101,6 @@ export function createWriteGrant(options: WriteGrantOptions) {
       try { disposer() } catch (error) { onWarn(`dsh-orchestrator: 释放 target 可写根失败：${errorText(error)}`) }
     }
   }
-
   const reportWriteDenied = (taskId: TaskRef, sessionId: string | undefined, directory: string | undefined, verdict: WriteDomainVerdict): void => {
     safeEvent('subagent.writable-root.denied', {
       taskId, sessionId: sessionId ?? null,
@@ -285,10 +284,7 @@ export function createWriteGrant(options: WriteGrantOptions) {
     const { taskId, targetDir, readOnly, messageId } = ReplayGrantSchema.parse(input)
     if (readOnly === true) return
     try {
-      if (planWrite.has(target)) {
-        retryPlanGrant(target, { taskId: taskId ?? undefined, targetDir, messageId })
-        return
-      }
+      if (planWrite.has(target)) { retryPlanGrant(target, { taskId: taskId ?? undefined, targetDir, messageId }); return }
       const granted = await ensureWritableRoot(target, targetDir, { taskId: taskId ?? undefined, phase: 'post-send' })
       if (granted.ok !== true) {
         safeEvent('subagent.writable-root.post-send-failed', {

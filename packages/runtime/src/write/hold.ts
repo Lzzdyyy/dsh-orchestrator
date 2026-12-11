@@ -71,13 +71,9 @@ const widestPath = (values: readonly unknown[]): { ok: boolean, value: string } 
 }
 
 const viewOf = (taskId: string, owners: readonly WriteHoldOwner[]): WriteHoldView => ({
-  taskId,
-  targetDir: widestPath(owners.map(owner => owner.targetDir)).value,
-  checkoutPath: widestPath(owners.map(owner => owner.checkoutPath)).value,
-  writeScopes: [...new Set(owners.flatMap(owner => owner.writeScopes))],
-  expiresAt: Math.max(...owners.map(owner => owner.expiresAt)),
-  ownerCount: owners.length,
-  ownerTokens: owners.map(owner => owner.token),
+  taskId, targetDir: widestPath(owners.map(owner => owner.targetDir)).value, checkoutPath: widestPath(owners.map(owner => owner.checkoutPath)).value,
+  writeScopes: [...new Set(owners.flatMap(owner => owner.writeScopes))], expiresAt: Math.max(...owners.map(owner => owner.expiresAt)),
+  ownerCount: owners.length, ownerTokens: owners.map(owner => owner.token),
 })
 
 /** 把同一 task 的 owner 按「路径重叠」分组（重叠才有资格合并）；组按首个成员的下标保序。 */
@@ -124,12 +120,8 @@ export function createWriteHolds() {
     holds.set(id, hold)
     const existing = hold.owners.get(token)
     const owner: WriteHoldOwner = {
-      token,
-      targetDir,
-      writeScopes,
-      checkoutPath,
-      acquiredAt: existing?.acquiredAt ?? now,
-      expiresAt: Math.max(now + ttlMs, existing?.expiresAt ?? 0),
+      token, targetDir, writeScopes, checkoutPath,
+      acquiredAt: existing?.acquiredAt ?? now, expiresAt: Math.max(now + ttlMs, existing?.expiresAt ?? 0),
     }
     hold.owners.set(token, owner)
     return { ...owner, taskId: id }
@@ -182,10 +174,7 @@ export function createWriteHolds() {
       for (const component of componentsOf([...hold.owners.values()])) {
         const tokens = component.map(owner => owner.token)
         const values = component.map(owner => ({ targetDir: owner.targetDir, checkoutPath: owner.checkoutPath }))
-        if (component.length === 1) {
-          taskViews.push(viewOf(hold.taskId, component))
-          continue
-        }
+        if (component.length === 1) { taskViews.push(viewOf(hold.taskId, component)); continue }
         const target = widestPath(values.map(value => value.targetDir))
         const checkout = widestPath(values.map(value => value.checkoutPath))
         if (target.ok && checkout.ok) {
@@ -229,30 +218,12 @@ export function createWriteHolds() {
 // 默认实例：生产路径（guard / 工具 / 面板 / 自动续跑 / 结算）共用这一份，下面的导出都转调它。
 const defaultWriteHolds = createWriteHolds()
 
-export function setWriteHoldLogger(sink: unknown): void {
-  defaultWriteHolds.setLogger(sink)
-}
-export function acquireWriteHold(options?: WriteHoldAcquireOptions): (WriteHoldOwner & { taskId: string }) | undefined {
-  return defaultWriteHolds.acquire(options)
-}
-export function releaseWriteHold(taskId: unknown, ownerToken?: unknown): boolean {
-  return defaultWriteHolds.release(taskId, ownerToken)
-}
-export function touchWriteHold(taskId: unknown, ownerToken: unknown, ttlMs?: number, now?: number): boolean {
-  return defaultWriteHolds.touch(taskId, ownerToken, ttlMs, now)
-}
-export function withWriteHold(options?: WriteHoldWithOptions, release?: () => void): () => void {
-  return defaultWriteHolds.withHold(options, release)
-}
-export function activeWriteHolds(now = Date.now()): WriteHoldView[] {
-  return defaultWriteHolds.activeHolds(now)
-}
-export function writeHoldOwners(taskId: unknown, now = Date.now()): WriteHoldOwner[] {
-  return defaultWriteHolds.owners(taskId, now)
-}
-export function isWriteHeld(taskId: unknown, now = Date.now()): boolean {
-  return defaultWriteHolds.isHeld(taskId, now)
-}
+/** 默认实例的具名出口（方向固定：调用方只认这些名字，实例可替换）。 */
+export const {
+  acquire: acquireWriteHold, release: releaseWriteHold, touch: touchWriteHold, withHold: withWriteHold,
+  activeHolds: activeWriteHolds, owners: writeHoldOwners, isHeld: isWriteHeld,
+} = defaultWriteHolds
+export const setWriteHoldLogger = (sink: unknown): void => defaultWriteHolds.setLogger(sink)
 export const writeHoldCount = (): number => defaultWriteHolds.count()
 export function __resetHolds(): void {
   defaultWriteHolds.reset()
