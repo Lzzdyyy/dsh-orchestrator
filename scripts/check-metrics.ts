@@ -601,6 +601,8 @@ function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
   atMost('@ts-ignore/@ts-nocheck', current.type.tsIgnore, baseline.type.tsIgnore)
   atMost('未校验 JSON.parse', current.jsonParse.unvalidatedCount, baseline.jsonParse.unvalidatedCount)
   atMost('角色 id 正则数量', current.roleId.regexLiterals.length, baseline.roleId.regexLiterals.length)
+  atMost('测试文件行数', current.tests.lines, baseline.tests.lines)
+  atMost('文档行数', current.docs.lines, baseline.docs.lines)
   if (current.assertions.adjusted < baseline.assertions.adjusted) {
     problems.push(`adjusted assertionCount 从 ${baseline.assertions.adjusted} 降到 ${current.assertions.adjusted}`)
   }
