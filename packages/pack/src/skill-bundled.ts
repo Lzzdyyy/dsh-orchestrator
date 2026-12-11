@@ -44,36 +44,21 @@ export const BUNDLED_SKILL_NAMES = Object.freeze([
 export type BundledSkillName = (typeof BUNDLED_SKILL_NAMES)[number]
 
 /** 注册器读出的技能（解析产物 + 文件路径，路径只用于诊断）。 */
-export interface BundledSkill extends ParsedSkillMarkdown {
-  path: string
-}
+export interface BundledSkill extends ParsedSkillMarkdown { path: string }
 
 /** `ctx.skills.register()` 的入参形状（只声明本模块用到的字段）。 */
 export interface SkillRegistration {
-  name: string
-  description: string
-  whenToUse?: string
-  content: string
-  source: 'bundled'
-  path: string
+  name: string; description: string; whenToUse?: string; content: string; source: 'bundled'; path: string
 }
 
 /** 宿主 skills 注册表服务的最小结构化类型。 */
-export interface SkillRegistryLike {
-  register(skill: SkillRegistration): unknown
-}
+export interface SkillRegistryLike { register(skill: SkillRegistration): unknown }
 
 /** 预设作用域上下文（`inject: ['skills']` 已保证 `ctx.skills` 可用）。 */
-export interface SkillBundledContext {
-  logger?: { warn?: (message: string) => void }
-  skills: SkillRegistryLike
-}
+export interface SkillBundledContext { logger?: { warn?: (message: string) => void }; skills: SkillRegistryLike }
 
 /** 注册配置：`skills` 是可见性子集，`skillPaths` 供测试覆盖技能文件路径。 */
-export interface SkillBundledConfig {
-  skills?: readonly string[]
-  skillPaths?: Record<string, string>
-}
+export interface SkillBundledConfig { skills?: readonly string[]; skillPaths?: Record<string, string> }
 
 /** 技能文件位置（`files` 白名单里有 `skills/`；按包根解析，`src/` 与 `lib/src/` 产物同源）。 */
 function skillUrl(skillName: string): URL {
@@ -121,12 +106,8 @@ export function apply(ctx: SkillBundledContext, config: SkillBundledConfig = {})
       // source: 'bundled' = 随包发的只读技能；provider 省略 → 注册表内置的 runtime provider。
       // path 只用于诊断（技能目录渲染不会把正文塞进系统提示，正文由 skill({name}) 按需加载）。
       ctx.skills.register({
-        name: skill.name,
-        description: skill.description,
-        ...skill.whenToUse === undefined ? {} : { whenToUse: skill.whenToUse },
-        content: skill.content,
-        source: 'bundled',
-        path: skill.path,
+        name: skill.name, description: skill.description, ...skill.whenToUse === undefined ? {} : { whenToUse: skill.whenToUse },
+        content: skill.content, source: 'bundled', path: skill.path,
       })
       registered.push(skill.name)
     } catch (error) {

@@ -19,49 +19,23 @@ const WORKER_POLICY_EVENT = 'subagent/model-selection-policy'
 const WORKER_PIN_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort'])
 
 /** worker pin：宿主子智能体路由的三键（reasoningEffort 省略 = 不传）。 */
-export interface WorkerPin {
-  provider: string
-  model: string
-  reasoningEffort?: string
-}
-
+export type WorkerPin = { provider: string; model: string; reasoningEffort?: string }
 /** 策略白名单里的一条路由。 */
-export interface RoutePair {
-  provider: string
-  model: string
-}
-
+export type RoutePair = { provider: string; model: string }
 /** 父路由：最新请求 header 的 provider/model 优先，agent creation options 兜底（两键都可能读不到）。 */
-export interface ParentRoute {
-  provider?: string
-  model?: string
-}
-
+export type ParentRoute = { provider?: string; model?: string }
 /** 协调者 agent 的最小结构（只读 session.requestHeader 与 options）。 */
-export interface CoordinatorAgentLike {
-  session?: { requestHeader?: () => { config?: ParentRoute } | undefined }
-  options?: ParentRoute
+export type CoordinatorAgentLike = {
+  session?: { requestHeader?: () => { config?: ParentRoute } | undefined }; options?: ParentRoute
 }
-
 /** 策略读数四态（{@link readAllowedRoutes} 的 `kind`）。 */
 export type PolicyKind = 'present' | 'none' | 'invalid' | 'unreadable'
-
 /** 策略读数：只有 `present` 带可用白名单。 */
-export type PolicyRead =
-  | { kind: 'unreadable' }
-  | { kind: 'none' }
-  | { kind: 'invalid' }
-  | { kind: 'present', routes: RoutePair[] }
-
+export type PolicyRead = { kind: 'unreadable' } | { kind: 'none' } | { kind: 'invalid' } | { kind: 'present', routes: RoutePair[] }
 /** 宿主 llm 服务里本模块用到的唯一方法。 */
-export interface LlmResolveCallConfig {
-  resolveCallConfig(config: { provider: string, model: string, reasoningEffort?: string }, signal?: AbortSignal): Promise<unknown>
-}
-
+export type LlmResolveCallConfig = { resolveCallConfig: (config: { provider: string, model: string, reasoningEffort?: string }, signal?: AbortSignal) => Promise<unknown> }
 /** 可选的 llm 服务（读不到时 fail closed）。 */
-export interface LlmRegistryLike {
-  resolveCallConfig?: LlmResolveCallConfig['resolveCallConfig']
-}
+export type LlmRegistryLike = { resolveCallConfig?: LlmResolveCallConfig['resolveCallConfig'] }
 
 /**
  * 判「为什么不是合法 worker pin」：合法返回 `undefined`，否则返回一句可读原因。
@@ -74,15 +48,11 @@ export function workerPinProblem(value: unknown): string | undefined {
   const record = value as Record<string, unknown>
   const unknown = Object.keys(record).find(key => !WORKER_PIN_KEYS.includes(key))
   if (unknown !== undefined) return `含不认识的键 ${unknown}`
-  for (const key of ['provider', 'model']) {
-    if (!Object.hasOwn(record, key)) return `缺 ${key}`
-  }
+  for (const key of ['provider', 'model']) if (!Object.hasOwn(record, key)) return `缺 ${key}`
   for (const key of WORKER_PIN_KEYS) {
     if (!Object.hasOwn(record, key)) continue
     const text = record[key]
-    if (typeof text !== 'string' || text === '' || text !== text.trim()) {
-      return `${key} 必须是非空且无首尾空白的字符串`
-    }
+    if (typeof text !== 'string' || text === '' || text !== text.trim()) return `${key} 必须是非空且无首尾空白的字符串`
   }
   return undefined
 }
@@ -94,13 +64,9 @@ export function workerPinProblem(value: unknown): string | undefined {
 export function pickWorkerPin(value: unknown): WorkerPin | undefined {
   if (workerPinProblem(value) !== undefined) return undefined
   const record = value as Record<string, unknown>
-  const provider = record.provider
-  const model = record.model
+  const { provider, model, reasoningEffort } = record
   if (typeof provider !== 'string' || typeof model !== 'string') return undefined
-  const pin: WorkerPin = { provider, model }
-  const effort = record.reasoningEffort
-  if (typeof effort === 'string') pin.reasoningEffort = effort
-  return pin
+  return typeof reasoningEffort === 'string' ? { provider, model, reasoningEffort } : { provider, model }
 }
 
 const policyCache = new WeakMap<object, PolicyRead>()
@@ -118,13 +84,7 @@ export function routePairOf(value: unknown): RoutePair | undefined {
 }
 
 /** 单态语义行：路由来源 + 可选错误码/说明。 */
-export interface PolicyKindEntry {
-  routes: 'policy' | 'parent'
-  dispatchCode?: string
-  modelCode?: string
-  modelMessage?: string
-  note?: boolean
-}
+export type PolicyKindEntry = { routes: 'policy' | 'parent'; dispatchCode?: string; modelCode?: string; modelMessage?: string; note?: boolean }
 
 /**
  * 策略读数四态（{@link readAllowedRoutes} 的 `kind`）的**唯一语义表**：新增一种 kind 只在这里加一行。
@@ -137,25 +97,18 @@ const POLICY_KINDS = Object.freeze({
   present: Object.freeze({ routes: 'policy' }),
   none: Object.freeze({ routes: 'parent', note: true }),
   invalid: Object.freeze({
-    routes: 'parent',
-    dispatchCode: 'WORKER_NOT_AUTHORIZED',
-    modelCode: 'MODEL_SELECTION_POLICY_INVALID',
+    routes: 'parent', dispatchCode: 'WORKER_NOT_AUTHORIZED', modelCode: 'MODEL_SELECTION_POLICY_INVALID',
     modelMessage: '会话里的 subagent/model-selection-policy 事件 payload 损坏（allowedModels 为空或含非字符串 provider/model）：派发期会报 WORKER_NOT_AUTHORIZED，别依赖这份清单填 worker',
   }),
   unreadable: Object.freeze({
-    routes: 'parent',
-    dispatchCode: 'WORKER_UNSUPPORTED',
-    modelCode: 'MODEL_SELECTION_POLICY_UNREADABLE',
+    routes: 'parent', dispatchCode: 'WORKER_UNSUPPORTED', modelCode: 'MODEL_SELECTION_POLICY_UNREADABLE',
     modelMessage: '读不到会话事件通道（ownEvents/snapshotEvents/events 都不可用）：派发期会报 WORKER_UNSUPPORTED，不能显式指定 worker',
   }),
 } satisfies Readonly<Record<PolicyKind, Readonly<PolicyKindEntry>>>)
-
 /** 查四态语义：未知 kind 显式失败（漏改必须报错，不能静默当成「无策略」放行）。 */
 export function policyKindOf(kind: PolicyKind): PolicyKindEntry {
   const entry: PolicyKindEntry | undefined = POLICY_KINDS[kind]
-  if (entry === undefined) {
-    throw new Error(`未知的策略读数状态 ${kind}：请在 worker-authorizer 的 POLICY_KINDS 补一行`)
-  }
+  if (entry === undefined) throw new Error(`未知的策略读数状态 ${kind}：请在 worker-authorizer 的 POLICY_KINDS 补一行`)
   return entry
 }
 
@@ -184,11 +137,9 @@ export function readAllowedRoutes(session: unknown): PolicyRead {
   if (event === undefined) {
     result = { kind: 'none' }
   } else {
-    const data = recordOf(event.data)
-    const routes = data?.allowedModels
+    const routes = recordOf(event.data)?.allowedModels
     const pairs = Array.isArray(routes) ? routes.map(routePairOf) : []
-    const valid = pairs.length > 0 && pairs.every(pair => pair !== undefined)
-    result = valid
+    result = pairs.length > 0 && pairs.every(pair => pair !== undefined)
       ? { kind: 'present', routes: pairs.filter((pair): pair is RoutePair => pair !== undefined) }
       : { kind: 'invalid' }
   }
@@ -202,15 +153,10 @@ export function readAllowedRoutes(session: unknown): PolicyRead {
 /**
  * 父路由：最新请求 header 的 provider/model 优先，agent creation options 兜底。
  * 语义参照（不 import）：dsh-subagent child-agent.ts:68-85（`parentAgentOptionsForDelegation`）。
- * @param agent - 派发这条任务的协调者 agent。
  */
 export function parentRouteOf(agent: CoordinatorAgentLike | undefined): ParentRoute {
   let config: ParentRoute | undefined
-  try {
-    config = agent?.session?.requestHeader?.()?.config
-  } catch {
-    config = undefined
-  }
+  try { config = agent?.session?.requestHeader?.()?.config } catch { config = undefined }
   if (config !== undefined && config !== null) return { provider: config.provider, model: config.model }
   return { provider: agent?.options?.provider, model: agent?.options?.model }
 }
@@ -236,21 +182,11 @@ export function workerRouteAllowed(routes: readonly RoutePair[] | undefined, par
  * @throws 宿主 LlmError（NO_ADAPTER / UNSUPPORTED_REASONING_EFFORT / INVALID_MODEL_* …）或 AbortError。
  */
 async function preflightWorkerRoute(llm: LlmResolveCallConfig, pin: WorkerPin, signal: AbortSignal | undefined): Promise<void> {
-  await llm.resolveCallConfig({
-    provider: pin.provider,
-    model: pin.model,
-    ...(pin.reasoningEffort === undefined ? {} : { reasoningEffort: pin.reasoningEffort }),
-  }, signal)
+  await llm.resolveCallConfig({ provider: pin.provider, model: pin.model, ...(pin.reasoningEffort === undefined ? {} : { reasoningEffort: pin.reasoningEffort }) }, signal)
 }
 
 /** 派发期路由校验的入参。 */
-export interface WorkerRouteProblemOptions {
-  session?: unknown
-  parent?: CoordinatorAgentLike
-  pin?: WorkerPin
-  registry?: LlmRegistryLike
-  signal?: AbortSignal
-}
+export type WorkerRouteProblemOptions = { session?: unknown; parent?: CoordinatorAgentLike; pin?: WorkerPin; registry?: LlmRegistryLike; signal?: AbortSignal }
 
 /**
  * **派发期的路由校验出口（唯一）**：读会话策略 → 拒派码 → 白名单判定 → 宿主路由预检。
@@ -266,8 +202,7 @@ export async function workerRouteProblem({ session, parent, pin, registry, signa
   const policyCode = policyCodeOf(read.kind)
   if (policyCode !== undefined) return policyCode
   if (pin === undefined) return 'WORKER_NOT_AUTHORIZED'
-  const routes = read.kind === 'present' ? read.routes : undefined
-  if (!workerRouteAllowed(routes, parentRouteOf(parent), pin)) return 'WORKER_NOT_AUTHORIZED'
+  if (!workerRouteAllowed(read.kind === 'present' ? read.routes : undefined, parentRouteOf(parent), pin)) return 'WORKER_NOT_AUTHORIZED'
   try {
     await preflightWorkerRoute(registry as LlmResolveCallConfig, pin, signal)
   } catch (error) {

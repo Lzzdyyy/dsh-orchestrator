@@ -9,9 +9,7 @@ import { dayKeyOf as dateKey } from './workbench/date.ts'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
-const truncate = (value: unknown, max = 80): unknown => typeof value === 'string' && value.length > max
-  ? `${value.slice(0, max)}…`
-  : value
+const truncate = (value: unknown, max = 80): unknown => typeof value === 'string' && value.length > max ? `${value.slice(0, max)}…` : value
 
 const sanitize = (detail: unknown): Record<string, unknown> => {
   if (detail === null || typeof detail !== 'object') return {}
@@ -34,25 +32,12 @@ export interface Logger {
 
 /** `createLogger` 的可注入依赖（缺省值即产线口径；测试可注入 `now` / 临时 `stateDir`）。 */
 export interface LoggerOptions {
-  stateDir: string
-  maxBytes?: number
-  keepDays?: number
-  now?: () => number
-  onWarn?: (message: string) => void
+  stateDir: string; maxBytes?: number; keepDays?: number; now?: () => number; onWarn?: (message: string) => void
   /** 子目录 / 文件名前缀：默认是运行日志；交接事件用 handoff/ + handoff-。 */
-  subdir?: string
-  filePrefix?: string
+  subdir?: string; filePrefix?: string
 }
 
-export function createLogger({
-  stateDir,
-  maxBytes = 5 * 1024 * 1024,
-  keepDays = 7,
-  now = Date.now,
-  onWarn = () => {},
-  subdir = 'logs',
-  filePrefix = 'orchestrator',
-}: LoggerOptions): Logger {
+export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 7, now = Date.now, onWarn = () => {}, subdir = 'logs', filePrefix = 'orchestrator' }: LoggerOptions): Logger {
   const dir = join(stateDir, subdir)
   const namePattern = new RegExp(`^${escapeRegExp(filePrefix)}-(\\d{4}-\\d{2}-\\d{2})(?:\\.\\d+)?\\.jsonl$`)
   let warned = false
@@ -72,9 +57,7 @@ export function createLogger({
       const match = namePattern.exec(name)
       if (match === null) continue
       const created = new Date(`${match[1]}T00:00:00`).getTime()
-      if (created < cutoff) {
-        try { unlinkSync(join(dir, name)) } catch { /* 删不掉不影响日志 */ }
-      }
+      if (created < cutoff) try { unlinkSync(join(dir, name)) } catch { /* 删不掉不影响日志 */ }
     }
   }
 
@@ -84,18 +67,13 @@ export function createLogger({
     currentDay = day
     currentIndex = 0
     try {
-      mkdirSync(dir, { recursive: true })
-      cleanup(day)
-    } catch (error) {
-      warnOnce(error)
-    }
+      mkdirSync(dir, { recursive: true }); cleanup(day)
+    } catch (error) { warnOnce(error) }
   }
 
   const fileFor = (bytes: number): string => {
     for (;;) {
-      const name = currentIndex === 0
-        ? `${filePrefix}-${currentDay}.jsonl`
-        : `${filePrefix}-${currentDay}.${currentIndex + 1}.jsonl`
+      const name = currentIndex === 0 ? `${filePrefix}-${currentDay}.jsonl` : `${filePrefix}-${currentDay}.${currentIndex + 1}.jsonl`
       const file = join(dir, name)
       let size = 0
       try {
@@ -109,13 +87,10 @@ export function createLogger({
   return {
     log(event, fields = {}) {
       const bag = isObject(fields) ? fields : {}
+      const pick = (key: 'taskId' | 'sessionId' | 'agentId') => bag[key] === undefined ? {} : { [key]: bag[key] }
       const line = JSON.stringify({
-        at: new Date(now()).toISOString(),
-        event,
-        ...(bag.taskId === undefined ? {} : { taskId: bag.taskId }),
-        ...(bag.sessionId === undefined ? {} : { sessionId: bag.sessionId }),
-        ...(bag.agentId === undefined ? {} : { agentId: bag.agentId }),
-        detail: sanitize(bag.detail ?? {}),
+        at: new Date(now()).toISOString(), event,
+        ...pick('taskId'), ...pick('sessionId'), ...pick('agentId'), detail: sanitize(bag.detail ?? {}),
       })
       const bytes = Buffer.byteLength(line, 'utf8') + 1
       try {

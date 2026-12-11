@@ -8,9 +8,8 @@
 //   3. **删除可回退**：包目录进 `.trash/<id>.<epoch>/` 保留 24h，tools 目录直接删（可重装）；
 //      内置包只读，store 不提供写内置包的入口。
 //
-// 本模块不注册预设、不跑安装器、不碰网络：那些是 preset-registry / install 的职责。
-// registry 的写入时机由调用方控制（create 是「包落盘 → 预设注册 → 健康 → registry」，
-// 所以 writePack 只写目录，registry 单独写），避免两步之间失败留下「registry 说有、磁盘没有」。
+// 本模块不注册预设、不跑安装器、不碰网络。registry 的写入时机由调用方控制
+// （create 是「包落盘 → 预设注册 → 健康 → registry」，所以 writePack 只写目录，registry 单独写）。
 
 import {
   existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync,
@@ -27,89 +26,45 @@ import { errorMessage, isObject, text } from '../../kernel/src/util.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
 
 /** 状态目录的磁盘布局。 */
-export interface PackPaths {
-  root: string
-  packsDir: string
-  toolsDir: string
-  trashDir: string
-  registryPath: string
-}
+export interface PackPaths { root: string; packsDir: string; toolsDir: string; trashDir: string; registryPath: string }
 
 /** 读 manifest 的结果（成功带归一化 manifest，失败只带可读错误）。 */
-export type ManifestReadResult =
-  | { ok: true; errors: string[]; manifest: PackManifest; dir?: string; raw: unknown }
-  | { ok: false; errors: string[]; dir?: string; raw?: unknown }
+export type ManifestReadResult = { ok: true; errors: string[]; manifest: PackManifest; dir?: string; raw: unknown } | { ok: false; errors: string[]; dir?: string; raw?: unknown }
 
 /** 本机包目录列表项。 */
-export type LocalPackEntry =
-  | { id: string; dir: string; manifest: PackManifest }
-  | { id: string; dir: string; error: string }
+export type LocalPackEntry = { id: string; dir: string; manifest: PackManifest } | { id: string; dir: string; error: string }
 
 /** 写包结果。 */
-export type WritePackResult =
-  | { ok: true; dir: string; replaced: boolean; previousTrash?: string }
-  | { ok: false; errors: string[] }
+export type WritePackResult = { ok: true; dir: string; replaced: boolean; previousTrash?: string } | { ok: false; errors: string[] }
 
 /** 删除包结果（三支互斥：目录进 trash / 被 watcher 占用延后清理 / 失败）。 */
-export type RemovePackResult =
-  | { outcome: 'removed'; trashPath?: string }
-  | { outcome: 'deferred' }
-  | { outcome: 'failed'; error: string }
+export type RemovePackResult = { outcome: 'removed'; trashPath?: string } | { outcome: 'deferred' } | { outcome: 'failed'; error: string }
 
-/** 读 registry 的结果。 */
-export interface RegistryRead {
-  registry: PackRegistry
-  error?: string
-}
-
-/** 读状态文件的结果。 */
-export interface StateRead {
-  value: unknown
-  error?: string
-}
+/** 读 registry / 状态文件的结果。 */
+export interface RegistryRead { registry: PackRegistry; error?: string }
+export interface StateRead { value: unknown; error?: string }
 
 /** 恢复旧版本的结果（`missing`：trash 里没有旧版本，或搬回失败）。 */
-export type RestoreResult =
-  | { outcome: 'restored' }
-  | { outcome: 'missing'; error: string }
+export type RestoreResult = { outcome: 'restored' } | { outcome: 'missing'; error: string }
 
 /** 包存储的公开接口。 */
 export interface PackStore {
-  paths: PackPaths
-  ensureRoot: () => PackPaths
-  readRegistry: () => RegistryRead
-  writeRegistry: (registry: unknown) => PackRegistry
-  recordPack: (manifest: PackManifest, options?: { previous?: RegistryEntry }) => PackRegistry
-  forgetPack: (id: string) => PackRegistry
-  readManifest: (id: string) => ManifestReadResult
-  listLocalPacks: () => LocalPackEntry[]
-  writePack: (manifest: unknown, files: unknown) => WritePackResult
-  removePack: (id: string) => RemovePackResult
-  purgeUnregistered: () => { moved: string[]; deferred: string[] }
-  restoreTrash: (id: string, trashPath: string) => RestoreResult
-  touchPack: (id: string) => PackRegistry | undefined
-  purgeTrash: (options?: { olderThanMs?: number }) => string[]
-  packDir: (id: string) => string
-  toolsDir: (id: string) => string
-  readInstall: (id: string) => unknown
-  writeInstall: (id: string, value: unknown) => unknown
-  readHealth: (id: string) => unknown
-  writeHealth: (id: string, value: unknown) => unknown
-  installStatePath: (id: string) => string
-  healthStatePath: (id: string) => string
-  stateDirOf: (id: string) => string
+  paths: PackPaths; ensureRoot: () => PackPaths; readRegistry: () => RegistryRead; writeRegistry: (registry: unknown) => PackRegistry
+  recordPack: (manifest: PackManifest, options?: { previous?: RegistryEntry }) => PackRegistry; forgetPack: (id: string) => PackRegistry
+  readManifest: (id: string) => ManifestReadResult; listLocalPacks: () => LocalPackEntry[]
+  writePack: (manifest: unknown, files: unknown) => WritePackResult; removePack: (id: string) => RemovePackResult
+  purgeUnregistered: () => { moved: string[]; deferred: string[] }; restoreTrash: (id: string, trashPath: string) => RestoreResult
+  touchPack: (id: string) => PackRegistry | undefined; purgeTrash: (options?: { olderThanMs?: number }) => string[]
+  packDir: (id: string) => string; toolsDir: (id: string) => string
+  readInstall: (id: string) => unknown; writeInstall: (id: string, value: unknown) => unknown
+  readHealth: (id: string) => unknown; writeHealth: (id: string, value: unknown) => unknown
+  installStatePath: (id: string) => string; healthStatePath: (id: string) => string; stateDirOf: (id: string) => string
 }
 
 /** 包状态目录布局（append-only：只加字段，不改已有字段含义）。 */
 export function packPaths(stateDir: string): PackPaths {
   const root = join(stateDir, 'capability-packs')
-  return {
-    root,
-    packsDir: join(root, 'packs'),
-    toolsDir: join(root, 'tools'),
-    trashDir: join(root, '.trash'),
-    registryPath: join(root, 'registry.json'),
-  }
+  return { root, packsDir: join(root, 'packs'), toolsDir: join(root, 'tools'), trashDir: join(root, '.trash'), registryPath: join(root, 'registry.json') }
 }
 
 /** 校验「目标确实在 base 之内」，防 ../ 造成的越界（返回绝对路径）。 */
@@ -118,9 +73,7 @@ function assertInside(base: string, target: string): string {
   const full = resolve(target)
   const rel = relative(root, full)
   if (rel === '') return full
-  if (rel.startsWith('..') || rel.includes(`..${sep}`) || resolve(root, rel) !== full) {
-    throw new Error(`路径越界：${full} 不在 ${root} 内`)
-  }
+  if (rel.startsWith('..') || rel.includes(`..${sep}`) || resolve(root, rel) !== full) throw new Error(`路径越界：${full} 不在 ${root} 内`)
   return full
 }
 
@@ -142,7 +95,6 @@ function atomicWriteJson(file: string, value: unknown): void {
   atomicWriteFile(file, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-
 /** 同步小睡（Windows 上杀毒/索引器会短暂占用刚写完的目录，rename 会 transient EPERM）。 */
 const sleepSync = (ms: number): void => {
   try {
@@ -152,7 +104,7 @@ const sleepSync = (ms: number): void => {
 
 /**
  * rename 重试：Windows 上「刚写完/刚删」的目录可能被索引器或技能 watcher 短暂占用（EPERM/EBUSY）。
- * 这不是逻辑错误；退避重试最多约 10 秒（20 × 50ms 递增）仍失败才交给调用方回滚。
+ * 退避重试最多约 10 秒（20 × 50ms 递增）仍失败才交给调用方回滚。
  */
 function renameWithRetry(from: string, to: string, { attempts = 20, delayMs = 50 }: { attempts?: number; delayMs?: number } = {}): void {
   let lastError: unknown
@@ -171,16 +123,17 @@ function renameWithRetry(from: string, to: string, { attempts = 20, delayMs = 50
   throw lastError
 }
 
-/**
- * 造一个包存储。
- * @param options.stateDir - 插件唯一写入根（`$DSH_HOME/state/orchestrator`）
- * @param options.now
- * @param options.log - 审计日志（不记凭据值）
- */
+/** 是否目录（stat 抛错按 false）。 */
+const isDirectory = (path: string): boolean => {
+  try { return statSync(path).isDirectory() } catch { return false }
+}
+
+/** 状态文件的合法名字（install / health 两个）。 */
+const STATE_FILES = ['install.json', 'health.json'] as const
+type StateFileName = (typeof STATE_FILES)[number]
+
 export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
-  stateDir: string
-  now?: () => number
-  log?: (event: string, fields?: object) => void
+  stateDir: string; now?: () => number; log?: (event: string, fields?: object) => void
 }): PackStore {
   if (text(stateDir) === '') throw new Error('createPackStore 需要 stateDir')
   const paths = packPaths(stateDir)
@@ -192,18 +145,14 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
     return paths
   }
 
-  const idDir = (id: string): string => {
+  // 包目录与 tools 目录同一道 id 校验：delete 时 `tools/<id>` 会被 rmSync，绝不允许 `../`。
+  const subDirOf = (base: string, id: string): string => {
     const value = text(id)
     if (!PACK_ID.test(value)) throw new Error(`包 id 不合法：${JSON.stringify(id ?? null)}`)
-    return assertInside(paths.packsDir, join(paths.packsDir, value))
+    return assertInside(base, join(base, value))
   }
-
-  // tools 目录与包目录同一道 id 校验：delete 时 `tools/<id>` 会被 rmSync，绝不允许 `../`。
-  const toolsDir = (id: string): string => {
-    const value = text(id)
-    if (!PACK_ID.test(value)) throw new Error(`包 id 不合法：${JSON.stringify(id ?? null)}`)
-    return assertInside(paths.toolsDir, join(paths.toolsDir, value))
-  }
+  const idDir = (id: string): string => subDirOf(paths.packsDir, id)
+  const toolsDir = (id: string): string => subDirOf(paths.toolsDir, id)
 
   // ── registry ────────────────────────────────────────────────
   const parseRegistry = (): RegistryRead => {
@@ -220,7 +169,6 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       return { registry: emptyRegistry(), error: `registry 不是合法 JSON（按空表处理，下一次写入会覆盖）：${errorMessage(error)}` }
     }
   }
-
   const writeRegistry = (registry: unknown): PackRegistry => {
     ensureRoot()
     const normalized = normalizeRegistry(registry)
@@ -230,7 +178,7 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
 
   const recordPack = (manifest: PackManifest, { previous }: { previous?: RegistryEntry } = {}): PackRegistry => {
     const { registry } = parseRegistry()
-    const entry: RegistryEntry = {
+    return writeRegistry(upsertEntry(registry, {
       id: manifest.id,
       name: manifest.name,
       publisher: manifest.publisher === 'builtin' ? 'builtin' : 'factory',
@@ -240,8 +188,7 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       createdAt: Number.isFinite(previous?.createdAt) ? previous?.createdAt as number : now(),
       updatedAt: now(),
       lastOpenedAt: Number.isFinite(previous?.lastOpenedAt) ? previous?.lastOpenedAt as number : null,
-    }
-    return writeRegistry(upsertEntry(registry, entry))
+    }))
   }
 
   const forgetPack = (id: string): PackRegistry => {
@@ -295,18 +242,15 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
 
   const listLocalPacks = (): LocalPackEntry[] => {
     ensureRoot()
-    const out: LocalPackEntry[] = []
-    for (const name of readdirSync(paths.packsDir)) {
-      if (name.startsWith('.')) continue
-      let isDir = false
-      try { isDir = statSync(join(paths.packsDir, name)).isDirectory() } catch { isDir = false }
-      if (!isDir) continue
-      const read = parseManifest(name)
-      out.push(read.ok ? { id: name, dir: read.dir ?? '', manifest: read.manifest } : { id: name, dir: read.dir ?? '', error: read.errors.join('；') })
-    }
-    return out.sort((left, right) => left.id.localeCompare(right.id))
+    return readdirSync(paths.packsDir)
+      .filter(name => !name.startsWith('.'))
+      .filter(name => isDirectory(join(paths.packsDir, name)))
+      .map<LocalPackEntry>(name => {
+        const read = parseManifest(name)
+        return read.ok ? { id: name, dir: read.dir ?? '', manifest: read.manifest } : { id: name, dir: read.dir ?? '', error: read.errors.join('；') }
+      })
+      .sort((left, right) => left.id.localeCompare(right.id))
   }
-
   // ── 写包（原子目录替换） ──────────────────────────────────────
   /**
    * 写一个包目录。`pack.json` 由归一化 manifest 统一生成（调用方给的会被忽略）。
@@ -318,28 +262,24 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
     if (check.ok !== true) return { ok: false, errors: check.errors }
     const normalized = check.manifest
     if (!isObject(files)) return { ok: false, errors: ['files 必须是「相对路径 → 文本」的对象'] }
-    const fileMap = files as Record<string, unknown>
 
     // 1) 文件清单：路径安全 + 技能正文校验（工厂生成与内置包共用同一道闸）。
     const entries: Array<[string, string]> = []
-    for (const [rawPath, content] of Object.entries(fileMap)) {
+    for (const [rawPath, content] of Object.entries(files as Record<string, unknown>)) {
       const problem = relativePathProblem(rawPath)
       if (problem !== undefined) return { ok: false, errors: [`文件 ${rawPath}：${problem}`] }
       if (typeof content !== 'string') return { ok: false, errors: [`文件 ${rawPath} 的内容必须是字符串`] }
       const rel = normalizeRelativePath(rawPath)
       // `pack.json` 由 store 统一从归一化 manifest 生成：不允许调用方塞一份与 manifest 不一致的。
-      if (rel === 'pack.json') continue
-      entries.push([rel, content])
+      if (rel !== 'pack.json') entries.push([rel, content])
     }
     // manifest 是唯一真源：落盘的 pack.json 永远是归一化结果（手改/生成器漏字段都不会漂移）。
     entries.push(['pack.json', `${JSON.stringify(normalized, null, 2)}\n`])
-    const present = new Set(entries.map(([path]) => path))
     for (const skill of normalized.skills) {
       const rel = `${normalized.skillsDir}/${skill.name}/SKILL.md`
-      if (!present.has(rel)) return { ok: false, errors: [`缺少技能文件：${rel}`] }
       const hit = entries.find(([path]) => path === rel)
-      const markdown = hit === undefined ? '' : hit[1]
-      const skillCheck = validateSkillMarkdown(markdown, { file: rel, expectedName: skill.name })
+      if (hit === undefined) return { ok: false, errors: [`缺少技能文件：${rel}`] }
+      const skillCheck = validateSkillMarkdown(hit[1], { file: rel, expectedName: skill.name })
       if (skillCheck.ok !== true) return { ok: false, errors: skillCheck.errors }
     }
 
@@ -403,12 +343,10 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
           log('pack.remove.deferred', { detail: { id, reason: code } })
         }
       }
-      const tools = toolsDir(id)
-      rmSync(tools, { recursive: true, force: true })
+      rmSync(toolsDir(id), { recursive: true, force: true })
       forgetPack(id)
       log('pack.remove', { detail: { id, trash: existsSync(trashPath), deferred } })
-      if (deferred) return { outcome: 'deferred' }
-      return existsSync(trashPath) ? { outcome: 'removed', trashPath } : { outcome: 'removed' }
+      return deferred ? { outcome: 'deferred' } : (existsSync(trashPath) ? { outcome: 'removed', trashPath } : { outcome: 'removed' })
     } catch (error) {
       return { outcome: 'failed', error: `删除包失败：${errorMessage(error)}` }
     }
@@ -420,28 +358,19 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
    */
   const purgeUnregistered = (): { moved: string[]; deferred: string[] } => {
     ensureRoot()
-    const { registry } = parseRegistry()
-    const known = new Set(Object.keys(registry.packages))
+    const known = new Set(Object.keys(parseRegistry().registry.packages))
     const moved: string[] = []
     const deferred: string[] = []
     for (const name of readdirSync(paths.packsDir)) {
-      if (name.startsWith('.')) continue
-      if (known.has(name)) continue
-      const full = join(paths.packsDir, name)
-      let isDir = false
-      try { isDir = statSync(full).isDirectory() } catch { isDir = false }
-      if (!isDir) continue
-      const trashPath = join(paths.trashDir, `${name}.${now()}`)
+      if (name.startsWith('.') || known.has(name) || !isDirectory(join(paths.packsDir, name))) continue
       try {
-        renameWithRetry(full, trashPath)
+        renameWithRetry(join(paths.packsDir, name), join(paths.trashDir, `${name}.${now()}`))
         moved.push(name)
       } catch {
         deferred.push(name)
       }
     }
-    if (moved.length > 0 || deferred.length > 0) {
-      log('pack.purge-unregistered', { detail: { moved: moved.length, deferred: deferred.length } })
-    }
+    if (moved.length > 0 || deferred.length > 0) log('pack.purge-unregistered', { detail: { moved: moved.length, deferred: deferred.length } })
     return { moved, deferred }
   }
 
@@ -455,10 +384,7 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       let mtime = 0
       try { mtime = statSync(full).mtimeMs } catch { continue }
       if (mtime >= cutoff) continue
-      try {
-        rmSync(full, { recursive: true, force: true })
-        removed.push(name)
-      } catch { /* 单个删不掉不影响其余 */ }
+      try { rmSync(full, { recursive: true, force: true }); removed.push(name) } catch { /* 单个删不掉不影响其余 */ }
     }
     if (removed.length > 0) log('pack.trash.purge', { detail: { removed: removed.length } })
     return removed
@@ -472,12 +398,9 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
     return existsSync(packDir) ? join(packDir, '.state') : join(paths.root, '.state', id)
   }
 
-  const stateFile = (id: string, name: string): string => {
-    if (name !== 'install.json' && name !== 'health.json') throw new Error(`未知状态文件：${name}`)
-    return join(stateDirOf(id), name)
-  }
+  const stateFile = (id: string, name: StateFileName): string => join(stateDirOf(id), name)
 
-  const parseState = (id: string, name: string): StateRead => {
+  const parseState = (id: string, name: StateFileName): StateRead => {
     try {
       return { value: JSON.parse(readFileSync(stateFile(id, name), 'utf8')) }
     } catch (error) {
@@ -486,7 +409,7 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
     }
   }
 
-  const writeState = (id: string, name: string, value: unknown): unknown => {
+  const writeState = (id: string, name: StateFileName, value: unknown): unknown => {
     ensureRoot()
     atomicWriteJson(stateFile(id, name), value)
     return value

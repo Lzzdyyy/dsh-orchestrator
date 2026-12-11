@@ -19,12 +19,7 @@ export interface ToolAgent {
   }
 }
 
-export interface ToolExecContext {
-  agent?: ToolAgent
-  callId?: string
-  signal?: AbortSignal
-  [key: string]: unknown
-}
+export interface ToolExecContext { agent?: ToolAgent; callId?: string; signal?: AbortSignal; [key: string]: unknown }
 
 /**
  * 工具 schema 节点（宿主原样转成 JSON Schema）。
@@ -33,43 +28,25 @@ export interface ToolExecContext {
  * 真正的严格化发生在「入参归一」层（`task/create-args.ts`），这里只保证形状可组合。
  */
 export interface SchemaNode {
-  type: string
-  description?: string
-  enum?: readonly string[]
-  items?: SchemaNode
-  properties?: Record<string, SchemaNode>
-  required?: string[]
-  additionalProperties?: boolean
+  type: string; description?: string; enum?: readonly string[]; items?: SchemaNode
+  properties?: Record<string, SchemaNode>; required?: string[]; additionalProperties?: boolean
 }
 
 /** 顶层参数 schema：`objectSchema` 的产物（object + 固定 properties）。 */
-export interface ObjectSchema extends SchemaNode {
-  type: 'object'
-  properties: Record<string, SchemaNode>
-  additionalProperties: false
-}
+export interface ObjectSchema extends SchemaNode { type: 'object'; properties: Record<string, SchemaNode>; additionalProperties: false }
 
 /** 工具回执里的一条文本块（宿主契约：`[{ type: 'text', text: string }]`）。 */
-export interface TextContent {
-  type: 'text'
-  text: string
-}
+export interface TextContent { type: 'text'; text: string }
 
 /** 工具输出描述：schema 只是标注，真正渲染走 `render`。 */
-export interface ToolOutput {
-  schema: { type: 'string' }
-  render: (args: unknown, value: unknown) => TextContent[]
-}
+export interface ToolOutput { schema: { type: 'string' }; render: (args: unknown, value: unknown) => TextContent[] }
 
 /** 模型给的原始入参（宿主不保证按 schema 校验，取值方自己收窄）。 */
 export type ToolArgs = Record<string, unknown>
 
 /** 一条注册给宿主的工具定义。 */
 export interface ToolDefinition {
-  name: string
-  description: string
-  parameters: ObjectSchema
-  output: ToolOutput
+  name: string; description: string; parameters: ObjectSchema; output: ToolOutput
   execute: (args?: ToolArgs, exec?: ToolExecContext) => Promise<unknown>
 }
 
@@ -83,25 +60,16 @@ export class TaskCreatePermissionConflict extends Error {
 export const objectSchema = (properties: Record<string, SchemaNode>): ObjectSchema => ({ type: 'object', properties, additionalProperties: false })
 export const str = (description: string): SchemaNode => ({ type: 'string', description })
 export const strList = (description: string): SchemaNode => ({ type: 'array', items: { type: 'string' }, description })
-const textOutput: ToolOutput = {
-  schema: { type: 'string' },
-  render: (_args, value) => [{ type: 'text', text: value === undefined ? '' : String(value) }],
-}
+const textOutput: ToolOutput = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value === undefined ? '' : String(value) }] }
 
 /** `error?.message ?? error` 的等价收窄（catch 变量是 unknown）。 */
-const errorDetail = (error: unknown): unknown => (
-  error !== null && typeof error === 'object' && 'message' in error
-    ? (error as { message: unknown }).message
-    : error
-)
+const errorDetail = (error: unknown): unknown =>
+  error !== null && typeof error === 'object' && 'message' in error ? (error as { message: unknown }).message : error
 
 export type ToolExecute = (args: ToolArgs, exec: ToolExecContext) => Promise<unknown>
 
 export const wrap = (name: string, description: string, parameters: ObjectSchema, execute: ToolExecute): ToolDefinition => ({
-  name,
-  description,
-  parameters,
-  output: textOutput,
+  name, description, parameters, output: textOutput,
   async execute(args = {}, exec = {}) {
     try {
       return await execute(args ?? {}, exec ?? {})

@@ -16,26 +16,15 @@ export type RegistryPublisher = 'builtin' | 'factory'
 
 /** 一条能力包登记（registry.json 的 `packages[id]`）。 */
 export interface RegistryEntry {
-  id: string
-  name: string
-  publisher: RegistryPublisher
-  version: string
-  presetId: string
-  dir: string
-  createdAt: number | null
-  updatedAt: number | null
-  lastOpenedAt: number | null
+  id: string; name: string; publisher: RegistryPublisher; version: string; presetId: string; dir: string
+  createdAt: number | null; updatedAt: number | null; lastOpenedAt: number | null
 }
 
 /** 整份 registry 的落盘形状。 */
-export interface PackRegistry {
-  schemaVersion: number
-  packages: Record<string, RegistryEntry>
-}
+export interface PackRegistry { schemaVersion: number; packages: Record<string, RegistryEntry> }
 
 /** 有限数字或 null（等价于 Number.isFinite 的窄化）。 */
-const finiteOrNull = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null
+const finiteOrNull = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null
 
 /** 空 registry（新装/文件缺失时的唯一形态）。 */
 export function emptyRegistry(): PackRegistry {
@@ -52,15 +41,9 @@ export function normalizeRegistry(raw: unknown): PackRegistry {
   for (const [id, entry] of Object.entries(raw.packages)) {
     if (!isRecord(entry) || text(entry.id) !== id) continue
     packages[id] = {
-      id,
-      name: text(entry.name),
-      publisher: entry.publisher === 'builtin' ? 'builtin' : 'factory',
-      version: text(entry.version),
-      presetId: text(entry.presetId),
-      dir: text(entry.dir),
-      createdAt: finiteOrNull(entry.createdAt),
-      updatedAt: finiteOrNull(entry.updatedAt),
-      lastOpenedAt: finiteOrNull(entry.lastOpenedAt),
+      id, name: text(entry.name), publisher: entry.publisher === 'builtin' ? 'builtin' : 'factory',
+      version: text(entry.version), presetId: text(entry.presetId), dir: text(entry.dir),
+      createdAt: finiteOrNull(entry.createdAt), updatedAt: finiteOrNull(entry.updatedAt), lastOpenedAt: finiteOrNull(entry.lastOpenedAt),
     }
   }
   return { schemaVersion: REGISTRY_SCHEMA_VERSION, packages }

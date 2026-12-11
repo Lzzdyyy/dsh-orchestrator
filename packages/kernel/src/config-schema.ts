@@ -48,6 +48,7 @@ import { dirname, join } from 'node:path'
 import { CONFIG_FIELDS } from './config-fields.ts'
 import type { FieldSpec } from './config-fields.ts'
 import { assertNever } from './result.ts'
+import { recordOf } from './util.ts'
 
 /** schemastery 包名（主路径与兜底路径共用这一处，避免两处写法漂移）。 */
 const SCHEMA_PACKAGE = '@deepseek-ai/schemastery'
@@ -64,67 +65,43 @@ const ANCHOR_FILE = '__host-module-resolve__.cjs'
  * 这份可选依赖的类型面（以及它的传递依赖）带进编译单元；运行时仍走 createRequire。
  */
 interface SchemaNode {
-  default(value: unknown): SchemaNode
-  loose(): SchemaNode
-  volatile(): SchemaNode
-  min(value: number): SchemaNode
-  max(value: number): SchemaNode
-  step(value: number): SchemaNode
+  default(value: unknown): SchemaNode; loose(): SchemaNode; volatile(): SchemaNode
+  min(value: number): SchemaNode; max(value: number): SchemaNode; step(value: number): SchemaNode
 }
 
 interface SchemaFactory {
-  boolean(): SchemaNode
-  number(): SchemaNode
-  string(): SchemaNode
-  union(values: readonly unknown[]): SchemaNode
+  boolean(): SchemaNode; number(): SchemaNode; string(): SchemaNode; union(values: readonly unknown[]): SchemaNode
   object(dict: Record<string, SchemaNode>): SchemaNode
 }
 
 /** 单次解析失败的证据（供日志/告警取证）。 */
-export interface SchemaAttempt {
-  anchor: string
-  reason: string
-}
+export interface SchemaAttempt { anchor: string; reason: string }
 
 /** schemastery 同步加载结果（`z` 为空 = 降级，source 说明走到哪条路）。 */
-export interface SchemasteryLoadResult {
-  z: SchemaFactory | undefined
-  source: 'plugin' | 'host' | 'unavailable'
-  anchor?: string
-  attempts: SchemaAttempt[]
-}
+export interface SchemasteryLoadResult { z: SchemaFactory | undefined; source: 'plugin' | 'host' | 'unavailable'; anchor?: string; attempts: SchemaAttempt[] }
 
 /** `loadSchemastery()` 的依赖注入点（测试用）。 */
 export interface LoadSchemasteryOptions {
-  anchors?: readonly string[]
-  requireFor?: (spec: string) => (name: string) => unknown
-  primary?: string
-  packageName?: string
-  warn?: (message: string) => void
+  anchors?: readonly string[]; requireFor?: (spec: string) => (name: string) => unknown
+  primary?: string; packageName?: string; warn?: (message: string) => void
 }
 
 /** `schemaAnchors()` 的依赖注入点（测试用）。 */
 export interface SchemaAnchorOptions {
-  env?: Record<string, string | undefined>
-  argv?: readonly string[]
-  execPath?: string
-  resourcesPath?: string
-  exists?: (path: string) => boolean
+  env?: Record<string, string | undefined>; argv?: readonly string[]; execPath?: string
+  resourcesPath?: string; exists?: (path: string) => boolean
 }
 
 /** Electron 才有的 `process.resourcesPath`（Node 类型里没有）。 */
 const processWithResources = process as NodeJS.Process & { resourcesPath?: string }
 
 /** 是不是 schemastery 工厂（ESM/CJS 互操作后只看 `object()` 工厂这一个判据）。 */
-const isSchemaFactory = (value: unknown): value is SchemaFactory => {
-  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false
-  return typeof (value as { object?: unknown }).object === 'function'
-}
+const isSchemaFactory = (value: unknown): value is SchemaFactory =>
+  (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as { object?: unknown }).object === 'function'
 
 /** ESM 互操作取工厂：`require` 拿到的是 module.exports，工厂可能在 `default` 上。 */
 const pickFactory = (loaded: unknown): SchemaFactory | undefined => {
-  const record = loaded !== null && typeof loaded === 'object' ? loaded as { default?: unknown } : undefined
-  const candidate = record?.default ?? loaded
+  const candidate = recordOf(loaded)?.default ?? loaded
   return isSchemaFactory(candidate) ? candidate : undefined
 }
 
@@ -156,17 +133,13 @@ export function schemaAnchors({
   exists = existsSync,
 }: SchemaAnchorOptions = {}): string[] {
   const candidates: string[] = []
-  const push = (value: unknown): void => {
-    if (typeof value === 'string' && value.trim() !== '') candidates.push(value)
-  }
+  const push = (value: unknown): void => { if (typeof value === 'string' && value.trim() !== '') candidates.push(value) }
   // 1) 宿主给会话进程的标准环境变量：profile 的 node_modules 里通常就有一份 schemastery。
   push(env.DSH_PROFILE_DIR)
   push(env.DSH_HOME)
   push(env.DSH_INSTALL_DIR)
   // 2) 宿主进程自己的参数：`…/app.asar/dsh`、profile 目录、host 的 entry 脚本都可能在里面。
-  for (const arg of Array.isArray(argv) ? argv : []) {
-    if (typeof arg === 'string' && /[\\/]/.test(arg)) push(arg)
-  }
+  for (const arg of Array.isArray(argv) ? argv : []) if (typeof arg === 'string' && /[\\/]/.test(arg)) push(arg)
   // 3) Electron 打包目录：resourcesPath 只在 Electron 里有；exe 路径兜底同源。
   push(resourcesPath)
   for (const root of [...electronRoots(execPath), ...electronRoots(env.DSH_NODE_EXECUTABLE)]) push(root)
@@ -184,12 +157,7 @@ export function schemaAnchors({
 }
 
 /** 错误信息压成一行、限长：告警要能读，不要夹一屏 node 的解析栈。 */
-const reasonOf = (error: unknown): string => {
-  const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : error
-  // split 至少返回一个片段。
-  return (String(message ?? '').split('\n')[0] ?? '').slice(0, 240)
-}
-
+const reasonOf = (error: unknown): string => (String(recordOf(error)?.message ?? error ?? '').split('\n')[0] ?? '').slice(0, 240)
 /**
  * 同步加载 schemastery：先按插件自身解析规则找，失败再按宿主安装目录兜底；全失败则显式告警。
  *
@@ -198,19 +166,13 @@ const reasonOf = (error: unknown): string => {
  * - `anchor`：命中兜底时用的是哪个锚点。
  * - `attempts`：每次尝试的 `{ anchor, reason }`，供日志/告警取证。
  */
-export function loadSchemastery({
-  anchors = schemaAnchors(),
-  requireFor = spec => createRequire(spec),
-  primary = import.meta.url,
-  packageName = SCHEMA_PACKAGE,
-  warn = message => console.warn(message),
-}: LoadSchemasteryOptions = {}): SchemasteryLoadResult {
+export function loadSchemastery({ anchors = schemaAnchors(), requireFor = spec => createRequire(spec), primary = import.meta.url, packageName = SCHEMA_PACKAGE, warn = message => console.warn(message) }: LoadSchemasteryOptions = {}): SchemasteryLoadResult {
   const attempts: SchemaAttempt[] = []
   const attempt = (label: string, spec: string): SchemaFactory | undefined => {
     try {
-      const z = pickFactory(requireFor(spec)(packageName))
-      if (z === undefined) throw new Error('包已加载但取不到 schemastery 工厂（缺少 object() 工厂）')
-      return z
+      const found = pickFactory(requireFor(spec)(packageName))
+      if (found === undefined) throw new Error('包已加载但取不到 schemastery 工厂（缺少 object() 工厂）')
+      return found
     } catch (error) {
       attempts.push({ anchor: label, reason: reasonOf(error) })
       return undefined
@@ -229,10 +191,7 @@ export function loadSchemastery({
 
   // 全失败：显式告警，绝不静默（静默 = 用户只看到「配置卡片没了」，连原因都查不到）。
   const tried = attempts.map(item => item.anchor).join('、')
-  warn(
-    `[dsh-orchestrator] ${SCHEMA_MISSING_HINT}：${packageName} 解析失败（已尝试 ${attempts.length} 个位置：`
-    + `${tried || '无可用锚点'}）。首个原因：${attempts[0]?.reason ?? '未知'}`,
-  )
+  warn(`[dsh-orchestrator] ${SCHEMA_MISSING_HINT}：${packageName} 解析失败（已尝试 ${attempts.length} 个位置：${tried || '无可用锚点'}）。首个原因：${attempts[0]?.reason ?? '未知'}`)
   return { z: undefined, source: 'unavailable', attempts }
 }
 
@@ -272,13 +231,12 @@ const nodeFor = (factory: SchemaFactory, field: FieldSpec): SchemaNode => {
     case 'boolean':
       node = factory.boolean()
       break
-    case 'number': {
+    case 'number':
       node = factory.number()
       if (typeof field.min === 'number') node = node.min(field.min)
       if (typeof field.max === 'number') node = node.max(field.max)
       if (field.integer === true) node = node.step(1)
       break
-    }
     case 'enum':
       node = factory.union([...(field.values ?? [])])
       break
@@ -319,10 +277,9 @@ export const Config: SchemaNode | undefined = z === undefined ? undefined : buil
  * @returns true = 是 Volatile 包装。
  */
 const isVolatileWrapper = (value: unknown): boolean => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const record = value as { get?: unknown }
-  if (typeof record.get !== 'function') return false
-  return Object.keys(value).length === 1 && Object.keys(value)[0] === 'get'
+  if (recordOf(value) === undefined || typeof (value as { get?: unknown }).get !== 'function') return false
+  const keys = Object.keys(value as object)
+  return keys.length === 1 && keys[0] === 'get'
 }
 
 /**
@@ -336,8 +293,6 @@ const isVolatileWrapper = (value: unknown): boolean => {
 export function unwrapVolatile(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'object' || raw === null) return {}
   const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(raw)) {
-    out[key] = isVolatileWrapper(value) ? (value as { get: () => unknown }).get() : value
-  }
+  for (const [key, value] of Object.entries(raw)) out[key] = isVolatileWrapper(value) ? (value as { get: () => unknown }).get() : value
   return out
 }

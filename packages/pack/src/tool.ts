@@ -12,10 +12,7 @@
 import { MEASURED_INSTALL, type InstallPlan } from './install.ts'
 import type { PackManifest } from './manifest.ts'
 import type { ObjectSchema, SchemaNode, ToolDefinition, ToolExecute } from '../../kernel/src/tool-kit.ts'
-import type {
-  DescribeOk, PackFailure,
-  PackInstallResult, PackListResult, PackService, PackWriteResult,
-} from './service.ts'
+import type { DescribeOk, PackFailure, PackInstallResult, PackListResult, PackService, PackWriteResult } from './service.ts'
 
 const CAPABILITY_PACK_ACTIONS: readonly string[] = Object.freeze<string[]>([
   'list', 'describe', 'create', 'update', 'delete', 'open', 'install', 'uninstall', 'health', 'export-static',
@@ -30,7 +27,7 @@ const measuredLines = (): string[] => [
 /** 安装确认卡文本（工具与面板共用同一份数据；面板按字段渲染）。 */
 export function renderInstallCard(plan: InstallPlan | undefined): string {
   if (plan === undefined || plan.ok !== true) return `安装计划不可用：${plan?.error ?? '未知原因'}`
-  const lines = [
+  return [
     `安装确认：${plan.package}@${plan.version}（${plan.manager}，${plan.scope}）`,
     `registry：${plan.registry}`,
     `integrity：${plan.integrity}`,
@@ -46,24 +43,19 @@ export function renderInstallCard(plan: InstallPlan | undefined): string {
       ? `确认后调 capability_pack({ action: 'install', id, cliId: '${plan.cliId}', confirm: true, planHash: '${plan.planHash}' })`
       : `当前环境找不到 node/pnpm，无法由插件执行；可复制手动命令：${plan.manualCommand}`,
     '默认建议：先取消——只有确实需要排版/建草稿时才装。',
-  ]
-  return lines.join('\n')
+  ].join('\n')
 }
 
-const envLines = (manifest: PackManifest): string[] => {
-  if (manifest.env.length === 0) return ['- （无）']
-  return manifest.env.map(item => `- ${item.ref}（${item.kind}${item.required !== false ? '，必填' : ''}）：${item.purpose}`)
-}
+const envLines = (manifest: PackManifest): string[] => manifest.env.length === 0
+  ? ['- （无）']
+  : manifest.env.map(item => `- ${item.ref}（${item.kind}${item.required !== false ? '，必填' : ''}）：${item.purpose}`)
 
 function renderList(result: PackListResult): string {
   if (result.ok !== true) return `能力包列表不可用（${result.code}）：${result.error}`
   if (result.packs.length === 0) return '还没有能力包（内置包应至少有一个：公众号文章）。'
   const lines = [`能力包（${result.packs.length} 个）：`]
   for (const pack of result.packs) {
-    if (!('name' in pack)) {
-      lines.push(`- ${pack.id}｜包损坏：${pack.error ?? ''}`)
-      continue
-    }
+    if (!('name' in pack)) { lines.push(`- ${pack.id}｜包损坏：${pack.error ?? ''}`); continue }
     const cli = pack.cli?.[0]
     const cliText = cli === undefined ? '无 CLI' : `${cli.package}@${cli.version}=${cli.status}`
     lines.push(`- ${pack.name}（${pack.id} @ ${pack.version}，${pack.kind === 'builtin' ? '内置' : '用户包'}）｜技能 ${pack.skills?.length ?? 0}｜CLI ${cliText}｜${pack.healthLine}`)
@@ -84,14 +76,10 @@ function renderDescribe(result: DescribeOk | PackFailure): string {
     '环境变量：',
     ...envLines(result.manifest),
     `健康：${pack.healthLine}`,
+    ...pack.cli.map(cli => `CLI ${cli.id}：${cli.package}@${cli.version} 状态 ${cli.status}${cli.status === 'installed' ? `（入口 ${cli.record?.resolved?.entry ?? '-'}）` : ''}`),
+    ...result.installPlans.map(plan => `\n${renderInstallCard(plan)}`),
+    `\n时间：创建 ${pack.lastOpenedAt === null ? '（未打开）' : new Date(pack.lastOpenedAt).toISOString()}`,
   ]
-  for (const cli of pack.cli) {
-    lines.push(`CLI ${cli.id}：${cli.package}@${cli.version} 状态 ${cli.status}${cli.status === 'installed' ? `（入口 ${cli.record?.resolved?.entry ?? '-'}）` : ''}`)
-  }
-  for (const plan of result.installPlans) {
-    lines.push('', renderInstallCard(plan))
-  }
-  lines.push('', `时间：创建 ${pack.lastOpenedAt === null ? '（未打开）' : new Date(pack.lastOpenedAt).toISOString()}`)
   return lines.join('\n')
 }
 
@@ -102,16 +90,9 @@ const renderPlan = (result: PackWriteResult): string => {
     const text = plan !== null && typeof plan === 'object' && 'text' in plan && typeof plan.text === 'string' ? plan.text : ''
     return plan === undefined ? head : `${head}\n\n${text}`
   }
-  if (result.dryRun === true) {
-    return [
-      result.plan.text,
-      ...result.plan.cliPlans.filter(plan => plan.ok === true).map(plan => renderInstallCard(plan)),
-    ].join('\n\n')
-  }
+  if (result.dryRun === true) return [result.plan.text, ...result.plan.cliPlans.filter(plan => plan.ok === true).map(plan => renderInstallCard(plan))].join('\n\n')
   return [
-    `能力包已写入：${result.id}（预设 ${result.presetId}，注册方式 ${result.mode}）`,
-    `文件：${result.files.join('、')}`,
-    result.healthLine ?? '',
+    `能力包已写入：${result.id}（预设 ${result.presetId}，注册方式 ${result.mode}）`, `文件：${result.files.join('、')}`, result.healthLine ?? '',
     ...(result.warning === undefined ? [] : [`⚠ ${result.warning}`, result.staticYaml ?? '']),
     '下一步：capability_pack({ action: "describe", id }) 看健康/安装卡；用「open」开包会话。',
   ].filter(Boolean).join('\n')
@@ -128,27 +109,14 @@ function renderInstall(result: PackInstallResult): string {
     return `已安装且版本一致，直接复用：${record.package}@${record.version}\n入口：${record.resolved?.entry ?? '-'}\n${result.healthLine ?? ''}`
   }
   return [
-    `安装完成：${record.package}@${record.version}`,
-    `入口（realpath）：${record.resolved?.entry ?? '-'}`,
-    `解释器：${record.resolved?.node ?? '-'}`,
-    `耗时：${Math.round(((record.finishedAt ?? 0) - (record.startedAt ?? 0)) / 1000)} 秒`,
-    result.healthLine ?? '',
+    `安装完成：${record.package}@${record.version}`, `入口（realpath）：${record.resolved?.entry ?? '-'}`, `解释器：${record.resolved?.node ?? '-'}`,
+    `耗时：${Math.round(((record.finishedAt ?? 0) - (record.startedAt ?? 0)) / 1000)} 秒`, result.healthLine ?? '',
     '下一步：面板「环境变量」段设置 WECHAT_APP_ID / WECHAT_APP_SECRET（需彻底重启 DSH），再用包会话建草稿。',
   ].filter(Boolean).join('\n')
 }
 
 /** 工具参数（工具宿主传进来的原始 JSON）。 */
-export interface PackToolArgs {
-  action?: unknown
-  id?: unknown
-  cliId?: unknown
-  draft?: unknown
-  dryRun?: unknown
-  confirm?: unknown
-  planHash?: unknown
-  clientRequestId?: unknown
-  cwd?: unknown
-}
+export interface PackToolArgs { action?: unknown; id?: unknown; cliId?: unknown; draft?: unknown; dryRun?: unknown; confirm?: unknown; planHash?: unknown; clientRequestId?: unknown; cwd?: unknown }
 
 /** 工具依赖（tools.ts 的 wrap 与 schema 生成器；保持窄口便于测试注入）。 */
 export interface PackToolOptions {
@@ -180,26 +148,29 @@ export function createCapabilityPackTool({ packs, wrap, schema }: PackToolOption
     clientRequestId: str('请求级幂等键：同 id 同内容只执行一次（重试/重复点击不会重复写盘）'),
     cwd: str('open 动作的工作目录（缺省取主会话目录）'),
   })
-  return wrap('capability_pack', '能力包工厂：list/describe/create/update/delete/open/install/uninstall/health/export-static。'
-    + '写动作先 dry-run（不带 confirm）看计划，再带 confirm:true + clientRequestId 执行；安装 CLI 需先看确认卡（体积/耗时/影响面）再带 planHash。'
-    + '内置包只读；能力包会话是普通根会话，不写台账、不进队列。', parameters, async (args: PackToolArgs = {}) => {
+  return wrap('capability_pack', '能力包工厂：list/describe/create/update/delete/open/install/uninstall/health/export-static。' + '写动作先 dry-run（不带 confirm）看计划，再带 confirm:true + clientRequestId 执行；安装 CLI 需先看确认卡（体积/耗时/影响面）再带 planHash。' + '内置包只读；能力包会话是普通根会话，不写台账、不进队列。', parameters, async (args: PackToolArgs = {}) => {
     if (packs === undefined) return '能力包未装配（插件启动时未创建 pack service）：检查插件日志里的 pack.disabled / pack.platform-unsupported 记录。'
     const action = typeof args.action === 'string' ? args.action : 'list'
     if (!CAPABILITY_PACK_ACTIONS.includes(action)) return `未知 action：${JSON.stringify(args.action)}；可用：${CAPABILITY_PACK_ACTIONS.join(' / ')}`
     const id = typeof args.id === 'string' ? args.id.trim() : ''
     if (action !== 'list' && action !== 'create' && id === '') return '缺 id：除 list/create 外的动作都要传能力包 id。'
+    const clientRequestId = typeof args.clientRequestId === 'string' ? args.clientRequestId : undefined
+    const cliIdOf = (): string | undefined => {
+      const found = packs.findEntry(id)
+      const manifest = found !== undefined && found.broken !== true ? found.manifest : undefined
+      return typeof args.cliId === 'string' && args.cliId !== '' ? args.cliId : manifest?.cli?.[0]?.id
+    }
     if (action === 'list') return renderList(await packs.list())
     if (action === 'describe') return renderDescribe(await packs.describe(id))
-    if (action === 'create') {
-      if (args.draft === undefined) return 'create 需要 draft（见工具参数说明）；先不传 confirm 看 dry-run 计划。'
-      return renderPlan(await packs.create(args.draft, { dryRun: args.dryRun === true, confirm: args.confirm === true, clientRequestId: typeof args.clientRequestId === 'string' ? args.clientRequestId : undefined }))
-    }
-    if (action === 'update') {
-      if (args.draft === undefined) return 'update 需要 draft（会整体替换技能/声明；先 dry-run 看计划）。'
-      return renderPlan(await packs.update(id, args.draft, { dryRun: args.dryRun === true, confirm: args.confirm === true, clientRequestId: typeof args.clientRequestId === 'string' ? args.clientRequestId : undefined }))
+    if (action === 'create' || action === 'update') {
+      if (args.draft === undefined) return action === 'create'
+        ? 'create 需要 draft（见工具参数说明）；先不传 confirm 看 dry-run 计划。'
+        : 'update 需要 draft（会整体替换技能/声明；先 dry-run 看计划）。'
+      const options = { dryRun: args.dryRun === true, confirm: args.confirm === true, clientRequestId }
+      return renderPlan(action === 'create' ? await packs.create(args.draft, options) : await packs.update(id, args.draft, options))
     }
     if (action === 'delete') {
-      const result = await packs.delete(id, { confirm: args.confirm === true, clientRequestId: typeof args.clientRequestId === 'string' ? args.clientRequestId : undefined })
+      const result = await packs.delete(id, { confirm: args.confirm === true, clientRequestId })
       if (result.ok !== true) return `删除未执行（${result.code}）：${result.error}`
       return result.deferred === true
         ? `已删除能力包 ${id}：预设与 registry 已撤销；包会话仍在运行，目录将在下次启动 DSH 时移入 .trash（不硬删，避免运行中会话丢技能）。`
@@ -211,17 +182,12 @@ export function createCapabilityPackTool({ packs, wrap, schema }: PackToolOption
       return `已用能力包「${id}」开新会话：${result.sessionId}（预设 ${result.presetId}，cwd ${result.cwd}）。这是普通根会话，不写台账。`
     }
     if (action === 'install') {
-      const found = packs.findEntry(id)
-      const manifest = found !== undefined && found.broken !== true ? found.manifest : undefined
-      const cliId = typeof args.cliId === 'string' && args.cliId !== '' ? args.cliId : manifest?.cli?.[0]?.id
+      const cliId = cliIdOf()
       if (cliId === undefined) return `包 ${id} 没有声明 CLI，不需要安装。`
       return renderInstall(await packs.install(id, cliId, { confirm: args.confirm === true, expectedPlanHash: typeof args.planHash === 'string' ? args.planHash : undefined }))
     }
     if (action === 'uninstall') {
-      const found = packs.findEntry(id)
-      const manifest = found !== undefined && found.broken !== true ? found.manifest : undefined
-      const cliId = typeof args.cliId === 'string' && args.cliId !== '' ? args.cliId : manifest?.cli?.[0]?.id
-      const result = await packs.uninstall(id, cliId)
+      const result = await packs.uninstall(id, cliIdOf())
       if (result.ok !== true) return `卸载未完成（${result.code}）：${result.error}`
       return `已卸载 ${id} 的 CLI（删除 tools/${id}；包与技能保留）。${result.healthLine ?? ''}`
     }
@@ -230,7 +196,6 @@ export function createCapabilityPackTool({ packs, wrap, schema }: PackToolOption
       if (result.ok !== true) return `健康检查失败（${result.code}）：${result.error}`
       return [`能力包 ${id}：${result.healthLine}`, ...result.health.checks.map(check => `- ${check.id}（${check.kind}${check.soft ? '，soft' : ''}）：${check.ok ? '通过' : `未通过${check.missing ? `（缺 ${check.missing.join('、')}）` : ''}${check.status ? `（${check.status}）` : ''}`}`)].join('\n')
     }
-    // export-static
     const result = await packs.exportStatic(id)
     if (result.ok !== true) return `导出失败（${result.code}）：${result.error}`
     return [`静态兜底（预设 ${result.presetId}）：`, result.yaml, '', result.hint].join('\n')

@@ -10,17 +10,10 @@
 const SKILL_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 /** 解析产物：注册器与能力包清单共用的技能形状。 */
-export interface ParsedSkillMarkdown {
-  name: string
-  description: string
-  whenToUse?: string
-  content: string
-}
+export interface ParsedSkillMarkdown { name: string; description: string; whenToUse?: string; content: string }
 
 /** 解析选项：`file` 只用于报错信息里的文件名。 */
-export interface ParseSkillMarkdownOptions {
-  file?: string
-}
+export interface ParseSkillMarkdownOptions { file?: string }
 
 /**
  * 解析一份 SKILL.md：取 YAML frontmatter 的 name / description / whenToUse，正文作为技能内容。

@@ -7,10 +7,7 @@
 // clientRequestId 落台账（当前 messages 表没有该列，A2 不扩表）。
 
 /** 一次去重调用的结果：`duplicate=true` 表示命中了缓存或在途请求。 */
-export interface DedupeOutcome {
-  result: unknown
-  duplicate: boolean
-}
+export interface DedupeOutcome { result: unknown; duplicate: boolean }
 
 export interface RequestDedupe {
   run: (taskId: unknown, requestId: unknown, execute: () => unknown) => Promise<DedupeOutcome>
@@ -18,16 +15,12 @@ export interface RequestDedupe {
   inflightSize: () => number
 }
 
-const isOkResult = (value: unknown): boolean => {
-  if (value === null || typeof value !== 'object') return false
-  return (value as { ok?: unknown }).ok === true
-}
+const isOkResult = (value: unknown): boolean => value !== null && typeof value === 'object' && (value as { ok?: unknown }).ok === true
 
 export function createRequestDedupe({ max = 200 }: { max?: number } = {}): RequestDedupe {
   const done = new Map<string, unknown>()
   const inflight = new Map<string, Promise<unknown>>()
-  const keyOf = (taskId: unknown, requestId: unknown): string =>
-    `${String(taskId ?? '')}\u0000${String(requestId ?? '')}`
+  const keyOf = (taskId: unknown, requestId: unknown): string => `${String(taskId ?? '')}\u0000${String(requestId ?? '')}`
 
   const remember = (key: string, result: unknown): void => {
     // 覆盖也算一次写入：先删再插，保持 Map 插入序近似 LRU。

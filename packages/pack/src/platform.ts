@@ -8,25 +8,15 @@
 // 但安装器/环境变量执行仍然只在 Windows 生效（那条是执行面约束，不随本开关放开）。
 
 /** 能力包可用性判定结果。 */
-export type PackUsableResult =
-  | { ok: true }
-  | { ok: false; code: string; message: string }
+export type PackUsableResult = { ok: true } | { ok: false; code: string; message: string }
 
 /**
  * 是否 Desktop 宿主（或 Electron-as-node / asar 内运行）。
  * @param options.profileName - `profileContext?.name`（宿主 launcher 提供）
  * @param options.versions - `process.versions`
  */
-export function isDesktopHost({
-  env = process.env,
-  argv = process.argv,
-  profileName,
-  versions = process.versions,
-}: {
-  env?: Record<string, string | undefined>
-  argv?: string[]
-  profileName?: string
-  versions?: Record<string, string | undefined>
+export function isDesktopHost({ env = process.env, argv = process.argv, profileName, versions = process.versions }: {
+  env?: Record<string, string | undefined>; argv?: string[]; profileName?: string; versions?: Record<string, string | undefined>
 } = {}): boolean {
   if (env?.ELECTRON_RUN_AS_NODE === '1') return true
   if (versions !== undefined && versions !== null && typeof versions.electron === 'string' && versions.electron !== '') return true
@@ -46,11 +36,7 @@ export function capabilityPacksUsable(
   if (config.capabilityPacks === false) return { ok: false, code: 'CAPABILITY_PACKS_DISABLED', message: '能力包已在配置里停用（capabilityPacks=false）。' }
   const desktop = hostInfo.desktop === true || config.capabilityPacksAllowOnWeb === true
   if (!desktop) {
-    return {
-      ok: false,
-      code: 'PLATFORM_UNSUPPORTED',
-      message: '能力包只支持 Desktop（Electron 宿主）。Web 下不注册预设、不写文件；确需启用可设 capabilityPacksAllowOnWeb=true。',
-    }
+    return { ok: false, code: 'PLATFORM_UNSUPPORTED', message: '能力包只支持 Desktop（Electron 宿主）。Web 下不注册预设、不写文件；确需启用可设 capabilityPacksAllowOnWeb=true。' }
   }
   return { ok: true }
 }

@@ -35,28 +35,16 @@ const CMD_META_CHARS = /([()[\]%!^"`<>&|;, *?])/g
 export type EnvLike = Record<string, string | undefined>
 
 /** `resolveWindowsCommand` 的返回形状。 */
-export interface ResolvedCommand {
-  found: boolean
-  command: string | null
-  searched: string[]
-}
+export interface ResolvedCommand { found: boolean; command: string | null; searched: string[] }
 
 /** 一条 check 的 spawn 计划。 */
 export interface SpawnPlan {
-  kind: 'spawn' | 'missing' | 'unsafe'
-  command: string
-  args: string[]
-  options: { windowsVerbatimArguments?: boolean }
-  searched?: string[]
-  unsafeIndex?: number
+  kind: 'spawn' | 'missing' | 'unsafe'; command: string; args: string[]; options: { windowsVerbatimArguments?: boolean }
+  searched?: string[]; unsafeIndex?: number
 }
 
 /** 可注入的跨平台参数（默认取宿主真实值）。 */
-export interface SpawnPlanOptions {
-  platform?: string
-  env?: EnvLike
-  isFile?: (path: string) => boolean
-}
+export interface SpawnPlanOptions { platform?: string; env?: EnvLike; isFile?: (path: string) => boolean }
 
 const envValue = (env: EnvLike | undefined, ...names: string[]): string => {
   const source = env ?? {}
@@ -67,13 +55,7 @@ const envValue = (env: EnvLike | undefined, ...names: string[]): string => {
   return ''
 }
 
-const defaultIsFile = (target: string): boolean => {
-  try {
-    return statSync(target).isFile() === true
-  } catch {
-    return false
-  }
-}
+const defaultIsFile = (target: string): boolean => { try { return statSync(target).isFile() === true } catch { return false } }
 
 /**
  * 按 PATHEXT 取「可执行扩展名」顺序：先照 PATHEXT 的原顺序，只留我们能跑的四种，
@@ -84,13 +66,10 @@ export function pathExtList(env: EnvLike = process.env): string[] {
   const ordered: string[] = []
   for (const part of raw.split(PATH_DELIMITER)) {
     const ext = part.trim().toUpperCase()
-    if (ext === '' || ext.startsWith('.') !== true) continue
-    if (RUNNABLE_EXTENSIONS.includes(ext) !== true) continue
-    if (ordered.includes(ext) !== true) ordered.push(ext)
+    if (ext === '' || !ext.startsWith('.') || !RUNNABLE_EXTENSIONS.includes(ext) || ordered.includes(ext)) continue
+    ordered.push(ext)
   }
-  for (const ext of RUNNABLE_EXTENSIONS) {
-    if (ordered.includes(ext) !== true) ordered.push(ext)
-  }
+  for (const ext of RUNNABLE_EXTENSIONS) if (!ordered.includes(ext)) ordered.push(ext)
   return ordered
 }
 
@@ -110,11 +89,9 @@ export function resolveWindowsCommand(command: unknown, { env = process.env, isF
   const name = String(command ?? '')
   const searched: string[] = []
   if (name === '') return { found: false, command: null, searched }
-  const dirs = envValue(env, 'PATH', 'Path', 'path')
-    .split(PATH_DELIMITER)
-    // PATH 项偶尔带引号（`"C:\Program Files\…"`），去掉后再拼。
-    .map(dir => dir.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1'))
-    .filter(dir => dir !== '')
+  // PATH 项偶尔带引号（`"C:\Program Files\…"`），去掉后再拼。
+  const dirs = envValue(env, 'PATH', 'Path', 'path').split(PATH_DELIMITER)
+    .map(dir => dir.trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1')).filter(dir => dir !== '')
   const extensions = pathExtList(env)
   for (const dir of dirs) {
     // 相对 PATH 项（Windows 上极罕见）会按宿主进程 cwd 解析，和目标任务的 cwd 不是一回事：不认。
@@ -162,14 +139,8 @@ export function unsafeCmdIndex(argv: unknown): number {
 export function comspecPlan(command: unknown, args: unknown = [], env: EnvLike = process.env): { command: string, args: string[], options: { windowsVerbatimArguments: true } } {
   const list: unknown[] = Array.isArray(args) ? args : []
   const line = [command, ...list].map(escapeCmdArgument).join(' ')
-  const comspec = envValue(env, 'ComSpec', 'COMSPEC', 'comspec') === ''
-    ? 'cmd.exe'
-    : envValue(env, 'ComSpec', 'COMSPEC', 'comspec')
-  return {
-    command: comspec,
-    args: ['/d', '/s', '/c', `"${line}"`],
-    options: { windowsVerbatimArguments: true },
-  }
+  const configured = envValue(env, 'ComSpec', 'COMSPEC', 'comspec')
+  return { command: configured === '' ? 'cmd.exe' : configured, args: ['/d', '/s', '/c', `"${line}"`], options: { windowsVerbatimArguments: true } }
 }
 
 /**
@@ -192,19 +163,13 @@ export function planCheckSpawn(argv: unknown, { platform = process.platform, env
   let target = command
   if (win32.extname(command) === '' && looksLikePath(command) !== true) {
     const resolved = resolveWindowsCommand(command, { env, isFile })
-    if (resolved.found !== true || resolved.command === null) {
-      return { kind: 'missing', command, args, options: {}, searched: resolved.searched }
-    }
+    if (resolved.found !== true || resolved.command === null) return { kind: 'missing', command, args, options: {}, searched: resolved.searched }
     target = resolved.command
   }
   // 带路径 / 带扩展名的命令不再二次解析；只有批处理需要 ComSpec。
-  if (BATCH_EXTENSIONS.includes(win32.extname(target).toLowerCase()) !== true) {
-    return { kind: 'spawn', command: target, args, options: {} }
-  }
+  if (!BATCH_EXTENSIONS.includes(win32.extname(target).toLowerCase())) return { kind: 'spawn', command: target, args, options: {} }
   const unsafeIndex = unsafeCmdIndex([target, ...args])
-  if (unsafeIndex !== -1) {
-    return { kind: 'unsafe', command: target, args, options: {}, unsafeIndex }
-  }
+  if (unsafeIndex !== -1) return { kind: 'unsafe', command: target, args, options: {}, unsafeIndex }
   return { kind: 'spawn', ...comspecPlan(target, args, env) }
 }
 
@@ -212,6 +177,5 @@ export function planCheckSpawn(argv: unknown, { platform = process.platform, env
 export function searchedText(searched: unknown, limit = 8): string {
   const list = (Array.isArray(searched) ? searched : []).filter((item): item is string => typeof item === 'string' && item !== '')
   if (list.length === 0) return ''
-  if (list.length <= limit) return list.join('、')
-  return `${list.slice(0, limit).join('、')} …（共 ${list.length} 个）`
+  return list.length <= limit ? list.join('、') : `${list.slice(0, limit).join('、')} …（共 ${list.length} 个）`
 }

@@ -810,6 +810,46 @@
         }
       ],
       "reason": "PROMPT_LAYERS 的 L1 owns 登记随元数据表删除；并行策略「属 L1、brief/task_detail 不复述」的行为断言保留。"
+    },
+    {
+      "removed": {
+        "file": "test/pack/pack-wenyan.test.ts",
+        "line": 79,
+        "count": 7,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "publish 结果解析（parseMediaId / parsePublishResult）随重写删除：生产只用到 render 冒烟，publish 路径无消费者。"
+    },
+    {
+      "removed": {
+        "file": "test/pack/pack-wenyan.test.ts",
+        "line": 136,
+        "count": 6,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "publishDraft 随重写删除（无生产调用点）；render 的「失败不猜成功」语义仍由 renderToFile 用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/pack/pack-wenyan.test.ts",
+        "line": 153,
+        "count": 11,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "草稿记账（read/writeDraftRecord、duplicateDraftPrompt）随重写删除：能力包会话不再由插件落盘草稿记录，凭据不落盘边界仍由 manifest/env 用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/pack/pack-wenyan.test.ts",
+        "line": 169,
+        "count": 5,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "versionCheck 随重写删除（无生产调用点）；resolveInvocation 的未安装分支仍由同文件「调用解析」用例覆盖。"
     }
   ]
 }

@@ -312,13 +312,13 @@
     "sites": [
       {
         "file": "packages/kernel/src/coordinator-set.ts",
-        "line": 98,
+        "line": 73,
         "classification": "validated",
         "reason": "normalizeCoordinatorIds 归一化并过滤非法项"
       },
       {
         "file": "packages/kernel/src/role-facts.ts",
-        "line": 71,
+        "line": 60,
         "classification": "validated",
         "reason": "parseRoles 对解析结果做角色表校验"
       },
@@ -330,31 +330,31 @@
       },
       {
         "file": "packages/pack/src/install.ts",
-        "line": 420,
+        "line": 259,
         "classification": "checked-cast",
         "reason": "只读取 version/bin，并立即校验锁定版本"
       },
       {
         "file": "packages/pack/src/preset-registry.ts",
-        "line": 54,
+        "line": 38,
         "classification": "validated",
         "reason": "读取后走 pack manifest 校验"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 218,
+        "line": 167,
         "classification": "validated",
         "reason": "normalizeRegistry 对 registry 做归一化"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 288,
+        "line": 235,
         "classification": "validated",
         "reason": "读取后走 manifest/registry 校验"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 482,
+        "line": 405,
         "classification": "checked-cast",
         "reason": "StateRead.value 保持 unknown，由调用方收窄"
       },

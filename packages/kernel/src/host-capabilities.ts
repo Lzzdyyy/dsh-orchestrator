@@ -16,97 +16,45 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { isObject, parseJsonValue } from './util.ts'
+import { isObject, parseJsonValue, recordOf } from './util.ts'
 
 /** 宿主版本解析结果（只做比较用的最小解析）。 */
-export interface ParsedVersion {
-  major: number
-  minor: number
-  patch: number
-  prerelease: string[]
-}
+export interface ParsedVersion { major: number; minor: number; patch: number; prerelease: string[] }
 
 /** 版本相对基线的位置：inside（基线内）/ below / above / unknown（探测不到或不可解析）。 */
 export type VersionStatus = 'unknown' | 'below' | 'above' | 'inside'
 
 /** 宿主版本探测回执。 */
-export interface HostVersionInfo {
-  version: string | undefined
-  source: string
-  status: VersionStatus
-  baseline: string
-}
+export interface HostVersionInfo { version: string | undefined; source: string; status: VersionStatus; baseline: string }
 
 /** `readHostVersion` 的探测结果（来源仅用于诊断）。 */
-export interface HostVersionProbe {
-  version: string | undefined
-  source: string
-}
+export interface HostVersionProbe { version: string | undefined; source: string }
 
 /** 一条宿主耦合点的诊断行。 */
-export interface HostCouplingReport {
-  id: string
-  label: string
-  available: boolean
-}
+export interface HostCouplingReport { id: string; label: string; available: boolean }
 
 /** `host.report()` 的整体诊断。 */
-export interface HostCapabilitiesReport {
-  version: HostVersionInfo
-  couplings: HostCouplingReport[]
-  available: number
-  total: number
-  missing: string[]
-}
+export interface HostCapabilitiesReport { version: HostVersionInfo; couplings: HostCouplingReport[]; available: number; total: number; missing: string[] }
 
 /** 宿主能力视图（惰性取值；所有服务按 unknown 返回，消费方按需收窄）。 */
 export interface HostCapabilities {
-  service: (name: string) => unknown
-  warnOnce: (key: string, message: string) => boolean
-  agents: () => unknown
-  subagents: () => unknown
-  sessionController: () => unknown
-  sessions: () => unknown
-  agentPresets: () => unknown
-  settings: () => unknown
-  workspaceRegistry: () => unknown
-  tokenMeter: () => unknown
-  sessionQuery: () => unknown
-  connection: () => unknown
-  sandboxPolicy: () => unknown
-  planMode: () => unknown
-  goals: () => unknown
-  agentTeams: () => unknown
-  schedule: () => unknown
-  sessionPersistence: () => unknown
-  workspaceChanges: () => unknown
-  slots: () => string[]
-  stateDir: () => string
-  logDir: () => string
-  version: () => HostVersionInfo
-  report: () => HostCapabilitiesReport
+  service: (name: string) => unknown; warnOnce: (key: string, message: string) => boolean
+  agents: () => unknown; subagents: () => unknown; sessionController: () => unknown; sessions: () => unknown
+  agentPresets: () => unknown; settings: () => unknown; workspaceRegistry: () => unknown; tokenMeter: () => unknown
+  sessionQuery: () => unknown; connection: () => unknown; sandboxPolicy: () => unknown; planMode: () => unknown
+  goals: () => unknown; agentTeams: () => unknown; schedule: () => unknown; sessionPersistence: () => unknown
+  workspaceChanges: () => unknown; slots: () => string[]; stateDir: () => string; logDir: () => string
+  version: () => HostVersionInfo; report: () => HostCapabilitiesReport
 }
 
 /** 插件根上下文的只读面（cordis；缺 get 按「不可用」处理）。 */
-export interface HostCapabilitiesContext {
-  get?: (name: string) => unknown
-}
+export interface HostCapabilitiesContext { get?: (name: string) => unknown }
 
 /** `createHostCapabilities` 的可注入依赖（测试用 env/argv/home/readText）。 */
-export interface HostCapabilitiesOptions {
-  onWarn?: (message: string) => void
-  env?: NodeJS.ProcessEnv
-  argv?: unknown[]
-  home?: string
-  readText?: (path: string) => string
-}
+export interface HostCapabilitiesOptions { onWarn?: (message: string) => void; env?: NodeJS.ProcessEnv; argv?: unknown[]; home?: string; readText?: (path: string) => string }
 
 /** 一条耦合点的探测定义。 */
-interface CouplingProbe {
-  id: string
-  label: string
-  probe: (host: HostCapabilities) => boolean
-}
+interface CouplingProbe { id: string; label: string; probe: (host: HostCapabilities) => boolean }
 
 /**
  * 声明的宿主兼容基线（含预发布）：README 首屏定位行与 docs/compat.md 同口径。
@@ -128,12 +76,7 @@ export const HOST_BASELINE = Object.freeze({
 })
 
 /** 客户端注册过的宿主槽位（client/src/client.js:226/247/252/267）。缺槽位时面板入口隐藏。 */
-export const PANEL_SLOTS = Object.freeze([
-  'main',
-  'sidebar.panellist',
-  'conversation.header.leading',
-  'conversation.chat.turnTail',
-])
+export const PANEL_SLOTS = Object.freeze(['main', 'sidebar.panellist', 'conversation.header.leading', 'conversation.chat.turnTail'])
 
 const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
 
@@ -142,12 +85,7 @@ export function parseVersion(value: unknown): ParsedVersion | undefined {
   if (typeof value !== 'string') return undefined
   const match = SEMVER.exec(value.trim())
   if (match === null) return undefined
-  return {
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4] === undefined ? [] : match[4].split('.'),
-  }
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), prerelease: match[4] === undefined ? [] : match[4].split('.') }
 }
 
 /** semver 优先级比较（0.2.2-rc.3 < 0.2.2-rc.5 < 0.2.2 < 0.3.0）；任一不可解析返回 undefined。 */
@@ -155,9 +93,7 @@ export function compareVersions(left: unknown, right: unknown): number | undefin
   const a = parseVersion(left)
   const b = parseVersion(right)
   if (a === undefined || b === undefined) return undefined
-  for (const key of ['major', 'minor', 'patch'] as const) {
-    if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
-  }
+  for (const key of ['major', 'minor', 'patch'] as const) if (a[key] !== b[key]) return a[key] < b[key] ? -1 : 1
   if (a.prerelease.length === 0 || b.prerelease.length === 0) {
     if (a.prerelease.length === b.prerelease.length) return 0
     // 有预发布的一侧更小（0.2.2-rc.5 < 0.2.2）。
@@ -182,10 +118,7 @@ export function compareVersions(left: unknown, right: unknown): number | undefin
 }
 
 /** 版本相对基线的位置。 */
-export function versionStatus(
-  version: unknown,
-  baseline: { min: string; upperExclusive: string } = HOST_BASELINE,
-): VersionStatus {
+export function versionStatus(version: unknown, baseline: { min: string; upperExclusive: string } = HOST_BASELINE): VersionStatus {
   if (parseVersion(version) === undefined) return 'unknown'
   const low = compareVersions(version, baseline.min)
   if (low !== undefined && low < 0) return 'below'
@@ -214,7 +147,6 @@ export function manifestFromArgv(argv: unknown = process.argv): string | undefin
   const inner = entry.slice(cut + '.asar'.length).split(/[\\/]/).filter(part => part !== '')[0] ?? 'dsh'
   return join(asarPath, inner, 'package.json')
 }
-
 /** 宿主安装清单的 version 字段：坏 JSON / 非对象 / 非字符串 version 一律 undefined。 */
 const parseManifestVersion = (text: string): string | undefined => {
   const parsed = parseJsonValue(text)
@@ -225,11 +157,7 @@ const parseManifestVersion = (text: string): string | undefined => {
  * 探测宿主版本：显式环境变量优先，其次宿主安装清单；都拿不到就是 unknown（不 warn、不猜）。
  * 探测全程 try/catch：读不到、坏 JSON、异形清单都只降级为 unknown。
  */
-export function readHostVersion({
-  env = process.env,
-  argv = process.argv,
-  readText = (path: string): string => readFileSync(path, 'utf8'),
-}: { env?: NodeJS.ProcessEnv; argv?: unknown[]; readText?: (path: string) => string } = {}): HostVersionProbe {
+export function readHostVersion({ env = process.env, argv = process.argv, readText = (path: string): string => readFileSync(path, 'utf8') }: { env?: NodeJS.ProcessEnv; argv?: unknown[]; readText?: (path: string) => string } = {}): HostVersionProbe {
   for (const key of ['DSH_HOST_VERSION', 'DSH_VERSION']) {
     const value = env?.[key]
     if (typeof value === 'string' && parseVersion(value) !== undefined) return { version: value.trim(), source: `env:${key}` }
@@ -244,6 +172,7 @@ export function readHostVersion({
 }
 
 // 10 类宿主耦合点：id 稳定（日志/面板/文档共用），label 给人看，probe 只查存在性、不执行业务。
+const hasMethod = (value: unknown, name: string): boolean => typeof recordOf(value)?.[name] === 'function'
 const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
   { id: 'team-api', label: '团队 / 子代理 API（agents · subagents）', probe: host => host.agents() !== undefined && host.subagents() !== undefined },
   { id: 'session-create', label: '会话创建（sessionController · agentPresets）', probe: host => host.sessionController() !== undefined || host.agentPresets() !== undefined },
@@ -257,13 +186,10 @@ const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
   // P2-4（D6）：官方 Team 任务板。只读探测 isEnabled/listTasks 两个方法——
   // 缺服务/形状变了就整段降级（面板隐藏该分区），不模拟、也不新增派发路径。
   {
-    id: 'team-board',
-    label: '官方 Team 任务板（agentTeams.isEnabled / listTasks）',
+    id: 'team-board', label: '官方 Team 任务板（agentTeams.isEnabled / listTasks）',
     probe: host => {
       const teams = host.agentTeams()
-      return teams !== undefined && teams !== null
-        && typeof (teams as { isEnabled?: unknown }).isEnabled === 'function'
-        && typeof (teams as { listTasks?: unknown }).listTasks === 'function'
+      return teams !== null && teams !== undefined && hasMethod(teams, 'isEnabled') && hasMethod(teams, 'listTasks')
     },
   },
 ])
@@ -273,16 +199,7 @@ const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
  * @param ctx - 插件根上下文（cordis）；缺 get / 服务未就绪都按「不可用」处理。
  * @param options.onWarn - warn 回调（每个 key 每进程一次）；env/argv/home/readText 供测试注入。
  */
-export function createHostCapabilities(
-  ctx: HostCapabilitiesContext | null | undefined,
-  {
-    onWarn = () => {},
-    env = process.env,
-    argv = process.argv,
-    home = homedir(),
-    readText,
-  }: HostCapabilitiesOptions = {},
-): HostCapabilities {
+export function createHostCapabilities(ctx: HostCapabilitiesContext | null | undefined, { onWarn = () => {}, env = process.env, argv = process.argv, home = homedir(), readText }: HostCapabilitiesOptions = {}): HostCapabilities {
   const warned = new Set<string>()
   const cache = new Map<string, unknown>()
   const once = <T>(key: string, factory: () => T): T => {
@@ -297,11 +214,7 @@ export function createHostCapabilities(
   }
   // 唯一的 ctx.get 门：宿主可能在加载中/卸载中抛错，一律当作「当前不可用」。
   const service = (name: string): unknown => {
-    try {
-      return ctx?.get?.(name)
-    } catch {
-      return undefined
-    }
+    try { return ctx?.get?.(name) } catch { return undefined }
   }
   // 取服务只有一条路：`service()`（= 带 try/catch 的 `ctx.get`），**不读 `ctx.<服务名>` 属性**。
   // cordis 的 get trap 对没写进 index.js `inject` 的服务属性直接抛
@@ -312,29 +225,14 @@ export function createHostCapabilities(
   const host: HostCapabilities = {
     service,
     warnOnce,
-    agents: () => service('agents'),
-    subagents: () => service('subagents'),
-    sessionController: () => service('sessionController'),
-    sessions: () => service('sessions'),
-    agentPresets: () => service('agentPresets'),
-    settings: () => service('settings'),
-    workspaceRegistry: () => service('workspaceRegistry'),
-    tokenMeter: () => service('tokenMeter'),
-    sessionQuery: () => service('sessionQuery'),
-    connection: () => service('connection'),
-    sandboxPolicy: () => service('sandboxPolicy'),
-    planMode: () => service('planMode'),
-    goals: () => service('goals'),
-    // P2-4（D6）：官方 Team 任务板（rc.5 的 @deepseek-ai/dsh-agent-team 注册为 agentTeams）。
-    // **只走 `service()`**：`agentTeams` 不在 index.js 的 inject 里，cordis 的 get trap 对未 inject 的
-    // 服务**属性**读取必抛 `cannot get property "agentTeams" without inject`（真机探针证过：
-    // `ctx.get('settings')` 有对象、`ctx.settings` 同样抛）。以前写成 `ctx?.agentTeams ?? service(...)`，
-    // 于是 `??` 右边永远走不到、每次 snapshot 都拿一条 cordis 内部报错，官方板在任何宿主都不渲染。
-    // `service()` 自带 try/catch：服务不存在与 ctx.get 抛错都按「当前不可用」返回 undefined；
-    // 消费方（src/team-board.js）据此给友好降级（没装 Agent Teams / Team 未开启）。
-    agentTeams: () => service('agentTeams'),
-    schedule: () => service('schedule'),
-    sessionPersistence: () => service('sessionPersistence'),
+    agents: () => service('agents'), subagents: () => service('subagents'),
+    sessionController: () => service('sessionController'), sessions: () => service('sessions'),
+    agentPresets: () => service('agentPresets'), settings: () => service('settings'),
+    workspaceRegistry: () => service('workspaceRegistry'), tokenMeter: () => service('tokenMeter'),
+    sessionQuery: () => service('sessionQuery'), connection: () => service('connection'),
+    sandboxPolicy: () => service('sandboxPolicy'), planMode: () => service('planMode'),
+    goals: () => service('goals'), agentTeams: () => service('agentTeams'),
+    schedule: () => service('schedule'), sessionPersistence: () => service('sessionPersistence'),
     workspaceChanges: () => service('workspaceChanges'),
     slots: () => [...PANEL_SLOTS],
     stateDir: () => once('stateDir', () => stateDirFrom({ env, home })),
@@ -347,18 +245,10 @@ export function createHostCapabilities(
     report: () => {
       const couplings = COUPLINGS.map(({ id, label, probe }) => {
         let available = false
-        try {
-          available = probe(host) === true
-        } catch { /* 探测本身抛错 = 不可用 */ }
+        try { available = probe(host) === true } catch { /* 探测本身抛错 = 不可用 */ }
         return { id, label, available }
       })
-      return {
-        version: host.version(),
-        couplings,
-        available: couplings.filter(row => row.available).length,
-        total: couplings.length,
-        missing: couplings.filter(row => !row.available).map(row => row.id),
-      }
+      return { version: host.version(), couplings, available: couplings.filter(row => row.available).length, total: couplings.length, missing: couplings.filter(row => !row.available).map(row => row.id) }
     },
   }
   return host

@@ -13,47 +13,22 @@ import { envPresence } from './env.ts'
 import { defaultHealth, type PackManifest } from './manifest.ts'
 
 /** 单条健康检查结果（落盘 / 面板的线格式：`missing` 与 `status` 按 kind 出现）。 */
-export interface HealthCheck {
-  id: string
-  kind: string
-  soft: boolean
-  ok: boolean
-  missing?: string[]
-  status?: string
-}
+export interface HealthCheck { id: string; kind: string; soft: boolean; ok: boolean; missing?: string[]; status?: string }
 
 /** 一次健康检查的汇总快照（`health.json` 与面板共用同一形状）。 */
-export interface PackHealth {
-  id: string
-  at: number
-  ok: boolean
-  checks: HealthCheck[]
-}
+export interface PackHealth { id: string; at: number; ok: boolean; checks: HealthCheck[] }
 
 /** 安装器只暴露 statusOf 给健康检查（避免与 install.ts 循环依赖）。 */
-export interface HealthInstaller {
-  statusOf: (manifest: PackManifest, cliId: string) => { status?: string }
+export interface HealthInstaller { statusOf: (manifest: PackManifest, cliId: string) => { status?: string } }
+
+/** `checkPackHealth` 的可注入依赖（exists/env/now 供测试覆盖）。 */
+interface CheckPackHealthOptions {
+  manifest: PackManifest; packRoot: string; id: string; installer?: HealthInstaller
+  env?: Record<string, string | undefined>; persistedEnv?: (ref: string) => boolean
+  exists?: (path: string) => boolean; now?: () => number
 }
 
-export function checkPackHealth({
-  manifest,
-  packRoot,
-  id,
-  installer,
-  env = process.env,
-  persistedEnv,
-  exists = existsSync,
-  now = Date.now,
-}: {
-  manifest: PackManifest
-  packRoot: string
-  id: string
-  installer?: HealthInstaller
-  env?: Record<string, string | undefined>
-  persistedEnv?: (ref: string) => boolean
-  exists?: (path: string) => boolean
-  now?: () => number
-}): PackHealth {
+export function checkPackHealth({ manifest, packRoot, id, installer, env = process.env, persistedEnv, exists = existsSync, now = Date.now }: CheckPackHealthOptions): PackHealth {
   const declared = Array.isArray(manifest.health) && manifest.health.length > 0 ? manifest.health : defaultHealth(manifest)
   const checks: HealthCheck[] = []
   for (const item of declared) {
@@ -74,12 +49,7 @@ export function checkPackHealth({
       checks.push({ id: item.id, kind: item.kind, soft: item.soft !== false, ok: status === 'installed', status })
     }
   }
-  return {
-    id,
-    at: now(),
-    ok: checks.every(check => check.ok === true || check.soft === true),
-    checks,
-  }
+  return { id, at: now(), ok: checks.every(check => check.ok === true || check.soft === true), checks }
 }
 
 /** 健康结果压成一行（工具/面板文案共用）。 */
