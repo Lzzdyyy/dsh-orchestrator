@@ -202,15 +202,14 @@ function reuseMemoryOnConflict(db: DatabaseSync, {
       if (layer !== MEMORY_LAYERS.fact) return []
       try { return reconcileOnWrite(db, { id: existing.id, projectKey, kind, text, state, createdAt: now }) } catch { return [] }
     }
+    /** 四个复用出口共用的行投影（只差确认时间与过期时间）。 */
+    const rowOf = (confirmedAt: number, expiresAt: number | null) => writeRowOf({ ...base, confirmedAt, expiresAt })
+    const confirmedAt = existing.last_confirmed_at ?? existing.created_at
     if (existing.status === MEMORY_STATUS_ARCHIVED) {
       db.prepare(`UPDATE memories SET status = ?, invalid_reason = NULL, superseded_by = NULL,
           expires_at = ?, truncated = ?, last_confirmed_at = ? WHERE id = ?`)
         .run(MEMORY_STATUS_ACTIVE, expiresAt, truncated ? 1 : 0, now, existing.id)
-      return {
-        outcome: 'revived',
-        ...writeRowOf({ ...base, confirmedAt: now, expiresAt }),
-        superseded: reconcile(),
-      }
+      return { outcome: 'revived', ...rowOf(now, expiresAt), superseded: reconcile() }
     }
     if (existing.status === MEMORY_STATUS_ACTIVE
       && existing.expires_at !== null && Number(existing.expires_at) <= now) {
@@ -218,24 +217,13 @@ function reuseMemoryOnConflict(db: DatabaseSync, {
       db.prepare(`UPDATE memories SET expires_at = ?, truncated = ?, last_confirmed_at = ?
           WHERE id = ? AND status = ?`)
         .run(renewedExpiresAt, truncated ? 1 : 0, now, existing.id, MEMORY_STATUS_ACTIVE)
-      return {
-        outcome: 'renewed',
-        ...writeRowOf({ ...base, confirmedAt: now, expiresAt: renewedExpiresAt }),
-        superseded: reconcile(),
-      }
+      return { outcome: 'renewed', ...rowOf(now, renewedExpiresAt), superseded: reconcile() }
     }
     if (existing.status === MEMORY_STATUS_ACTIVE) {
-      return {
-        outcome: 'duplicate',
-        ...writeRowOf({ ...base, confirmedAt: existing.last_confirmed_at ?? existing.created_at }),
-      }
+      return { outcome: 'duplicate', ...rowOf(confirmedAt, null) }
     }
     if (existing.status === MEMORY_STATUS_SUPERSEDED) {
-      return {
-        outcome: 'superseded',
-        ...writeRowOf({ ...base, confirmedAt: existing.last_confirmed_at ?? existing.created_at }),
-        supersededBy: existing.superseded_by ?? null,
-      }
+      return { outcome: 'superseded', ...rowOf(confirmedAt, null), supersededBy: existing.superseded_by ?? null }
     }
     return { outcome: 'unknown' }
   } catch {
@@ -381,6 +369,16 @@ export function normalizeProjectKeys(value: unknown): string[] | null {
   return keys
 }
 
+/** 项目过滤子句（`null` = `'all'`，不过滤）；检索与审计计数共用同一拼装。 */
+const projectFilterOf = (keys: string[] | null): { sql: string, args: string[] } =>
+  keys === null ? { sql: '', args: [] } : { sql: ` AND project_key IN (${keys.map(() => '?').join(', ')})`, args: keys }
+
+/** 已失效 / 已过期的判据（审计视图与隐藏计数共用；`?` = now）。 */
+const INVALID_SQL = " AND (status != 'active' OR (expires_at IS NOT NULL AND expires_at <= ?))"
+
+/** 检索视图：live（默认）/ all（含失效）/ invalid（只看失效）。 */
+type MemoryView = 'live' | 'all' | 'invalid'
+
 /** 检索打分中的一行（原始行 + 本轮分数）。 */
 interface MemoryScoredRow {
   row: MemoryRow
@@ -446,17 +444,14 @@ export function searchMemories(db: DatabaseSync, {
   const kindSql = kindList.length > 0 ? ` AND kind IN (${kindList.map(() => '?').join(', ')})` : ''
   const kindArgs = kindList
   // keys === null（'all'）时不加项目过滤：跨项目检索，用来回答「哪个项目记过这件事」。
-  const keySql = keys === null ? '' : ` AND project_key IN (${keys.map(() => '?').join(', ')})`
-  const keyArgs = keys ?? []
+  const { sql: keySql, args: keyArgs } = projectFilterOf(keys)
   const now = Date.now()
-  const invalidSql = " AND (status != 'active' OR (expires_at IS NOT NULL AND expires_at <= ?))"
-  const liveSql = invalidOnly === true
-    ? invalidSql
-    : (includeInvalid === true ? '' : ` AND ${MEMORY_LIVE_SQL}`)
+  const view: MemoryView = invalidOnly === true ? 'invalid' : includeInvalid === true ? 'all' : 'live'
+  const liveSql = view === 'live' ? ` AND ${MEMORY_LIVE_SQL}` : view === 'invalid' ? INVALID_SQL : ''
   const liveArgs = liveSql === '' ? [] : [now]
   // 多键合并时行数会成倍增加：取回窗口按键数放大，避免「按时间截断」把某个键的命中整个切掉。
   // 审计视图要多取一些失效行，否则「被隐藏的旧说法」永远排在窗口外。
-  const window = includeInvalid === true || invalidOnly === true ? cap * 10 : cap * 6
+  const window = view === 'live' ? cap * 6 : cap * 10
   // 关键词命中的 OR 子句；没有关键词时为空串，占位参数数组也随之为空（同一份 SQL 拼装，两条分支不再各写一份）。
   const where = terms.length === 0 ? '' : ` AND (${terms.map(() => "lower(text) LIKE ? ESCAPE '\\'").join(' OR ')})`
   const rows: MemoryRow[] = db.prepare(`SELECT * FROM memories
@@ -483,14 +478,14 @@ export function searchMemories(db: DatabaseSync, {
   // 审计视图（invalidOnly）**不参与 pickLayered 的分层配额**（v2 §4.2 的 F1 要求）：
   // 失效块是「历史证据」，decision/preference 配额会把它压到 2 条，正好丢掉要复核的旧结论。
   // 这里按 created_at DESC 的稳定顺序直接截窗口；active 结果仍走配额（行为不变）。
-  const picked = invalidOnly === true
+  const picked = view === 'invalid'
     ? [...scored]
       .sort((left, right) => right.row.created_at - left.row.created_at)
       .slice(0, cap)
       .map(item => item.row)
     : pickLayered(scored, cap).map(item => item.row)
   // 审计视图：active 排前面（失效的是「历史证据」，不该抢 active 的位置）。
-  if (includeInvalid === true) {
+  if (view === 'all') {
     picked.sort((left, right) => (memoryRowState(left, now) === MEMORY_STATUS_ACTIVE ? 0 : 1)
       - (memoryRowState(right, now) === MEMORY_STATUS_ACTIVE ? 0 : 1))
   }
@@ -530,13 +525,11 @@ export function memoryHiddenCounts(db: DatabaseSync, { projectKeys, now = Date.n
   const empty: MemoryHiddenCounts = { superseded: 0, archived: 0, expired: 0, total: 0 }
   try {
     const keys = projectKeys === undefined ? normalizeProjectKeys(GLOBAL_PROJECT) : normalizeProjectKeys(projectKeys)
-    const keySql = keys === null ? '' : ` AND project_key IN (${keys.map(() => '?').join(', ')})`
-    const keyArgs = keys ?? []
+    const { sql: keySql, args: keyArgs } = projectFilterOf(keys)
     const rows = db.prepare(`SELECT status,
         CASE WHEN expires_at IS NOT NULL AND expires_at <= ? THEN 1 ELSE 0 END AS expired,
         count(*) AS n
-      FROM memories WHERE 1 = 1${keySql}
-        AND (status != 'active' OR (expires_at IS NOT NULL AND expires_at <= ?))
+      FROM memories WHERE 1 = 1${keySql}${INVALID_SQL}
       GROUP BY status, expired`).all(now, ...keyArgs, now)
     const counts = { ...empty }
     for (const row of rows) {
