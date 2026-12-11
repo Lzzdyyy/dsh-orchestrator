@@ -146,8 +146,7 @@ export function handoffOf(task: unknown, { followups = 0 }: { followups?: number
 
 /** 台账任务行 → 契约对象（追问次数按台账现读；读库失败按 0 计，不因为统计字段炸掉渲染）。 */
 export function handoffOfTask(db: DatabaseSync, task: unknown): HandoffContract | null {
-  let followups = 0
-  try { followups = countFollowups(db, recordOf(task)?.id) } catch { followups = 0 }
+  let followups = 0; try { followups = countFollowups(db, recordOf(task)?.id) } catch { followups = 0 }
   return handoffOf(task, { followups })
 }
 
@@ -157,11 +156,8 @@ export function handoffSnapshot(task: unknown): HandoffSnapshot | null {
   if (handoff === null) return null
   const acceptance = handoff.evidence.acceptance
   return HandoffSnapshotSchema.parse({
-    contract: handoff.contract,
-    deliveredAt: handoff.deliveredAt,
-    acceptedAt: handoff.acceptedAt,
-    acceptedBy: handoff.acceptedBy,
-    acceptedByLabel: acceptedByLabel(handoff.acceptedBy),
+    contract: handoff.contract, deliveredAt: handoff.deliveredAt, acceptedAt: handoff.acceptedAt,
+    acceptedBy: handoff.acceptedBy, acceptedByLabel: acceptedByLabel(handoff.acceptedBy),
     acceptanceOk: acceptance === null || acceptance === undefined ? null : recordOf(acceptance)?.ok === true,
   })
 }
@@ -172,10 +168,8 @@ export function handoffStatusLines(handoff: HandoffContract | null | undefined):
   const confirm = handoff.acceptedBy === null || handoff.acceptedAt === null
     ? '未确认（等你或用户确认，或超时自动完成）'
     : `${acceptedByLabel(handoff.acceptedBy) ?? handoff.acceptedBy} ${isoText(handoff.acceptedAt)}`
-  return [
-    `交接：契约 v${handoff.contract}｜交付 ${isoText(handoff.deliveredAt)}｜确认 ${confirm}`,
-    `交接轮次：派发 ${handoff.rounds?.turns ?? 0} 次｜追问 ${handoff.rounds?.followups ?? 0} 次`,
-  ]
+  return [`交接：契约 v${handoff.contract}｜交付 ${isoText(handoff.deliveredAt)}｜确认 ${confirm}`,
+    `交接轮次：派发 ${handoff.rounds?.turns ?? 0} 次｜追问 ${handoff.rounds?.followups ?? 0} 次`]
 }
 
 /**
@@ -189,19 +183,12 @@ export function createHandoffLog({
   db: DatabaseSync; stateDir?: string; keepDays?: number; maxBytes?: number
   now?: () => number; onWarn?: (message: string) => void
 }): HandoffLog {
-  const logger = typeof stateDir === 'string' && stateDir !== ''
-    ? createLogger({ stateDir, subdir: HANDOFF_LOG_SUBDIR, filePrefix: HANDOFF_LOG_PREFIX, keepDays, maxBytes, now, onWarn })
-    : null
+  const logger = typeof stateDir === 'string' && stateDir !== '' ? createLogger({ stateDir, subdir: HANDOFF_LOG_SUBDIR, filePrefix: HANDOFF_LOG_PREFIX, keepDays, maxBytes, now, onWarn }) : null
   const emit = (event: string, task: unknown): HandoffContract | null => {
     const handoff = task === null || task === undefined ? null : handoffOfTask(db, task)
     if (handoff === null) return null
     try {
-      const fields = HandoffEventSchema.parse({
-        taskId: handoff.taskId,
-        sessionId: handoff.sessionId ?? undefined,
-        detail: { contract: handoff.contract, handoff },
-      })
-      logger?.log?.(event, fields)
+      logger?.log?.(event, HandoffEventSchema.parse({ taskId: handoff.taskId, sessionId: handoff.sessionId ?? undefined, detail: { contract: handoff.contract, handoff } }))
     } catch (error) {
       try { onWarn(`dsh-orchestrator: 交接事件写入失败：${errorMessage(error)}`) } catch { /* warn 失败不再抛 */ }
     }
@@ -228,9 +215,7 @@ export function createHandoffContext(initialSink: unknown = null): HandoffContex
   return {
     /** 接上 JSONL 上报器；返回解绑函数（恢复接上前的 sink）。 */
     setSink(next: unknown) {
-      const previous = sink
-      const current = recordOf(next)
-      sink = current
+      const previous = sink; sink = recordOf(next); const current = sink
       return () => { if (sink === current) sink = previous }
     },
     delivered: task => emit('delivered', task),

@@ -71,6 +71,45 @@ const WORKER_KEEP_TOOLS: readonly string[] = Object.freeze(['context', 'task_det
 /** worker 预设只挂「通用编码行为」这一组随包技能（编排指引是协调者专属）。 */
 const WORKER_SKILLS: readonly string[] = Object.freeze(['karpathy-guidelines', 'plan-protocol', 'refactor'])
 
+/** 模板行里带平台条件的行（运行时直接用算出的布尔，不交给宿主 JsExpr）。 */
+type RolePluginRow = PresetPlugin & { platform?: 'windows' | 'posix' }
+
+/** worker 预设的插件模板（persona 行按角色单独拼；其余与 cordis.patch.yml 的 worker 预设逐行同源）。 */
+const ROLE_PLUGIN_ROWS: readonly RolePluginRow[] = Object.freeze([
+  { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
+  { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
+  { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', platform: 'windows' },
+  { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', platform: 'posix' },
+  { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: true } },
+  { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
+  { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
+  { id: 'tool-goal', name: '@deepseek-ai/dsh-tool-goal' },
+  { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
+  { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
+  { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
+  {
+    id: 'planning', name: 'cordis:group', group: true, isolate: { planMode: true },
+    config: [{ id: 'plan-mode', name: '@deepseek-ai/dsh-plan-mode', config: { section: PLAN_POLICY_SECTION } }],
+  },
+  {
+    id: 'compaction', name: 'cordis:group', group: true, isolate: { compaction: true, toolResultPruner: true },
+    config: [
+      { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+      { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+      { id: 'tool-result-pruner', name: '@deepseek-ai/dsh-compaction-tool-result-pruner', config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 } },
+    ],
+  },
+  { id: 'preset-tools', name: '@wjj865-code/dsh-orchestrator/preset-tools', config: { deny: [...WORKER_DENY_TOOLS], keep: [...WORKER_KEEP_TOOLS] } },
+  { id: 'skill-bundled', name: '@wjj865-code/dsh-orchestrator/skill-bundled', config: { skills: [...WORKER_SKILLS] } },
+  { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
+  { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
+  { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
+] satisfies readonly RolePluginRow[])
+
+const pluginsOf = (windows: boolean): PresetPlugin[] => ROLE_PLUGIN_ROWS.map(({ platform, ...row }) => (
+  platform === undefined ? row : { ...row, disabled: platform === 'windows' ? windows : !windows }
+))
+
 /** 角色行里预设需要的三列（zod 真源；非字符串与首尾空白由 schema 收窄）。 */
 const RolePresetSourceSchema = z.object({ id: z.string().trim().min(1), name: z.string().trim().min(1), responsibility: z.string().trim().min(1) })
 
@@ -106,53 +145,7 @@ export function buildRolePresetDefinition(
     plugins: [
       // 职责写 persona（persona 唯一；不写 suffix —— 缺省会 shadow 掉部署 suffix，与 worker 预设一致）。
       { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: `${WORKER_IDENTITY}\n\n## 专家角色：${name}\n${responsibility}` } },
-      { id: 'agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
-      { id: 'time-context', name: '@deepseek-ai/dsh-time-context' },
-      // 平台条件行：运行时注册对 JsExpr 的求值未验证，直接用算出的布尔（与能力包预设模板同口径）。
-      { id: 'tool-bash', name: '@deepseek-ai/dsh-tool-bash', disabled: windows },
-      { id: 'tool-pwsh', name: '@deepseek-ai/dsh-tool-pwsh', disabled: !windows },
-      { id: 'tool-fs', name: '@deepseek-ai/dsh-tool-fs', config: { applyPatch: true } },
-      { id: 'tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
-      { id: 'tool-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
-      { id: 'tool-goal', name: '@deepseek-ai/dsh-tool-goal' },
-      { id: 'tool-ask-user', name: '@deepseek-ai/dsh-tool-ask-user' },
-      { id: 'tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
-      { id: 'tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
-      // 计划闸门的载体：`plan-mode` 必须落在 `isolate: { planMode: true }` 的组里，插件才读得到
-      // （`agentPresets.serviceFor(agent, 'planMode')`）。所有角色预设都挂：`gate` 是任务级参数。
-      {
-        id: 'planning',
-        name: 'cordis:group',
-        group: true,
-        isolate: { planMode: true },
-        config: [
-          { id: 'plan-mode', name: '@deepseek-ai/dsh-plan-mode', config: { section: PLAN_POLICY_SECTION } },
-        ],
-      },
-      {
-        id: 'compaction',
-        name: 'cordis:group',
-        group: true,
-        isolate: { compaction: true, toolResultPruner: true },
-        config: [
-          { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
-          { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
-          {
-            id: 'tool-result-pruner',
-            name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
-            config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
-          },
-        ],
-      },
-      {
-        id: 'preset-tools',
-        name: '@wjj865-code/dsh-orchestrator/preset-tools',
-        config: { deny: [...WORKER_DENY_TOOLS], keep: [...WORKER_KEEP_TOOLS] },
-      },
-      { id: 'skill-bundled', name: '@wjj865-code/dsh-orchestrator/skill-bundled', config: { skills: [...WORKER_SKILLS] } },
-      { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' },
-      { id: 'tool-skill', name: '@deepseek-ai/dsh-tool-skill' },
-      { id: 'present', name: '@deepseek-ai/dsh-tool-present' },
+      ...pluginsOf(windows),
     ],
   })
 }
@@ -201,28 +194,14 @@ export function createRolePresetRegistry({
   const signatures = new Map<string, string>()
 
   const service = (): RolePresetHost | undefined => {
-    try {
-      const parsed = RolePresetHostSchema.safeParse(agentPresets())
-      return parsed.success ? parsed.data : undefined
-    } catch {
-      return undefined
-    }
+    try { const parsed = RolePresetHostSchema.safeParse(agentPresets()); return parsed.success ? parsed.data : undefined } catch { return undefined }
   }
 
   /** 撤回（幂等）：只撤本进程注册的行；不是本进程注册的 id 一律不碰（宿主没有 unregister 方法）。 */
   const unregister = async (id: string): Promise<boolean> => {
-    const dispose = disposers.get(id)
-    if (dispose === undefined) return false
-    disposers.delete(id)
-    signatures.delete(id)
-    try {
-      await dispose()
-      log('role.preset.unregister', { detail: { id } })
-      return true
-    } catch (error) {
-      log('role.preset.unregister-failed', { detail: { id, error: messageOf(error) } })
-      return false
-    }
+    const dispose = disposers.get(id); if (dispose === undefined) return false
+    disposers.delete(id); signatures.delete(id)
+    try { await dispose(); log('role.preset.unregister', { detail: { id } }); return true } catch (error) { log('role.preset.unregister-failed', { detail: { id, error: messageOf(error) } }); return false }
   }
 
   /**
@@ -232,9 +211,7 @@ export function createRolePresetRegistry({
    * 只能等派发期 `mount` 抛 `agent-preset/invalid` —— 这里不调 `list()`/`resolve()` 去判（见文件头第 2 条）。
    */
   const register = async (role: unknown): Promise<PresetRegisterOutcome> => {
-    const definition = buildRolePresetDefinition(role)
-    const id = definition.id
-    const host = service()
+    const definition = buildRolePresetDefinition(role); const id = definition.id; const host = service()
     if (host === undefined) {
       log('role.preset.unavailable', { detail: { id } })
       return outcomeOf({ ok: false, id, error: '宿主未提供 agentPresets 服务（运行时预设不可用）' })
@@ -243,20 +220,15 @@ export function createRolePresetRegistry({
     try {
       const dispose = await host.register(definition)
       if (typeof dispose !== 'function') throw new Error('agentPresets.register() 未返回 unregister 函数')
-      disposers.set(id, () => dispose())
-      log('role.preset.register', { detail: { id } })
-      return outcomeOf({ ok: true, id })
+      disposers.set(id, () => dispose()); log('role.preset.register', { detail: { id } }); return outcomeOf({ ok: true, id })
     } catch (error) {
-      const reason = messageOf(error)
-      log('role.preset.register-failed', { detail: { id, error: reason } })
-      onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${String(reason)}`)
-      return outcomeOf({ ok: false, id, error: String(reason) })
+      const reason = messageOf(error); log('role.preset.register-failed', { detail: { id, error: reason } })
+      onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${String(reason)}`); return outcomeOf({ ok: false, id, error: String(reason) })
     }
   }
 
   const signatureOf = (role: unknown): string => {
-    const record = recordOf(role)
-    return `${String(record?.name ?? '')}\u0000${String(record?.responsibility ?? '')}`
+    const record = recordOf(role); return `${String(record?.name ?? '')}\u0000${String(record?.responsibility ?? '')}`
   }
 
   /**
@@ -270,20 +242,14 @@ export function createRolePresetRegistry({
       const id = roleIdField.parse(recordOf(role)?.id)
       if (id !== '') wanted.set(rolePresetId(id), role)
     }
-    for (const id of [...disposers.keys()]) {
-      if (!wanted.has(id)) await unregister(id)
-    }
+    for (const id of [...disposers.keys()]) if (!wanted.has(id)) await unregister(id)
     for (const [id, role] of wanted) {
       const signature = signatureOf(role)
       if (disposers.has(id) && signatures.get(id) === signature) continue
       let outcome: PresetRegisterOutcome | undefined
-      try {
-        outcome = await register(role)
-      } catch (error) {
-        const reason = messageOf(error)
-        log('role.preset.sync-failed', { detail: { id, error: reason } })
-        onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${String(reason)}`)
-        continue
+      try { outcome = await register(role) } catch (error) {
+        const reason = messageOf(error); log('role.preset.sync-failed', { detail: { id, error: reason } })
+        onWarn(`dsh-orchestrator: 角色预设「${id}」注册失败：${String(reason)}`); continue
       }
       if (outcome?.ok === true) signatures.set(id, signature)
     }
@@ -299,10 +265,8 @@ export function createRolePresetRegistry({
     },
     /** 本进程已注册的角色 → 预设 id；没注册返回 undefined（派发期回落 worker 预设）。 */
     presetIdOf: (roleId: unknown) => {
-      const id = z.string().min(1).catch('').parse(roleId)
-      if (id === '') return undefined
-      const presetId = rolePresetId(id)
-      return disposers.has(presetId) ? presetId : undefined
+      const id = z.string().min(1).catch('').parse(roleId); if (id === '') return undefined
+      const presetId = rolePresetId(id); return disposers.has(presetId) ? presetId : undefined
     },
     isRegistered: id => disposers.has(id),
   }

@@ -72,11 +72,7 @@ export function bodySummary(text: unknown, max = BODY_SUMMARY_CHARS): string {
 /** ContentBlock[] / 裸文本 → 完整可读文本（不截断；多个 text 块用换行分隔）。 */
 export function contentText(content: unknown): string {
   if (typeof content === 'string') return content.trim()
-  const parts: string[] = []
-  for (const block of asArray(content)) {
-    const parsed = textBlockSchema.safeParse(block)
-    if (parsed.success) parts.push(parsed.data.text)
-  }
+  const parts = asArray(content).flatMap(block => { const parsed = textBlockSchema.safeParse(block); return parsed.success ? [parsed.data.text] : [] })
   return parts.join('\n').trim()
 }
 
@@ -101,10 +97,7 @@ export function userTexts(events: unknown): UserTextEntry[] {
 /** 最后一条 assistant 消息的正文（子会话「最后说了什么」）。 */
 export function lastAssistantText(events: unknown): string {
   const list = asArray(events)
-  for (let index = list.length - 1; index >= 0; index -= 1) {
-    const text = assistantText(list[index])
-    if (text !== '') return text
-  }
+  for (let index = list.length - 1; index >= 0; index -= 1) { const text = assistantText(list[index]); if (text !== '') return text }
   return ''
 }
 
@@ -121,7 +114,6 @@ export function reportEntries(events: unknown): ReportEntry[] {
   for (const event of asArray(events)) {
     const call = reportCallSchema.safeParse(event)
     if (!call.success) continue
-    // arguments 是原始 JSON 字符串：坏 JSON / 非对象当没有，不猜。
     const args = reportArgsSchema.safeParse(parseJsonValue(call.data.data.arguments))
     if (!args.success) continue
     const text = renderReportText(args.data.status, args.data.summary)
@@ -135,16 +127,12 @@ export function reportEntries(events: unknown): ReportEntry[] {
  * message-body 与 last-message 的读侧降级共用这一个组合子。
  */
 export async function hostOrSummary(
-  read: (() => unknown) | undefined,
-  summary: string,
-  unavailable = HOST_LOG_MISSING,
+  read: (() => unknown) | undefined, summary: string, unavailable = HOST_LOG_MISSING,
 ): Promise<{ text: string, source: 'host' | 'summary', unavailable?: string }> {
   try {
     const text = await read?.()
     if (typeof text === 'string' && text.trim() !== '') return { text: text.trim(), source: 'host' }
-  } catch {
-    // 读正文失败只能降级，不能让 task_status / 面板 / 结算回执因为读正文失败而报错。
-  }
+  } catch { return { text: summary, source: 'summary', unavailable } }
   return { text: summary, source: 'summary', unavailable }
 }
 
@@ -164,46 +152,28 @@ export interface BodySource {
 }
 
 /** `createBodySource` 的入参（可选参数缺省由 schema 的 default 给）。 */
-const bodySourceDepsSchema = z.object({
-  sessions: z.unknown().optional(),
-  sessionPersistence: z.unknown().optional(),
+const bodySourceDepsSchema = z.looseObject({
+  sessions: z.unknown().optional(), sessionPersistence: z.unknown().optional(),
   logger: z.looseObject({ warn: z.custom<(message: string) => void>().optional() }).optional(),
-  ttlMs: z.number().finite().catch(5_000).default(5_000),
-  now: z.custom<() => number>().default(() => Date.now),
-  maxEntries: z.number().finite().transform(value => Math.max(1, Math.floor(value))).catch(32).default(32),
 })
 export type BodySourceDeps = z.input<typeof bodySourceDepsSchema>
 
-/**
- * 正文读取器（惰性、带短缓存）。
- *
- * 为什么缓存：一次面板刷新会对同一会话连读多行（last_message + 最新 report），
- * 每次都冷读 jsonl 太重。缓存只按 sessionId 短路，TTL 很短（默认 5s），
- * 读到失败不缓存（下次仍然重试），会话在跑时也不会长期看过期正文。
- */
+/** 正文读取器：live 会话快照优先，读不到才冷读宿主持久化。 */
 export function createBodySource(options: BodySourceDeps = {}): BodySource {
-  const { sessions, sessionPersistence, logger, ttlMs, now, maxEntries } = bodySourceDepsSchema.parse(options)
-  const cache = new Map<string, { at: number, events: unknown[] }>()
+  const { sessions, sessionPersistence, logger } = bodySourceDepsSchema.parse(options)
   const serviceOf = (value: unknown): unknown => {
     try { return typeof value === 'function' ? value() : value } catch { return undefined }
   }
-  const warnOnce = (() => {
-    const seen = new Set<string>()
-    return (key: string): void => {
-      if (seen.has(key)) return
-      seen.add(key)
-      try { logger?.warn?.(`dsh-orchestrator: ${key}`) } catch { /* 日志失败不影响读正文 */ }
-    }
-  })()
+  const seenWarnings = new Set<string>()
+  const warnOnce = (key: string): void => {
+    if (seenWarnings.has(key)) return
+    seenWarnings.add(key)
+    try { logger?.warn?.(`dsh-orchestrator: ${key}`) } catch { return }
+  }
 
   /** live 会话的进程内事件快照；拿不到返回 undefined。 */
   const liveEvents = (sessionId: string): unknown[] | undefined => {
-    try {
-      const events = callOf(callOf(serviceOf(sessions), 'get', sessionId), 'snapshotEvents', 0)
-      return Array.isArray(events) ? events : undefined
-    } catch {
-      return undefined
-    }
+    try { const events = callOf(callOf(serviceOf(sessions), 'get', sessionId), 'snapshotEvents', 0); return Array.isArray(events) ? events : undefined } catch { return undefined }
   }
 
   /** 冷读：宿主持久化里的全量事件（只读句柄，读完立刻 close）。 */
@@ -217,42 +187,24 @@ export function createBodySource(options: BodySourceDeps = {}): BodySource {
       const events = recordOf(await callOf(handle, 'read', 0))?.events
       return Array.isArray(events) ? events : undefined
     } catch (error) {
-      // 不存在/迁移待办/权限都按「读不到」处理：降级为摘要，绝不把异常抛给面板或工具回执。
       warnOnce(`会话正文冷读失败（${sessionId}）：${errorMessage(error)}`)
       return undefined
     } finally {
-      try { await callOf(handle, 'close') } catch { /* 关失败不影响已读到的正文 */ }
+      try { await callOf(handle, 'close') } catch { return }
     }
-  }
-
-  const remember = (sessionId: string, events: unknown[]): void => {
-    cache.set(sessionId, { at: now(), events })
-    if (cache.size <= maxEntries) return
-    // 简单清理：删最旧的一半（面板一次只看一个任务，不需要精确 LRU）。
-    const drop = [...cache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, Math.ceil(cache.size / 2))
-    for (const [key] of drop) cache.delete(key)
   }
 
   /** 读一个会话的全部事件：live 优先（最新），其次冷读，都失败返回 undefined。 */
   const readEvents = async (sessionId: unknown): Promise<unknown[] | undefined> => {
     const id = typeof sessionId === 'string' ? sessionId.trim() : ''
     if (id === '') return undefined
-    const hit = cache.get(id)
-    if (hit !== undefined && now() - hit.at <= ttlMs) return hit.events
     const live = liveEvents(id)
-    if (live !== undefined) {
-      remember(id, live)
-      return live
-    }
-    const cold = await coldEvents(id)
-    if (cold !== undefined) remember(id, cold)
-    return cold
+    return live === undefined ? coldEvents(id) : live
   }
 
   /** 读事件 → 纯函数抽取；读不到返回 undefined。 */
   const pick = async (sessionId: unknown, project: (events: unknown[]) => string | undefined): Promise<string | undefined> => {
-    const events = await readEvents(sessionId)
-    return events === undefined ? undefined : project(events)
+    const events = await readEvents(sessionId); return events === undefined ? undefined : project(events)
   }
 
   return {
@@ -267,7 +219,7 @@ export function createBodySource(options: BodySourceDeps = {}): BodySource {
       const entries = reportEntries(events)
       return (typeof digest === 'string' && digest !== '' ? entries.find(item => item.digest === digest) : entries.at(-1))?.text
     }),
-    /** 测试/诊断用：清缓存。 */
-    clear() { cache.clear() },
+    /** 兼容旧调用（缓存已移除）：无操作。 */
+    clear() {},
   }
 }
