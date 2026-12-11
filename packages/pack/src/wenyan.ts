@@ -38,14 +38,7 @@ export interface WenyanInvocationFailure {
 
 export type WenyanInvocation = WenyanInvocationOk | WenyanInvocationFailure
 
-export interface WenyanRunInput {
-  command: string
-  args: string[]
-  env: EnvMap
-  cwd?: string
-  stdoutFile?: string
-  timeoutMs?: number
-}
+export interface WenyanRunInput { command: string; args: string[]; env: EnvMap; cwd?: string; stdoutFile?: string; timeoutMs?: number }
 
 export type WenyanRunResult =
   | { kind: 'exit'; code: number | null; stdout: string; stderrTail: string; bytes: number }
@@ -59,28 +52,16 @@ type RunClipResult =
   | { ok: true; code: 0; timedOut: false; stdout: string; stderrTail: string; bytes: number }
   | { ok: false; code: string | number | null; error: string; timedOut?: boolean; stdout?: string; stderrTail?: string; bytes?: number }
 
-export interface WenyanFailure {
-  code: string
-  error: string
-  hint: string
-}
+export interface WenyanFailure { code: string; error: string; hint: string }
 
-export type RenderResult =
-  | { ok: true; outFile: string; bytes: number }
-  | { ok: false; code: string | number; error: string; stderrTail?: string }
+export type RenderResult = { ok: true; outFile: string; bytes: number } | { ok: false; code: string | number; error: string; stderrTail?: string }
 
-export type SmokeResult =
-  | { ok: true; bytes: number }
-  | { ok: false; code: string | number; error: string }
+export type SmokeResult = { ok: true; bytes: number } | { ok: false; code: string | number; error: string }
 
 /** 从 install.json 解析可执行调用。 */
 export function resolveInvocation(record: unknown, { exists = existsSync }: { exists?: (path: string) => boolean } = {}): WenyanInvocation {
   const saved = record === null || typeof record !== 'object' ? undefined : record as {
-    status?: unknown
-    error?: unknown
-    version?: unknown
-    appDataDir?: unknown
-    resolved?: { node?: unknown; entry?: unknown }
+    status?: unknown; error?: unknown; version?: unknown; appDataDir?: unknown; resolved?: { node?: unknown; entry?: unknown }
   }
   if (saved === undefined) {
     return { ok: false, code: 'CLI_NOT_INSTALLED', error: '文颜未安装：先到面板「能力包 → 公众号文章 → 安装 CLI」' }
@@ -98,12 +79,7 @@ export function resolveInvocation(record: unknown, { exists = existsSync }: { ex
 }
 
 /** 组装文颜 argv（数组，shell:false）。只允许本封装支持的子命令。 */
-export function buildWenyanArgs({ command, file, theme = DEFAULT_THEME, extra = [] }: {
-  command?: string
-  file?: unknown
-  theme?: unknown
-  extra?: unknown
-} = {}): string[] {
+export function buildWenyanArgs({ command, file, theme = DEFAULT_THEME, extra = [] }: { command?: string; file?: unknown; theme?: unknown; extra?: unknown } = {}): string[] {
   if (command === undefined || !WENYAN_COMMANDS.has(command)) throw new Error(`不支持的文颜命令：${String(command)}`)
   if (command === '--version') return ['--version']
   if (command === 'theme') return ['theme', ...(Array.isArray(extra) ? extra as string[] : [])]
@@ -117,15 +93,13 @@ export function classifyWenyanFailure({ stdout = '', stderr = '', exitCode }: { 
   const output = `${stdout}\n${stderr}`.toLowerCase()
   if (/invalid ip|ip.*白名单|not in the whitelist/.test(output)) {
     return {
-      code: 'WECHAT_IP_NOT_ALLOWED',
-      error: '本机出口 IP 不在公众号 IP 白名单（invalid ip）',
+      code: 'WECHAT_IP_NOT_ALLOWED', error: '本机出口 IP 不在公众号 IP 白名单（invalid ip）',
       hint: '到公众号后台「开发 → 基本配置 → IP 白名单」加上本机出口 IP；或换网络。插件不会自动重试。',
     }
   }
   if (/invalid appid|invalid secret|invalid appsecret|40013|40125|40001/.test(output)) {
     return {
-      code: 'WECHAT_CREDENTIALS_INVALID',
-      error: '公众号凭据无效（AppID/AppSecret 不匹配或已重置）',
+      code: 'WECHAT_CREDENTIALS_INVALID', error: '公众号凭据无效（AppID/AppSecret 不匹配或已重置）',
       hint: '只核对环境变量 WECHAT_APP_ID / WECHAT_APP_SECRET 是否设置正确（不打印值）；修改后彻底重启 DSH。',
     }
   }
@@ -219,26 +193,14 @@ const invocationEnv = (invocation: WenyanInvocationOk, env: EnvMap = process.env
 
 /** 一次 CLI 调用的通用外壳（runner 可注入；测试不需要真装文颜）。 */
 async function runClip({ invocation, args, env, cwd, runner, timeoutMs, stdoutFile }: {
-  invocation?: WenyanInvocation | null
-  args: string[]
-  env?: EnvMap
-  cwd?: string
-  runner?: WenyanRunner
-  timeoutMs?: number
-  stdoutFile?: string
+  invocation?: WenyanInvocation | null; args: string[]; env?: EnvMap; cwd?: string
+  runner?: WenyanRunner; timeoutMs?: number; stdoutFile?: string
 }): Promise<RunClipResult> {
   if (invocation === undefined || invocation === null || invocation.ok !== true) {
     return { ok: false, code: invocation?.code ?? 'CLI_UNAVAILABLE', error: invocation?.error ?? '文颜调用未解析（先 resolveInvocation）' }
   }
   const execute = runner ?? createWenyanRunner({ timeoutMs })
-  const result = await execute({
-    command: invocation.node,
-    args: [invocation.entry, ...args],
-    env: invocationEnv(invocation, env),
-    cwd,
-    stdoutFile,
-    timeoutMs,
-  })
+  const result = await execute({ command: invocation.node, args: [invocation.entry, ...args], env: invocationEnv(invocation, env), cwd, stdoutFile, timeoutMs })
   const output = { stdout: result.stdout, stderrTail: result.stderrTail, bytes: result.bytes }
   if (result.kind === 'timeout') return { ok: false, code: null, error: result.error, timedOut: true, ...output }
   if (result.kind === 'spawn-error') return { ok: false, code: null, error: result.error, timedOut: false, ...output }
@@ -250,14 +212,8 @@ async function runClip({ invocation, args, env, cwd, runner, timeoutMs, stdoutFi
 
 /** render → 文件（不联网、不需凭据）。 */
 export async function renderToFile({ invocation, inputFile, outFile, theme = DEFAULT_THEME, env = process.env, runner, cwd, timeoutMs = 120_000 }: {
-  invocation?: WenyanInvocation | null
-  inputFile?: unknown
-  outFile?: unknown
-  theme?: unknown
-  env?: EnvMap
-  runner?: WenyanRunner
-  cwd?: string
-  timeoutMs?: number
+  invocation?: WenyanInvocation | null; inputFile?: unknown; outFile?: unknown; theme?: unknown
+  env?: EnvMap; runner?: WenyanRunner; cwd?: string; timeoutMs?: number
 } = {}): Promise<RenderResult> {
   if (text(inputFile) === '' || text(outFile) === '') return { ok: false, code: 'ARGUMENT_MISSING', error: 'render 需要 inputFile 与 outFile' }
   const input = String(inputFile)
@@ -278,12 +234,7 @@ export async function renderToFile({ invocation, inputFile, outFile, theme = DEF
 
 /** render 冒烟：包内 references/smoke.md → 临时文件 → 检查公众号 HTML 结构。 */
 export async function renderSmoke({ invocation, smokeFile, env = process.env, runner, cwd, timeoutMs = 120_000 }: {
-  invocation?: WenyanInvocation | null
-  smokeFile: string
-  env?: EnvMap
-  runner?: WenyanRunner
-  cwd?: string
-  timeoutMs?: number
+  invocation?: WenyanInvocation | null; smokeFile: string; env?: EnvMap; runner?: WenyanRunner; cwd?: string; timeoutMs?: number
 }): Promise<SmokeResult> {
   if (!existsSync(smokeFile)) return { ok: false, code: 'SMOKE_MISSING', error: `冒烟文件不存在：${smokeFile}` }
   const tmp = join(tmpdir(), `dsh-pack-smoke-${Date.now().toString(36)}.html`)

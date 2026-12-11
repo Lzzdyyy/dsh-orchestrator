@@ -22,17 +22,10 @@ const EXEC_TIMEOUT_MS = 2000
 type EnvMap = Record<string, string | undefined>
 type ExecFn = typeof execFileSync
 
-export interface EnvPresence {
-  ref: unknown
-  set: boolean
-  valid: boolean
-}
+export interface EnvPresence { ref: unknown; set: boolean; valid: boolean }
 
 /** 平台用户环境读取：`launchctl getenv`（macOS）或 `reg query HKCU\Environment`（Windows）。 */
-function readPlatformEnv(
-  ref: unknown,
-  { platform = process.platform, execFile = execFileSync, key = 'HKCU\\Environment' }: { platform?: NodeJS.Platform; execFile?: ExecFn; key?: string } = {},
-): string | undefined {
+function readPlatformEnv(ref: unknown, { platform = process.platform, execFile = execFileSync, key = 'HKCU\\Environment' }: { platform?: NodeJS.Platform; execFile?: ExecFn; key?: string } = {}): string | undefined {
   if (typeof ref !== 'string' || !ENV_REF.test(ref)) return undefined
   try {
     if (platform === 'darwin') {
@@ -52,10 +45,7 @@ function readPlatformEnv(
 }
 
 /** 平台用户环境里是否已有该变量（不解析、不返回、不记录值）。 */
-export function persistedEnvPresence(
-  ref: unknown,
-  { platform = process.platform, execFile = execFileSync }: { platform?: NodeJS.Platform; execFile?: ExecFn } = {},
-): boolean {
+export function persistedEnvPresence(ref: unknown, { platform = process.platform, execFile = execFileSync }: { platform?: NodeJS.Platform; execFile?: ExecFn } = {}): boolean {
   if (typeof ref !== 'string' || !ENV_REF.test(ref)) return false
   try {
     if (platform === 'darwin') {
@@ -72,19 +62,12 @@ export function persistedEnvPresence(
 }
 
 /** 读平台用户环境的**值**：只给进程内解析用，不写日志/文件/投影；读不到一律 undefined。 */
-export function persistedEnvValue(
-  ref: unknown,
-  { platform = process.platform, execFile = execFileSync, key = 'HKCU\\Environment' }: { platform?: NodeJS.Platform; execFile?: ExecFn; key?: string } = {},
-): string | undefined {
+export function persistedEnvValue(ref: unknown, { platform = process.platform, execFile = execFileSync, key = 'HKCU\\Environment' }: { platform?: NodeJS.Platform; execFile?: ExecFn; key?: string } = {}): string | undefined {
   return readPlatformEnv(ref, { platform, execFile, key })
 }
 
 /** 只回答存在性，绝不读值。persistedEnv 可选：进程环境没有时再问用户级持久变量。 */
-export function envPresence(
-  ref: unknown,
-  env: EnvMap = process.env,
-  { persistedEnv }: { persistedEnv?: (ref: string) => boolean } = {},
-): EnvPresence {
+export function envPresence(ref: unknown, env: EnvMap = process.env, { persistedEnv }: { persistedEnv?: (ref: string) => boolean } = {}): EnvPresence {
   if (typeof ref !== 'string' || !ENV_REF.test(ref)) return { ref, set: false, valid: false }
   const value = env[ref]
   if (typeof value === 'string' && value !== '') return { ref, set: true, valid: true }
@@ -93,15 +76,9 @@ export function envPresence(
 }
 
 /** 通用 env 解析（只处理调用方声明过的 ref；进程值优先，其次平台用户环境）。 */
-export function resolveEnvValue(
-  ref: unknown,
-  { env = process.env, declaredRefs, platform = process.platform, readPersisted }: {
-    env?: EnvMap
-    declaredRefs?: string[]
-    platform?: NodeJS.Platform
-    readPersisted?: (ref: string) => string | undefined
-  } = {},
-): string | undefined {
+export function resolveEnvValue(ref: unknown, { env = process.env, declaredRefs, platform = process.platform, readPersisted }: {
+  env?: EnvMap; declaredRefs?: string[]; platform?: NodeJS.Platform; readPersisted?: (ref: string) => string | undefined
+} = {}): string | undefined {
   if (typeof ref !== 'string' || !ENV_REF.test(ref)) return undefined
   if (!Array.isArray(declaredRefs) || !declaredRefs.includes(ref)) return undefined
   const current = env?.[ref]
@@ -112,14 +89,9 @@ export function resolveEnvValue(
 }
 
 /** 把 manifest 声明过、但进程环境里缺失的变量从平台用户环境补进 `env`（只填空位、只在内存）。 */
-export function hydrateDeclaredEnv(
-  manifest: PackManifest,
-  { env = process.env, platform = process.platform, readPersisted }: {
-    env?: EnvMap
-    platform?: NodeJS.Platform
-    readPersisted?: (ref: string) => string | undefined
-  } = {},
-): { filled: string[] } {
+export function hydrateDeclaredEnv(manifest: PackManifest, { env = process.env, platform = process.platform, readPersisted }: {
+  env?: EnvMap; platform?: NodeJS.Platform; readPersisted?: (ref: string) => string | undefined
+} = {}): { filled: string[] } {
   const filled: string[] = []
   if (env === null || typeof env !== 'object') return { filled }
   const declaredRefs = (Array.isArray(manifest?.env) ? manifest.env : [])
@@ -136,37 +108,21 @@ export function hydrateDeclaredEnv(
 }
 
 /** manifest 声明的一条 env 在进程里的状态投影（面板/健康检查共用）。 */
-export interface EnvSummaryItem extends PackEnvDecl {
-  set: boolean
-  valid: boolean
-}
+export interface EnvSummaryItem extends PackEnvDecl { set: boolean; valid: boolean }
 
 /** 按 manifest 汇总环境变量状态（顺序与声明一致）。 */
-export function envSummary(
-  manifest: PackManifest,
-  env: EnvMap = process.env,
-  options: { persistedEnv?: (ref: string) => boolean } = {},
-): EnvSummaryItem[] {
+export function envSummary(manifest: PackManifest, env: EnvMap = process.env, options: { persistedEnv?: (ref: string) => boolean } = {}): EnvSummaryItem[] {
   return manifest.env.map(item => {
     const { ref: _ref, ...presence } = envPresence(item.ref, env, options)
     return {
-      ref: item.ref,
-      kind: item.kind,
-      required: item.required !== false,
-      purpose: item.purpose,
+      ref: item.ref, kind: item.kind, required: item.required !== false, purpose: item.purpose,
       consumers: Array.isArray(item.consumers) ? item.consumers : [],
-      ...(item.docs === undefined ? {} : { docs: item.docs }),
-      ...presence,
+      ...(item.docs === undefined ? {} : { docs: item.docs }), ...presence,
     }
   })
 }
 
-export interface EnvCommand {
-  ok: true
-  mode: string
-  command: string
-  notes: string[]
-}
+export interface EnvCommand { ok: true; mode: string; command: string; notes: string[] }
 
 /** 平台命令口径（读/写/临时验证各一行）：文案与命令都从这里派生，避免三处各写一份。 */
 const PLATFORM_ENV = {
@@ -190,57 +146,30 @@ const PLATFORM_ENV = {
 } as const
 
 /** 生成可复制命令（默认路径：零接触）。值处只给占位符，绝不预填。 */
-export function envCommand(
-  ref: string,
-  { platform = process.platform }: { platform?: NodeJS.Platform } = {},
-): EnvCommand | { ok: false; error: string } {
+export function envCommand(ref: string, { platform = process.platform }: { platform?: NodeJS.Platform } = {}): EnvCommand | { ok: false; error: string } {
   if (!ENV_REF.test(ref)) return { ok: false, error: `变量名不合法：${JSON.stringify(ref)}` }
   const spec = platform === 'win32' ? PLATFORM_ENV.win32 : platform === 'darwin' ? PLATFORM_ENV.darwin : undefined
   if (spec === undefined) {
     return {
-      ok: true,
-      mode: 'copy',
-      command: `export ${ref}="<你的值>"`,
+      ok: true, mode: 'copy', command: `export ${ref}="<你的值>"`,
       notes: [
         '当前平台不支持自动写入环境变量：请把上面这行写进 shell profile（或平台提供的持久化方式）。',
         '设置后必须彻底退出并重启 DSH，宿主进程才能读到。',
       ],
     }
   }
-  return {
-    ok: true,
-    mode: 'copy',
-    command: spec.setCommand(ref),
-    notes: [...spec.notes, `只想临时验证当前会话可用：\`${spec.tempHint(ref)}\`（不持久）。`],
-  }
+  return { ok: true, mode: 'copy', command: spec.setCommand(ref), notes: [...spec.notes, `只想临时验证当前会话可用：\`${spec.tempHint(ref)}\`（不持久）。`] }
 }
 
-export interface SetxResult {
-  ok: boolean
-  code?: string
-  error?: string
-}
+export interface SetxResult { ok: boolean; code?: string; error?: string }
 
 /**
  * 由插件执行「写入用户环境变量」（可选、需明确确认）。
  * 返回只含 `{ ok, code }`：值不回显、不写日志（调用方负责不记录 value）。
  */
-export function executeSetx({
-  ref,
-  value,
-  confirm,
-  allowedRefs,
-  platform = process.platform,
-  spawnFn = spawn,
-  timeoutMs = 15000,
-}: {
-  ref?: string
-  value?: string
-  confirm?: boolean
-  allowedRefs?: string[]
-  platform?: NodeJS.Platform
-  spawnFn?: typeof spawn
-  timeoutMs?: number
+export function executeSetx({ ref, value, confirm, allowedRefs, platform = process.platform, spawnFn = spawn, timeoutMs = 15000 }: {
+  ref?: string; value?: string; confirm?: boolean; allowedRefs?: string[]
+  platform?: NodeJS.Platform; spawnFn?: typeof spawn; timeoutMs?: number
 } = {}): Promise<SetxResult> {
   const command = platform === 'win32' ? 'setx' : platform === 'darwin' ? 'launchctl' : undefined
   if (command === undefined) {

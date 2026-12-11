@@ -166,9 +166,7 @@ export function createCapabilityPackTool({ packs, wrap, schema }: PackToolOption
     clientRequestId: str('请求级幂等键：同 id 同内容只执行一次（重试/重复点击不会重复写盘）'),
     cwd: str('open 动作的工作目录（缺省取主会话目录）'),
   })
-  return wrap('capability_pack', '能力包工厂：list/describe/create/update/delete/open/install/uninstall/health/export-static。'
-    + '写动作先 dry-run（不带 confirm）看计划，再带 confirm:true + clientRequestId 执行；安装 CLI 需先看确认卡（体积/耗时/影响面）再带 planHash。'
-    + '内置包只读；能力包会话是普通根会话，不写台账、不进队列。', parameters, async (args: PackToolArgs = {}) => {
+  return wrap('capability_pack', '能力包工厂：list/describe/create/update/delete/open/install/uninstall/health/export-static。' + '写动作先 dry-run（不带 confirm）看计划，再带 confirm:true + clientRequestId 执行；安装 CLI 需先看确认卡（体积/耗时/影响面）再带 planHash。' + '内置包只读；能力包会话是普通根会话，不写台账、不进队列。', parameters, async (args: PackToolArgs = {}) => {
     if (packs === undefined) return '能力包未装配（插件启动时未创建 pack service）：检查插件日志里的 pack.disabled / pack.platform-unsupported 记录。'
     const action = typeof args.action === 'string' ? args.action : 'list'
     if (!CAPABILITY_PACK_ACTIONS.includes(action)) return `未知 action：${JSON.stringify(args.action)}；可用：${CAPABILITY_PACK_ACTIONS.join(' / ')}`

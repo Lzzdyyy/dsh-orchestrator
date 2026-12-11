@@ -202,24 +202,10 @@ const stableStringify = (value: unknown): string => {
 }
 
 export function createPackService({
-  store,
-  presets,
-  installer,
-  config = {},
-  hostInfo = { desktop: false },
-  builtin = [],
-  sessionController = () => undefined,
-  resolveAgent = () => undefined,
-  onAgentCreated,
-  workspaces = () => undefined,
-  workspaceDir = () => undefined,
-  env = process.env,
-  persistedEnv,
-  hydrateEnv = hydrateDeclaredEnv,
-  now = Date.now,
-  log = () => {},
-  onWarn = () => {},
-  setx = executeSetx,
+  store, presets, installer, config = {}, hostInfo = { desktop: false }, builtin = [],
+  sessionController = () => undefined, resolveAgent = () => undefined, onAgentCreated,
+  workspaces = () => undefined, workspaceDir = () => undefined, env = process.env, persistedEnv,
+  hydrateEnv = hydrateDeclaredEnv, now = Date.now, log = () => {}, onWarn = () => {}, setx = executeSetx,
 }: PackServiceOptions): PackService {
   if (store === undefined) throw new Error('createPackService 需要 store')
   if (presets === undefined) throw new Error('createPackService 需要 presets')
@@ -249,12 +235,8 @@ export function createPackService({
 
   // ── 包目录/条目 ──────────────────────────────────────────────
   const builtinEntries = (): PackEntry[] => builtin.flatMap(item => item?.manifest === undefined ? [] : [{
-    kind: 'builtin' as const,
-    id: item.id ?? item.manifest.id,
-    packRoot: item.packRoot,
-    manifest: item.manifest,
-    definition: item.definition,
-    mode: item.mode ?? 'runtime',
+    kind: 'builtin' as const, id: item.id ?? item.manifest.id, packRoot: item.packRoot,
+    manifest: item.manifest, definition: item.definition, mode: item.mode ?? 'runtime',
   }])
 
   const userEntries = (): PackEntry[] => {
@@ -285,15 +267,10 @@ export function createPackService({
   }
 
   /** 可用性闸门 + 找到 + manifest 可读。 */
-  const usablePack = (id: string, brokenMessage = '包不可读'): PackEntryWithManifest | PackFailure =>
-    requireUsable() ?? requirePack(id, brokenMessage)
+  const usablePack = (id: string, brokenMessage = '包不可读'): PackEntryWithManifest | PackFailure => requireUsable() ?? requirePack(id, brokenMessage)
 
   const definitionFor = (manifest: PackManifest, packRoot: string): PresetDefinition => buildPresetDefinition({
-    manifest,
-    packRoot,
-    installStatePath: store.installStatePath(manifest.id),
-    stateDir,
-    workspaceDir: workspaceDir() ?? '',
+    manifest, packRoot, installStatePath: store.installStatePath(manifest.id), stateDir, workspaceDir: workspaceDir() ?? '',
   })
 
   const definitionOf = (entry: PackEntryWithManifest): PresetDefinition =>
@@ -313,34 +290,19 @@ export function createPackService({
     const cli: CliStatusView[] = manifest.cli.map(item => {
       const status: InstallStatus = installer === undefined ? { status: 'unknown' } : installer.statusOf(manifest, item.id)
       return {
-        ...status,
-        id: item.id,
-        package: item.install.package,
-        version: item.install.version,
-        purpose: item.purpose,
-        license: item.install.license,
+        ...status, id: item.id, package: item.install.package, version: item.install.version,
+        purpose: item.purpose, license: item.install.license,
         // 确认卡与面板同源：列表面板点「安装」时直接用它渲染，不必再请求一次。
         ...(installer === undefined ? {} : { plan: installer.plan(manifest, item.id) }),
       }
     })
     const health = healthOf(entry, { persist })
     return {
-      id: entry.id,
-      kind: entry.kind,
-      name: manifest.name,
-      description: manifest.description,
-      version: manifest.version,
-      publisher: manifest.publisher,
-      presetId,
-      presetRegistered: presets.isRegistered(presetId),
-      skills: manifest.skills,
-      cli,
-      env: envSummary(manifest, env, { persistedEnv }),
-      health,
-      healthLine: healthLine(health),
-      dir: entry.packRoot,
-      deletable: entry.kind === 'factory',
-      updatable: entry.kind === 'factory',
+      id: entry.id, kind: entry.kind, name: manifest.name, description: manifest.description,
+      version: manifest.version, publisher: manifest.publisher, presetId,
+      presetRegistered: presets.isRegistered(presetId), skills: manifest.skills, cli,
+      env: envSummary(manifest, env, { persistedEnv }), health, healthLine: healthLine(health),
+      dir: entry.packRoot, deletable: entry.kind === 'factory', updatable: entry.kind === 'factory',
       lastOpenedAt: entry.kind === 'factory' ? entry.registryEntry?.lastOpenedAt ?? null : null,
       ...(entry.kind === 'builtin' && entry.mode !== undefined ? { presetMode: entry.mode } : {}),
     }
@@ -400,12 +362,7 @@ export function createPackService({
     })
   }
 
-  const writeAndRegister = async ({ manifest, files, action, previous }: {
-    manifest: PackManifest
-    files: Record<string, string>
-    action: string
-    previous?: RegistryEntry
-  }): Promise<PackWriteResult> => {
+  const writeAndRegister = async ({ manifest, files, action, previous }: { manifest: PackManifest; files: Record<string, string>; action: string; previous?: RegistryEntry }): Promise<PackWriteResult> => {
     const written = store.writePack(manifest, files)
     if (written.ok !== true) return { ok: false, code: 'WRITE_FAILED', error: written.errors.join('；'), errors: written.errors }
     const packRoot = store.packDir(manifest.id)
@@ -424,29 +381,18 @@ export function createPackService({
     }
     log('pack.action', { detail: { action, id: manifest.id, presetMode: registered.mode, healthOk: health.ok } })
     return {
-      ok: true,
-      id: manifest.id,
-      dryRun: false,
-      presetId: definition.id,
-      mode: registered.mode,
+      ok: true, id: manifest.id, dryRun: false, presetId: definition.id, mode: registered.mode,
       ...(registered.ok === true ? {} : { warning: registered.error, staticYaml: presets.staticFallback(definition) }),
-      health,
-      healthLine: healthLine(health),
-      files: Object.keys(files).sort(),
+      health, healthLine: healthLine(health), files: Object.keys(files).sort(),
       ...(written.replaced === true ? { previousTrash: written.previousTrash } : {}),
     }
   }
 
   /** 生成后同一收口：dry-run（或不带 confirm）回计划卡，否则写盘并注册预设。 */
-  const writeOrPlan = async (built: { manifest: PackManifest; files: Record<string, string> }, { id, dryRun, confirm, action, previous }: {
-    id: string
-    dryRun: boolean
-    confirm: boolean
-    action: string
-    previous?: RegistryEntry
-  }): Promise<PackWriteResult> => (dryRun === true || confirm !== true)
-    ? { ok: true, dryRun: true, id, plan: planOf(built) }
-    : await writeAndRegister({ manifest: built.manifest, files: built.files, action, previous })
+  const writeOrPlan = async (built: { manifest: PackManifest; files: Record<string, string> }, { id, dryRun, confirm, action, previous }: { id: string; dryRun: boolean; confirm: boolean; action: string; previous?: RegistryEntry }): Promise<PackWriteResult> =>
+    (dryRun === true || confirm !== true)
+      ? { ok: true, dryRun: true, id, plan: planOf(built) }
+      : await writeAndRegister({ manifest: built.manifest, files: built.files, action, previous })
 
   const update = async (id: string, draft: unknown, { dryRun = false, confirm = false, clientRequestId }: { dryRun?: boolean; confirm?: boolean; clientRequestId?: string } = {}): Promise<PackWriteResult> => {
     const denied = requireUsable()
@@ -466,13 +412,7 @@ export function createPackService({
     if ('ok' in entry) return entry
     if (entry.kind !== 'factory') return { ok: false, code: 'BUILTIN_READONLY', error: '内置包不可删除（随插件版本升级）' }
     const manifest = entry.manifest
-    if (confirm !== true) {
-      return {
-        ok: false,
-        code: 'CONFIRM_REQUIRED',
-        error: `删除「${manifest.name}」需要确认：会撤销预设、把包目录移进 .trash（保留 24h）、删除 tools/${id}。确认后再调 confirm:true`,
-      }
-    }
+    if (confirm !== true) return { ok: false, code: 'CONFIRM_REQUIRED', error: `删除「${manifest.name}」需要确认：会撤销预设、把包目录移进 .trash（保留 24h）、删除 tools/${id}。确认后再调 confirm:true` }
     return await idempotentRun(clientRequestId, { action: 'delete', id, confirm }, async () => {
       await presets.unregister(manifest.preset.id)
       const removed = store.removePack(id)
@@ -480,15 +420,9 @@ export function createPackService({
       const deferred = removed.outcome === 'deferred'
       log('pack.action', { detail: { action: 'delete', id, deferred } })
       return {
-        ok: true,
-        id,
-        deleted: true,
-        deferred,
-        trashPath: removed.outcome === 'removed' ? removed.trashPath ?? null : null,
-        presetUnregistered: true,
-        ...(deferred
-          ? { note: '包会话仍在运行：预设与 registry 已撤销，目录将在下次启动 DSH 时移入 .trash（避免硬删让运行中会话丢技能）。' }
-          : {}),
+        ok: true, id, deleted: true, deferred,
+        trashPath: removed.outcome === 'removed' ? removed.trashPath ?? null : null, presetUnregistered: true,
+        ...(deferred ? { note: '包会话仍在运行：预设与 registry 已撤销，目录将在下次启动 DSH 时移入 .trash（避免硬删让运行中会话丢技能）。' } : {}),
       } as const
     })
   }
@@ -500,12 +434,8 @@ export function createPackService({
     if (installer === undefined) return { ok: false, code: 'INSTALLER_UNAVAILABLE', error: '安装器不可用（宿主侧未装配）' }
     // 装后 render 冒烟：包内 references/smoke.md（文颜包有；其它包没有就跳过）。
     const result = await installer.install({
-      manifest: entry.manifest,
-      cliId,
-      confirm,
-      expectedPlanHash,
-      smokeFile: join(entry.packRoot, 'references', 'smoke.md'),
-      renderSmoke: renderSmokeCli as RenderSmoke,
+      manifest: entry.manifest, cliId, confirm, expectedPlanHash,
+      smokeFile: join(entry.packRoot, 'references', 'smoke.md'), renderSmoke: renderSmokeCli as RenderSmoke,
     })
     const health = healthOf(entry)
     const code = result.ok === true ? ('code' in result ? result.code : null) : result.code
@@ -557,11 +487,7 @@ export function createPackService({
   // 投递失败只 warn，**不让 open 失败**——开场白丢一条也胜过开不了会话。
   const pendingOpenings = new Map<string, string>()
   const agentOf = (sessionId: string): AgentLike | undefined => {
-    try {
-      return typeof resolveAgent === 'function' ? resolveAgent(sessionId) : undefined
-    } catch {
-      return undefined
-    }
+    try { return typeof resolveAgent === 'function' ? resolveAgent(sessionId) : undefined } catch { return undefined }
   }
   /** 返回 'none'（包没写 opening）/ 'sent' / 'pending'（agent 未就绪，等补投）/ 'failed'。 */
   const deliverOpening = (sessionId: string, agent: AgentLike | undefined = agentOf(sessionId)): string => {

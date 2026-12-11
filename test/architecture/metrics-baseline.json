@@ -330,7 +330,7 @@
       },
       {
         "file": "packages/pack/src/install.ts",
-        "line": 328,
+        "line": 284,
         "classification": "checked-cast",
         "reason": "只读取 version/bin，并立即校验锁定版本"
       },
@@ -342,19 +342,19 @@
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 195,
+        "line": 169,
         "classification": "validated",
         "reason": "normalizeRegistry 对 registry 做归一化"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 264,
+        "line": 238,
         "classification": "validated",
         "reason": "读取后走 manifest/registry 校验"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 439,
+        "line": 413,
         "classification": "checked-cast",
         "reason": "StateRead.value 保持 unknown，由调用方收窄"
       },

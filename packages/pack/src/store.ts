@@ -29,23 +29,16 @@ import { errorCodeOf } from '../../kernel/src/cause.ts'
 export interface PackPaths { root: string; packsDir: string; toolsDir: string; trashDir: string; registryPath: string }
 
 /** 读 manifest 的结果（成功带归一化 manifest，失败只带可读错误）。 */
-export type ManifestReadResult =
-  | { ok: true; errors: string[]; manifest: PackManifest; dir?: string; raw: unknown }
-  | { ok: false; errors: string[]; dir?: string; raw?: unknown }
+export type ManifestReadResult = { ok: true; errors: string[]; manifest: PackManifest; dir?: string; raw: unknown } | { ok: false; errors: string[]; dir?: string; raw?: unknown }
 
 /** 本机包目录列表项。 */
 export type LocalPackEntry = { id: string; dir: string; manifest: PackManifest } | { id: string; dir: string; error: string }
 
 /** 写包结果。 */
-export type WritePackResult =
-  | { ok: true; dir: string; replaced: boolean; previousTrash?: string }
-  | { ok: false; errors: string[] }
+export type WritePackResult = { ok: true; dir: string; replaced: boolean; previousTrash?: string } | { ok: false; errors: string[] }
 
 /** 删除包结果（三支互斥：目录进 trash / 被 watcher 占用延后清理 / 失败）。 */
-export type RemovePackResult =
-  | { outcome: 'removed'; trashPath?: string }
-  | { outcome: 'deferred' }
-  | { outcome: 'failed'; error: string }
+export type RemovePackResult = { outcome: 'removed'; trashPath?: string } | { outcome: 'deferred' } | { outcome: 'failed'; error: string }
 
 /** 读 registry / 状态文件的结果。 */
 export interface RegistryRead { registry: PackRegistry; error?: string }
@@ -56,41 +49,22 @@ export type RestoreResult = { outcome: 'restored' } | { outcome: 'missing'; erro
 
 /** 包存储的公开接口。 */
 export interface PackStore {
-  paths: PackPaths
-  ensureRoot: () => PackPaths
-  readRegistry: () => RegistryRead
-  writeRegistry: (registry: unknown) => PackRegistry
-  recordPack: (manifest: PackManifest, options?: { previous?: RegistryEntry }) => PackRegistry
-  forgetPack: (id: string) => PackRegistry
-  readManifest: (id: string) => ManifestReadResult
-  listLocalPacks: () => LocalPackEntry[]
-  writePack: (manifest: unknown, files: unknown) => WritePackResult
-  removePack: (id: string) => RemovePackResult
-  purgeUnregistered: () => { moved: string[]; deferred: string[] }
-  restoreTrash: (id: string, trashPath: string) => RestoreResult
-  touchPack: (id: string) => PackRegistry | undefined
-  purgeTrash: (options?: { olderThanMs?: number }) => string[]
-  packDir: (id: string) => string
-  toolsDir: (id: string) => string
-  readInstall: (id: string) => unknown
-  writeInstall: (id: string, value: unknown) => unknown
-  readHealth: (id: string) => unknown
-  writeHealth: (id: string, value: unknown) => unknown
-  installStatePath: (id: string) => string
-  healthStatePath: (id: string) => string
-  stateDirOf: (id: string) => string
+  paths: PackPaths; ensureRoot: () => PackPaths; readRegistry: () => RegistryRead; writeRegistry: (registry: unknown) => PackRegistry
+  recordPack: (manifest: PackManifest, options?: { previous?: RegistryEntry }) => PackRegistry; forgetPack: (id: string) => PackRegistry
+  readManifest: (id: string) => ManifestReadResult; listLocalPacks: () => LocalPackEntry[]
+  writePack: (manifest: unknown, files: unknown) => WritePackResult; removePack: (id: string) => RemovePackResult
+  purgeUnregistered: () => { moved: string[]; deferred: string[] }; restoreTrash: (id: string, trashPath: string) => RestoreResult
+  touchPack: (id: string) => PackRegistry | undefined; purgeTrash: (options?: { olderThanMs?: number }) => string[]
+  packDir: (id: string) => string; toolsDir: (id: string) => string
+  readInstall: (id: string) => unknown; writeInstall: (id: string, value: unknown) => unknown
+  readHealth: (id: string) => unknown; writeHealth: (id: string, value: unknown) => unknown
+  installStatePath: (id: string) => string; healthStatePath: (id: string) => string; stateDirOf: (id: string) => string
 }
 
 /** 包状态目录布局（append-only：只加字段，不改已有字段含义）。 */
 export function packPaths(stateDir: string): PackPaths {
   const root = join(stateDir, 'capability-packs')
-  return {
-    root,
-    packsDir: join(root, 'packs'),
-    toolsDir: join(root, 'tools'),
-    trashDir: join(root, '.trash'),
-    registryPath: join(root, 'registry.json'),
-  }
+  return { root, packsDir: join(root, 'packs'), toolsDir: join(root, 'tools'), trashDir: join(root, '.trash'), registryPath: join(root, 'registry.json') }
 }
 
 /** 校验「目标确实在 base 之内」，防 ../ 造成的越界（返回绝对路径）。 */

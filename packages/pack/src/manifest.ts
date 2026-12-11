@@ -76,41 +76,31 @@ const relPath = (label: string) => trimmed
   .transform(normalizeRelativePath)
 
 const skillItem = z.object({
-  name: trimmed.regex(SKILL_NAME, 'skills 里的 name 不是 kebab-case'),
-  description: trimmed.min(1, 'skills 里的 description 不能为空'),
+  name: trimmed.regex(SKILL_NAME, 'skills 里的 name 不是 kebab-case'), description: trimmed.min(1, 'skills 里的 description 不能为空'),
 })
 
 const cliInstall = z.object({
-  manager: z.enum(['pnpm'], 'install.manager 只支持 pnpm'),
-  package: trimmed.regex(NPM_PACKAGE, 'install.package 不是合法 npm 包名'),
+  manager: z.enum(['pnpm'], 'install.manager 只支持 pnpm'), package: trimmed.regex(NPM_PACKAGE, 'install.package 不是合法 npm 包名'),
   version: trimmed.superRefine((value, ctx) => {
     const problem = exactVersionProblem(value)
     if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `install.version ${problem}` })
   }),
-  scope: z.enum(['pack-local'], 'install.scope 只支持 pack-local（不写全局、不改 PATH）'),
-  registry: z.enum(REGISTRY_ALLOWLIST, 'registry 不在白名单（只允许 https://registry.npmjs.org）'),
-  integrity: trimmed.min(1, 'integrity 必填（钉死 tarball 摘要）'),
-  license: trimmed.min(1, 'license 必填（跟随包许可与 NOTICE 要求）'),
-  sourceUrl: trimmed.min(1, 'sourceUrl 必填（可追溯来源）'),
-  provenance: emptyAsUndefined(trimmed),
+  scope: z.enum(['pack-local'], 'install.scope 只支持 pack-local（不写全局、不改 PATH）'), registry: z.enum(REGISTRY_ALLOWLIST, 'registry 不在白名单（只允许 https://registry.npmjs.org）'),
+  integrity: trimmed.min(1, 'integrity 必填（钉死 tarball 摘要）'), license: trimmed.min(1, 'license 必填（跟随包许可与 NOTICE 要求）'),
+  sourceUrl: trimmed.min(1, 'sourceUrl 必填（可追溯来源）'), provenance: emptyAsUndefined(trimmed),
 })
 
 const cliItem = z.object({
-  id: trimmed.regex(SKILL_NAME, 'cli 的 id 不合法（kebab-case）'),
-  purpose: trimmed.min(1, 'cli 的 purpose 不能为空'),
-  optional: z.preprocess(value => value !== false, z.boolean()),
-  install: cliInstall,
-  env: z.array(trimmed.regex(ENV_REF, 'cli.env 里的变量名不合法'), 'cli.env 必须是数组').default([]),
-  docs: emptyAsUndefined(trimmed),
+  id: trimmed.regex(SKILL_NAME, 'cli 的 id 不合法（kebab-case）'), purpose: trimmed.min(1, 'cli 的 purpose 不能为空'),
+  optional: z.preprocess(value => value !== false, z.boolean()), install: cliInstall,
+  env: z.array(trimmed.regex(ENV_REF, 'cli.env 里的变量名不合法'), 'cli.env 必须是数组').default([]), docs: emptyAsUndefined(trimmed),
   notes: emptyAsUndefined(trimmed),
 })
 
 const ENV_FORBIDDEN = ['value', 'default', 'secret', 'token'] as const
 const envItem = z.looseObject({
-  ref: trimmed.regex(ENV_REF, 'ref 不合法（大写字母/数字/下划线，且不以数字开头）'),
-  kind: z.enum(['secret', 'plain'], 'kind 只能是 secret / plain').default('secret'),
-  required: z.preprocess(value => value !== false, z.boolean()),
-  purpose: trimmed.min(1, 'purpose 不能为空（UI 要显示用途）'),
+  ref: trimmed.regex(ENV_REF, 'ref 不合法（大写字母/数字/下划线，且不以数字开头）'), kind: z.enum(['secret', 'plain'], 'kind 只能是 secret / plain').default('secret'),
+  required: z.preprocess(value => value !== false, z.boolean()), purpose: trimmed.min(1, 'purpose 不能为空（UI 要显示用途）'),
   consumers: z.preprocess(
     value => (Array.isArray(value) ? value.map(item => text(item)).filter(item => item !== '') : []),
     z.array(z.string()),
@@ -127,40 +117,31 @@ const envItem = z.looseObject({
 }))
 
 const healthItem = z.object({
-  id: trimmed.regex(SKILL_NAME, 'health 的 id 不合法'),
-  kind: z.enum(['files', 'command', 'env'], 'kind 只能是 files / command / env'),
-  spec: z.record(z.string(), z.unknown()).default({}),
-  soft: z.preprocess(value => value !== false, z.boolean()),
+  id: trimmed.regex(SKILL_NAME, 'health 的 id 不合法'), kind: z.enum(['files', 'command', 'env'], 'kind 只能是 files / command / env'),
+  spec: z.record(z.string(), z.unknown()).default({}), soft: z.preprocess(value => value !== false, z.boolean()),
 })
 
 const researchItem = z.looseObject({
-  url: z.string(),
-  title: z.string().default(''),
-  fetchedAt: z.string().optional(),
-  note: z.string().optional(),
+  url: z.string(), title: z.string().default(''),
+  fetchedAt: z.string().optional(), note: z.string().optional(),
 })
 
 const manifestShape = z.object({
-  schemaVersion: z.literal(PACK_SCHEMA_VERSION, `schemaVersion 必须是 ${PACK_SCHEMA_VERSION}`),
-  id: trimmed.regex(PACK_ID, 'id 不合法（小写字母/数字/连字符，2–64 位）'),
-  name: trimmed.min(1, 'name 不能为空').max(80, 'name 太长（≤80 字）'),
-  description: trimmed.max(300, 'description 太长（≤300 字）').default(''),
-  publisher: z.enum(['builtin', 'factory'], 'publisher 只能是 builtin / factory'),
-  version: trimmed.superRefine((value, ctx) => {
+  schemaVersion: z.literal(PACK_SCHEMA_VERSION, `schemaVersion 必须是 ${PACK_SCHEMA_VERSION}`), id: trimmed.regex(PACK_ID, 'id 不合法（小写字母/数字/连字符，2–64 位）'),
+  name: trimmed.min(1, 'name 不能为空').max(80, 'name 太长（≤80 字）'), description: trimmed.max(300, 'description 太长（≤300 字）').default(''),
+  publisher: z.enum(['builtin', 'factory'], 'publisher 只能是 builtin / factory'), version: trimmed.superRefine((value, ctx) => {
     const problem = exactVersionProblem(value)
     if (problem !== undefined) ctx.addIssue({ code: 'custom', message: `version ${problem}` })
   }),
   platforms: z.array(z.enum(['desktop'], '不支持的 platform（只支持 desktop）'), 'platforms 不能为空（第一版只支持 desktop）')
     .min(1, 'platforms 不能为空（第一版只支持 desktop）'),
-  hostBaseline: emptyAsUndefined(trimmed),
-  preset: z.object({
+  hostBaseline: emptyAsUndefined(trimmed), preset: z.object({
     id: trimmed.regex(PRESET_ID, 'preset.id 不合法（小写字母/数字/连字符）'),
     name: trimmed.min(1, 'preset.name 不能为空'),
     description: trimmed.default(''),
     order: z.number().int('preset.order 必须是整数').default(200),
   }, 'preset 必须是对象（id/name/description/order）'),
-  skillsDir: relPath('skillsDir').default('skills'),
-  skills: z.array(skillItem, 'skills 必须是非空数组（至少一个技能）')
+  skillsDir: relPath('skillsDir').default('skills'), skills: z.array(skillItem, 'skills 必须是非空数组（至少一个技能）')
     .min(1, 'skills 必须是非空数组（至少一个技能）')
     .superRefine((items, ctx) => {
       const seen = new Set<string>()
@@ -169,8 +150,7 @@ const manifestShape = z.object({
         seen.add(skill.name)
       }
     }),
-  cli: z.array(cliItem, 'cli 必须是数组').default([]),
-  env: z.array(envItem, 'env 必须是数组').default([])
+  cli: z.array(cliItem, 'cli 必须是数组').default([]), env: z.array(envItem, 'env 必须是数组').default([])
     .superRefine((items, ctx) => {
       const seen = new Set<string>()
       for (const item of items) {
@@ -198,8 +178,7 @@ const manifestShape = z.object({
         }
       }
     }),
-  opening: trimmed.max(1000, 'opening 太长（≤1000 字）').optional().transform(value => (value === '' ? undefined : value)),
-  research: z.array(researchItem).default([]).transform(items => items
+  opening: trimmed.max(1000, 'opening 太长（≤1000 字）').optional().transform(value => (value === '' ? undefined : value)), research: z.array(researchItem).default([]).transform(items => items
     .filter(item => text(item.url) !== '')
     .map(item => ({
       url: text(item.url),
@@ -207,8 +186,7 @@ const manifestShape = z.object({
       ...(text(item.fetchedAt) === '' ? {} : { fetchedAt: text(item.fetchedAt) }),
       ...(text(item.note) === '' ? {} : { note: text(item.note) }),
     }))),
-  createdAt: emptyAsUndefined(trimmed),
-  updatedAt: emptyAsUndefined(trimmed),
+  createdAt: emptyAsUndefined(trimmed), updatedAt: emptyAsUndefined(trimmed),
 })
 
 /** 归一化后的能力包 manifest（`pack.json` 的唯一合法形状）。 */

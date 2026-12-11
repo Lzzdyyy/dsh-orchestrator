@@ -18,15 +18,7 @@ import { errorMessage, text } from '../../kernel/src/util.ts'
 import type { PackCli, PackManifest } from './manifest.ts'
 import type { PackStore } from './store.ts'
 
-export interface MeasuredInstall {
-  packages: number
-  unpackedMiB: number
-  storeMiB: number
-  coldSeconds: number
-  warmSeconds: number
-  installHooks: number
-  browsers: number
-}
+export interface MeasuredInstall { packages: number; unpackedMiB: number; storeMiB: number; coldSeconds: number; warmSeconds: number; installHooks: number; browsers: number }
 
 /** 安装确认卡上的实测数据（来源：reports/pack-spike.md §4；改数据必须重测并更新报告）。 */
 export const MEASURED_INSTALL: Readonly<MeasuredInstall> = Object.freeze({
@@ -43,65 +35,29 @@ export interface InstallCommand { command: string; args: string[]; env: Record<s
 export interface ProcessRunInput { command: string; args: string[]; env: EnvMap; cwd: string; timeoutMs?: number }
 
 export interface ProcessResult {
-  code: number | null | undefined
-  signal: NodeJS.Signals | null | undefined
-  timedOut: boolean
-  error?: string
-  stdout: string
-  stderr: string
-  tail: string
+  code: number | null | undefined; signal: NodeJS.Signals | null | undefined; timedOut: boolean
+  error?: string; stdout: string; stderr: string; tail: string
 }
 
 export type ProcessRunner = (input: ProcessRunInput) => Promise<ProcessResult>
 
 export interface InstallPlanCard {
-  ok: true
-  cliId: string
-  package: string
-  version: string
-  manager: string
-  scope: string
-  registry: string
-  integrity: string
-  license: string
-  sourceUrl: string
-  runnable: boolean
-  argv?: string[]
-  manualCommand: string
+  ok: true; cliId: string; package: string; version: string; manager: string; scope: string
+  registry: string; integrity: string; license: string; sourceUrl: string; runnable: boolean
+  argv?: string[]; manualCommand: string
   runtime: { node: string; nodeSource: string; pnpm: string; pnpmSource: string } | null
-  planHash: string | null
-  size: MeasuredInstall
-  impact: string[]
-  uninstall: string
-  failure: string
+  planHash: string | null; size: MeasuredInstall; impact: string[]; uninstall: string; failure: string
 }
 
 export type InstallPlan = InstallPlanCard | { ok: false; error: string }
 
 /** 回填到 install.json 的记录（失败/成功/卸载共用一张宽表）。 */
 export interface InstallRecord {
-  status: string
-  cliId?: string
-  package?: string
-  version?: string
-  manager?: string
-  scope?: string
-  registry?: string
-  integrity?: string
-  license?: string
-  startedAt?: number
-  finishedAt?: number
-  exitCode?: number | null
-  timedOut?: boolean
-  error?: string | null
-  tail?: string
-  manualCommand?: string | null
-  confirmedAt?: number
-  resolved?: { node?: string; entry?: string }
-  appDataDir?: string
-  versionOutput?: string
-  smoke?: string
-  at?: number
+  status: string; cliId?: string; package?: string; version?: string; manager?: string; scope?: string
+  registry?: string; integrity?: string; license?: string; startedAt?: number; finishedAt?: number
+  exitCode?: number | null; timedOut?: boolean; error?: string | null; tail?: string
+  manualCommand?: string | null; confirmedAt?: number; resolved?: { node?: string; entry?: string }
+  appDataDir?: string; versionOutput?: string; smoke?: string; at?: number
 }
 
 export type InstallStatus =
