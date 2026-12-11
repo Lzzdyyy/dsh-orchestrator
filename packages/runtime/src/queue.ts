@@ -15,7 +15,7 @@ import type { Task } from './ledger.ts'
 import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
 // A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
 import { releaseTaskSession } from './delivered.ts'
-import { errorMessage, recordOf } from '../../kernel/src/util.ts'
+import { errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
 import type { SpawnResult } from './dispatch.ts'
 
@@ -152,9 +152,7 @@ export function createQueue({
   writableRootJudge,
 }: CreateQueueOptions): QueueHandle {
   void config
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志不能打断派发 */ }
-  }
+  const log = safeLogOf(logger)
   // 写域 chokepoint（派发前 preflight）：与 dispatch 内那道判定同源（index 注入 write/gate 的同一个闭包）。
   // 拒绝 → 标 failed + 通知，**不建检出、不起会话**：避免「会话已起再收掉」那一圈副作用。
   const judge = (taskId: string, directory: string | undefined): WriteDomainVerdict | undefined => {

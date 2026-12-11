@@ -31,7 +31,7 @@ import { hasCap, type TaskStatus } from '../../kernel/src/status-facts.ts'
 import { notifyWorktreeOf } from './worktree/request.ts'
 import { noticeIdentity } from './notify.ts'
 import type { AutoResumeOutcome } from './auto-resume.ts'
-import { errorMessage } from '../../kernel/src/util.ts'
+import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
 
 const stopReasonText = (value: unknown): string | null => typeof value === 'string' ? value : null
 
@@ -225,9 +225,7 @@ export function createSettlementReporter({
   stateTtlDays = DEFAULT_STATE_TTL_DAYS,
   autoResume,
 }: SettlementReporterOptions): SettlementReporter {
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志失败不能打断结算 */ }
-  }
+  const log = safeLogOf(logger)
 
   const notify = (task: Task, status: string, summary: string): void => {
     if (notifier === undefined) return

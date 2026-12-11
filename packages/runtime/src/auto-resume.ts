@@ -30,7 +30,7 @@ import { releaseWriteHold, withWriteHold } from './write/hold.ts'
 import { notifyWorktreeOf } from './worktree/request.ts'
 import { noticeIdentity } from './notify.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
-import { errorMessage, recordOf } from '../../kernel/src/util.ts'
+import { errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
 
 /** 自动续跑预算：1 次（常量，不加配置键；用尽落 `waiting_user`，不判 failed）。 */
 export const AUTO_RESUME_LIMIT = 1
@@ -176,9 +176,7 @@ interface DeliverInput {
 export function createAutoResumer({
   db, dispatcher, config = {}, logger, notifier, labelFor, deliveryTimeoutMs = AUTO_RESUME_DELIVERY_TIMEOUT_MS,
 }: CreateAutoResumerOptions): AutoResumer {
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志失败不影响续跑判定 */ }
-  }
+  const log = safeLogOf(logger)
   // 续跑在途（预算 1 次 = 同时最多一条在飞）：结算与重启对账共用本实例，所以这一层能挡住重复事件。
   const inFlight = new Set<string>()
   const labelOf = (task: Task): unknown => (typeof labelFor === 'function' ? labelFor(task) : task.title)

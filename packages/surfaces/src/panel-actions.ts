@@ -47,7 +47,7 @@ import { applyReleasePlan } from '../../runtime/src/task/commit.ts'
 import { handoffOfTask } from '../../runtime/src/handoff.ts'
 import { planRetry, retryTaskPayload, writeRetryBrief } from '../../runtime/src/task/actions.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
-import { errorMessage, isObject } from '../../kernel/src/util.ts'
+import { errorMessage, isObject, safeLogOf } from '../../kernel/src/util.ts'
 
 // 状态集合一律从 status-facts 派生（唯一事实源）；本文件不再写本地 Set。
 const ACTIVE = statusSet('active')
@@ -178,9 +178,7 @@ const followupFailure = (task: Task): PanelFailure | undefined => {
 export function createPanelActions({
   db, dispatcher, queue, config, coordinatorStatus, logger, goalBridge, cleanupWorktree, teamBoard, bodySource, defaultCwd, artifactCwd,
 }: PanelActionsDeps) {
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志不能影响 UI 动作 */ }
-  }
+  const log = safeLogOf(logger)
   // A8a/A8b：释放子会话可写根的**唯一**口径（共享 `releaseTaskSession`：空 id 提前返回、异常吞掉）——
   // close / stop / B1 的会话丢失共用；需要审计的调用点通过 onError 记日志。
   const releaseSession = (target: string | Task | null | undefined, onError?: (error: unknown) => void) =>

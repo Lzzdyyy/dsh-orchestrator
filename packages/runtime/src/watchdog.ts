@@ -11,7 +11,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { listTasks, type Task } from './ledger.ts'
 import { statusesWith, type TaskStatus } from '../../kernel/src/status-facts.ts'
 import { noticeIdentity } from './notify.ts'
-import { errorMessage, recordOf } from '../../kernel/src/util.ts'
+import { errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
 
 // 只看 running（`watchdog` 能力）：waiting_user / waiting_auth 是故意停下的，终态不在巡检范围。
 const WATCHDOG_STATUSES: Set<TaskStatus> = new Set(statusesWith('watchdog'))
@@ -200,9 +200,8 @@ export function createIdleWatchdog({
   // taskId → 已告警时的活动水位（lastActivity）。新活动抬高水位 = 允许再告警一次。
   const alerted = new Map<string, number>()
 
-  const log = (event: string, detail: unknown): void => {
-    try { logger?.log?.(event, { detail }) } catch { /* 日志失败不影响巡检 */ }
-  }
+  const safeLog = safeLogOf(logger)
+  const log = (event: string, detail: unknown): void => { safeLog(event, { detail }) }
 
   const itemsOf = (entries: IdleEntry[]): Array<Record<string, unknown>> => entries.map(({ task, idleMs }) => ({
     ...noticeIdentity(task, typeof labelFor === 'function' ? labelFor(task) : task.title),

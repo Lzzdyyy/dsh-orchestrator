@@ -28,7 +28,7 @@
 import { isStatus, statusSet, type TaskStatus } from '../../kernel/src/status-facts.ts'
 import { toolFailureNotice } from '../../kernel/src/copy.ts'
 import { envMsOf, noticeIdentity } from './notify.ts'
-import { recordOf } from '../../kernel/src/util.ts'
+import { recordOf, safeLogOf } from '../../kernel/src/util.ts'
 
 /** 去重窗口（固定常量，不进配置面：它是降噪阈值，不是需要现场调参的策略）。 */
 export const TOOL_FAILURE_DEDUPE_MS = 10 * 60_000
@@ -394,9 +394,7 @@ export function createChildToolFailureWatcher({
   // 去重表：`taskId\0tool\0category` → { at, suppressed }。只在内存（进程重启后允许再报一次，与看门狗同口径）。
   const seen = new Map<string, { at: number; suppressed: number }>()
 
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志失败不影响监听 */ }
-  }
+  const log = safeLogOf(logger)
 
   const prune = (at: number): void => {
     if (seen.size <= maxSeen) return

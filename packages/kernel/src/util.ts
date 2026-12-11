@@ -23,6 +23,13 @@ export { errorMessage, errorText, messageFieldOf, messageOf } from './cause.ts'
 export const recordOf = (value: unknown): Record<string, unknown> | undefined =>
   isObject(value) ? value : undefined
 
+/** 日志口的安全包装：审计/诊断日志写失败绝不打断主流程（各模块共用同一口径）。 */
+export const safeLogOf = (
+  logger?: { log?: (event: string, fields?: Record<string, unknown>) => unknown },
+): ((event: string, fields?: Record<string, unknown>) => void) => (event, fields) => {
+  try { logger?.log?.(event, fields) } catch { /* 日志不能打断主流程 */ }
+}
+
 /** JSON 解析的可读回落：null/undefined/坏 JSON 一律 undefined（读取路径不抛错，调用方再决定回落形状）。 */
 export const parseJsonValue = (value: unknown): unknown => {
   if (value === null || value === undefined) return undefined

@@ -26,7 +26,7 @@ import { planRelease, type ResourceTask } from './task/resources.ts'
 import { applyReleasePlan } from './task/commit.ts'
 import { assertNever } from '../../kernel/src/result.ts'
 import type { AutoResumeOutcome } from './auto-resume.ts'
-import { errorMessage, recordOf } from '../../kernel/src/util.ts'
+import { errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
 
 // 活跃性对账只认 running：其余状态不是「正在跑却没人」。
 // delivered（已交付待确认）刻意不在扫描范围：它的成果已经落库，只等确认/超时，
@@ -127,23 +127,20 @@ export async function reconcileOrphans({
     return catalogs.has(owner) ? catalogs.get(owner) : undefined
   }
 
-  const candidates: Array<{ task: Task; reason: string }> = []
-  for (const task of active) {
+  /** 孤儿判据（纯）：running 有活跃性可查就只信活跃性；否则按自己那份目录判定。 */
+  const orphanReasonOf = (task: Task): string | undefined => {
     const sessionId = String(task.session_id)
-    const liveStatus = LIVENESS_STATUSES.has(task.status)
-    const livenessKnown = typeof isLive === 'function'
-    if (liveStatus && livenessKnown) {
-      if (!isLive(sessionId)) {
-        candidates.push({ task, reason: REASON_DEAD })
-      }
+    if (LIVENESS_STATUSES.has(task.status) && typeof isLive === 'function') {
       // live 的 running 只信活跃性：目录滞后 / 没进目录都不该再判一次（会误标 orphaned 或假续跑）。
-      continue
+      return isLive(sessionId) ? undefined : REASON_DEAD
     }
     const known = knownFor(task)
-    if (known !== undefined && !known.has(sessionId)) {
-      candidates.push({ task, reason: REASON_GONE })
-    }
+    return known !== undefined && !known.has(sessionId) ? REASON_GONE : undefined
   }
+  const candidates = active.flatMap(task => {
+    const reason = orphanReasonOf(task)
+    return reason === undefined ? [] : [{ task, reason }]
+  })
 
   const marked: Task[] = []
   // 自动续跑（B）：重启对账发现的「running 但会话不 live」先冷恢复同一会话一次（任务 id 不变），
@@ -309,9 +306,8 @@ export function createStartupReconciler({
   // 同一轮汇总只投递一次：启动对账与协调者加载对账可能并发，避免重复打扰。
   let flushing: Promise<ReconcileFlushResult> | null = null
 
-  const log = (event: string, detail: unknown): void => {
-    try { logger?.log?.(event, { detail }) } catch { /* 日志失败不影响对账 */ }
-  }
+  const safeLog = safeLogOf(logger)
+  const log = (event: string, detail: unknown): void => { safeLog(event, { detail }) }
 
   const itemsOf = (tasks: Task[]): Array<Record<string, unknown>> => tasks.map(task => ({
     ...noticeIdentity(task, typeof labelFor === 'function' ? labelFor(task) : task.title),
@@ -319,6 +315,14 @@ export function createStartupReconciler({
     summary: '启动对账发现子会话已不活跃，已标记会话丢失',
     system: true,
   }))
+
+  /** 投递一批汇总：有 summary 通道就整批，只有 push 就逐条推（靠合并窗口聚成一条）。 */
+  const sendBatch = async (batch: Task[], text: string | null): Promise<unknown> => {
+    const items = itemsOf(batch)
+    if (typeof notifier?.summary === 'function') return notifier.summary(items, text)
+    for (const item of items) notifier?.push?.(item)
+    return { delivered: true }
+  }
 
   /** 把待发汇总送出去；成功才清空，失败保留等下次协调者加载再补。 */
   const flushOnce = async (): Promise<ReconcileFlushResult> => {
@@ -335,13 +339,7 @@ export function createStartupReconciler({
     const text = reconcileSummary(batch, { max: maxSummary, labelFor })
     let outcome: unknown
     try {
-      outcome = typeof notifier.summary === 'function'
-        ? await notifier.summary(itemsOf(batch), text)
-        : (() => {
-          // 兼容只有 push 的 notifier：逐条推，靠合并窗口聚成一条。
-          for (const item of itemsOf(batch)) notifier.push?.(item)
-          return { delivered: true }
-        })()
+      outcome = await sendBatch(batch, text)
     } catch (error) {
       onWarn(`dsh-orchestrator: 启动对账汇总通知失败：${errorMessage(error)}`)
       outcome = { delivered: false, reason: 'send-failed' }

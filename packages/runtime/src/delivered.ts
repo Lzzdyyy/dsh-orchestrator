@@ -23,7 +23,7 @@ import { acceptedByOf, emitHandoffConfirmed, type AcceptedBy } from './handoff.t
 // P2-4（D6）：确认成功 → 可选反写官方 Team 板（只有任务显式关联了 `team_task_id` 才动）。
 // 上报器是进程级 sink（index.js 接一次），没接 / 没关联 / 官方不可用时都是静默 no-op。
 import { emitTeamBoardConfirm } from '../../kernel/src/team-board.ts'
-import { errorMessage } from '../../kernel/src/util.ts'
+import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
 
 /** 日志口（与 createLogger 兼容的超集）。 */
 export interface DeliveredLogger {
@@ -148,9 +148,7 @@ export function closeDelivered({
   pump = () => {},
   logger,
 }: CloseDeliveredOptions): CloseDeliveredResult {
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志失败不能回滚关闭 */ }
-  }
+  const log = safeLogOf(logger)
   const acceptedBy = acceptedByOf(by, reason)
   const task = getTask(db, String(taskId ?? ''))
   if (task === undefined) return { ok: false, reason: 'not-found' }
@@ -277,9 +275,7 @@ export function autoCloseChainDelivered({
   pump = () => {},
   logger,
 }: AutoCloseChainOptions): AutoCloseChainResult {
-  const log = (event: string, fields?: Record<string, unknown>): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志失败不影响已落库的交付 */ }
-  }
+  const log = safeLogOf(logger)
   const current = task ?? getTask(db, String(taskId ?? ''))
   const gate = chainAutoGate(db, current)
   if (gate.ok !== true) return { closed: false, gate, task: current }
