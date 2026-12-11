@@ -4,22 +4,10 @@ import {
   addCoordinatorId as addCoordinatorIdOf, coordinatorIdOf, normalizeCoordinatorIds,
   parseCoordinatorIds, removeCoordinatorId as removeCoordinatorIdOf, serializeCoordinatorIds,
 } from '../../../kernel/src/coordinator-set.ts'
+import type { CoordinatorAddOutcome, CoordinatorRemoveOutcome } from '../../../kernel/src/coordinator-set.ts'
 
-/** 加入名单的结果（与 coordinator-set.js 的纯函数同形）。 */
-export interface CoordinatorAddOutcome {
-  ids: string[]
-  added: boolean
-  promoted: boolean
-  unchanged: boolean
-  limitReached: boolean
-}
-
-/** 从名单删除的结果。 */
-export interface CoordinatorRemoveOutcome {
-  ids: string[]
-  dropped: boolean
-  primaryChanged: boolean
-}
+// 名单结果类型与 coordinator-set.ts 的纯函数同形：只转发，不再声明一份并行 interface。
+export type { CoordinatorAddOutcome, CoordinatorRemoveOutcome } from '../../../kernel/src/coordinator-set.ts'
 
 export function getSetting(db: DatabaseSync, key: string): string | undefined {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)
