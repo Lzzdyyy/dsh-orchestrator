@@ -107,45 +107,20 @@ export interface ConflictQuery {
   holds?: readonly HoldViewLike[]
 }
 
-/** 建任务判定的结果（判别联合：`action` 是唯一分叉点，字段形状两端保持一致）。 */
-export type WriteGuardVerdict =
-  | {
-    action: 'pass'
-    mode: SameDirGuardMode
-    targetConflicts: TargetConflict[]
-    scopeConflicts: ScopeConflict[]
-    note: string
-    text: string
-  }
-  | {
-    action: 'reject'
-    mode: SameDirGuardMode
-    targetConflicts: TargetConflict[]
-    scopeConflicts: ScopeConflict[]
-    note: string
-    text: string
-  }
+/** 判定结果的两支字段相同，只有 `action` 分叉（`text` 仅 reject 有意义）。 */
+interface VerdictFields {
+  mode: SameDirGuardMode
+  targetConflicts: TargetConflict[]
+  scopeConflicts: ScopeConflict[]
+  note: string
+  text: string
+}
+
+/** 建任务判定的结果。 */
+export type WriteGuardVerdict = VerdictFields & { action: 'pass' | 'reject' }
 
 /** 重新拿写根判定的结果（比建任务多一组检出冲突）。 */
-export type RegrantVerdict =
-  | {
-    action: 'pass'
-    mode: SameDirGuardMode
-    targetConflicts: TargetConflict[]
-    scopeConflicts: ScopeConflict[]
-    checkoutConflicts: CheckoutConflict[]
-    note: string
-    text: string
-  }
-  | {
-    action: 'reject'
-    mode: SameDirGuardMode
-    targetConflicts: TargetConflict[]
-    scopeConflicts: ScopeConflict[]
-    checkoutConflicts: CheckoutConflict[]
-    note: string
-    text: string
-  }
+export type RegrantVerdict = VerdictFields & { action: 'pass' | 'reject'; checkoutConflicts: CheckoutConflict[] }
 
 /** 两个写域是否重叠（相等或一方是另一方的父目录）。 */
 export function scopesOverlap(left: unknown, right: unknown): boolean {
@@ -498,22 +473,8 @@ export interface DecideWriteGuardOptions {
   holds?: readonly HoldViewLike[]
 }
 
-/** verdict 组装的公共形状：两个判定的字段差异只有 `checkoutConflicts`。 */
-interface VerdictFields {
-  mode: SameDirGuardMode
-  targetConflicts: TargetConflict[]
-  scopeConflicts: ScopeConflict[]
-  note: string
-  text: string
-}
-
-function verdictOf(action: 'pass' | 'reject', fields: VerdictFields): WriteGuardVerdict {
-  return action === 'pass' ? { action: 'pass', ...fields } : { action: 'reject', ...fields }
-}
-
-function regrantVerdictOf(action: 'pass' | 'reject', fields: VerdictFields & { checkoutConflicts: CheckoutConflict[] }): RegrantVerdict {
-  return action === 'pass' ? { action: 'pass', ...fields } : { action: 'reject', ...fields }
-}
+const verdictOf = (action: 'pass' | 'reject', fields: VerdictFields): WriteGuardVerdict => ({ action, ...fields })
+const regrantVerdictOf = (action: 'pass' | 'reject', fields: VerdictFields & { checkoutConflicts: CheckoutConflict[] }): RegrantVerdict => ({ action, ...fields })
 
 /**
  * 一次性判定：把「冲突 + 档位 + 覆盖开关」折成动作。
@@ -531,20 +492,13 @@ export function decideWriteGuard({
   const same = targetConflicts(tasks, { target, excludeId, serializedIds, holds })
   const scopeHits = scopeConflicts(tasks, { scopes, excludeId, skipTaskIds: same.map(({ task }) => task.id), serializedIds, holds })
   if (same.length === 0 && scopeHits.length === 0) return verdictOf('pass', empty)
-  if (allowConcurrent === true) {
+  // allowConcurrent 与 warn 档的结局相同（放行 + 风险提示），只有提示措辞的 allowed 不同。
+  if (allowConcurrent === true || guard === 'warn') {
     return verdictOf('pass', {
       ...empty,
       targetConflicts: same,
       scopeConflicts: scopeHits,
-      note: concurrentRiskNote({ target, targetConflicts: same, scopeConflicts: scopeHits, mode: guard, allowed: true }),
-    })
-  }
-  if (guard === 'warn') {
-    return verdictOf('pass', {
-      ...empty,
-      targetConflicts: same,
-      scopeConflicts: scopeHits,
-      note: concurrentRiskNote({ target, targetConflicts: same, scopeConflicts: scopeHits, mode: guard, allowed: false }),
+      note: concurrentRiskNote({ target, targetConflicts: same, scopeConflicts: scopeHits, mode: guard, allowed: allowConcurrent === true }),
     })
   }
   const text = same.length > 0
