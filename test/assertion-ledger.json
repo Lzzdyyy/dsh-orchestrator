@@ -431,7 +431,7 @@
       "replacements": [
         {
           "file": "test/dispatch/dispatch.test.ts",
-          "line": 652
+          "line": 650
         }
       ],
       "reason": "默认 worker 预设已由 rc.3 扁平 spec 用例在不传 workerPreset 选项时断言 agentPreset=dsh-orchestrator-worker，重复。"
@@ -471,7 +471,7 @@
       "replacements": [
         {
           "file": "test/dispatch/dispatch.test.ts",
-          "line": 655
+          "line": 653
         }
       ],
       "reason": "扁平 spec 不含 request 包装已由 rc.3 扁平 spec 用例断言；fork 用例只需锁 agentPreset 缺失与 provider。"
@@ -670,6 +670,36 @@
         }
       ],
       "reason": "exclude 写不动仍建树成功、只记 worktree.exclude-failed 已由真 git 用例断言（更强：真实只读文件）。"
+    },
+    {
+      "removed": {
+        "file": "test/worktree/worktree-request.test.ts",
+        "line": 106,
+        "count": 4,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "findReusableCheckout 是只被该测试使用的取首条包装（生产只用 reusableCheckoutCandidates）；能力已删，候选排序/去重仍由紧随的 P0-2 用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/worktree/worktree-request.test.ts",
+        "line": 229,
+        "count": 5,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "requestOfTask 只被该测试使用（生产重派走 retryWorktreeOf）；台账快照能力已删。"
+    },
+    {
+      "removed": {
+        "file": "test/dispatch/dispatch.test.ts",
+        "line": 609,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "dispatcher.members（失败降级为空）只被该测试使用，生产对账走 catalog；能力已删。"
     }
   ]
 }

@@ -6,8 +6,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import {
   BRANCH_REQUIRED_HINT, BRANCH_TYPES, CLEANUP_HINT, DEGRADE_HINT, IMPLICIT_HINT, OFF_BUILD_HINT,
   REQUIRED_SKIP_HINT, WORKTREE_STATES, askBranchHint, branchChoiceText, branchNameProblem,
-  decideWorktreeFacts, decideWorktreeIntent, findReusableCheckout, isWorktreeTask, notifyWorktreeOf,
-  parseWorktreeRequest, requestOfTask, reusableCheckoutCandidates, worktreeDetailLines, worktreeListMarker,
+  decideWorktreeFacts, decideWorktreeIntent, isWorktreeTask, notifyWorktreeOf,
+  parseWorktreeRequest, reusableCheckoutCandidates, worktreeDetailLines, worktreeListMarker,
   worktreeNoteLines, worktreeStatusLine,
 } from '../../packages/runtime/src/worktree/request.ts'
 import type { WorktreeRequest } from '../../packages/runtime/src/worktree/request.ts'
@@ -101,19 +101,6 @@ test('P9 机械映射 #8/#9：continue 有检出就复用，没有就拒绝并�
   assert.equal(request.worktreeBranch, undefined)
   const none = intentOf({ worktreeMode: 'continue' })
   assert.equal(none.action, 'reject'); assert.equal(none.code, 'NO_CHECKOUT'); assert.match(none.error, /worktreeMode="new"/)
-})
-
-test('P9 复用检出查找：同 group 或 dependsOn 链上已建好的检出', () => {
-  const tasks = [
-    { id: 't-1', group_id: 'g1', worktree_path: 'C:/w/t-1', worktree_branch: 'orch/t-1', worktree_state: 'created' },
-    { id: 't-2', group_id: 'g1', worktree_path: 'C:/w/t-2', worktree_branch: 'orch/t-2', worktree_state: 'reused' },
-    { id: 't-3', group_id: 'g2', worktree_path: 'C:/w/t-3', worktree_branch: 'orch/t-3', worktree_state: 'cleaned' },
-    { id: 't-4', group_id: null, worktree_path: null, worktree_branch: null, worktree_state: 'none' },
-  ]
-  assert.deepEqual(findReusableCheckout({ tasks, groupId: 'g9' }), undefined)
-  assert.deepEqual(findReusableCheckout({ tasks, groupId: 'g1' })?.path, 'C:/w/t-1'); assert.deepEqual(findReusableCheckout({ tasks, dependsOn: ['t-2'] })?.path, 'C:/w/t-2')
-  // cleaned / none 的不能复用。
-  assert.equal(findReusableCheckout({ tasks, groupId: 'g2' }), undefined)
 })
 
 test('P0-2 候选检出：dependsOn 链优先、同 group 次之、按 id 去重（拿全量候选去过滤占用）', () => {
@@ -224,15 +211,6 @@ test('P9 文案：task_create 说明、多分支询问、task_detail 都给正�
   assert.equal(isWorktreeTask({ worktree_state: 'degraded' }), true); assert.equal(isWorktreeTask({ worktree_state: 'none' }), false)
   assert.equal(isWorktreeTask({ worktree_state: 'rejected' }), false)
   assert.match(CLEANUP_HINT, /off/); assert.match(CLEANUP_HINT, /checkout-only/); assert.match(CLEANUP_HINT, /full/)
-})
-
-test('P9 台账请求快照：重派能还原 mode/cleanup/base/branch', () => {
-  const request = requestOfTask({
-    worktree_state: 'created', worktree_base: 'main', worktree_branch: 'orch/t-9',
-    worktree_mode: 'new', brief: { worktreeCleanup: 'checkout-only' },
-  })
-  assert.equal(request.worktree, true); assert.equal(request.worktreeBase, 'main')
-  assert.equal(request.worktreeBranch, 'orch/t-9'); assert.equal(request.cleanup, 'checkout-only')
 })
 
 // —— 五、配置：结构化默认值渲染进协调者 policy（不是解析用户文档） ——
