@@ -32,14 +32,9 @@ export interface Logger {
 
 /** `createLogger` 的可注入依赖（缺省值即产线口径；测试可注入 `now` / 临时 `stateDir`）。 */
 export interface LoggerOptions {
-  stateDir: string
-  maxBytes?: number
-  keepDays?: number
-  now?: () => number
-  onWarn?: (message: string) => void
+  stateDir: string; maxBytes?: number; keepDays?: number; now?: () => number; onWarn?: (message: string) => void
   /** 子目录 / 文件名前缀：默认是运行日志；交接事件用 handoff/ + handoff-。 */
-  subdir?: string
-  filePrefix?: string
+  subdir?: string; filePrefix?: string
 }
 
 export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 7, now = Date.now, onWarn = () => {}, subdir = 'logs', filePrefix = 'orchestrator' }: LoggerOptions): Logger {
@@ -62,9 +57,7 @@ export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 
       const match = namePattern.exec(name)
       if (match === null) continue
       const created = new Date(`${match[1]}T00:00:00`).getTime()
-      if (created < cutoff) {
-        try { unlinkSync(join(dir, name)) } catch { /* 删不掉不影响日志 */ }
-      }
+      if (created < cutoff) try { unlinkSync(join(dir, name)) } catch { /* 删不掉不影响日志 */ }
     }
   }
 
@@ -83,9 +76,7 @@ export function createLogger({ stateDir, maxBytes = 5 * 1024 * 1024, keepDays = 
 
   const fileFor = (bytes: number): string => {
     for (;;) {
-      const name = currentIndex === 0
-        ? `${filePrefix}-${currentDay}.jsonl`
-        : `${filePrefix}-${currentDay}.${currentIndex + 1}.jsonl`
+      const name = currentIndex === 0 ? `${filePrefix}-${currentDay}.jsonl` : `${filePrefix}-${currentDay}.${currentIndex + 1}.jsonl`
       const file = join(dir, name)
       let size = 0
       try {

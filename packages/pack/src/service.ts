@@ -42,24 +42,16 @@ export interface AgentLike { id?: unknown; steer?: (input: { text: string }) => 
 export interface WorkspaceRegistryLike { resolveByPath?: (path: string) => unknown }
 
 export interface PackServiceOptions {
-  store: PackStore
-  presets: PresetRegistry
-  installer?: PackInstaller
+  store: PackStore; presets: PresetRegistry; installer?: PackInstaller
   config?: { capabilityPacks?: unknown; capabilityPacksAllowOnWeb?: unknown }
   hostInfo?: { desktop?: boolean; profileName?: string }
   /** 内置包条目；装配层会附带已建好的 definition 与 mode（保留它们避免按协调者 cwd 重建）。 */
   builtin?: Array<BuiltinPack & { definition?: PresetDefinition; mode?: string }>
-  sessionController?: () => SessionControllerLike | undefined
-  resolveAgent?: (sessionId: string) => AgentLike | undefined
+  sessionController?: () => SessionControllerLike | undefined; resolveAgent?: (sessionId: string) => AgentLike | undefined
   onAgentCreated?: (handler: (agent: AgentLike) => void) => void
-  workspaces?: WorkspaceRegistryLike | (() => WorkspaceRegistryLike | undefined)
-  workspaceDir?: () => string | undefined
-  env?: EnvMap
-  persistedEnv?: (ref: string) => boolean
-  hydrateEnv?: typeof hydrateDeclaredEnv
-  now?: () => number
-  log?: (event: string, fields?: object) => void
-  onWarn?: (message: string) => void
+  workspaces?: WorkspaceRegistryLike | (() => WorkspaceRegistryLike | undefined); workspaceDir?: () => string | undefined
+  env?: EnvMap; persistedEnv?: (ref: string) => boolean; hydrateEnv?: typeof hydrateDeclaredEnv
+  now?: () => number; log?: (event: string, fields?: object) => void; onWarn?: (message: string) => void
   setx?: (input: { ref?: string; value?: string; confirm?: boolean; allowedRefs?: string[] }) => Promise<SetxResult>
 }
 
@@ -78,25 +70,10 @@ const hasManifest = (entry: PackEntry): entry is PackEntryWithManifest => entry.
 export type CliStatusView = InstallStatus & { id: string; package: string; version: string; purpose: string; license: string; plan?: InstallPlan }
 
 export type PackView = {
-  id: string
-  kind: 'builtin' | 'factory'
-  name: string
-  description: string
-  version: string
-  publisher: string
-  presetId: string
-  presetRegistered: boolean
-  skills: PackSkill[]
-  cli: CliStatusView[]
-  env: EnvSummaryItem[]
-  health: PackHealth
-  healthLine: string
-  dir: string
-  deletable: boolean
-  updatable: boolean
-  lastOpenedAt: number | null
-  error?: string
-  presetMode?: string
+  id: string; kind: 'builtin' | 'factory'; name: string; description: string; version: string; publisher: string
+  presetId: string; presetRegistered: boolean; skills: PackSkill[]; cli: CliStatusView[]; env: EnvSummaryItem[]
+  health: PackHealth; healthLine: string; dir: string; deletable: boolean; updatable: boolean
+  lastOpenedAt: number | null; error?: string; presetMode?: string
 }
 
 /** 列表里损坏包的条目。 */
@@ -104,17 +81,11 @@ export type PackBrokenEntry = { id: string; kind: 'builtin' | 'factory'; dir: st
 
 export type PackFailure = { ok: false; code?: string; error: string; errors?: string[]; staticYaml?: string }
 
-export type PackListResult =
-  | { ok: true; usable: true; packs: Array<PackView | PackBrokenEntry> }
-  | { ok: false; code: string; error: string; usable: false; packs: [] }
+export type PackListResult = { ok: true; usable: true; packs: Array<PackView | PackBrokenEntry> } | { ok: false; code: string; error: string; usable: false; packs: [] }
 
 export type DescribeOk = {
-  ok: true
-  pack: PackView
-  manifest: PackManifest
+  ok: true; pack: PackView; manifest: PackManifest; installPlans: InstallPlan[]; measured: MeasuredInstall
   preset: { id: string; registered: boolean; runtimeAvailable: boolean; staticYaml: string }
-  installPlans: InstallPlan[]
-  measured: MeasuredInstall
 }
 
 /** dry-run 计划卡。 */
@@ -123,32 +94,15 @@ export type PackPlan = { files: Array<{ path: string; chars: number }>; manifest
 export type PackDryRunSuccess = { ok: true; dryRun: true; id: string; plan: PackPlan; duplicate?: boolean }
 
 export type PackWriteSuccess = {
-  ok: true
-  id: string
-  dryRun: false
-  presetId: string
-  mode: 'runtime' | 'static'
-  warning?: string
-  staticYaml?: string
-  health: PackHealth
-  healthLine: string
-  files: string[]
-  previousTrash?: string
-  duplicate?: boolean
+  ok: true; id: string; dryRun: false; presetId: string; mode: 'runtime' | 'static'; warning?: string; staticYaml?: string
+  health: PackHealth; healthLine: string; files: string[]; previousTrash?: string; duplicate?: boolean
 }
 
 /** 写包结果：dry-run 计划 / 已写入 / 失败（三支互斥）。 */
 export type PackWriteResult = PackDryRunSuccess | PackWriteSuccess | PackFailure
 
 export type PackDeleteResult = {
-  ok: true
-  id: string
-  deleted: true
-  deferred: boolean
-  trashPath: string | null
-  presetUnregistered: true
-  note?: string
-  duplicate?: boolean
+  ok: true; id: string; deleted: true; deferred: boolean; trashPath: string | null; presetUnregistered: true; note?: string; duplicate?: boolean
 }
 
 /** install 结果（安装结果 + 回填后的健康）。 */
@@ -158,13 +112,7 @@ export type PackUninstallResult = { ok: true; id: string; cliId: string | undefi
 export type PackHealthResult = { ok: true; id: string; health: PackHealth; healthLine: string }
 
 export type PackOpenResult = {
-  ok: true
-  sessionId: string
-  presetId: string
-  cwd: string
-  workspaceId?: string
-  envHydrated?: string[]
-  opening?: string
+  ok: true; sessionId: string; presetId: string; cwd: string; workspaceId?: string; envHydrated?: string[]; opening?: string
 }
 
 export type PackExportStaticResult = { ok: true; id: string; presetId: string; yaml: string; hint: string }
@@ -190,6 +138,10 @@ export interface PackService {
   findEntry: (id: string) => PackEntry | undefined
   viewOf: (entry: PackEntryWithManifest, options?: { detailed?: boolean; persist?: boolean }) => PackView
 }
+
+/** 写动作的公共选项（dry-run / 确认 / 幂等键）。 */
+type WriteOptions = { dryRun?: boolean; confirm?: boolean; clientRequestId?: string }
+type ConfirmOptions = { confirm?: boolean; clientRequestId?: string }
 
 /** 把任意 payload 归一成稳定字符串（幂等键比对用；不参与落盘）。 */
 const stableStringify = (value: unknown): string => {
@@ -349,7 +301,7 @@ export function createPackService({
     env: built.manifest.env,
   })
 
-  const create = async (draft: unknown, { dryRun = false, confirm = false, clientRequestId }: { dryRun?: boolean; confirm?: boolean; clientRequestId?: string } = {}): Promise<PackWriteResult> => {
+  const create = async (draft: unknown, { dryRun = false, confirm = false, clientRequestId }: WriteOptions = {}): Promise<PackWriteResult> => {
     const denied = requireUsable()
     if (denied !== undefined) return denied
     return await idempotentRun(clientRequestId, { action: 'create', draft, dryRun, confirm }, async () => {
@@ -394,7 +346,7 @@ export function createPackService({
       ? { ok: true, dryRun: true, id, plan: planOf(built) }
       : await writeAndRegister({ manifest: built.manifest, files: built.files, action, previous })
 
-  const update = async (id: string, draft: unknown, { dryRun = false, confirm = false, clientRequestId }: { dryRun?: boolean; confirm?: boolean; clientRequestId?: string } = {}): Promise<PackWriteResult> => {
+  const update = async (id: string, draft: unknown, { dryRun = false, confirm = false, clientRequestId }: WriteOptions = {}): Promise<PackWriteResult> => {
     const denied = requireUsable()
     if (denied !== undefined) return denied
     const entry = lookup(id)
@@ -407,7 +359,7 @@ export function createPackService({
     })
   }
 
-  const remove = async (id: string, { confirm = false, clientRequestId }: { confirm?: boolean; clientRequestId?: string } = {}): Promise<PackDeleteResult | PackFailure> => {
+  const remove = async (id: string, { confirm = false, clientRequestId }: ConfirmOptions = {}): Promise<PackDeleteResult | PackFailure> => {
     const entry = usablePack(id)
     if ('ok' in entry) return entry
     if (entry.kind !== 'factory') return { ok: false, code: 'BUILTIN_READONLY', error: '内置包不可删除（随插件版本升级）' }
@@ -473,8 +425,7 @@ export function createPackService({
     if (text(target) === '') return undefined
     try {
       const services = typeof workspaces === 'function' ? workspaces() : workspaces
-      const found = await services?.resolveByPath?.(target)
-      const id = (found as { id?: unknown } | undefined)?.id
+      const id = ((await services?.resolveByPath?.(target)) as { id?: unknown } | undefined)?.id
       return typeof id === 'string' && id !== '' ? id : undefined
     } catch {
       return undefined
@@ -560,12 +511,8 @@ export function createPackService({
       try { store.touchPack(entry.id) } catch { /* 打开时间写失败不影响会话 */ }
       log('pack.open', { detail: { id, sessionId, workspaceId: workspaceId ?? null, envHydrated, opening: openingStatus } })
       return {
-        ok: true,
-        sessionId,
-        presetId: definition.id,
-        cwd: targetDir,
-        ...(workspaceId === undefined ? {} : { workspaceId }),
-        ...(envHydrated.length === 0 ? {} : { envHydrated }),
+        ok: true, sessionId, presetId: definition.id, cwd: targetDir,
+        ...(workspaceId === undefined ? {} : { workspaceId }), ...(envHydrated.length === 0 ? {} : { envHydrated }),
         ...(openingStatus === 'none' ? {} : { opening: openingStatus }),
       }
     } catch (error) {

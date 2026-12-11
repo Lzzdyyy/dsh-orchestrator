@@ -330,7 +330,7 @@
       },
       {
         "file": "packages/pack/src/install.ts",
-        "line": 284,
+        "line": 259,
         "classification": "checked-cast",
         "reason": "只读取 version/bin，并立即校验锁定版本"
       },

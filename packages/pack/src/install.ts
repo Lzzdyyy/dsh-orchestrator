@@ -77,12 +77,8 @@ export type InstallOutcome =
   | { ok: false; code: string; error: string; tail?: string; manualCommand?: string | null; record?: InstallRecord; plan?: InstallPlanCard }
 
 export interface InstallInput {
-  manifest: PackManifest
-  cliId: string
-  confirm?: boolean
-  expectedPlanHash?: string
-  smokeFile?: string
-  renderSmoke?: RenderSmoke
+  manifest: PackManifest; cliId: string; confirm?: boolean; expectedPlanHash?: string
+  smokeFile?: string; renderSmoke?: RenderSmoke
 }
 
 /** 安装器只依赖 store 的这几个窄口（Pick 保持与 PackStore 同一份签名）。 */
@@ -90,9 +86,7 @@ export type InstallStore = Pick<PackStore, 'toolsDir' | 'readInstall' | 'writeIn
 
 /** 取 node 候选：`DSH_NODE_EXECUTABLE` → 宿主 primary runtime → 当前 execPath → PATH。 */
 function resolveNodeCandidates({ env = process.env, exists = existsSync, execPath = process.execPath }: {
-  env?: EnvMap
-  exists?: (path: string) => boolean
-  execPath?: string
+  env?: EnvMap; exists?: (path: string) => boolean; execPath?: string
 } = {}): NodeCandidate[] {
   const out: NodeCandidate[] = []
   const push = (command: string | undefined, extraEnv: Record<string, string>, source: string) => {
@@ -124,10 +118,7 @@ function resolvePnpm({ env = process.env, exists = existsSync }: { env?: EnvMap;
 
 /** 组装安装 argv（数组，交给 spawn shell:false；永不拼字符串）。display 只用于确认卡/日志。 */
 export function buildInstallCommand({ node, pnpm, cli, toolsDir }: {
-  node: NodeCandidate
-  pnpm: PnpmCandidate
-  cli: PackCli
-  toolsDir: string
+  node: NodeCandidate; pnpm: PnpmCandidate; cli: PackCli; toolsDir: string
 }): InstallCommand {
   const add = [
     'add', '-C', toolsDir, '--ignore-workspace', '--ignore-scripts',
@@ -142,21 +133,14 @@ export function buildInstallCommand({ node, pnpm, cli, toolsDir }: {
 /** 计划哈希：绑定「包名@版本 + registry + integrity + 完整 argv」；计划变了哈希就变。 */
 const planHashOf = ({ cli, command }: { cli: PackCli; command: InstallCommand }): string => createHash('sha256')
   .update(JSON.stringify({
-    package: cli.install.package,
-    version: cli.install.version,
-    registry: cli.install.registry,
-    integrity: cli.install.integrity,
-    command: command.display,
+    package: cli.install.package, version: cli.install.version, registry: cli.install.registry,
+    integrity: cli.install.integrity, command: command.display,
   }))
   .digest('hex')
 
 /** 生成安装确认卡（面板与工具返回**同源**）；没有运行时也能出卡（runnable:false + 手动命令）。 */
 export function planInstall({ manifest, cliId, toolsDir, env = process.env, exists = existsSync }: {
-  manifest: PackManifest
-  cliId: string
-  toolsDir: string
-  env?: EnvMap
-  exists?: (path: string) => boolean
+  manifest: PackManifest; cliId: string; toolsDir: string; env?: EnvMap; exists?: (path: string) => boolean
 }): InstallPlan {
   const cli = manifest.cli.find(item => item.id === cliId)
   if (cli === undefined) return { ok: false, error: `包「${manifest.id}」没有声明 CLI：${cliId}` }
@@ -164,22 +148,13 @@ export function planInstall({ manifest, cliId, toolsDir, env = process.env, exis
   const pnpm = resolvePnpm({ env, exists })
   const command = node === undefined ? undefined : buildInstallCommand({ node, pnpm, cli, toolsDir })
   return {
-    ok: true,
-    cliId: cli.id,
-    package: cli.install.package,
-    version: cli.install.version,
-    manager: cli.install.manager,
-    scope: cli.install.scope,
-    registry: cli.install.registry,
-    integrity: cli.install.integrity,
-    license: cli.install.license,
-    sourceUrl: cli.install.sourceUrl,
-    runnable: command !== undefined,
+    ok: true, cliId: cli.id, package: cli.install.package, version: cli.install.version, manager: cli.install.manager,
+    scope: cli.install.scope, registry: cli.install.registry, integrity: cli.install.integrity,
+    license: cli.install.license, sourceUrl: cli.install.sourceUrl, runnable: command !== undefined,
     ...(command === undefined ? {} : { argv: command.display }),
     manualCommand: `${cli.install.manager} add -C "${toolsDir}" --ignore-workspace --ignore-scripts --registry=${cli.install.registry} --store-dir "${join(toolsDir, '.store')}" ${cli.install.package}@${cli.install.version}`,
     runtime: node === undefined ? null : { node: node.command, nodeSource: node.source, pnpm: pnpm.path, pnpmSource: pnpm.source },
-    planHash: command === undefined ? null : planHashOf({ cli, command }),
-    size: { ...MEASURED_INSTALL },
+    planHash: command === undefined ? null : planHashOf({ cli, command }), size: { ...MEASURED_INSTALL },
     impact: [
       `仅写入 ${toolsDir}（包内隔离目录，删包即删）`,
       'CLI 运行期把 APPDATA / LOCALAPPDATA 重定向到包内 .state/wenyan（文颜 token 不落用户目录）',
@@ -290,19 +265,10 @@ const binPathOf = (bin: unknown): string | undefined => {
 
 /** 安装器：探测 → 确认卡 → 执行 → 校验 → 回填；失败清理。 */
 export function createInstaller({
-  store,
-  runner = createProcessRunner(),
-  now = Date.now,
-  log = () => {},
-  env = process.env,
-  exists = existsSync,
+  store, runner = createProcessRunner(), now = Date.now, log = () => {}, env = process.env, exists = existsSync,
 }: {
-  store: InstallStore
-  runner?: ProcessRunner
-  now?: () => number
-  log?: (event: string, fields?: object) => void
-  env?: EnvMap
-  exists?: (path: string) => boolean
+  store: InstallStore; runner?: ProcessRunner; now?: () => number
+  log?: (event: string, fields?: object) => void; env?: EnvMap; exists?: (path: string) => boolean
 }): PackInstaller {
   const plan = (manifest: PackManifest, cliId: string): InstallPlan => planInstall({
     manifest, cliId, toolsDir: store.toolsDir(manifest.id), env, exists,
@@ -323,25 +289,14 @@ export function createInstaller({
   }
 
   const fail = (id: string, cli: PackCli, fields: {
-    code?: string
-    tail?: string
-    startedAt?: number
-    exitCode?: number | null
-    timedOut?: boolean
-    error?: string | null
-    manualCommand?: string | null
+    code?: string; tail?: string; startedAt?: number; exitCode?: number | null; timedOut?: boolean
+    error?: string | null; manualCommand?: string | null
   }): InstallOutcome => {
     const tail = (fields.tail ?? '').slice(-TAIL_BYTES)
     const record: InstallRecord = {
-      status: 'failed',
-      ...recordBaseOf(cli),
-      startedAt: fields.startedAt ?? now(),
-      finishedAt: now(),
-      exitCode: fields.exitCode ?? null,
-      timedOut: fields.timedOut === true,
-      error: fields.error ?? null,
-      tail,
-      manualCommand: fields.manualCommand ?? null,
+      status: 'failed', ...recordBaseOf(cli), startedAt: fields.startedAt ?? now(), finishedAt: now(),
+      exitCode: fields.exitCode ?? null, timedOut: fields.timedOut === true, error: fields.error ?? null,
+      tail, manualCommand: fields.manualCommand ?? null,
     }
     try { store.writeInstall(id, record) } catch { /* 状态写失败不掩盖安装失败 */ }
     log('pack.install.failed', { detail: { id, cli: cli.id, exitCode: record.exitCode, timedOut: record.timedOut, error: record.error } })
@@ -445,19 +400,10 @@ export function createInstaller({
     }
 
     const record: InstallRecord = {
-      status: 'installed',
-      ...recordBaseOf(cli),
-      scope: cli.install.scope,
-      license: cli.install.license,
-      startedAt,
-      finishedAt: now(),
-      exitCode: 0,
-      tail: result.tail,
-      confirmedAt: now(),
-      resolved: { node: node.command, entry },
-      appDataDir: stateDir,
-      versionOutput: (versionRun.stdout ?? '').trim().slice(0, 200),
-      smoke: smokeOk ? 'render-passed' : 'skipped',
+      status: 'installed', ...recordBaseOf(cli), scope: cli.install.scope, license: cli.install.license,
+      startedAt, finishedAt: now(), exitCode: 0, tail: result.tail, confirmedAt: now(),
+      resolved: { node: node.command, entry }, appDataDir: stateDir,
+      versionOutput: (versionRun.stdout ?? '').trim().slice(0, 200), smoke: smokeOk ? 'render-passed' : 'skipped',
     }
     store.writeInstall(id, record)
     log('pack.install.installed', { detail: { id, cli: cli.id, version: record.version, seconds: Math.round(((record.finishedAt ?? 0) - startedAt) / 1000) } })

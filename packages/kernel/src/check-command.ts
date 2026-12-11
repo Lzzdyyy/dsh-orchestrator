@@ -39,12 +39,8 @@ export interface ResolvedCommand { found: boolean; command: string | null; searc
 
 /** 一条 check 的 spawn 计划。 */
 export interface SpawnPlan {
-  kind: 'spawn' | 'missing' | 'unsafe'
-  command: string
-  args: string[]
-  options: { windowsVerbatimArguments?: boolean }
-  searched?: string[]
-  unsafeIndex?: number
+  kind: 'spawn' | 'missing' | 'unsafe'; command: string; args: string[]; options: { windowsVerbatimArguments?: boolean }
+  searched?: string[]; unsafeIndex?: number
 }
 
 /** 可注入的跨平台参数（默认取宿主真实值）。 */
@@ -72,13 +68,10 @@ export function pathExtList(env: EnvLike = process.env): string[] {
   const ordered: string[] = []
   for (const part of raw.split(PATH_DELIMITER)) {
     const ext = part.trim().toUpperCase()
-    if (ext === '' || ext.startsWith('.') !== true) continue
-    if (RUNNABLE_EXTENSIONS.includes(ext) !== true) continue
-    if (ordered.includes(ext) !== true) ordered.push(ext)
+    if (ext === '' || !ext.startsWith('.') || !RUNNABLE_EXTENSIONS.includes(ext) || ordered.includes(ext)) continue
+    ordered.push(ext)
   }
-  for (const ext of RUNNABLE_EXTENSIONS) {
-    if (ordered.includes(ext) !== true) ordered.push(ext)
-  }
+  for (const ext of RUNNABLE_EXTENSIONS) if (!ordered.includes(ext)) ordered.push(ext)
   return ordered
 }
 
@@ -174,19 +167,13 @@ export function planCheckSpawn(argv: unknown, { platform = process.platform, env
   let target = command
   if (win32.extname(command) === '' && looksLikePath(command) !== true) {
     const resolved = resolveWindowsCommand(command, { env, isFile })
-    if (resolved.found !== true || resolved.command === null) {
-      return { kind: 'missing', command, args, options: {}, searched: resolved.searched }
-    }
+    if (resolved.found !== true || resolved.command === null) return { kind: 'missing', command, args, options: {}, searched: resolved.searched }
     target = resolved.command
   }
   // 带路径 / 带扩展名的命令不再二次解析；只有批处理需要 ComSpec。
-  if (BATCH_EXTENSIONS.includes(win32.extname(target).toLowerCase()) !== true) {
-    return { kind: 'spawn', command: target, args, options: {} }
-  }
+  if (!BATCH_EXTENSIONS.includes(win32.extname(target).toLowerCase())) return { kind: 'spawn', command: target, args, options: {} }
   const unsafeIndex = unsafeCmdIndex([target, ...args])
-  if (unsafeIndex !== -1) {
-    return { kind: 'unsafe', command: target, args, options: {}, unsafeIndex }
-  }
+  if (unsafeIndex !== -1) return { kind: 'unsafe', command: target, args, options: {}, unsafeIndex }
   return { kind: 'spawn', ...comspecPlan(target, args, env) }
 }
 
