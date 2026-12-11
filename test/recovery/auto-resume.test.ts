@@ -10,8 +10,9 @@ import {
 import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import { createSettlementReporter } from '../../packages/runtime/src/settlement.ts'
-import { AUTO_RESUME_LIMIT, autoResumeGate, createAutoResumer } from '../../packages/runtime/src/auto-resume.ts'
+import { AUTO_RESUME_LIMIT, createAutoResumer } from '../../packages/runtime/src/auto-resume.ts'
 import type { AutoResumeOutcome, AutoResumer } from '../../packages/runtime/src/auto-resume.ts'
+import { reduce, stateOf } from '../../packages/runtime/src/task/lifecycle.ts'
 import { isWriteHeld } from '../../packages/runtime/src/write/hold.ts'
 import { sampleBrief, tempDir, waitUntil } from '../helpers.ts'
 /** 读 `action` 前先把「已处理」钉住（未处理成员只有 reason）。 */
@@ -110,17 +111,19 @@ const setup = async ({
 const kinds = (db: DatabaseSync, taskId: string): unknown[] =>
   db.prepare('SELECT kind FROM messages WHERE task_id = ? ORDER BY seq').all(taskId).map(row => (row as { kind: unknown }).kind)
 
-test('autoResumeGate：只认 error + running + 预算未用尽 + 会话/检出可用', () => {
+test('resume 判定：只认 error + running + 预算未用尽 + 会话/检出可用', () => {
   const base = { status: 'running', resume_count: 0, delivery_pending: null, target: 'child-1', worktree_state: 'none' }
-  assert.deepEqual(autoResumeGate(base, { stopReason: 'completed' }), { ok: false, reason: 'not-error' })
-  assert.equal(autoResumeGate(base, { stopReason: 'error' }).ok, true)
-  assert.equal(autoResumeGate({ ...base, status: 'waiting_user' }, { stopReason: 'error' }).reason, 'state')
-  assert.equal(autoResumeGate({ ...base, resume_count: AUTO_RESUME_LIMIT }, { stopReason: 'error' }).reason, 'exhausted')
+  const decide = (patch: Record<string, unknown>, stopReason: unknown) =>
+    reduce(stateOf({ ...base, ...patch }), { type: 'resume', stopReason })
+  assert.deepEqual(decide({}, 'completed'), { effect: 'none', reason: 'not-error' })
+  assert.deepEqual(decide({}, 'error'), { effect: 'resume' })
+  assert.deepEqual(decide({ status: 'waiting_user' }, 'error'), { effect: 'none', reason: 'state' })
+  assert.deepEqual(decide({ resume_count: AUTO_RESUME_LIMIT }, 'error'), { effect: 'ask', reason: 'exhausted' })
   // 已交付待收集的任务续跑会重做已完成的工作：排除（保持现状按失败结算），且优先于「预算用尽」判定。
-  assert.equal(autoResumeGate({ ...base, delivery_pending: { summary: 'x' } }, { stopReason: 'error' }).reason, 'delivery-pending')
-  assert.equal(autoResumeGate({ ...base, delivery_pending: {}, resume_count: AUTO_RESUME_LIMIT }, { stopReason: 'error' }).reason, 'delivery-pending')
-  assert.equal(autoResumeGate({ ...base, target: null }, { stopReason: 'error' }).reason, 'no-session')
-  assert.equal(autoResumeGate({ ...base, worktree_state: 'cleaned' }, { stopReason: 'error' }).reason, 'checkout-cleaned')
+  assert.deepEqual(decide({ delivery_pending: { summary: 'x' } }, 'error'), { effect: 'none', reason: 'delivery-pending' })
+  assert.deepEqual(decide({ delivery_pending: {}, resume_count: AUTO_RESUME_LIMIT }, 'error'), { effect: 'none', reason: 'delivery-pending' })
+  assert.deepEqual(decide({ target: null }, 'error'), { effect: 'none', reason: 'no-session' })
+  assert.deepEqual(decide({ worktree_state: 'cleaned' }, 'error'), { effect: 'none', reason: 'checkout-cleaned' })
 })
 
 test('成功路径：stopReason=error → 冷恢复同一会话（仍 running），resume_count=1、下游不连坐、审计带 trigger', async () => {

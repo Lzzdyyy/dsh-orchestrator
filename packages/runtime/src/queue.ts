@@ -1,16 +1,15 @@
 // 派发队列：平台不排队（满了抛 ACTIVATION_LIMIT_REACHED），插件自己排。
 // 单锁串行：同一时刻只有一个 pump 在跑；spawn 成功 / 子会话结算 / 任务终态都会唤醒。
+// 写域被占不判失败：按 12×30s 预算留任务重试（只在内存），释放后任意一次 pump 即可派发。
 import type { DatabaseSync } from 'node:sqlite'
-import {
-  clearQueued, countPending, getTask, listPendingQueue, markQueued, titleCountsOf, transition,
-} from './ledger.ts'
+import { z } from 'zod'
+import { clearQueued, countPending, getTask, listPendingQueue, markQueued, titleCountsOf, transition, type Task } from './ledger.ts'
 import { promoteDependents } from './deps.ts'
 import { renderBriefForTask } from './brief.ts'
 import { taskLabel } from '../../kernel/src/task/label.ts'
 import { noticeIdentity } from './notify.ts'
 import { WORKTREE_DISPATCH_STATES, prepareTaskWorktree, type WorktreeService } from './worktree.ts'
 import { resolveWorkerOf } from './roles.ts'
-import type { Task } from './ledger.ts'
 // 派发层拒绝码：写域被占 = 可重试冲突（占用方释放后就能派），与「内容/权限类」拒绝分开处理。
 import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
 // A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
@@ -28,13 +27,15 @@ export const WRITE_DEFER_MAX = 12
 export const WRITE_DEFER_DELAY_MS = 30_000
 const WRITE_DOMAIN_NOTICE = '写域被其他任务占用：稍后重试，或先关闭占用任务'
 
-/** 写域判定的返回形状（`write/gate` 门面的结论；字段按读取方收窄）。 */
-export interface WriteDomainVerdict {
-  ok?: unknown
-  code?: unknown
-  text?: unknown
-  conflicts?: unknown
-}
+/** 写域判定的返回形状（`write/gate` 门面的结论；坏返回当空对象）。 */
+const VerdictSchema = z.object({
+  ok: z.unknown().optional(),
+  code: z.unknown().optional(),
+  text: z.unknown().optional(),
+  conflicts: z.array(z.unknown()).optional().catch(undefined),
+}).catch({})
+
+export type WriteDomainVerdict = z.infer<typeof VerdictSchema>
 
 export interface WriteDomainJudgeInput {
   taskId: string
@@ -90,26 +91,26 @@ interface DeferredEntry {
 
 /** 派发失败的完整收尾材料（写域拒绝 / 检出失败 / spawn 抛错三处同构）。 */
 interface SpawnFailure {
-  readonly event: string
-  readonly detail: Record<string, unknown>
-  readonly summary: string
-  readonly worktree?: { state: string; branch: string | null; path: string | null; error: unknown }
-  readonly cleanup?: boolean
+  event: string
+  detail: Record<string, unknown>
+  summary: string
+  worktree?: { state: string; branch: string | null; path: string | null; error: unknown }
+  cleanup?: boolean
 }
 
-/** 队首的前置判定：只读状态与写域，不产生副作用。 */
+/** 队首判定：跳过 / 推迟 / 硬失败 / 可派发。 */
 type Preflight =
-  | { readonly kind: 'skip' }
-  | { readonly kind: 'defer'; readonly message: string }
-  | { readonly kind: 'fail'; readonly failure: SpawnFailure }
-  | { readonly kind: 'go'; readonly cwd: string | undefined }
+  | { kind: 'skip' }
+  | { kind: 'defer'; message: string }
+  | { kind: 'fail'; failure: SpawnFailure }
+  | { kind: 'go'; cwd: string | undefined }
 
 /** 一次 `dispatcher.spawn` 的结论：已起 / 已被取消 / 容量重试 / 硬失败。 */
 type SpawnAttempt =
-  | { readonly kind: 'spawned'; readonly member: QueueMember }
-  | { readonly kind: 'cancelled' }
-  | { readonly kind: 'retry'; readonly error: unknown }
-  | { readonly kind: 'fail'; readonly failure: SpawnFailure }
+  | { kind: 'spawned'; member: QueueMember }
+  | { kind: 'cancelled' }
+  | { kind: 'retry'; error: unknown }
+  | { kind: 'fail'; failure: SpawnFailure }
 
 export interface CreateQueueOptions {
   db: DatabaseSync
@@ -141,24 +142,16 @@ export interface QueueHandle {
 }
 
 export function createQueue({
-  db,
-  dispatcher,
-  config = {},
-  logger,
-  notifier,
-  worktree,
-  cleanupWorktree,
-  retryDelaysMs = [2000, 5000, 10000, 30000],
-  writableRootJudge,
+  db, dispatcher, logger, notifier, worktree, cleanupWorktree,
+  retryDelaysMs = [2000, 5000, 10000, 30000], writableRootJudge,
 }: CreateQueueOptions): QueueHandle {
-  void config
   const log = safeLogOf(logger)
   // 写域 chokepoint（派发前 preflight）：与 dispatch 内那道判定同源（index 注入 write/gate 的同一个闭包）。
   // 拒绝 → 标 failed + 通知，**不建检出、不起会话**：避免「会话已起再收掉」那一圈副作用。
   const judge = (taskId: string, directory: string | undefined): WriteDomainVerdict | undefined => {
     if (typeof writableRootJudge !== 'function') return undefined
     try {
-      return writableRootJudge({ taskId, directory }) ?? undefined
+      return VerdictSchema.parse(writableRootJudge({ taskId, directory }))
     } catch (error) {
       log('task.spawn.write-judge-failed', { taskId, detail: { error: errorMessage(error) } })
       return undefined
@@ -190,8 +183,7 @@ export function createQueue({
       const a = getTask(db, left)
       const b = getTask(db, right)
       const priorityDelta = (b?.priority ?? 0) - (a?.priority ?? 0)
-      if (priorityDelta !== 0) return priorityDelta
-      return (a?.created_at ?? 0) - (b?.created_at ?? 0)
+      return priorityDelta !== 0 ? priorityDelta : (a?.created_at ?? 0) - (b?.created_at ?? 0)
     })
   }
   const remove = (id: string): void => {
@@ -201,12 +193,10 @@ export function createQueue({
 
   /** 队列侧通知条目（失败 / stalled 同一身份段与出口；差异字段由调用点补）。 */
   const notifyTask = (task: Task, status: string, summary: string, extra: Record<string, unknown> = {}): unknown => notifier?.push?.({
-    ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })),
-    status,
-    summary,
-    system: true,
-    ...extra,
+    ...noticeIdentity(task, taskLabel(task, { counts: titleCountsOf(db) })), status, summary, system: true, ...extra,
   })
+  /** 写域类「卡住」通知（不判失败、不改状态）：spawn 推迟 / 晋升推迟 / 互推死锁共用一条形状。 */
+  const pushStalled = (task: Task, summary: string): unknown => notifyTask(task, 'stalled', summary)
 
   /** 派发失败收尾：出队 → 标 failed → 释放可写根 →（可选）清检出 → 通知 → 传播依赖失败。 */
   const failSpawn = (task: Task, failure: SpawnFailure): void => {
@@ -224,8 +214,7 @@ export function createQueue({
       try { cleanupWorktree?.(getTask(db, task.id)) } catch { /* 清理失败只影响磁盘，不影响失败通知 */ }
     }
     // 失败必须让主会话看见（不能静默 failed）；sender 缺失时由 index 用主会话自身投递。
-    const extra = failure.worktree === undefined ? {} : { worktree: failure.worktree }
-    notifyTask(task, 'failed', failure.summary, extra)
+    notifyTask(task, 'failed', failure.summary, failure.worktree === undefined ? {} : { worktree: failure.worktree })
     // 失败沿依赖链传播：下游 waiting_dep 立即失败，不再假装在等。
     try { promoteDependents(db, { enqueue, log }) } catch { /* 传播失败只影响下游，不打断队列 */ }
   }
@@ -247,9 +236,6 @@ export function createQueue({
     return verdict?.ok !== false
   }
 
-  /** 写域类「卡住」通知（不判失败、不改状态）：spawn 推迟 / 晋升推迟 / 互推死锁共用一条形状。 */
-  const pushStalled = (task: Task, summary: string): unknown => notifyTask(task, 'stalled', summary)
-
   /**
    * 写域被占：记一次延迟、留任务，必要时通知；到上限只通知一次、不再自己排重试（外部 pump 仍会再试）。
    * `where` 只影响用词：`spawn`（preflight 挡下，任务留 pending）/ `promotion`（晋升挡下，任务留 waiting_dep）。
@@ -264,8 +250,7 @@ export function createQueue({
     }
     deferred.set(task.id, entry)
     log(where === 'spawn' ? 'task.spawn.write-deferred' : 'task.dep.deferred-wait', {
-      taskId: task.id,
-      detail: { count: entry.count, max: WRITE_DEFER_MAX, where, error: message },
+      taskId: task.id, detail: { count: entry.count, max: WRITE_DEFER_MAX, where, error: message },
     })
     const push = (summary: string): unknown => pushStalled(task, summary)
     if (entry.count === 1) {
@@ -289,34 +274,29 @@ export function createQueue({
     const waiting = new Set(blockedIds)
     const groups = new Map<string, string[]>()
     for (const id of blockedIds) {
-      const conflicts = verdicts.get(id)?.conflicts
-      if (!Array.isArray(conflicts) || conflicts.length === 0) continue
+      const conflicts = verdicts.get(id)?.conflicts ?? []
+      if (conflicts.length === 0) continue
       // 占用方全是「同一轮被挡住的等待任务」= 互推，而不是等某个在跑的任务。
-      if (!(conflicts as unknown[]).every(item => waiting.has(String(item)))) continue
-      const key = [id, ...(conflicts as string[]).map(String)].sort().join(',')
-      const group = groups.get(key)
-      if (group === undefined) groups.set(key, [id])
-      else group.push(id)
+      if (!conflicts.every(item => waiting.has(String(item)))) continue
+      const key = [id, ...conflicts.map(String)].sort().join(',')
+      groups.set(key, [...(groups.get(key) ?? []), id])
     }
-    for (const group of groups.values()) {
-      const key = group.join(',')
+    for (const [key, group] of groups) {
       if (deadlockNotified.has(key)) continue
       deadlockNotified.add(key)
-      const tasks = group.map(id => getTask(db, id)).filter((task): task is Task => task !== undefined)
+      const tasks = group.flatMap(id => { const task = getTask(db, id); return task === undefined ? [] : [task] })
       if (tasks.length === 0) continue
-      // 上一行已排除空数组。
-      const lead = tasks[0]!
+      const lead = tasks[0]
+      if (lead === undefined) continue
       log('task.dep.deadlock', { taskId: lead.id, detail: { tasks: group, targetDir: lead.target_dir ?? null } })
       pushStalled(lead,
         `检测到 ${tasks.length} 个依赖已就绪的任务在同一目标目录互相等待（各自都把对方当成占用方），都不会自动晋升：`
-        + `给它们加 dependsOn 串起来，或先停掉其中一个（插件仍每 30 秒重试，最多 ${WRITE_DEFER_MAX} 次）`,
-      )
+        + `给它们加 dependsOn 串起来，或先停掉其中一个（插件仍每 30 秒重试，最多 ${WRITE_DEFER_MAX} 次）`)
     }
   }
 
   /** 把「到点的」被推迟任务放回队列：外部 pump（结算/确认/工具）也会走到这里，释放后立即生效。 */
   const requeueDeferred = (): void => {
-    if (deferred.size === 0) return
     for (const id of [...deferred.keys()]) {
       const task = getTask(db, id)
       if (task === undefined) { deferred.delete(id); continue }
@@ -341,9 +321,7 @@ export function createQueue({
   }
 
   /** P9：worktree 任务在派发前建检出；失败即硬失败（用户显式要的隔离没做成，不静默降级）。 */
-  const prepareIsolation = async (
-    task: Task, cwd: string | undefined,
-  ): Promise<{ ok: true; cwd: string | undefined } | { ok: false; failure: SpawnFailure }> => {
+  const prepareIsolation = async (task: Task, cwd: string | undefined): Promise<{ ok: true; cwd: string | undefined } | { ok: false; failure: SpawnFailure }> => {
     if (worktree === undefined || !WORKTREE_DISPATCH_STATES.includes(task.worktree_state)) return { ok: true, cwd }
     const prepared = await prepareTaskWorktree({ db, task, service: worktree, log })
     if (prepared.ok === true) return { ok: true, cwd: typeof prepared.cwd === 'string' ? prepared.cwd : cwd }
@@ -354,12 +332,7 @@ export function createQueue({
         event: 'task.spawn.failed',
         detail: { error: message, code: prepared.failure.code },
         summary: message,
-        worktree: {
-          state: 'failed',
-          branch: task.worktree_branch ?? null,
-          path: task.worktree_path ?? null,
-          error: prepared.failure.message,
-        },
+        worktree: { state: 'failed', branch: task.worktree_branch ?? null, path: task.worktree_path ?? null, error: prepared.failure.message },
       },
     }
   }
@@ -405,12 +378,7 @@ export function createQueue({
       const stack = typeof stackValue === 'string' ? stackValue.split('\n').slice(0, 3).join(' | ') : null
       return {
         kind: 'fail',
-        failure: {
-          event: 'task.spawn.failed',
-          detail: { error: reason, ...(stack === null ? {} : { stack }) },
-          summary: message,
-          cleanup: true,
-        },
+        failure: { event: 'task.spawn.failed', detail: { error: reason, ...(stack === null ? {} : { stack }) }, summary: message, cleanup: true },
       }
     }
   }
@@ -428,11 +396,7 @@ export function createQueue({
         log('task.spawn.discarded', { taskId: id, detail: { target, disposeError: errorMessage(error) } })
         return false
       }
-      log('task.spawn.discarded', {
-        taskId: id,
-        sessionId,
-        detail: { target, status: current?.status ?? 'missing' },
-      })
+      log('task.spawn.discarded', { taskId: id, sessionId, detail: { target, status: current?.status ?? 'missing' } })
       return false
     }
     try {
@@ -498,8 +462,9 @@ export function createQueue({
     let dispatched = 0
     try {
       while (ids.length > 0 && !stopped) {
-        // while 条件保证队首存在；循环内只在 continue 前 shift，id 在整轮里保持有效。
-        const id = ids[0]!
+        // while 条件保证队首存在；循环内只在 continue 前 remove(id)，id 在整轮里保持有效。
+        const id = ids[0]
+        if (id === undefined) break
         const task = getTask(db, id)
         if (task === undefined) { ids.shift(); continue }
         const verdict = preflight(task)
@@ -547,13 +512,7 @@ export function createQueue({
   }
 
   return {
-    enqueue,
-    enqueueAndPump,
-    remove,
-    position,
-    pump,
-    load,
-    stop,
+    enqueue, enqueueAndPump, remove, position, pump, load, stop,
     size: () => ids.length,
     pendingCount: () => countPending(db),
   }

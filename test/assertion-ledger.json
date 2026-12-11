@@ -670,6 +670,56 @@
         }
       ],
       "reason": "exclude 写不动仍建树成功、只记 worktree.exclude-failed 已由真 git 用例断言（更强：真实只读文件）。"
+    },
+    {
+      "removed": {
+        "file": "test/settlement/settlement.test.ts",
+        "line": 135,
+        "count": 18,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "mapSettle 是被删掉的内部纯函数（stopReason → 状态）；同一映射现由 task/lifecycle.ts 的 reduce 承担，并由结算器集成用例逐态断言。"
+    },
+    {
+      "removed": {
+        "file": "test/settlement/settlement.test.ts",
+        "line": 157,
+        "count": 4,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "outputSummary 是被删掉的内部摘要函数（结算只存 last_message 借条，不再单独算摘要）；last-message 的落库与幂等仍由结算器集成用例断言。"
+    },
+    {
+      "removed": {
+        "file": "test/settlement/settlement.test.ts",
+        "line": 348,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "reporter.fail 是被删掉的兼容入口（无生产调用点）；失败结算走 report 的 error/stopReason 路径，已由同文件用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/settlement/chain-auto.test.ts",
+        "line": 128,
+        "count": 3,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "chain 运行时校验已删（chain:auto 自 2026-12-05 起不改变行为，非法值不再拒绝）；参数面只留工具 schema 枚举，由契约快照锁定。"
+    },
+    {
+      "removed": {
+        "file": "test/task/task-mode-fields.test.ts",
+        "line": 213,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "chain 运行时校验已删，非字符串 chain 不再拒绝；sandbox/gate/role/group 的同类边界拒绝仍由本用例断言。"
     }
   ]
 }

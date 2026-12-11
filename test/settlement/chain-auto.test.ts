@@ -125,15 +125,6 @@ const buildChain = async (env: SetupApi, { chain = CHAIN_AUTO, downstream = true
 const reportDone = (env: SetupApi, task: Task, summary = '做完了'): Promise<string> =>
   call(env.tools, 'task_report', { task_id: task.id, status: 'done', summary }, { agent: { id: task.session_id ?? undefined } })
 const wait = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 20))
-test('task_create.chain：非法值可读拒绝、不建任务、不静默降级', async () => {
-  const env = await setup()
-  const before = listTasks(env.db).length
-  const text = await call(env.tools, 'task_create', { ...sampleBrief({ title: '坏标记' }), chain: 'always' })
-  assert.match(text, /chain 只接受 "auto"/)
-  assert.equal(listTasks(env.db).length, before, '非法 chain 不应该建任务')
-  const rejected = env.logs.filter(([event, fields]) => event === 'task.create.rejected' && recordOf(recordOf(fields).detail).reason === 'chain-invalid')
-  assert.equal(rejected.length, 1, '拒绝要留审计（task.create.rejected / chain-invalid）')
-})
 test('task_create.chain：只进 brief 快照，不加 DB 列、不传与旧行为逐字一致', async () => {
   const env = await setup()
   await call(env.tools, 'task_create', { ...sampleBrief({ title: '带标记' }), chain: CHAIN_AUTO })

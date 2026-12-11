@@ -9,7 +9,7 @@ import {
 } from '../../packages/runtime/src/ledger.ts'
 import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createSettlementReporter, mapSettle, outputSummary, PAUSED_REASON } from '../../packages/runtime/src/settlement.ts'
+import { createSettlementReporter } from '../../packages/runtime/src/settlement.ts'
 import type { SettlementAutoResume, SettlementAutoResumeInput, SettlementReportResult } from '../../packages/runtime/src/settlement.ts'
 import { assertNever } from '../../packages/kernel/src/result.ts'
 import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../../packages/runtime/src/last-message.ts'
@@ -131,34 +131,6 @@ test('自动沉淀按配置 TTL：stateTtlDays 透传到 addMemory，stateTtlDay
   const row2 = db2.prepare("SELECT expires_at, created_at FROM memories WHERE kind = 'lesson'").get() as { expires_at: unknown; created_at: unknown }
   assert.equal(Math.round((Number(row2.expires_at) - Number(row2.created_at)) / 86_400_000), 7)
   db2.close()
-})
-test('mapSettle：平台五态映射、进度兜底与缺失/未知口径', () => {
-  assert.deepEqual(mapSettle('completed'), { status: 'delivered', reason: null, stopReason: 'completed' })
-  assert.equal(mapSettle('aborted').status, 'cancelled')
-  assert.match(String(mapSettle('aborted').reason), /中断/)
-  assert.equal(mapSettle('error').status, 'failed')
-  assert.match(String(mapSettle('error').reason), /异常/)
-  assert.equal(mapSettle('max-tokens').status, 'failed')
-  assert.match(String(mapSettle('max-tokens').reason), /长度上限/)
-  assert.equal(mapSettle('refusal').status, 'failed')
-  assert.match(String(mapSettle('refusal').reason), /策略拒绝/)
-  const mapped = mapSettle('completed', { progressCount: 2 })
-  assert.equal(mapped.status, 'orphaned')
-  assert.equal(mapped.reason, PAUSED_REASON)
-  assert.match(mapped.reason, /progress/)
-  assert.equal(mapSettle(undefined).status, 'orphaned')
-  assert.match(String(mapSettle(undefined).reason), /stopReason=null/)
-  assert.equal(mapSettle(null).status, 'orphaned')
-  assert.equal(mapSettle('future-reason').status, 'orphaned')
-  assert.match(String(mapSettle('future-reason').reason), /future-reason/)
-  // 原型链上的键不能被当成合法取值。
-  assert.equal(mapSettle('toString').status, 'orphaned')
-})
-test('outputSummary：只取 text 块、压空白、截断', () => {
-  assert.equal(outputSummary([{ type: 'text', text: '  a\n b ' }, { type: 'image' }, { type: 'text', text: 'c' }]), 'a b c')
-  assert.equal(outputSummary(undefined), '')
-  assert.equal(outputSummary([{ type: 'toolCall' }]), '')
-  assert.equal(outputSummary([{ type: 'text', text: 'x'.repeat(400) }]).length, 241)
 })
 test('completed → delivered：写 settle 消息、清空 error、发通知、交付即释放写根并唤醒队列', async () => {
   const f = await setup()
@@ -343,13 +315,6 @@ test('异常收场映射：aborted→cancelled、error/max-tokens/refusal→fail
     assert.equal(f.pushed[0].status, expected)
     f.db.close()
   }
-})
-test('settle 失败（activation.result 被拒）→ failed，死因带原始错误', async () => {
-  const f = await setup()
-  const outcome = f.reporter.fail({ taskId: f.task.id, error: 'teardown 炸了' })
-  assert.equal(toOf(outcome), 'failed')
-  assert.match(String(getTask(f.db, f.task.id).error), /teardown 炸了/)
-  f.db.close()
 })
 test('B：注入 autoResume 时 stopReason=error 不再直接 failed（钩子说处理了就不迁移、不通知、不收口）', async () => {
   const seen: SettlementAutoResumeInput[] = []

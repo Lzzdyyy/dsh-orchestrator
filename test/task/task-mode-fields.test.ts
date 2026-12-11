@@ -210,8 +210,6 @@ test('原子参数边界（zod）：非字符串入参沿用原中文拒绝，�
   assert.match(numericRole.text, /缺少 role/); assert.deepEqual(numericRole.reasons, ['role-required'])
   const stringRounds = await rejectionsOf(env, { goalRounds: '3' })
   assert.match(stringRounds.text, /goalRounds 只接受/); assert.deepEqual(stringRounds.reasons, ['goal-rounds'])
-  const numericChain = await rejectionsOf(env, { chain: 5 })
-  assert.match(numericChain.text, /chain 只接受/); assert.deepEqual(numericChain.reasons, ['chain-invalid'])
   const numericGroup = await rejectionsOf(env, { group: 42 })
   assert.match(numericGroup.text, /缺少 group/); assert.deepEqual(numericGroup.reasons, ['group-required'])
   assert.equal(numericGroup.tasks, 0)

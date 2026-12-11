@@ -5,9 +5,12 @@
 // 为什么单独一个模块：确认有两条触发路径（工具层 / 面板）和一条兜底（超时 sweeper），
 // 加上链式自动放行（交付钩子：有 waiting_dep 下游在等就放行）共四条，必须做**同一件事**（迁移 + 交接确认 + 审计消息 +
 // 释放可写根 + goal 收口 + 检出清理 + 队列补位），否则会出现「工具确认了但检出没清理 / 下游不推进」的分叉。
+// 状态判定不在这里：`reduce(stateOf(task), { type: 'confirm' })` 是唯一一份（见 task/lifecycle.ts），
+// 重复确认 / 并发确认都落到 none('already')，不会再迁移或二次写库。
 // P2-3 交接契约 v1：四条路径各自传 `by`（coordinator / panel / timeout / chain），
-// 落 `tasks.accepted_by` / `accepted_at` 并发一条 `task.handoff.confirmed` JSONL（见 src/handoff.js）。
+// 落 `tasks.accepted_by` / `accepted_at` 并发一条 `task.handoff.confirmed` JSONL（见 src/handoff.ts）。
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { addMessage, getTask, listTasks, setTaskAccepted, transition, type Task } from './ledger.ts'
 import { statusLabel } from '../../kernel/src/state.ts'
 // 链式自动放行（默认行为）：交付钩子要知道「有没有 waiting_dep 下游在等」——判据只读台账。
@@ -16,14 +19,16 @@ import { listWaitingDependents } from './deps.ts'
 import { isWriteHeld as defaultIsWriteHeld, releaseWriteHold as defaultReleaseWriteHold } from './write/hold.ts'
 // 统一资源释放：确认交付是「delivered → done」，释放计划由 task/resources 的纯策略生成。
 import { planRelease, sessionIdOf, type ResourceTask } from './task/resources.ts'
-import { applyReleasePlan } from './task/commit.ts'
+import { applyReleasePlan, releasePortsOf } from './task/commit.ts'
 // P2-3 交接契约 v1：确认人/确认时间在这里落库，`task.handoff.confirmed` 也只在这里上报一次
-// （幂等关闭走已 done 的 early return，不会再写第二条事件）。
+// （幂等关闭走已确认的 early return，不会再写第二条事件）。
 import { acceptedByOf, emitHandoffConfirmed, type AcceptedBy } from './handoff.ts'
 // P2-4（D6）：确认成功 → 可选反写官方 Team 板（只有任务显式关联了 `team_task_id` 才动）。
 // 上报器是进程级 sink（index.js 接一次），没接 / 没关联 / 官方不可用时都是静默 no-op。
 import { emitTeamBoardConfirm } from '../../kernel/src/team-board.ts'
 import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
+import { reduce, stateOf } from './task/lifecycle.ts'
+import { guard, quiet } from './task/effects.ts'
 
 /** 日志口（与 createLogger 兼容的超集）。 */
 export interface DeliveredLogger {
@@ -69,8 +74,12 @@ export const CLOSE_REASONS = Object.freeze({
   chain: 'chain',
 } as const)
 
-/** 关闭原因（`tasks.close_reason` 的三个受控取值）。 */
-export type CloseReason = (typeof CLOSE_REASONS)[keyof typeof CLOSE_REASONS]
+/** 关闭原因（`tasks.close_reason` 的三个受控取值；边界校验交给 schema）。 */
+const CloseReasonSchema = z.enum(['coordinator', 'timeout', 'chain'])
+export type CloseReason = z.infer<typeof CloseReasonSchema>
+/** 超时分钟数：正数才认，否则回默认；再截到 1–1440 的整数分钟。 */
+const TimeoutMinutesSchema = z.number().positive().catch(DELIVERED_TIMEOUT_MINUTES)
+  .transform(minutes => Math.min(1440, Math.floor(minutes)))
 
 const REASON_LABEL: Readonly<Record<CloseReason, string>> = Object.freeze({
   coordinator: '协调者确认',
@@ -79,7 +88,8 @@ const REASON_LABEL: Readonly<Record<CloseReason, string>> = Object.freeze({
 })
 
 export const closeReasonLabel = (reason: unknown): string => {
-  if (typeof reason === 'string' && Object.hasOwn(REASON_LABEL, reason)) return REASON_LABEL[reason as CloseReason]
+  const parsed = CloseReasonSchema.safeParse(reason)
+  if (parsed.success) return REASON_LABEL[parsed.data]
   return typeof reason === 'string' && reason !== '' ? reason : '未知'
 }
 
@@ -95,10 +105,7 @@ export function findExpiredDelivered({
   now = Date.now(),
   timeoutMinutes = DELIVERED_TIMEOUT_MINUTES,
 }: FindExpiredDeliveredOptions): Task[] {
-  const minutes = typeof timeoutMinutes === 'number' && Number.isFinite(timeoutMinutes) && timeoutMinutes > 0
-    ? Math.min(1440, Math.floor(timeoutMinutes))
-    : DELIVERED_TIMEOUT_MINUTES
-  const cutoff = now - minutes * 60_000
+  const cutoff = now - TimeoutMinutesSchema.parse(timeoutMinutes) * 60_000
   return listTasks(db).filter(task => task.status === 'delivered'
     && typeof task.delivered_at === 'number'
     && Number.isFinite(task.delivered_at)
@@ -122,17 +129,6 @@ interface ReleasePortOptions {
   pump?: () => unknown
 }
 
-/** 端口实参（默认值只在这里兜一次，三条收尾路径共用同一组）。 */
-type ReleasePorts = Required<ReleasePortOptions>
-
-const resolvePorts = (ports: ReleasePortOptions = {}): ReleasePorts => ({
-  releaseSession: ports.releaseSession ?? (() => {}),
-  completeGoal: ports.completeGoal ?? (() => {}),
-  releaseWriteHold: ports.releaseWriteHold ?? defaultReleaseWriteHold,
-  cleanupWorktree: ports.cleanupWorktree ?? (() => {}),
-  pump: ports.pump ?? (() => {}),
-})
-
 export interface CloseDeliveredOptions extends ReleasePortOptions {
   db: DatabaseSync
   taskId?: string | null
@@ -149,14 +145,15 @@ export interface CloseDeliveredOptions extends ReleasePortOptions {
  */
 export function closeDelivered(options: CloseDeliveredOptions): CloseDeliveredResult {
   const { db, taskId, reason = CLOSE_REASONS.coordinator, by, logger } = options
-  const ports = resolvePorts(options)
   const log = safeLogOf(logger)
   const acceptedBy = acceptedByOf(by, reason)
   const task = getTask(db, String(taskId ?? ''))
   if (task === undefined) return { ok: false, reason: 'not-found' }
   // 幂等：已经 done（并发确认、超时与手工确认撞车）按成功返回，不再迁移/不再写消息。
-  if (task.status === 'done') return { ok: true, task, already: true }
-  if (task.status !== 'delivered') return { ok: false, reason: 'not-delivered', task }
+  const decision = reduce(stateOf(task), { type: 'confirm' })
+  if (decision.effect === 'none') {
+    return decision.reason === 'already' ? { ok: true, task, already: true } : { ok: false, reason: 'not-delivered', task }
+  }
   let next: Task
   try {
     const moved = transition(db, task.id, 'done', { closeReason: reason })
@@ -177,50 +174,42 @@ export function closeDelivered(options: CloseDeliveredOptions): CloseDeliveredRe
   } catch (error) {
     log('task.handoff.accept-failed', { taskId: task.id, detail: { acceptedBy, error: errorMessage(error) } })
   }
-  try {
+  guard(log, 'task.delivered.message-failed', task.id, () => {
     addMessage(db, task.id, {
       kind: 'close',
       rendered: `[确认] ${closeReasonLabel(reason)}：${statusLabel(next.status)}`,
       meta: { closeReason: reason, status: next.status, acceptedBy },
     })
-  } catch (error) {
-    log('task.delivered.message-failed', { taskId: task.id, detail: { error: errorMessage(error) } })
-  }
+  })
   const sessionId = sessionIdOf(next)
   // 终态收尾统一走释放计划（写占位 → 可写根 → goal complete → 检出清理）。
-  // 顺序与旧实现一致，但每个资源各由策略决定，不再在这里手写四段 try/catch。
-  applyReleasePlan(planRelease(next, 'done'), {
-    // S10'：close（确认交付）是终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
-    writeHold: op => ports.releaseWriteHold(op.taskId),
-    writeRoots: op => ports.releaseSession(op.sessionId),
-    goal: op => { if (op.action === 'complete') ports.completeGoal(op.task as Task) },
-    checkout: op => ports.cleanupWorktree(op.task as Task),
-  }, {
+  // S10'：close（确认交付）是终态动作，允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
+  applyReleasePlan(planRelease(next, 'done'), releasePortsOf<Task>({
+    releaseSession: options.releaseSession,
+    completeGoal: options.completeGoal,
+    releaseWriteHold: options.releaseWriteHold ?? defaultReleaseWriteHold,
+    cleanupWorktree: options.cleanupWorktree,
+  }), {
     onError: (error, op) => log('task.delivered.release-failed', {
       taskId: next.id,
       detail: { kind: op.kind, error: errorMessage(error) },
     }),
   })
-  try { ports.pump() } catch { /* 队列补位失败不影响关闭 */ }
+  quiet(() => { options.pump?.() })
   log('task.delivered.closed', { taskId: next.id, sessionId: sessionId ?? null, detail: { reason, acceptedBy } })
   // 交接契约 v1：确认事件只在这里发一次（already 分支已提前返回，重复确认不会重复发）。
-  try { emitHandoffConfirmed(next) } catch { /* 事件失败是旁路，不影响已落库的 done */ }
+  quiet(() => { emitHandoffConfirmed(next) })
   // P2-4（D6）：反写官方 Team 板（CAS，只对显式关联的任务；失败只 warn，不回滚本地 done）。
   // 把 `acceptedBy` 一并交出去：**超时自动完成不是人的确认**，sweeper 那条路只记 skip、不反写官方板。
-  // 放在最后：本地状态已经落库，反写再怎么样都只是「官方板上多一次提醒」。
-  try { emitTeamBoardConfirm(next, { acceptedBy }) } catch { /* 反写是旁路，绝不能影响已落库的 done */ }
+  quiet(() => { emitTeamBoardConfirm(next, { acceptedBy }) })
   return { ok: true, task: next, already: false }
 }
 
 /**
- * 链式自动放行（2026-12-05 起是默认行为；`task_create.chain:'auto'` 保留为兼容参数，不再影响结果）。
+ * 链式自动放行（2026-12-05 起是默认行为；`task_create.chain:'auto'` 保留为工具面标记，不再影响结果）。
  *
  * 语义只有一条：**任务交付（落 delivered）时，若台账里还有 `waiting_dep` 的下游依赖它，
  * 就立刻复用 `closeDelivered` 收成 done**。没有下游 → 一个字节都不变（仍等确认）。
- *
- * 为什么做成独立函数而不是给 `closeDelivered` 加分支：`closeDelivered` 是「确认」侧的唯一入口
- * （工具 / 面板 / 超时 / 链式自动放行四条路径），加分支等于让确认动作自己判断要不要确认；这里把判据放在**交付侧**，
- * 只在落 delivered 的两处（settlement 的 completed 分支、task_report 的 done 分支）调用。
  */
 export const CHAIN_AUTO = 'auto'
 
@@ -233,7 +222,7 @@ export interface ChainAutoGate {
 
 /**
  * 自动放行门控（纯读，不写库）。判据只看**客观事实**：产物阶段完整 / 已交付 / 仍有下游在等——
- * `brief.chain` 不参与（`chain:'auto'` 保留为兼容参数，传不传结果一样）。
+ * `brief.chain` 不参与（`chain:'auto'` 保留为工具面标记，传不传结果一样）。
  */
 export function chainAutoGate(db: DatabaseSync, task: Task | null | undefined): ChainAutoGate {
   if (task?.artifact_stage?.mode !== 'git' && task?.artifact_stage?.complete === false) return { ok: false, reason: 'artifacts-incomplete', waiting: [] }
@@ -271,8 +260,7 @@ export function autoCloseChainDelivered(options: AutoCloseChainOptions): AutoClo
   const log = safeLogOf(logger)
   const current = task ?? getTask(db, String(taskId ?? ''))
   const gate = chainAutoGate(db, current)
-  if (gate.ok !== true) return { closed: false, gate, task: current }
-  if (current === undefined) return { closed: false, gate, task: current }
+  if (gate.ok !== true || current === undefined) return { closed: false, gate, task: current }
   let outcome: CloseDeliveredResult
   try {
     outcome = closeDelivered({ ...options, taskId: current.id, reason: CLOSE_REASONS.chain, by: 'chain' })
@@ -324,8 +312,8 @@ export function createDeliveredSweeper(options: CreateDeliveredSweeperOptions): 
     db, config = {}, logger, isWriteHeld = defaultIsWriteHeld,
     now = () => Date.now(), intervalMs = DELIVERED_SWEEP_INTERVAL_MS, onWarn = () => {},
   } = options
-  const ports = resolvePorts(options)
-  const timeoutMinutes = config.deliveredTimeoutMinutes ?? DELIVERED_TIMEOUT_MINUTES
+  const configured = z.number().optional().catch(undefined).parse(config.deliveredTimeoutMinutes)
+  const timeoutMinutes = configured ?? DELIVERED_TIMEOUT_MINUTES
   let timer: ReturnType<typeof setInterval> | null = null
   const sweep = (): DeliveredSweepResult => {
     let expired: Task[]
@@ -341,7 +329,14 @@ export function createDeliveredSweeper(options: CreateDeliveredSweeperOptions): 
       // 于是台账 done 而子会话还在写、同目录还能再建任务。等这一轮投递落地，下一轮巡检再收
       // （hold TTL 120s + 30s 心跳，最多延后两分钟左右）。
       if (isWriteHeld(task.id)) continue
-      const result = closeDelivered({ ...ports, db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout', logger })
+      const result = closeDelivered({
+        db, taskId: task.id, reason: CLOSE_REASONS.timeout, by: 'timeout', logger,
+        releaseSession: options.releaseSession,
+        completeGoal: options.completeGoal,
+        releaseWriteHold: options.releaseWriteHold,
+        cleanupWorktree: options.cleanupWorktree,
+        pump: options.pump,
+      })
       if (result.ok === true && result.already !== true) closed.push(result.task.id)
     }
     return { checked: expired.length, closed }

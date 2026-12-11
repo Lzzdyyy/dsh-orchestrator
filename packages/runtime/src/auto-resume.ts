@@ -3,7 +3,7 @@
 //
 // 为什么放在结算器的唯一漏斗（`createSettlementReporter().report`）里：四个异常来源
 // （派发侧 subagent.failed、平台 subagent/end、派发事件装配、启动恢复）都已经汇到那一处
-// （`src/settlement.js` 文件头），放事件层要接四处且会漏；重启对账（`src/reconcile.js`）在
+// （`src/settlement.ts` 文件头），放事件层要接四处且会漏；重启对账（`src/reconcile.ts`）在
 // 标 orphaned **之前**问同一个门控，于是「重启丢会话」也走这里，不会另造一套。
 //
 // 预算只有 1 次（`AUTO_RESUME_LIMIT` 常量，**不加配置键**，与「stall 固定 3 次」同口径）：
@@ -16,8 +16,15 @@
 // - 成功：任务留在 `running`（不迁移、不释放写根、不判失败），通知走 `progress` 档；
 // - 用尽 / 投递失败 / 投递超时 / 写域被占：落既有的 `waiting_user`（不新增状态、不改台账列），带 question+options，
 //   后续任一次 pump 都能补派。
+//
+// 判定不在这里：`reduce(stateOf(task), { type: 'resume', stopReason })` 是唯一一份（见 task/lifecycle.ts），
+// 本文件只做记账、投递与落点。
 import type { DatabaseSync } from 'node:sqlite'
-import { addMessage, countTaskMessages, decrementResumeCount, getTask, incrementAttempts, incrementResumeCount, markReportExpected, setMessageDelivery, setTaskQuestion, touchTask, transition, type Task } from './ledger.ts'
+import { z } from 'zod'
+import {
+  addMessage, countTaskMessages, decrementResumeCount, getTask, incrementAttempts, incrementResumeCount,
+  markReportExpected, setMessageDelivery, setTaskQuestion, touchTask, transition, type Task,
+} from './ledger.ts'
 import { normalizeMessageId } from './dispatch.ts'
 import type { Dispatcher } from './dispatch.ts'
 import { objectiveForMessage } from './goal.ts'
@@ -27,13 +34,12 @@ import { resumePrompt } from './resume.ts'
 import { taskTargetDir } from './write/guard.ts'
 import { decideRegrant } from './write/gate.ts'
 import { releaseWriteHold, withWriteHold } from './write/hold.ts'
-import { notifyWorktreeOf } from './worktree/request.ts'
-import { noticeIdentity } from './notify.ts'
+import { AUTO_RESUME_LIMIT, reduce, stateOf, type LifecycleSkip } from './task/lifecycle.ts'
+import { guard, noticeOf, quiet } from './task/effects.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
-import { errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
+import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
 
-/** 自动续跑预算：1 次（常量，不加配置键；用尽落 `waiting_user`，不判 failed）。 */
-export const AUTO_RESUME_LIMIT = 1
+export { AUTO_RESUME_LIMIT }
 
 /** 续跑投递期间占写域的 owner token（预算只有 1 次，token 固定即可）。 */
 const holdTokenOf = (taskId: string): string => `auto-resume:${taskId}`
@@ -56,63 +62,18 @@ const DEFAULT_SITUATION = '会话异常结束（stopReason=error）'
 const triggerLabelOf = (trigger: unknown): unknown =>
   typeof trigger === 'string' && Object.hasOwn(TRIGGER_LABELS, trigger) ? TRIGGER_LABELS[trigger] : trigger
 
-/** 自动续跑门控用到的任务行字段（台账任务行 / 测试夹具都能传）。 */
-export interface AutoResumeTaskLike {
-  status?: unknown
-  delivery_pending?: unknown
-  resume_count?: unknown
-  target?: unknown
-  worktree_state?: unknown
-}
-
-/** 自动续跑门控的拒绝原因。 */
-export type AutoResumeGateReason =
-  | 'not-error'
-  | 'state'
-  | 'exhausted'
-  | 'delivery-pending'
-  | 'no-session'
-  | 'checkout-cleaned'
-
-/** 自动续跑门控结果。 */
-export type AutoResumeGateResult =
-  | { ok: true; reason: null }
-  | { ok: false; reason: AutoResumeGateReason }
-
-/**
- * 自动续跑门控（纯读，不写库）。
- *
- * 只认三类事实：**异常结束** + **预算未用尽** + **原会话/检出仍可用**。状态只认 `running`
- * （结算闸门已保证；重启对账在标 orphaned 之前问这里，所以不必处理从终态复活）。
- */
-export function autoResumeGate(
-  task: AutoResumeTaskLike | null | undefined,
-  { stopReason }: { stopReason?: unknown } = {},
-): AutoResumeGateResult {
-  if (stopReason !== 'error') return { ok: false, reason: 'not-error' }
-  if (task === undefined || task === null) return { ok: false, reason: 'state' }
-  if (task.status !== 'running') return { ok: false, reason: 'state' }
-  // 「已交付待收集」的任务续跑会重做已完成的工作：保持现状（按失败结算），本轮不覆盖。
-  if (task.delivery_pending !== null && task.delivery_pending !== undefined) return { ok: false, reason: 'delivery-pending' }
-  if (Number(task.resume_count ?? 0) >= AUTO_RESUME_LIMIT) return { ok: false, reason: 'exhausted' }
-  if (task.target === null || task.target === undefined || task.target === '') return { ok: false, reason: 'no-session' }
-  if (task.worktree_state === 'cleaned') return { ok: false, reason: 'checkout-cleaned' }
-  return { ok: true, reason: null }
-}
-
 /**
  * 自动续跑的结果（同步结论；投递在后台完成）。
  *
- * `handled:false` 保留完整 `AutoResumeGateReason`：`'exhausted'` 在生产路径不可达
- * （`autoResume` 在 gate 返回 exhausted 前就改走 `landWaitingUser`），但 gate 的返回类型
- * 无法排除它，这里不写 `Exclude`/断言，保持类型与实现同源。
+ * `handled:false` 的 reason 就是生命周期判定的 skip 原因（`not-error` / `state` / …），
+ * 结算器/对账器据此保持原行为（failed / orphaned）。
  */
 export type AutoResumeOutcome =
   | { handled: true; action: 'auto-resumed'; task: Task; reason?: 'in-flight' }
   | { handled: true; action: 'waiting-user'; task: Task; reason: string }
-  | { handled: false; reason: AutoResumeGateReason | 'bookkeeping-failed' }
+  | { handled: false; reason: LifecycleSkip | 'bookkeeping-failed' }
 
-/** 自动续跑器用到的派发层接口（与 `Dispatcher.sendReliable` 同源；门控保证 target 非空）。 */
+/** 自动续跑器用到的派发层接口（与 `Dispatcher.sendReliable` 同源；判定保证 target 非空）。 */
 export type AutoResumeDispatcher = Pick<Dispatcher, 'sendReliable'>
 
 export interface AutoResumerNotifier {
@@ -133,17 +94,18 @@ export interface CreateAutoResumerOptions {
   deliveryTimeoutMs?: number
 }
 
-export interface AutoResumeInput {
-  task?: Task | null
-  stopReason?: string
-  trigger?: string
-  situation?: string
-}
+/** 一次续跑事件的载荷（结算 / 重启对账两个来源共用；边界校验交给 schema）。 */
+const ResumeInputSchema = z.object({
+  task: z.custom<Task>(value => typeof value === 'object' && value !== null).nullish(),
+  stopReason: z.unknown().optional(),
+  trigger: z.string().optional().catch(undefined),
+  situation: z.string().optional().catch(undefined),
+})
+
+export type AutoResumeInput = z.infer<typeof ResumeInputSchema>
 
 export interface AutoResumer {
   autoResume: (input?: AutoResumeInput) => AutoResumeOutcome
-  gate: typeof autoResumeGate
-  landWaitingUser: (input: LandWaitingUserInput) => AutoResumeOutcome
 }
 
 export interface LandWaitingUserInput {
@@ -183,20 +145,9 @@ export function createAutoResumer({
 
   const notify = (task: Task, status: string, summary: string, extra: Record<string, unknown> = {}): void => {
     if (notifier === undefined) return
-    try {
-      notifier.push?.({
-        ...noticeIdentity(task, labelOf(task)),
-        ref: task.ref,
-        status,
-        summary,
-        artifacts: Array.isArray(task.artifacts) ? task.artifacts : [],
-        worktree: notifyWorktreeOf(task),
-        system: true,
-        ...extra,
-      })
-    } catch (error) {
-      log('task.auto-resume.notify-failed', { taskId: task.id, detail: { error: errorMessage(error) } })
-    }
+    guard(log, 'task.auto-resume.notify-failed', task.id, () => {
+      notifier.push?.(noticeOf(task, labelOf(task), { status, summary, ...extra }))
+    })
   }
 
   /** 落 `waiting_user`：留住任务与下游（下游仍是 waiting_dep），问题/选项进台账给协调者判。 */
@@ -213,19 +164,17 @@ export function createAutoResumer({
       log('task.auto-resume.waiting-user-failed', { taskId: task.id, detail: { reason, error: errorMessage(failure) } })
       return { handled: true, action: 'waiting-user', reason, task: getTask(db, task.id) ?? task }
     }
-    try {
+    quiet(() => {
       const questioned = setTaskQuestion(db, task.id, { question, options })
       if (questioned !== undefined) next = questioned
-    } catch { /* 问题写不进不影响状态与通知 */ }
-    try {
+    })
+    guard(log, 'task.auto-resume.message-failed', task.id, () => {
       addMessage(db, task.id, {
         kind: 'settle',
         rendered: `[结算] 等待你决定：${reason}`,
         meta: { status: 'waiting_user', stopReason: 'error', trigger, situation, from, options },
       })
-    } catch (failure) {
-      log('task.auto-resume.message-failed', { taskId: task.id, detail: { error: errorMessage(failure) } })
-    }
+    })
     notify(next, 'blocked', `${reason}（任务与下游都保留，不会连坐）`, { question, options })
     log('task.auto-resume.waiting-user', {
       taskId: task.id,
@@ -241,7 +190,7 @@ export function createAutoResumer({
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       const sending = dispatcher.sendReliable(
-        // 门控 `autoResumeGate` 已拒绝空 target；这里的 '' 只是类型收口，实际不可达。
+        // 判定已拒绝空 target；这里的 '' 只是类型收口，实际不可达。
         task.target ?? '',
         body,
         abort.signal,
@@ -284,10 +233,8 @@ export function createAutoResumer({
       notify(getTask(db, task.id) ?? task, 'progress', `${situation}，已自动续跑同一会话（第 ${attempt} 次，由${String(triggerLabel)}触发）；链继续，下游保持等待`)
     } catch (error) {
       const reason = `自动续跑投递失败：${errorMessage(error)}`
-      try { setMessageDelivery(db, task.id, seq, 'failed', { error: reason }) } catch { /* 借条改不动不阻断落点 */ }
-      try {
-        addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[${reason}]` })
-      } catch { /* 留痕失败不阻断落点 */ }
+      quiet(() => { setMessageDelivery(db, task.id, seq, 'failed', { error: reason }) })
+      quiet(() => { addMessage(db, task.id, { kind: 'delivery_failed', rendered: `[${reason}]` }) })
       log('task.auto-resume.failed', {
         taskId: task.id,
         sessionId: task.session_id,
@@ -296,12 +243,8 @@ export function createAutoResumer({
       // 协调者会话还没打开（进程重启后的启动对账必然如此）：这条投递注定送不出去，
       // 不能因此吃掉唯一一次预算、也不能把任务落成 waiting_user —— 留 running，等协调者加载后的下一次对账再投。
       if (errorCodeOf(error) === 'COORDINATOR_OFFLINE') {
-        try { decrementResumeCount(db, task.id) } catch { /* 预算回退失败只影响下一次对账能否再投 */ }
-        log('task.auto-resume.deferred', {
-          taskId: task.id,
-          sessionId: task.session_id,
-          detail: { trigger, reason },
-        })
+        quiet(() => { decrementResumeCount(db, task.id) })
+        log('task.auto-resume.deferred', { taskId: task.id, sessionId: task.session_id, detail: { trigger, reason } })
         return
       }
       landWaitingUser({ task: getTask(db, task.id) ?? task, reason, trigger, situation, from: task.status })
@@ -315,30 +258,25 @@ export function createAutoResumer({
   /**
    * 消费一次「会话异常结束」。
    */
-  const autoResume = ({ task, stopReason = 'error', trigger = 'dispatcher', situation = DEFAULT_SITUATION }: AutoResumeInput = {}): AutoResumeOutcome => {
+  const autoResume = (input: AutoResumeInput = {}): AutoResumeOutcome => {
+    const { task, stopReason = 'error', trigger = 'dispatcher', situation = DEFAULT_SITUATION } = ResumeInputSchema.parse(input)
+    if (task === undefined || task === null) return { handled: false, reason: 'state' }
     // 同一次续跑在途时又收到结算/对账事件（同一 activation 的第二条事件、重复对账）：不重投、不动状态。
-    // 预算已在发起时用掉，若走 gate 会命中 exhausted 并把它误落 waiting_user——所以这一档必须排在 gate 之前。
-    if (task?.id !== undefined && inFlight.has(task.id)) {
-      log('task.auto-resume.in-flight', {
-        taskId: task.id,
-        sessionId: task.session_id,
-        detail: { trigger, situation },
-      })
+    // 预算已在发起时用掉，若走判定会命中 exhausted 并把它误落 waiting_user——所以这一档必须排在判定之前。
+    if (inFlight.has(task.id)) {
+      log('task.auto-resume.in-flight', { taskId: task.id, sessionId: task.session_id, detail: { trigger, situation } })
       return { handled: true, action: 'auto-resumed', reason: 'in-flight', task }
     }
-    const gate = autoResumeGate(task, { stopReason })
-    if (gate.ok !== true) {
-      if (gate.reason === 'exhausted' && task !== undefined && task !== null) {
-        return landWaitingUser({
-          task,
-          reason: `${situation}，自动续跑已用过 ${AUTO_RESUME_LIMIT} 次仍未收尾`,
-          trigger,
-          situation,
-        })
-      }
-      return { handled: false, reason: gate.reason }
+    const decision = reduce(stateOf(task), { type: 'resume', stopReason })
+    if (decision.effect === 'none') return { handled: false, reason: decision.reason }
+    if (decision.effect === 'ask') {
+      return landWaitingUser({
+        task,
+        reason: `${situation}，自动续跑已用过 ${AUTO_RESUME_LIMIT} 次仍未收尾`,
+        trigger,
+        situation,
+      })
     }
-    if (task === undefined || task === null) return { handled: false, reason: 'state' }
     // 续跑要重新拿写根：与手动 resume 走**同一次**判定；被占就等（落 waiting_user），不判失败。
     const regrant = decideRegrant({ db, task, kind: 'resume', mode: config.sameDirGuard })
     if (regrant.action === 'reject') {
@@ -352,10 +290,7 @@ export function createAutoResumer({
     let seq: number
     let body: string
     try {
-      body = resumePrompt(task, {
-        history: countTaskMessages(db, task.id),
-        fromLabel: `因${situation}中断`,
-      })
+      body = resumePrompt(task, { history: countTaskMessages(db, task.id), fromLabel: `因${situation}中断` })
       const row = compactMessage('resume', body)
       // 借条行先落、hold 后占（与手动续跑同序：addMessage 抛错不留泄漏的 hold）。
       seq = addMessage(db, task.id, {
@@ -389,5 +324,5 @@ export function createAutoResumer({
     return { handled: true, action: 'auto-resumed', task }
   }
 
-  return { autoResume, gate: autoResumeGate, landWaitingUser }
+  return { autoResume }
 }

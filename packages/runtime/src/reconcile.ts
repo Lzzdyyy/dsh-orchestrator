@@ -13,9 +13,11 @@
 //   - live 的 running 只信活跃性（liveness 已是权威），不再做目录判定——否则会误标 orphaned 或假续跑；
 //   - 标记完发一条汇总通知（不是每个任务一条），协调者晚加载时保留待发，加载后补发一次。
 // 自动续跑（B，2026-12-05）：注入 `autoResume` 时，「running 但会话不 live」**先冷恢复同一会话一次**
-// （与结算的异常结束同一入口 `src/auto-resume.js`），成功则任务留在 running、不进汇总；预算用尽落
+// （与结算的异常结束同一入口 `src/auto-resume.ts`），成功则任务留在 running、不进汇总；预算用尽落
 // `waiting_user`（下游保持 waiting_dep、不连坐，也不进 orphaned 汇总）；不适用才走原口径标 orphaned。
+// 判定不在这里：`reduce(stateOf(task), { type: 'reconcile', live, known })` 是唯一一份（见 task/lifecycle.ts）。
 import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
 import { getTask, listTasks, transition, type Task } from './ledger.ts'
 import { statusesWith, type TaskStatus } from '../../kernel/src/status-facts.ts'
 import { noticeIdentity } from './notify.ts'
@@ -23,21 +25,22 @@ import { noticeIdentity } from './notify.ts'
 import { releaseTaskSession } from './delivered.ts'
 // 孤儿是终态：goal / 写占位 / 检出统一按释放计划收口（不再只放可写根）。
 import { planRelease, type ResourceTask } from './task/resources.ts'
-import { applyReleasePlan } from './task/commit.ts'
-import { assertNever } from '../../kernel/src/result.ts'
+import { applyReleasePlan, releasePortsOf } from './task/commit.ts'
 import type { AutoResumeOutcome } from './auto-resume.ts'
-import { errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
+import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
+import { reduce, stateOf } from './task/lifecycle.ts'
 
 // 活跃性对账只认 running：其余状态不是「正在跑却没人」。
 // delivered（已交付待确认）刻意不在扫描范围：它的成果已经落库，只等确认/超时，
 // 子会话即使重启后不 live 也不该被标 orphaned（超时 sweeper 会把它收成 done）。
 // 两份集合都从 status-facts 派生（`liveness` / `catalog` 能力），不再各写一份。
-const LIVENESS_STATUSES: Set<TaskStatus> = new Set(statusesWith('liveness'))
-// catalog 可达性沿用设计口径：running + 故意停下的 waiting_*；waiting_dep 不参与。
-const CATALOG_STATUSES: Set<TaskStatus> = new Set(statusesWith('catalog'))
+const LIVENESS_STATUSES: ReadonlySet<TaskStatus> = new Set(statusesWith('liveness'))
+const SCANNED_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([...statusesWith('liveness'), ...statusesWith('catalog')])
 
-const REASON_DEAD = '进程重启后子会话没有在运行的回合（可重建）'
-const REASON_GONE = '子会话在目录里查不到（可能已被删除）'
+/** 协调者目录里的条目（坏条目当空对象：`String(undefined)` 与旧口径一致）。 */
+const CatalogSchema = z.array(z.object({ id: z.unknown().optional() }).catch({})).catch([])
+/** 多协调者名单（面板/装配传进来的路由参数）：空串不算 owner。 */
+const CoordinatorIdsSchema = z.array(z.string().min(1)).catch([])
 
 /** 对账用到的派发层接口。 */
 export interface ReconcileDispatcher {
@@ -66,9 +69,17 @@ export type ReconcileAutoResume = (input: ReconcileAutoResumeInput) => AutoResum
  * 「已交付待收集」（`delivery_pending`）排除在外：子会话已经 `task_report done`、交付自述已落库，
  * 只差回合末收集与结算——启动补收集会按「已交付」把它结算掉，对账不该抢先标成 orphaned。
  */
-const needsCheck = (task: Task): boolean => task.session_id !== null && task.session_id !== undefined
-  && (task.delivery_pending === null || task.delivery_pending === undefined)
-  && (LIVENESS_STATUSES.has(task.status) || CATALOG_STATUSES.has(task.status))
+const checkable = (task: Task): boolean => {
+  const decision = reduce(stateOf(task), { type: 'reconcile' })
+  return decision.effect === 'none' && decision.reason !== 'not-checkable'
+}
+const needsCheck = (task: Task): boolean => SCANNED_STATUSES.has(task.status) && checkable(task)
+
+/** 协调者名单：显式名单优先（多协调者），否则退回单个协调者会话。 */
+const ownersOf = (coordinatorSessionId: string | undefined, coordinatorIds: unknown): string[] =>
+  Array.isArray(coordinatorIds)
+    ? CoordinatorIdsSchema.parse(coordinatorIds)
+    : (coordinatorSessionId === undefined ? [] : [coordinatorSessionId])
 
 export interface ReconcileOrphansOptions {
   db: DatabaseSync
@@ -94,9 +105,7 @@ export async function reconcileOrphans({
   // 0.36.0 多协调者：每个成员各读一份 catalog，按**任务自己的协调者**归属判定——副协调者派出的子会话
   // 不在主协调者的目录里，拿别人的目录当证据会误判（多 owner 并集同样不能当「查不到」的证据）。
   // 兼容旧调用方（只传单个 coordinatorSessionId）。
-  const owners: string[] = Array.isArray(coordinatorIds)
-    ? coordinatorIds.filter((id): id is string => typeof id === 'string' && id !== '')
-    : (coordinatorSessionId === undefined ? [] : [coordinatorSessionId])
+  const owners = ownersOf(coordinatorSessionId, coordinatorIds)
   if (owners.length === 0) {
     onWarn('dsh-orchestrator: 未绑定协调者会话，跳过子会话可达性对账')
     return { skipped: 'no-coordinator' }
@@ -108,7 +117,7 @@ export async function reconcileOrphans({
   for (const owner of owners) {
     try {
       const entries = await dispatcher.catalog(owner) ?? []
-      catalogs.set(owner, new Set(entries.map(entry => String(recordOf(entry)?.id))))
+      catalogs.set(owner, new Set(CatalogSchema.parse(entries).map(entry => String(entry.id))))
     } catch (error) {
       // 单个协调者的目录读不到只降级这一份：它名下的任务保持现状，其余协调者名下的照常判定。
       catalogs.set(owner, undefined)
@@ -123,30 +132,22 @@ export async function reconcileOrphans({
   /** 任务自己那份目录的 id 集合；undefined = 无法判定（owner 不在名单 / 那份目录读不到）。 */
   const knownFor = (task: Task): Set<string> | undefined => {
     const owner = typeof task.coordinator_session === 'string' ? task.coordinator_session.trim() : ''
-    if (owner === '') return unionKnown
-    return catalogs.has(owner) ? catalogs.get(owner) : undefined
-  }
-
-  /** 孤儿判据（纯）：running 有活跃性可查就只信活跃性；否则按自己那份目录判定。 */
-  const orphanReasonOf = (task: Task): string | undefined => {
-    const sessionId = String(task.session_id)
-    if (LIVENESS_STATUSES.has(task.status) && typeof isLive === 'function') {
-      // live 的 running 只信活跃性：目录滞后 / 没进目录都不该再判一次（会误标 orphaned 或假续跑）。
-      return isLive(sessionId) ? undefined : REASON_DEAD
-    }
-    const known = knownFor(task)
-    return known !== undefined && !known.has(sessionId) ? REASON_GONE : undefined
+    return owner === '' ? unionKnown : catalogs.get(owner)
   }
   const candidates = active.flatMap(task => {
-    const reason = orphanReasonOf(task)
-    return reason === undefined ? [] : [{ task, reason }]
+    const sessionId = String(task.session_id)
+    // live 的 running 只信活跃性：目录滞后 / 没进目录都不该再判一次（会误标 orphaned 或假续跑）。
+    const live = LIVENESS_STATUSES.has(task.status) && typeof isLive === 'function' ? isLive(sessionId) : undefined
+    const known = knownFor(task)
+    const decision = reduce(stateOf(task), { type: 'reconcile', live, known: known?.has(sessionId) })
+    return decision.effect === 'move' && decision.reason !== null ? [{ task, reason: decision.reason }] : []
   })
 
   const marked: Task[] = []
   // 自动续跑（B）：重启对账发现的「running 但会话不 live」先冷恢复同一会话一次（任务 id 不变），
   // 用尽预算 → waiting_user（下游保持 waiting_dep）。不适用（无会话/检出已清/已交付待收集）→ 仍标 orphaned。
   const resumed: string[] = []
-  const paused: Array<{ id: string; status: unknown }> = []
+  const paused: string[] = []
   for (const { task, reason } of candidates) {
     // 扫描与迁移之间状态可能已被结算/面板动作推进：以最新状态为准，别把刚落地的 done 再标 orphaned。
     const current = getTask(db, task.id)
@@ -164,16 +165,8 @@ export async function reconcileOrphans({
         onWarn(`dsh-orchestrator: 任务 ${task.id} 自动续跑失败（按原口径标 orphaned）：${errorMessage(error)}`)
       }
       if (outcome?.handled === true) {
-        switch (outcome.action) {
-          case 'auto-resumed':
-            resumed.push(task.id)
-            break
-          case 'waiting-user':
-            paused.push({ id: task.id, status: outcome.task.status })
-            break
-          default:
-            assertNever(outcome)
-        }
+        if (outcome.action === 'auto-resumed') resumed.push(task.id)
+        else paused.push(task.id)
         continue
       }
     }
@@ -194,18 +187,12 @@ export async function reconcileOrphans({
         checked: active.length,
         orphaned: marked.map(task => task.id),
         autoResumed: resumed,
-        waitingUser: paused.map(item => item.id),
+        waitingUser: paused,
         catalog: catalogOk ? 'ok' : 'partial',
       },
     })
   } catch { /* 日志失败不影响对账 */ }
-  return {
-    count: marked.length,
-    ids: marked.map(task => task.id),
-    tasks: marked,
-    resumed,
-    paused: paused.map(item => item.id),
-  }
+  return { count: marked.length, ids: marked.map(task => task.id), tasks: marked, resumed, paused }
 }
 
 const RECONCILE_SUMMARY_MAX = 10
@@ -215,23 +202,29 @@ export interface ReconcileSummaryOptions {
   labelFor?: (task: unknown) => string
 }
 
+/** 汇总条目（任务行与通知条目同形）：非对象条目直接丢掉；labelFor 仍拿原始对象。 */
+const SummaryItemSchema = z.custom<Record<string, unknown>>(value => typeof value === 'object' && value !== null)
+const SummarySchema = z.array(z.unknown()).catch([])
+const SummaryMaxSchema = z.number().positive().catch(RECONCILE_SUMMARY_MAX).transform(value => Math.floor(value))
+
 /** 汇总文案：一次把本轮所有孤儿列清楚，避免每个任务一条通知刷屏。 */
 export function reconcileSummary(tasks: unknown, {
   max = RECONCILE_SUMMARY_MAX,
   labelFor,
 }: ReconcileSummaryOptions = {}): string | null {
-  const list = (Array.isArray(tasks) ? tasks : [])
-    .map(task => recordOf(task))
-    .filter((task): task is Record<string, unknown> => task !== undefined)
+  const list = SummarySchema.parse(tasks).flatMap(item => {
+    const parsed = SummaryItemSchema.safeParse(item)
+    return parsed.success ? [parsed.data] : []
+  })
   if (list.length === 0) return null
-  const limit = typeof max === 'number' && Number.isFinite(max) && max > 0 ? Math.floor(max) : RECONCILE_SUMMARY_MAX
-  const shown = list.slice(0, limit)
-  const nameOf = (task: unknown): string => typeof labelFor === 'function'
+  const shown = list.slice(0, SummaryMaxSchema.parse(max))
+  const titleOf = (task: Record<string, unknown>): string => String(task.title ?? '').trim()
+  const nameOf = (task: Record<string, unknown>): string => typeof labelFor === 'function'
     ? labelFor(task)
-    : (String(recordOf(task)?.title ?? '').trim() !== '' ? String(recordOf(task)?.title).trim() : '任务')
+    : (titleOf(task) !== '' ? titleOf(task) : '任务')
   // 版本 B 出口清洗：汇总里只写名称 + 引用（tk-），不写裸编号。
-  const refOf = (task: unknown): string => {
-    const ref = recordOf(task)?.ref
+  const refOf = (task: Record<string, unknown>): string => {
+    const ref = task.ref
     return typeof ref === 'string' && ref !== '' ? `（${ref}）` : ''
   }
   const lines = shown.map(task => `- ${nameOf(task)}${refOf(task)}`)
@@ -288,11 +281,11 @@ const releaseOrphanOf = (
 ): void => {
   const { releaseWriteHold = () => {}, onOrphaned = () => {}, cleanupWorktree = () => {}, onWarn = () => {} } = ports
   try {
-    applyReleasePlan(planRelease(task, task.status), {
-      writeHold: op => releaseWriteHold(op.taskId),
-      goal: op => onOrphaned(op.task),
-      checkout: op => cleanupWorktree(op.task),
-    }, {
+    applyReleasePlan(planRelease(task, task.status), releasePortsOf<ResourceTask>({
+      releaseWriteHold,
+      clearGoal: (row: ResourceTask) => onOrphaned(row),
+      cleanupWorktree,
+    }), {
       onError: (error, op) => onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口（${op.kind}）失败：${errorMessage(error)}`),
     })
   } catch (error) {
@@ -300,6 +293,13 @@ const releaseOrphanOf = (
     onWarn(`dsh-orchestrator: 任务 ${task.id} 孤儿收口失败：${errorMessage(error)}`)
   }
 }
+
+/** 通知层返回的投递结论（未知形状；缺字段按「未送达 / 原因未知」判）。 */
+const FlushOutcomeSchema = z.object({
+  delivered: z.boolean().optional().catch(undefined),
+  reason: z.unknown().optional(),
+  skipped: z.unknown().optional(),
+}).catch({})
 
 /**
  * 启动对账器：标记孤儿 + 汇总上报。
@@ -357,22 +357,22 @@ export function createStartupReconciler({
     const batch = pending
     pending = []
     const text = reconcileSummary(batch, { max: maxSummary, labelFor })
-    let outcome: unknown
+    let raw: unknown
     try {
-      outcome = await sendBatch(batch, text)
+      raw = await sendBatch(batch, text)
     } catch (error) {
       onWarn(`dsh-orchestrator: 启动对账汇总通知失败：${errorMessage(error)}`)
-      outcome = { delivered: false, reason: 'send-failed' }
+      raw = { delivered: false, reason: 'send-failed' }
     }
-    if (recordOf(outcome)?.delivered === true) {
+    const outcome = FlushOutcomeSchema.parse(raw)
+    if (outcome.delivered === true) {
       log('task.reconcile.summary', { count: batch.length })
-      return outcome as ReconcileFlushResult
+      return { delivered: true }
     }
     // 失败/跳过：把这批放回待发（按 id 去重，保留投递期间新加的孤儿）。
     const known = new Set(pending.map(task => task.id))
     for (const task of batch) if (!known.has(task.id)) pending.push(task)
-    const record = recordOf(outcome)
-    const reason = record?.reason ?? (record?.skipped === true ? 'skipped' : (record?.delivered === false ? null : 'unknown'))
+    const reason = outcome.reason ?? (outcome.skipped === true ? 'skipped' : (outcome.delivered === false ? null : 'unknown'))
     log('task.reconcile.summary-pending', { count: pending.length, reason })
     // 通知层的原因可能是任意文本（含 skipped 的说明）：原样带出，便于诊断。
     return { delivered: false, reason: typeof reason === 'string' ? reason : null }

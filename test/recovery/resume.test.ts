@@ -11,7 +11,7 @@ import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/ru
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import { RESUME_HISTORY_THRESHOLD, resumeGate, resumePrompt } from '../../packages/runtime/src/resume.ts'
 import type { ResumeGateResult, ResumeTaskLike } from '../../packages/runtime/src/resume.ts'
-import { autoResumeGate } from '../../packages/runtime/src/auto-resume.ts'
+import { reduce, stateOf } from '../../packages/runtime/src/task/lifecycle.ts'
 import { STATUS_CAPS, canTransition, statusesWith } from '../../packages/kernel/src/status-facts.ts'
 import { reconcileOrphans } from '../../packages/runtime/src/reconcile.ts'
 import { createTools } from '../../packages/surfaces/src/tools.ts'
@@ -119,7 +119,7 @@ test('端到端：failed → resume 冷恢复同一个子会话，计数自增�
   const after = getTask(db, task.id)
   // resume_count 是**自动续跑**的预算（发起即 +1），手动 resume 只涨 attempts、不占那 1 次。
   assert.deepEqual([after.status, after.resume_count, after.attempts, after.last_stop_reason], ['running', 0, 1, null])
-  assert.equal(autoResumeGate(after, { stopReason: 'error' }).ok, true, '手动续跑后自动预算仍是完整 1 次')
+  assert.equal(reduce(stateOf(after), { type: 'resume', stopReason: 'error' }).effect, 'resume', '手动续跑后自动预算仍是完整 1 次')
   // 续跑也是「协调者在等回报」：冷恢复后的第一条 progress 必达（t-99d4a98c 的 answeredFollowup 判据）。
   assert.ok((after.report_expected_at ?? 0) > 0)
   assert.deepEqual([sent.length, sent[0].target], [1, 'c-1'], '只投一次，且必须投给原会话')

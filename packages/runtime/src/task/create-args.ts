@@ -1,24 +1,22 @@
-// `task_create` 的**入参面**：schema 真源 + 纯归一（互斥/枚举/范围/校验/角色查表/目录/依赖）。
+// `task_create` 的**入参面**：zod schema 真源 + 纯归一（互斥/枚举/范围/校验/角色查表/目录/依赖）。
 //
 // 为什么要单列：这条流水线原先串在 `createTools` 里一个 497 行的 handler 中，新增一个参数要在
 // 相距 300+ 行的 5 个位置各写一次（schema / 归一拒绝 / brief 快照 / created 日志 / 回执 note）。
 // 现在「只校验」的新参数只需要在本文件加一条 schema + 一条归一，拒绝的审计日志由 handler 统一写。
 //
 // 纪律（重构，行为保持）：
-//   - schema 与全部拒绝文案**逐字**搬自重构前的 tools.js，一个字都没改；
-//   - 拒绝的**短路顺序**与重构前逐条一致（plan/readOnly → access → goalRounds → chain → validateBrief →
+//   - 工具入参的原子形状、类型与校验全部由 `TASK_CREATE_ATOMS` 的 zod schema 承担（`z.infer` 派生类型），
+//     不再写逐字段的手写判定；拒绝文案与错误码不变，每个字段仍在原来的短路位置单独 safeParse。
+//   - 拒绝的**短路顺序**与重构前逐条一致（旧字段 → sandbox/gate → role → 互斥 → goalRounds → validateBrief →
 //     group → checks → checks/只读 → 角色 → Team 板 → target → 目录推断 → checks 需 target → depends）；
-//     阶段 2 起前三步换成「旧字段拒 → 枚举校验 → sandbox/gate 互斥」，其余位置一字不动：
-//     顺序一变，用户看到的第一条错误就变了，而契约测试抓不到；
+//     顺序一变，用户看到的第一条错误就变了，而契约测试抓不到。
 //   - 只读、只记日志：不写台账、不 await（目录推断/依赖校验/Team 板只读校验由调用方注入）。
-//   - 运行时边界：宿主传入的 unknown 原子参数在这里用 zod 逐字段收窄（见 TASK_CREATE_ATOMS），
-//     校验失败仍走下面既有的拒绝文案与短路顺序（zod 只做形状判定，不产生新文案）。
+//   - `chain:'auto'` 历史兼容开关已删除：它在 2026-12-05 起就不改变行为，传不传结果一样（schema 里保留该键
+//     只为工具面契约，归一与 brief 都不再读它）。
 import { z } from 'zod'
-import { normalizeChecks } from '../acceptance.ts'
+import { normalizeChecks, type Check } from '../acceptance.ts'
 import { validateBrief, validateTargetDir } from '../brief.ts'
 import { CHAIN_AUTO_TOOL_DESC, TASK_CHAIN_TOOL_DESC } from '../../../kernel/src/copy.ts'
-import { CHAIN_AUTO } from '../delivered.ts'
-import { normalizeGoalRounds } from '../goal.ts'
 import type { RoleRow } from '../builtin-roles.ts'
 import { findRole, rolesOf } from '../roles.ts'
 import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from '../../../kernel/src/role-facts.ts'
@@ -28,46 +26,56 @@ import type { ObjectSchema } from '../../../kernel/src/tool-kit.ts'
 
 /**
  * `task_create.role` 的保留值：显式表示「继承协调者当前 worker / 预设」，不是角色 id。
- * 现在只有这一处定义（参数面）；zod 边界（TASK_CREATE_ATOMS）只校验非空字符串，
- * 「角色表不能占用该 id」仍由 findRole 的未知角色分支承担（inherit 不查表）。
+ * schema 只校验非空字符串，「角色表不能占用该 id」仍由 findRole 的未知角色分支承担（inherit 不查表）。
  */
 const ROLE_INHERIT = 'inherit'
+const GOAL_ROUNDS_MAX = 50
+const GOAL_ROUNDS_ERROR = 'goalRounds 只接受 0–50 的整数（0 = 不续跑，也是默认值）'
 
 /** 「没给」的口径与旧 readEnum 逐字一致：undefined/null、以及 String(value).trim() 为空都算没给。 */
 const blankToAbsent = (value: unknown): unknown =>
   value === undefined || value === null || String(value).trim() === '' ? undefined : value
+const trimText = (value: unknown): unknown => (typeof value === 'string' ? value.trim() : value)
+const trimOrEmpty = (value: unknown): unknown => (typeof value === 'string' ? value.trim() : '')
+const cleanScope = (value: string): string => value.trim().replace(/\\/g, '/').replace(/\/+$/, '').slice(0, 200)
+
+/** 写域清单：先截断再去重（截断后相等的两条是同一个字符串，台账 write_scopes 不能留两条），最多 20 条。 */
+const normalizeScopes = (items: readonly string[]): string[] => {
+  const out: string[] = []
+  for (const item of items) {
+    const clean = cleanScope(item)
+    if (clean === '' || out.includes(clean)) continue
+    out.push(clean)
+    if (out.length >= 20) break
+  }
+  return out
+}
 
 /**
- * `task_create` 的**原子参数**形状（zod 真源）：sandbox / gate / role / goalRounds / chain / group。
+ * `task_create` 的**原子参数**形状（zod 真源）。
  *
- * 宿主不保证按 schema 校验，这里是入参进入归一前的运行时边界。每个字段仍在原来的短路位置
+ * 宿主机不保证按工具 schema 校验，这里是入参进入归一前的运行时边界。每个字段仍在原来的短路位置
  * 单独 safeParse（而不是整包一次拒绝），所以「先报哪个错」与全部拒绝文案都逐字不变；
- * 合法值的归一结果与原实现完全一致（空串/空白按没给）。
+ * 合法值的归一结果与原实现完全一致（空串/空白按没给，非法值忽略）。
  */
 const TASK_CREATE_ATOMS = z.object({
   sandbox: z.preprocess(blankToAbsent, z.enum(ROLE_SANDBOX_VALUES).optional()),
   gate: z.preprocess(blankToAbsent, z.enum(ROLE_GATE_VALUES).optional()),
-  role: z.preprocess(
-    (value: unknown) => (typeof value === 'string' ? value.trim() : value),
-    z.string().min(1, { error: 'role 不能为空' }),
-  ),
-  // 取值口径只有 normalizeGoalRounds 一份（0–50 整数，缺省 0）；这里只把失败变成 zod issue。
-  goalRounds: z.unknown().transform((value, ctx) => {
-    const rounds = normalizeGoalRounds(value)
-    if (rounds === undefined) {
-      ctx.addIssue({ code: 'custom', message: 'goalRounds 只接受 0–50 的整数' })
-      return z.NEVER
-    }
-    return rounds
-  }),
-  chain: z.preprocess(
-    (value: unknown) => (typeof value === 'string' ? value.trim() : String(value ?? '').trim()),
-    z.enum(['', CHAIN_AUTO]),
-  ),
-  group: z.preprocess(
-    (value: unknown) => (typeof value === 'string' ? value.trim() : ''),
-    z.string().min(1, { error: 'group 不能为空' }),
-  ),
+  role: z.preprocess(trimText, z.string().min(1, { error: 'role 不能为空' })),
+  // 0–50 整数，缺省 0；其余值明确拒绝（不静默降级成 0）。
+  goalRounds: z
+    .number({ error: GOAL_ROUNDS_ERROR })
+    .refine(value => Number.isInteger(value) && value >= 0 && value <= GOAL_ROUNDS_MAX, { error: GOAL_ROUNDS_ERROR })
+    .nullish()
+    .transform(value => value ?? 0),
+  group: z.preprocess(trimOrEmpty, z.string().min(1, { error: 'group 不能为空' })),
+  teamTaskId: z.preprocess(trimOrEmpty, z.string()),
+  target: z.preprocess(trimOrEmpty, z.string()),
+  priority: z.number().catch(0).transform(value => Math.max(-10, Math.min(10, Math.trunc(value)))),
+  writeScopes: z
+    .array(z.unknown())
+    .catch([])
+    .transform(items => normalizeScopes(items.filter((item): item is string => typeof item === 'string'))),
 })
 
 /** zod 收窄后的 `task_create` 原子参数类型（工具入参边界的创建参数面）。 */
@@ -128,7 +136,7 @@ export const TASK_CREATE_SCHEMA: ObjectSchema = objectSchema({
   dependsOn: strList(TASK_CHAIN_TOOL_DESC),
   chain: {
     type: 'string',
-    enum: [CHAIN_AUTO],
+    enum: ['auto'],
     description: CHAIN_AUTO_TOOL_DESC,
   },
   group: str('必填的分组名（1–80 字，如“登录改造”）：同一需求拆成多条、或彼此有 dependsOn 链的放同一组；'
@@ -148,19 +156,14 @@ export const TASK_CREATE_SCHEMA: ObjectSchema = objectSchema({
   worktreeMode: str('"new"（默认，新建检出）或 "continue"（复用同 group/dependsOn 的已有检出）'),
   worktreeCleanup: str('终态后清理："off"（默认，检出+分支都保留）｜"checkout-only"（只删检出）｜"full"（连分支一起删）'),
 })
-// 顶层必填：group 与 role（模型侧契约；宿主不保证按 required 校验，唯一硬闸是 normalizeTaskCreate 的检查）。
+// 顶层必填：group 与 role（模型侧契约；宿主机不保证按 required 校验，唯一硬闸是 normalizeTaskCreate 的检查）。
 TASK_CREATE_SCHEMA.required = ['group', 'role']
 
 /** 专家角色（配置 `roles` 解析后的运行时视图）。 */
 export type RoleEntry = RoleRow
 
-/** 规范化后的验收检查（acceptance.normalizeChecks 的产物）。 */
-export interface TaskCheck {
-  name: string
-  argv: string[]
-  timeoutMs: number
-  skipIfMissing: boolean
-}
+/** 规范化后的验收检查（acceptance 的 schema 产物）。 */
+export type TaskCheck = Check
 
 /** 依赖校验的成功形态（deps.validateDepends）。 */
 export interface ValidatedDepends {
@@ -168,20 +171,28 @@ export interface ValidatedDepends {
   ids: string[]
 }
 
+const WorkspaceSchema = z.object({
+  id: z.string().optional(),
+  title: z.string().optional(),
+  path: z.string().optional(),
+})
+
+/** 目录推断的返回（调用方注入的只读判定）。 */
+const InferTargetSchema = z.union([
+  z.object({ ok: z.literal(true), workspace: WorkspaceSchema.optional() }),
+  z.object({ ok: z.literal(false), candidates: z.array(WorkspaceSchema) }),
+])
+
+/** 官方 Team 板关联的返回（调用方注入的只读校验）。 */
+const LinkTeamTaskSchema = z.union([
+  z.object({ ok: z.literal(true), task: z.object({ id: z.string(), revision: z.number().nullish() }), note: z.string().optional() }),
+  z.object({ ok: z.literal(false), code: z.string().optional(), reason: z.string().optional() }),
+])
+
 /** 目录推断命中的工作区。 */
-export interface InferredWorkspace {
-  id?: string
-  title?: string
-  path?: string
-}
-
-export type InferTargetResult =
-  | { ok: true; workspace?: InferredWorkspace }
-  | { ok: false; candidates: InferredWorkspace[] }
-
-export type LinkTeamTaskResult =
-  | { ok: true; task: { id: string; revision?: number | null }; note?: string }
-  | { ok: false; code?: string; reason?: string }
+export type InferredWorkspace = z.infer<typeof WorkspaceSchema>
+export type InferTargetResult = z.infer<typeof InferTargetSchema>
+export type LinkTeamTaskResult = z.infer<typeof LinkTeamTaskSchema>
 
 /** 调用方（tools/task-create.ts）注入的只读能力。 */
 export interface TaskCreateContext {
@@ -197,65 +208,44 @@ export interface TaskCreateContext {
 }
 
 /** 归一后的创建草稿（brief/receipt 与 handler 的唯一输入）。 */
-export interface TaskCreateDraft {
-  sandbox: string
-  gate: string
-  modeSource: string
-  writableRoot: string
-  artifactDir: string
-  readOnly: boolean
-  planFirst: boolean
-  fullAccess: boolean
-  goalRounds: number
-  checks: TaskCheck[]
-  roleEntry: RoleEntry | undefined
-  teamTask: { id: string; revision?: number | null } | null
-  teamTaskNote: string
-  effectiveTarget: string | undefined
-  guardTarget: string | undefined
-  inferred: InferredWorkspace | undefined
-  title: string
-  goal: string
-  depends: ValidatedDepends
-  groupId: string | null
-  writeScopes: string[]
-  priority: number
-}
+const DraftSchema = z.object({
+  sandbox: z.string(),
+  gate: z.string(),
+  modeSource: z.string(),
+  writableRoot: z.string(),
+  artifactDir: z.string(),
+  readOnly: z.boolean(),
+  planFirst: z.boolean(),
+  fullAccess: z.boolean(),
+  goalRounds: z.number(),
+  checks: z.array(z.object({ name: z.string(), argv: z.array(z.string()), timeoutMs: z.number(), skipIfMissing: z.boolean() })),
+  roleEntry: z.custom<RoleEntry>().optional(),
+  teamTask: z.object({ id: z.string(), revision: z.number().nullish() }).nullable(),
+  teamTaskNote: z.string(),
+  effectiveTarget: z.string().optional(),
+  guardTarget: z.string().optional(),
+  inferred: WorkspaceSchema.optional(),
+  title: z.string(),
+  goal: z.string(),
+  depends: z.object({ ok: z.literal(true), ids: z.array(z.string()) }),
+  groupId: z.string().nullable(),
+  writeScopes: z.array(z.string()),
+  priority: z.number(),
+})
+
+export type TaskCreateDraft = z.infer<typeof DraftSchema>
 
 /** 可读拒绝：`detail` 里的键名与重构前的审计日志逐字一致（handler 只补 callId）。 */
-export interface RejectResult {
-  ok: false
-  conflict?: boolean
-  reason: string
-  text: string
-  detail: Record<string, unknown>
-}
+const RejectSchema = z.object({
+  ok: z.literal(false),
+  conflict: z.boolean().optional(),
+  reason: z.string(),
+  text: z.string(),
+  detail: z.record(z.string(), z.unknown()),
+})
 
+export type RejectResult = z.infer<typeof RejectSchema>
 export type TaskCreateResult = { ok: true; draft: TaskCreateDraft } | RejectResult
-
-// 分组 / 写域 / 优先级：都只做轻量归一，非法值忽略（逐字搬自 tools.js）。
-const normalizeGroup = (value: unknown): string | null => {
-  if (typeof value !== 'string') return null
-  const text = value.trim()
-  return text === '' ? null : text.slice(0, 80)
-}
-const normalizeScopes = (value: unknown): string[] => {
-  if (!Array.isArray(value)) return []
-  const out: string[] = []
-  for (const item of value) {
-    if (typeof item !== 'string') continue
-    // 先截断再去重：截断后相等的两条写域是同一个字符串，台账 write_scopes 不能留两条。
-    const text = item.trim().replace(/\\/g, '/').replace(/\/+$/, '').slice(0, 200)
-    if (text === '' || out.includes(text)) continue
-    out.push(text)
-    if (out.length >= 20) break
-  }
-  return out
-}
-const normalizePriority = (value: unknown): number => {
-  if (!Number.isFinite(value)) return 0
-  return Math.max(-10, Math.min(10, Math.trunc(value as number)))
-}
 
 const reject = (reason: string, text: string, extra: Record<string, unknown> = {}): RejectResult =>
   ({ ok: false, reason, text, detail: { reason, ...extra } })
@@ -264,7 +254,7 @@ const reject = (reason: string, text: string, extra: Record<string, unknown> = {
 const conflict = (reason: string, text: string, extra: Record<string, unknown> = {}): RejectResult =>
   ({ ok: false, conflict: true, reason, text, detail: { reason, ...extra } })
 
-/** 一次性切换：旧三字段出现即显式拒（宿主不保证按 schema 校验，静默忽略 = 用户以为只读其实可写）。 */
+/** 一次性切换：旧三字段出现即显式拒（宿主机不保证按 schema 校验，静默忽略 = 用户以为只读其实可写）。 */
 const LEGACY_MODE_FIELDS = Object.freeze(['readOnly', 'planFirst', 'access'] as const)
 const LEGACY_MODE_FIELDS_TEXT = 'task_create 的权限参数已改成两个原子字段 sandbox / gate，旧字段 readOnly / planFirst / access 全部停用：'
   + "\n- readOnly: true → sandbox: 'readonly'"
@@ -338,7 +328,7 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
   // （「我配了续跑但它没跑」是最难排的一类问题）。
   const goalRoundsParsed = TASK_CREATE_ATOMS.shape.goalRounds.safeParse(args.goalRounds)
   if (!goalRoundsParsed.success) {
-    return reject('goal-rounds', `goalRounds 只接受 0–50 的整数（0 = 不续跑，也是默认值）：收到的是 ${JSON.stringify(args.goalRounds)}。`,
+    return reject('goal-rounds', `${GOAL_ROUNDS_ERROR}：收到的是 ${JSON.stringify(args.goalRounds)}。`,
       { value: args.goalRounds ?? null })
   }
   const goalRounds = goalRoundsParsed.data
@@ -346,13 +336,6 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
   if (goalRounds > 0 && planFirst) {
     return reject('goal-rounds-plan-conflict', '计划闸门（gate:"plan"）不接受 goalRounds：计划任务每轮结束都要停下来等批准，自动续轮会绕过批准闸门。'
       + '先用 gate:"plan" 探索、批准后用 task_message 续派；或直接派执行任务并配 goalRounds。')
-  }
-  // 链式自动放行（用户 2026-11-23 拍板的名字 chain:'auto'）：2026-12-05 起是**默认行为**，
-  // 参数只作兼容保留——传不传行为完全一样，所以只做形状校验（其余值明确拒绝），不进 draft/brief/日志/回执。
-  const chainParsed = TASK_CREATE_ATOMS.shape.chain.safeParse(args.chain)
-  if (!chainParsed.success) {
-    return reject('chain-invalid', `chain 只接受 "${CHAIN_AUTO}"（兼容保留：传与不传行为完全一样——交付时若仍有下游在等就自动确认完成）；`
-      + `收到的是 ${JSON.stringify(args.chain)}。`, { value: args.chain ?? null })
   }
   log('task.create.requested', { agentId, detail: { title: args.title, goal: args.goal, readOnly, planFirst, access: fullAccess ? 'full' : null, goalRounds, callId } })
   const errors = validateBrief(args)
@@ -373,7 +356,7 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
   if (normalizedChecks.ok !== true) {
     return reject('checks', `checks 不合法：${normalizedChecks.error}。`, { message: normalizedChecks.error })
   }
-  const checks: TaskCheck[] = normalizedChecks.checks ?? []
+  const checks: TaskCheck[] = normalizedChecks.checks
   // 只读任务语义是「这个子会话不写」，而检查是**宿主进程**执行（不是子会话沙箱），
   // 没法保证命令只读——两者放在一起等于给只读任务开一条写后门。要么别只读，要么别配检查。
   if (readOnly && checks.length > 0) {
@@ -391,7 +374,8 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
   // P2-4（D6）：可选关联官方 Team 板任务。**只读**校验（任务存在 + 当前 revision），不 claim、不改官方任务；
   // 关联只写进我们自己的台账（team_task_id / team_task_revision），确认交付时才按 CAS 反写 complete。
   // 官方不可用/未开启时明确拒绝，不静默忽略参数（用户以为关联上了、结果什么都没发生最糟）。
-  const teamTaskIdText = typeof args.teamTaskId === 'string' ? args.teamTaskId.trim() : ''
+  const teamTaskIdParsed = TASK_CREATE_ATOMS.shape.teamTaskId.safeParse(args.teamTaskId)
+  const teamTaskIdText = teamTaskIdParsed.success ? teamTaskIdParsed.data : ''
   let teamTask: TaskCreateDraft['teamTask'] = null
   let teamTaskNote = ''
   if (teamTaskIdText !== '') {
@@ -404,7 +388,8 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
       + `确认交付时按 CAS 反写完成，冲突只提示、不阻塞本地交付。${linked.note === '' ? '' : `\n${linked.note}`}`
   }
   // 显式 target 先归一：空串/全空白等价于没传（模型常用 "" 表示没有），不能把空串当目录写库。
-  const targetText = typeof args.target === 'string' ? args.target.trim() : ''
+  const targetParsed = TASK_CREATE_ATOMS.shape.target.safeParse(args.target)
+  const targetText = targetParsed.success ? targetParsed.data : ''
   const targetError = validateTargetDir(targetText)
   if (targetError !== undefined) {
     return reject('target', `${targetError}。`, { message: targetError })
@@ -444,9 +429,12 @@ export function normalizeTaskCreate(args: Record<string, unknown>, ctx: TaskCrea
   if (depends.ok === false) {
     return reject('depends', `依赖不合法：${depends.error}。`, { message: depends.error })
   }
-  const groupId = normalizeGroup(args.group)
-  const writeScopes = normalizeScopes(args.writeScopes)
-  const priority = normalizePriority(args.priority)
+  const groupText = groupParsed.data
+  const groupId = groupText === '' ? null : groupText.slice(0, 80)
+  const scopesParsed = TASK_CREATE_ATOMS.shape.writeScopes.safeParse(args.writeScopes)
+  const writeScopes = scopesParsed.success ? scopesParsed.data : []
+  const priorityParsed = TASK_CREATE_ATOMS.shape.priority.safeParse(args.priority)
+  const priority = priorityParsed.success ? priorityParsed.data : 0
   return {
     ok: true,
     draft: {
