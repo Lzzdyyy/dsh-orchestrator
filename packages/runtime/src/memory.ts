@@ -15,29 +15,12 @@
 //
 // 实现按职责拆在 src/memory/*.ts（text 纯判定 / store 读写 / render 展示 / lessons 经验文件 /
 // maintenance 生命周期）；本文件只保留**对外导出面**，调用方 import 路径不变。
-export {
-  DEFAULT_STATE_TTL_DAYS, FACT_CORRECTION_MARKER, GLOBAL_PROJECT, LESSONS_DIRNAME, LESSON_KIND, MAX_FACT_CHARS, MAX_LESSON_SUMMARY_CHARS, MAX_LOG_CHARS, MAX_STATE_TTL_DAYS, MAX_TASK_LOG_PER_PROJECT, MAX_WORKER_MEMORIES_PER_TASK, MEMORY_FACT_KINDS, MEMORY_LIVE_SQL, MEMORY_SOURCE_WORKER, MEMORY_STATUS_ACTIVE, MEMORY_STATUS_ARCHIVED, MEMORY_STATUS_SUPERSEDED, TASK_LOG_KIND, distillFacts, distillLessons, distillText, isStateFact, memoryInvalidLabel, memoryLayerOf, memoryRowState, memoryTokens, projectKeyOf, taskLogText,
-} from './memory/text.ts'
-export type {
-  DistillResult, MemoryCandidate, MemoryEntry, MemoryFactKind, MemoryLabelRow, MemoryLayer, MemoryRow,
-  MemoryRowState, MemorySource, MemoryStateRow, MemoryStatus, SupersedeRule,
-} from './memory/text.ts'
-export {
-  addMemory, countWorkerMemories, memoryHiddenCounts, normalizeProjectKeys, searchMemories,
-} from './memory/store.ts'
-export type {
-  AddMemoryOptions, MemoryHiddenCounts, MemoryHiddenOptions, MemorySearchOptions, MemoryWriteResult,
-} from './memory/store.ts'
-export {
-  MEMORY_AGE_HINT, buildMemoryBlock, memoryAgeLabel, memoryBlockFromRows, memoryLineLabel,
-} from './memory/render.ts'
-export {
-  buildLessonBlock, lessonFilePath, lessonPointerBlock, renderLessonFile, writeLessonFile,
-} from './memory/lessons.ts'
+export { DEFAULT_STATE_TTL_DAYS, FACT_CORRECTION_MARKER, GLOBAL_PROJECT, LESSONS_DIRNAME, LESSON_KIND, MAX_FACT_CHARS, MAX_LESSON_SUMMARY_CHARS, MAX_LOG_CHARS, MAX_STATE_TTL_DAYS, MAX_TASK_LOG_PER_PROJECT, MAX_WORKER_MEMORIES_PER_TASK, MEMORY_FACT_KINDS, MEMORY_LIVE_SQL, MEMORY_SOURCE_WORKER, MEMORY_STATUS_ACTIVE, MEMORY_STATUS_ARCHIVED, MEMORY_STATUS_SUPERSEDED, TASK_LOG_KIND, distillFacts, distillLessons, distillText, isStateFact, memoryInvalidLabel, memoryLayerOf, memoryRowState, memoryTokens, projectKeyOf, taskLogText } from './memory/text.ts'
+export type { DistillResult, MemoryCandidate, MemoryEntry, MemoryFactKind, MemoryLabelRow, MemoryLayer, MemoryRow, MemoryRowState, MemorySource, MemoryStateRow, MemoryStatus, SupersedeRule } from './memory/text.ts'
+export { addMemory, countWorkerMemories, memoryHiddenCounts, normalizeProjectKeys, searchMemories } from './memory/store.ts'
+export type { AddMemoryOptions, MemoryHiddenCounts, MemoryHiddenOptions, MemorySearchOptions, MemoryWriteResult } from './memory/store.ts'
+export { MEMORY_AGE_HINT, buildMemoryBlock, memoryAgeLabel, memoryBlockFromRows, memoryLineLabel } from './memory/render.ts'
+export { buildLessonBlock, lessonFilePath, lessonPointerBlock, renderLessonFile, writeLessonFile } from './memory/lessons.ts'
 export type { LessonBlockResult } from './memory/lessons.ts'
-export {
-  forgetMemory, maintainMemories, migrateLegacyTaskDone, reconcileStateExpiry, remember,
-} from './memory/maintenance.ts'
-export type {
-  ForgetMemoryOptions, ForgetMemoryResult, MaintenanceCounts, ReconcileResult,
-} from './memory/maintenance.ts'
+export { forgetMemory, maintainMemories, migrateLegacyTaskDone, reconcileStateExpiry, remember } from './memory/maintenance.ts'
+export type { ForgetMemoryOptions, ForgetMemoryResult, MaintenanceCounts, ReconcileResult } from './memory/maintenance.ts'
