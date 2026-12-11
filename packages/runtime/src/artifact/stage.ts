@@ -175,11 +175,22 @@ function copyOrdinaryFile(cwd: string, source: string, destination: string, stor
 }
 
 /**
- * manifest.json 的形状校验（replay 入口）：register 会把 path / complete / artifacts 写进台账，
- * 坏清单不能带病落库。只校验这三个被消费的字段，旧版本缺新字段仍可 replay。
+ * manifest.json 的形状校验（replay 入口）：git 状态按 `mode` 判别联合解析（三种探测结果载荷不同），
+ * register 会把 path / complete / artifacts 写进台账，坏清单不能带病落库。
+ * 只校验被消费的字段，旧版本缺新字段仍可 replay。
  */
+const gitStateSchema = z.discriminatedUnion('mode', [
+  z.looseObject({ mode: z.literal('git'), root: z.string(), head: z.string().nullable(), branch: z.string().nullable(), checked: z.boolean(), unarchived: z.boolean(), changes: z.array(z.string()) }),
+  z.looseObject({ mode: z.literal('non-git'), unarchived: z.literal(true), changes: z.array(z.string()) }),
+  z.looseObject({ mode: z.literal('unknown'), unarchived: z.literal(true), changes: z.array(z.string()) }),
+])
+const stageSnapshotSchema = z.looseObject({
+  path: z.string(), complete: z.boolean(), artifacts: z.array(z.looseObject({})),
+  mode: z.enum(['git', 'non-git', 'unknown']), git: gitStateSchema, files: z.array(z.looseObject({})).catch([]).default([]),
+})
+
 function parseStageSnapshot(raw: string): StageSnapshot {
-  const parsed = z.looseObject({ path: z.string(), complete: z.boolean(), artifacts: z.array(z.looseObject({})) }).safeParse(parseJsonValue(raw))
+  const parsed = stageSnapshotSchema.safeParse(parseJsonValue(raw))
   if (!parsed.success) throw new Error('invalid-stage-manifest')
   return parsed.data as unknown as StageSnapshot
 }

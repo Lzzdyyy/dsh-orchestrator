@@ -12,9 +12,8 @@
 import { fileURLToPath } from 'node:url'
 import { specOf } from '../acceptance.ts'
 import { packageRootUrl } from '../../../kernel/src/package-root.ts'
-import {
-  ACCESS_FULL, TASK_CHAIN_WAITING_NOTE, planCreateReceipt,
-} from '../../../kernel/src/copy.ts'
+import { ACCESS_FULL, TASK_CHAIN_WAITING_NOTE, planCreateReceipt } from '../../../kernel/src/copy.ts'
+import { assertNever } from '../../../kernel/src/result.ts'
 import type { BriefSnapshot } from '../ledger/tasks.ts'
 import type { TaskCreateDraft } from './create-args.ts'
 
@@ -71,42 +70,58 @@ export interface ReceiptNotes {
 
 interface NoteInput { draft: TaskCreateDraft; notes: ReceiptNotes }
 
-type NoteText = string | readonly string[] | undefined
+/**
+ * 回执的一条 note（判别联合）：载荷各异，渲染由 `renderNote` 穷尽匹配。
+ * `lines` 承载调用方算好的整段（依赖/冲突/检出，三者的载荷形状相同，只是出现位置不同）。
+ */
+type ReceiptNote =
+  | { kind: 'lines'; lines: readonly string[] }
+  | { kind: 'waitingHint' }
+  | { kind: 'checks'; count: number }
+  | { kind: 'goalRounds'; rounds: number }
+  | { kind: 'teamTask'; text: string }
+  | { kind: 'access' }
+  | { kind: 'inferred'; path: string }
+  | { kind: 'plan'; title: string }
 
-/** note 的键（与 NOTE_ORDER 两份顺序里的成员一一对应）。 */
-type NoteKey =
-  | 'dependency' | 'conflict' | 'worktree' | 'invalidHint'
-  | 'waitingHint' | 'checks' | 'goalRounds' | 'teamTask' | 'access' | 'inferred' | 'plan'
-
-/** 每条提示怎么算：返回字符串（空串 = 这条不出现）或字符串数组。 */
-const NOTE_TEXT: Record<NoteKey, (input: NoteInput) => NoteText> = {
-  // —— 调用方算好放 notes 的四条（要查台账/看判定结果）——
-  dependency: ({ notes }) => notes.dependency,
-  conflict: ({ notes }) => notes.conflict,
-  worktree: ({ notes }) => notes.worktree ?? [],
-  invalidHint: ({ notes }) => notes.invalidHint,
-  // —— 从 draft 直接算出来的 ——
-  waitingHint: () => TASK_CHAIN_WAITING_NOTE,
-  checks: ({ draft }) => (draft.checks.length === 0
-    ? ''
-    : `验收：已配置 ${draft.checks.length} 条可执行检查（交付前在任务目录自动执行；未通过则拒绝交付、任务保持进行中）。`),
-  // P2-2：续跑是显式开的——回执写清楚「轮次由宿主 driver 驱动」，别让人以为插件在自己续。
-  goalRounds: ({ draft }) => (draft.goalRounds > 0
-    ? `续跑：goalRounds=${draft.goalRounds}（平台 goal 保持 armed，由宿主 goal 轮次驱动；进度看 task_status 的「目标轮次」）。`
-    : ''),
-  teamTask: ({ draft }) => draft.teamTaskNote,
-  // 完整访问在返回里明说：用户/协调者要能一眼看出这次子会话不在沙箱里跑。
-  access: ({ draft }) => (draft.fullAccess ? ACCESS_FULL.createNote : ''),
-  inferred: ({ draft }) => (draft.inferred === undefined ? '' : `（目标目录按工作区推断：${draft.inferred.path}）`),
-  plan: ({ draft }) => (draft.planFirst ? planCreateReceipt(draft.title) : ''),
+/** 调用方算好的整段：字符串或行数组都给，空串/空数组即不出现（与原口径「空 = 不留尾巴」一致）。 */
+const linesNote = (value: string | readonly string[] | undefined): ReceiptNote | null => {
+  if (value === undefined) return null
+  if (typeof value === 'string') return value === '' ? null : { kind: 'lines', lines: [value] }
+  return value.length === 0 ? null : { kind: 'lines', lines: value }
 }
 
-/** 两个阶段各自的 note 顺序（**逐位保真**：两份成员相同、顺序不同）。 */
-const NOTE_ORDER: Record<'waiting' | 'dispatched', readonly NoteKey[]> = {
-  // :2004：等待前置
-  waiting: ['dependency', 'waitingHint', 'checks', 'goalRounds', 'teamTask', 'access', 'conflict', 'worktree'],
-  // :2021：已派发 / 排队
-  dispatched: ['invalidHint', 'inferred', 'plan', 'checks', 'goalRounds', 'teamTask', 'access', 'worktree', 'conflict', 'dependency'],
+/** 两个阶段各自的 note 序列（**逐位保真**：成员相同、顺序不同——`dependency` 在等待回执里排第一、
+ * 在已派发回执里排最后；`conflict` 在等待回执里在 worktree 之前、在已派发回执里在之后）。
+ */
+const notesOf = (stage: 'waiting' | 'dispatched', { draft, notes }: NoteInput): ReceiptNote[] => {
+  const checks: ReceiptNote | null = draft.checks.length === 0 ? null : { kind: 'checks', count: draft.checks.length }
+  const rounds: ReceiptNote | null = draft.goalRounds > 0 ? { kind: 'goalRounds', rounds: draft.goalRounds } : null
+  const team: ReceiptNote | null = draft.teamTaskNote === '' ? null : { kind: 'teamTask', text: draft.teamTaskNote }
+  const access: ReceiptNote | null = draft.fullAccess ? { kind: 'access' } : null
+  const ordered: Array<ReceiptNote | null> = stage === 'waiting'
+    ? [linesNote(notes.dependency), { kind: 'waitingHint' }, checks, rounds, team, access, linesNote(notes.conflict), linesNote(notes.worktree)]
+    : [linesNote(notes.invalidHint), draft.inferred === undefined ? null : { kind: 'inferred', path: draft.inferred.path ?? '' },
+      draft.planFirst ? { kind: 'plan', title: draft.title } : null, checks, rounds, team, access,
+      linesNote(notes.worktree), linesNote(notes.conflict), linesNote(notes.dependency)]
+  return ordered.filter((note): note is ReceiptNote => note !== null)
+}
+
+/** 一条 note 的文本（空数组表示不出现）。 */
+function renderNote(note: ReceiptNote): readonly string[] {
+  switch (note.kind) {
+    case 'lines': return note.lines
+    case 'waitingHint': return [TASK_CHAIN_WAITING_NOTE]
+    case 'checks': return [`验收：已配置 ${note.count} 条可执行检查（交付前在任务目录自动执行；未通过则拒绝交付、任务保持进行中）。`]
+    // P2-2：续跑是显式开的——回执写清楚「轮次由宿主 driver 驱动」，别让人以为插件在自己续。
+    case 'goalRounds': return [`续跑：goalRounds=${note.rounds}（平台 goal 保持 armed，由宿主 goal 轮次驱动；进度看 task_status 的「目标轮次」）。`]
+    case 'teamTask': return [note.text]
+    // 完整访问在返回里明说：用户/协调者要能一眼看出这次子会话不在沙箱里跑。
+    case 'access': return [ACCESS_FULL.createNote]
+    case 'inferred': return [`（目标目录按工作区推断：${note.path}）`]
+    case 'plan': return [planCreateReceipt(note.title)]
+    default: return assertNever(note)
+  }
 }
 
 export interface ReceiptOfInput {
@@ -119,11 +134,5 @@ export interface ReceiptOfInput {
  * 回执的 note 段（不含首句；空串表示没有任何 note，调用方据此不留尾巴）。
  */
 export function receiptOf({ stage, draft, notes = {} }: ReceiptOfInput): string {
-  const parts: string[] = []
-  for (const key of NOTE_ORDER[stage]) {
-    const text = NOTE_TEXT[key]({ draft, notes })
-    if (Array.isArray(text)) parts.push(...text)
-    else if (typeof text === 'string' && text !== '') parts.push(text)
-  }
-  return parts.join('\n')
+  return notesOf(stage, { draft, notes }).flatMap(renderNote).join('\n')
 }

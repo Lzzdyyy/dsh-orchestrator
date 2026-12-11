@@ -10,22 +10,15 @@ import { normalizeFailureRecord, parseFailureRecord } from '../failure-record.ts
 // 版本 B《ID 出口网关》：引用 token 的生成/回填/墓碑（本模块只单向依赖它，它不 import 本模块）。
 import { ensureTaskRef, retireTaskRef } from '../../../kernel/src/task/ref.ts'
 import { pathOf } from '../../../kernel/src/util.ts'
+import { TASK_COLUMN_NAMES, TASK_SELECT, TaskRowSchema } from './columns.ts'
 import {
-  column, counter, flag, nonEmptyText, nullableNumber, nullableText, number, optionNumber, optionStamp, orNull,
-  parseColumn, patchColumns, text, updateRow,
+  counter, optionNumber, optionStamp, orNull, parseColumn, patchColumns, updateRow,
 } from './sql.ts'
 
 // ── 对外形状（zod 真源；类型一律 z.infer） ────────────────────────────────────
 
-/** 隔离状态（与 worktree/facts.ts 的 WORKTREE_STATES 同集合）。 */
-const WorktreeStateSchema = z.enum(WORKTREE_STATES)
-export type WorktreeState = z.infer<typeof WorktreeStateSchema>
-/** 隔离来源：任务自己决定 / 配置兜底 / 默认。 */
-const WorktreeSourceSchema = z.enum(['default', 'task', 'config'])
-export type WorktreeSource = z.infer<typeof WorktreeSourceSchema>
-/** 计划状态六值（四态 + none/rejected，与 plan-mode.ts 的 PLAN_STATES 同集合）。 */
-const PlanStateSchema = z.enum(['none', 'planning', 'waiting_user', 'revising', 'approved', 'rejected'])
-export type PlanState = z.infer<typeof PlanStateSchema>
+// 隔离状态 / 隔离来源 / 计划状态的 schema 与列元数据在 ./columns.ts（行 schema 也由它派生）。
+export type { PlanState, WorktreeSource, WorktreeState } from './columns.ts'
 /** 外部 JSON 对象（brief / goal 镜像 / 消息镜像等）：只保证是普通对象，字段按读取方收窄。 */
 const jsonObject = z.record(z.string(), z.unknown())
 export type JsonObject = z.infer<typeof jsonObject>
@@ -78,7 +71,7 @@ const worktreeSnapshotShape = z.object({
 })
 export type WorktreeSnapshot = z.infer<typeof worktreeSnapshotShape>
 /** `setTaskWorktree` 可写的隔离快照字段（只允许这几个键，避免调用方拼错列名）。 */
-const worktreePatchShape = worktreeSnapshotShape.extend({ state: WorktreeStateSchema.nullable().optional(), targetDir: z.string().nullable().optional() })
+const worktreePatchShape = worktreeSnapshotShape.extend({ state: z.enum(WORKTREE_STATES).nullable().optional(), targetDir: z.string().nullable().optional() })
 export type TaskWorktreePatch = z.infer<typeof worktreePatchShape>
 
 // ── JSON 列的形状 ────────────────────────────────────────────────────────────
@@ -92,30 +85,7 @@ const stringList = z.array(z.unknown()).transform(items => items.filter((item): 
 
 // ── tasks 行与对外任务对象 ───────────────────────────────────────────────────
 
-/** 有限取值列的回落：旧库/手改值原样保留（只做类型收窄），空值回落默认。 */
-const defaulted = <T extends string>(fallback: T) => z.custom<T>(value => typeof value === 'string' && value !== '').catch(fallback)
-
-/** tasks 表的一行：键即列名；`ref` 来自读取 SQL 的 LEFT JOIN task_refs（旧库/未回填时是 null）。 */
-const TaskRowSchema = z.object({
-  id: text, title: text, goal: text, brief_json: text, status: z.custom<TaskStatus>(), session_id: nullableText,
-  target: nullableText, target_dir: nullableText, artifacts_json: nullableText, coordinator_session: text,
-  attempts: number, created_at: number, updated_at: number, last_event_at: number, error: nullableText,
-  queued_at: nullableNumber, read_only: flag, retry_of: nullableText, depends_json: nullableText,
-  group_id: nullableText, write_scopes_json: nullableText, priority: counter, question: nullableText,
-  question_options_json: nullableText, progress_count: counter, stall_notified_at: nullableNumber,
-  report_expected_at: nullableNumber, goal_state_json: nullableText, last_message_json: nullableText,
-  keep_alive_rounds: counter, goal_rounds: counter, plan_first: flag, plan_state: defaulted<PlanState>('none'),
-  plan_path: nonEmptyText, access: column(value => value === 'full' ? 'full' : null), artifact_dir: nullableText,
-  artifact_store_dir: nullableText, delivery_pending_json: nullableText, artifact_stage_json: nullableText,
-  worktree_path: nullableText, worktree_branch: nullableText, repo_root: nullableText, worktree_base: nullableText,
-  worktree_mode: nullableText, worktree_source: defaulted<WorktreeSource>('default'),
-  worktree_state: defaulted<WorktreeState>('none'), delivered_at: nullableNumber, close_reason: nonEmptyText,
-  acceptance_json: nullableText, accepted_by: nonEmptyText, accepted_at: nullableNumber,
-  accepted_kind: column(value => value === 'delivery' || value === 'plan' ? value : null),
-  resume_count: counter, last_stop_reason: nonEmptyText, team_task_id: nonEmptyText,
-  team_task_revision: orNull(z.number().int().nonnegative()), last_failure_json: nullableText,
-  planned_at: orNull(z.number().positive()), ref: nonEmptyText,
-})
+/** tasks 表的一行（列元数据与 schema 在 ./columns.ts，`ref` 来自读取 SQL 的 LEFT JOIN）。 */
 export type TaskRow = z.infer<typeof TaskRowSchema>
 
 /**
@@ -140,9 +110,6 @@ export type Task = z.infer<typeof TaskSchema>
 
 const taskOf = (row: Record<string, SQLOutputValue> | undefined): Task | undefined =>
   row === undefined ? undefined : TaskSchema.parse(row)
-
-// 读任务行一律带引用：`ref` 是出口层唯一的可读引用，读取方不需要各查一次 task_refs。
-const TASK_SELECT = 'SELECT t.*, r.token AS ref FROM tasks t LEFT JOIN task_refs r ON r.task_id = t.id'
 
 /**
  * 读一条任务：行上带 `ref`（tk-xxxxxx）。命中但**没有引用**时懒补（旧库/迁移遗漏/并发创建失败）：
@@ -243,6 +210,7 @@ function patchTask(
 ): Task | undefined {
   const columns: Record<string, SQLInputValue> = { ...patch }
   for (const name of ROW_TOUCH_COLUMNS[touch]) columns[name] = now
+  for (const name of Object.keys(columns)) if (!TASK_COLUMN_NAMES.has(name)) throw new Error(`未知任务列：${name}`)
   const changed = updateRow(db, 'tasks', id, columns)
   if (changedOnly && changed === 0) return undefined
   return reread ? getTask(db, id) : undefined
@@ -345,6 +313,11 @@ export type PatchFor<S extends TaskStatus> =
           ? GenericPatch & { error?: string | null }
           : GenericPatch
 
+// 迁移补写列的 入参键 → 台账列（行同构：只在给了该键时写，`null` 落成参数化 NULL）。
+const TRANSITION_FIELDS = {
+  sessionId: 'session_id', target: 'target', error: 'error', closeReason: 'close_reason', lastStopReason: 'last_stop_reason',
+} as const
+
 function transitionImpl(db: DatabaseSync, id: string, to: TaskStatus, patch: TransitionPatch): Task | undefined {
   const task = getTask(db, id)
   if (task === undefined) throw new Error(`任务不存在：${id}`)
@@ -356,12 +329,9 @@ function transitionImpl(db: DatabaseSync, id: string, to: TaskStatus, patch: Tra
   const planNext = nextPlanStateOnTransition(task, to)
   if (planNext !== undefined) columns.plan_state = planNext
   const supplied = transitionPatchShape.parse(patch)
-  if (Object.hasOwn(supplied, 'sessionId')) columns.session_id = supplied.sessionId ?? null
-  if (Object.hasOwn(supplied, 'target')) columns.target = supplied.target ?? null
-  if (Object.hasOwn(supplied, 'error')) columns.error = supplied.error ?? null
-  if (Object.hasOwn(supplied, 'closeReason')) columns.close_reason = supplied.closeReason ?? null
-  // v0.24：结算落最近一次 stopReason（resume 判定与面板文案要用）；不传则不动这一列。
-  if (Object.hasOwn(supplied, 'lastStopReason')) columns.last_stop_reason = supplied.lastStopReason ?? null
+  for (const [key, col] of Object.entries(TRANSITION_FIELDS)) {
+    if (Object.hasOwn(supplied, key)) columns[col] = supplied[key as keyof TransitionPatch] ?? null
+  }
   // 观察者失败绝不能影响迁移本身（日志/事件是旁路）；放在落库之后，订阅方能读到新行。
   const updated = patchTask(db, id, columns, 'both', { now })
   const observer = observerOf(db)
