@@ -44,10 +44,7 @@ export const TASK_REF_RETIRED = '这个引用已失效（任务可能已被删�
 /** 引用生成器：上限 max（不含），返回 [0, max) 内整数。测试可注入固定序列复现撞号。 */
 export type NextInt = (max: number) => number
 
-export interface TaskRefOptions {
-  now?: number
-  nextInt?: NextInt
-}
+export interface TaskRefOptions { now?: number; nextInt?: NextInt }
 
 const matchText = (error: unknown): string => textOf(causeOf(error ?? ''))
 const tableMissing = (error: unknown): boolean => /no such table/i.test(matchText(error))
@@ -89,11 +86,7 @@ export function taskRefOf(db: DatabaseSync | null | undefined, taskId: unknown):
  * 返回值 null 只有两种情形：taskId 为空、或该任务**已被删除**（墓碑行占着 task_id 唯一键，
  * 不新建也不复用）。调用方（派发主链路）据此只 warn，不阻塞派单——懒补会兜底。
  */
-export function ensureTaskRef(
-  db: DatabaseSync,
-  taskId: unknown,
-  { now = Date.now(), nextInt }: TaskRefOptions = {},
-): string | null {
+export function ensureTaskRef(db: DatabaseSync, taskId: unknown, { now = Date.now(), nextInt }: TaskRefOptions = {}): string | null {
   const id = typeof taskId === 'string' ? taskId.trim() : ''
   if (id === '') return null
   const existing = taskRefOf(db, id)
@@ -124,10 +117,7 @@ export function ensureTaskRef(
  * 迁移回填：给所有还没有引用的任务补一行（幂等，`LEFT JOIN ... IS NULL`）。
  * 打开台账时跑一次；已删除任务（墓碑行）不会被补。
  */
-export function backfillTaskRefs(
-  db: DatabaseSync,
-  { now = Date.now(), nextInt }: TaskRefOptions = {},
-): { created: number } {
+export function backfillTaskRefs(db: DatabaseSync, { now = Date.now(), nextInt }: TaskRefOptions = {}): { created: number } {
   let rows
   try {
     rows = db.prepare(`SELECT t.id AS id FROM tasks t
@@ -138,9 +128,7 @@ export function backfillTaskRefs(
     throw error
   }
   let created = 0
-  for (const row of Array.isArray(rows) ? rows : []) {
-    if (ensureTaskRef(db, String(row.id), { now, nextInt }) !== null) created += 1
-  }
+  for (const row of Array.isArray(rows) ? rows : []) if (ensureTaskRef(db, String(row.id), { now, nextInt }) !== null) created += 1
   return { created }
 }
 
@@ -162,9 +150,7 @@ export function retireTaskRef(db: DatabaseSync, taskId: unknown, now = Date.now(
 }
 
 /** 解析结果：命中返回 taskId 与命中方式；否则给出可读 message。 */
-export type TaskInputResolution =
-  | { ok: true; taskId: string; via: 'id' | 'ref' }
-  | { ok: false; reason: 'empty' | 'invalid' | 'not-found' | 'retired'; message: string }
+export type TaskInputResolution = { ok: true; taskId: string; via: 'id' | 'ref' } | { ok: false; reason: 'empty' | 'invalid' | 'not-found' | 'retired'; message: string }
 
 /**
  * 统一解析入口（五个 `task_*` 工具共用）：先 `t-xxxx`，未命中再 `tk-`，两者都不接受就报错。
@@ -221,10 +207,7 @@ export function refsInText(value: unknown, { limit = 0 }: { limit?: number } = {
  * 与 `taskRefOf` 的差别：后者只对「还能用来调工具」的引用返回 token，墓碑行返回 null；
  * 这里返回 `{taskId, retired}`，墓碑也如实报 retired=true。
  */
-export function taskRefInfo(
-  db: DatabaseSync | null | undefined,
-  token: unknown,
-): { taskId: string; retired: boolean } | null {
+export function taskRefInfo(db: DatabaseSync | null | undefined, token: unknown): { taskId: string; retired: boolean } | null {
   const value = typeof token === 'string' ? token.trim() : ''
   if (!TASK_REF_RE.test(value)) return null
   if (db === null || db === undefined || typeof db.prepare !== 'function') return null

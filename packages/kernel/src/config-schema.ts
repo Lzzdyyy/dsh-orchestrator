@@ -64,12 +64,8 @@ const ANCHOR_FILE = '__host-module-resolve__.cjs'
  * 这份可选依赖的类型面（以及它的传递依赖）带进编译单元；运行时仍走 createRequire。
  */
 interface SchemaNode {
-  default(value: unknown): SchemaNode
-  loose(): SchemaNode
-  volatile(): SchemaNode
-  min(value: number): SchemaNode
-  max(value: number): SchemaNode
-  step(value: number): SchemaNode
+  default(value: unknown): SchemaNode; loose(): SchemaNode; volatile(): SchemaNode
+  min(value: number): SchemaNode; max(value: number): SchemaNode; step(value: number): SchemaNode
 }
 
 interface SchemaFactory {
@@ -82,29 +78,18 @@ interface SchemaFactory {
 export interface SchemaAttempt { anchor: string; reason: string }
 
 /** schemastery 同步加载结果（`z` 为空 = 降级，source 说明走到哪条路）。 */
-export interface SchemasteryLoadResult {
-  z: SchemaFactory | undefined
-  source: 'plugin' | 'host' | 'unavailable'
-  anchor?: string
-  attempts: SchemaAttempt[]
-}
+export interface SchemasteryLoadResult { z: SchemaFactory | undefined; source: 'plugin' | 'host' | 'unavailable'; anchor?: string; attempts: SchemaAttempt[] }
 
 /** `loadSchemastery()` 的依赖注入点（测试用）。 */
 export interface LoadSchemasteryOptions {
-  anchors?: readonly string[]
-  requireFor?: (spec: string) => (name: string) => unknown
-  primary?: string
-  packageName?: string
-  warn?: (message: string) => void
+  anchors?: readonly string[]; requireFor?: (spec: string) => (name: string) => unknown
+  primary?: string; packageName?: string; warn?: (message: string) => void
 }
 
 /** `schemaAnchors()` 的依赖注入点（测试用）。 */
 export interface SchemaAnchorOptions {
-  env?: Record<string, string | undefined>
-  argv?: readonly string[]
-  execPath?: string
-  resourcesPath?: string
-  exists?: (path: string) => boolean
+  env?: Record<string, string | undefined>; argv?: readonly string[]; execPath?: string
+  resourcesPath?: string; exists?: (path: string) => boolean
 }
 
 /** Electron 才有的 `process.resourcesPath`（Node 类型里没有）。 */
@@ -184,7 +169,6 @@ const reasonOf = (error: unknown): string => {
   // split 至少返回一个片段。
   return (String(message ?? '').split('\n')[0] ?? '').slice(0, 240)
 }
-
 /**
  * 同步加载 schemastery：先按插件自身解析规则找，失败再按宿主安装目录兜底；全失败则显式告警。
  *
@@ -193,13 +177,7 @@ const reasonOf = (error: unknown): string => {
  * - `anchor`：命中兜底时用的是哪个锚点。
  * - `attempts`：每次尝试的 `{ anchor, reason }`，供日志/告警取证。
  */
-export function loadSchemastery({
-  anchors = schemaAnchors(),
-  requireFor = spec => createRequire(spec),
-  primary = import.meta.url,
-  packageName = SCHEMA_PACKAGE,
-  warn = message => console.warn(message),
-}: LoadSchemasteryOptions = {}): SchemasteryLoadResult {
+export function loadSchemastery({ anchors = schemaAnchors(), requireFor = spec => createRequire(spec), primary = import.meta.url, packageName = SCHEMA_PACKAGE, warn = message => console.warn(message) }: LoadSchemasteryOptions = {}): SchemasteryLoadResult {
   const attempts: SchemaAttempt[] = []
   const attempt = (label: string, spec: string): SchemaFactory | undefined => {
     try {
@@ -224,10 +202,7 @@ export function loadSchemastery({
 
   // 全失败：显式告警，绝不静默（静默 = 用户只看到「配置卡片没了」，连原因都查不到）。
   const tried = attempts.map(item => item.anchor).join('、')
-  warn(
-    `[dsh-orchestrator] ${SCHEMA_MISSING_HINT}：${packageName} 解析失败（已尝试 ${attempts.length} 个位置：`
-    + `${tried || '无可用锚点'}）。首个原因：${attempts[0]?.reason ?? '未知'}`,
-  )
+  warn(`[dsh-orchestrator] ${SCHEMA_MISSING_HINT}：${packageName} 解析失败（已尝试 ${attempts.length} 个位置：${tried || '无可用锚点'}）。首个原因：${attempts[0]?.reason ?? '未知'}`)
   return { z: undefined, source: 'unavailable', attempts }
 }
 

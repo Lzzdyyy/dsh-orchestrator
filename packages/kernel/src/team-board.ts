@@ -29,15 +29,8 @@ const TEAM_BOARD_UNLINKED = 'TEAM_BOARD_UNLINKED'
 
 /** 官方任务视图里本模块读取的字段（rc 级私有契约，全部按 unknown 收窄）。 */
 export interface TeamTaskViewLike {
-  id?: unknown
-  revision?: unknown
-  subject?: unknown
-  status?: unknown
-  ownerId?: unknown
-  ownerName?: unknown
-  blockedBy?: unknown
-  writeScopes?: unknown
-  ready?: unknown
+  id?: unknown; revision?: unknown; subject?: unknown; status?: unknown
+  ownerId?: unknown; ownerName?: unknown; blockedBy?: unknown; writeScopes?: unknown; ready?: unknown
 }
 
 /** 宿主 agentTeams 的窄口（只用到的三个方法；缺失按能力缺失降级）。 */
@@ -55,15 +48,8 @@ export interface TeamBoardDegraded { code: string; message: string }
 
 /** 一行只读投影。 */
 export interface TeamBoardRow {
-  id: string
-  revision: number
-  subject: string
-  status: string
-  statusLabel: string
-  owner: string | null
-  blockedBy: string[]
-  writeScopes: string[]
-  ready: boolean
+  id: string; revision: number; subject: string; status: string; statusLabel: string
+  owner: string | null; blockedBy: string[]; writeScopes: string[]; ready: boolean
 }
 
 export interface TeamBoardReadResult { enabled: boolean; rows: TeamBoardRow[]; degraded: TeamBoardDegraded | null }
@@ -94,10 +80,7 @@ export interface TeamLinkViewOptions { agentTeams?: unknown; agent?: unknown; ta
 
 /** 官方任务状态 → 中文（只用于显示；插件不改官方状态）。 */
 const BOARD_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze({
-  pending: '待认领',
-  in_progress: '进行中',
-  completed: '已完成',
-  deleted: '已删除',
+  pending: '待认领', in_progress: '进行中', completed: '已完成', deleted: '已删除',
 })
 
 const boardStatusLabel = (status: unknown): string => {
@@ -145,12 +128,8 @@ export function boardRowOf(task: unknown): TeamBoardRow {
     id: typeof row.id === 'string' ? row.id : '',
     revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) ? row.revision : 0,
     subject: typeof row.subject === 'string' ? row.subject : '',
-    status,
-    statusLabel: boardStatusLabel(status),
-    owner,
-    blockedBy: stringListOf(row.blockedBy),
-    writeScopes: stringListOf(row.writeScopes),
-    ready: row.ready === true,
+    status, statusLabel: boardStatusLabel(status), owner,
+    blockedBy: stringListOf(row.blockedBy), writeScopes: stringListOf(row.writeScopes), ready: row.ready === true,
   }
 }
 
@@ -163,9 +142,7 @@ export function readTeamBoard({ agentTeams, agent, limit = TEAM_BOARD_MAX_ROWS }
   const unavailable = unavailableOf(agentTeams)
   if (unavailable !== undefined) return { enabled: false, rows: [], degraded: unavailable }
   const service = agentTeams as AvailableTeamService
-  if (agent === null || agent === undefined) {
-    return { enabled: false, rows: [], degraded: { code: TEAM_BOARD_UNAVAILABLE, message: '协调者会话未加载，读不到官方 Team 板' } }
-  }
+  if (agent === null || agent === undefined) return { enabled: false, rows: [], degraded: { code: TEAM_BOARD_UNAVAILABLE, message: '协调者会话未加载，读不到官方 Team 板' } }
   let enabled
   try {
     enabled = service.isEnabled(agent) === true
@@ -234,12 +211,8 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
   const unavailable = unavailableOf(agentTeams)
   if (unavailable !== undefined) return { ok: false, skipped: true, code: unavailable.code, reason: unavailable.message }
   const service = agentTeams as WritableTeamService
-  if (typeof service.updateTask !== 'function') {
-    return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: 'agentTeams 服务缺少 updateTask（宿主形状可能已变）' }
-  }
-  if (agent === null || agent === undefined) {
-    return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: '协调者会话未加载，无法反写官方 Team 板' }
-  }
+  if (typeof service.updateTask !== 'function') return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: 'agentTeams 服务缺少 updateTask（宿主形状可能已变）' }
+  if (agent === null || agent === undefined) return { ok: false, skipped: true, code: TEAM_BOARD_UNAVAILABLE, reason: '协调者会话未加载，无法反写官方 Team 板' }
   let enabled
   try {
     enabled = service.isEnabled(agent) === true
@@ -248,9 +221,7 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
   }
   if (!enabled) return { ok: false, skipped: true, code: TEAM_BOARD_DISABLED, reason: '官方 Team 模式已关闭，未反写' }
   const expected = normalizeRevision(task?.team_task_revision)
-  if (expected === null) {
-    return { ok: false, warn: true, code: 'TEAM_TASK_REVISION_UNKNOWN', reason: `台账没有记录官方任务「${taskId}」的 revision，无法做 CAS（重新关联后再试）` }
-  }
+  if (expected === null) return { ok: false, warn: true, code: 'TEAM_TASK_REVISION_UNKNOWN', reason: `台账没有记录官方任务「${taskId}」的 revision，无法做 CAS（重新关联后再试）` }
   const complete = (revision: number): unknown => service.updateTask(agent, { taskId, expectedRevision: revision, action: 'complete' })
   try {
     const next = await complete(expected)
@@ -263,20 +234,14 @@ export async function confirmOnBoard({ agentTeams, agent, task }: ConfirmOnBoard
   // 冲突：只重读一次、只再试一次。
   const row = rereadBoardRow(service, agent, taskId)
   const latest = row === null ? null : normalizeRevision(row.revision)
-  if (latest === null) {
-    return { ok: false, warn: true, code: TEAM_BOARD_STALE, reason: `官方任务「${taskId}」revision 已变化（台账 ${expected}），重读不到新值；已放弃反写` }
-  }
-  if (latest === expected) {
-    return { ok: false, warn: true, code: TEAM_BOARD_STALE, reason: `官方任务「${taskId}」CAS 冲突但重读仍是 revision ${expected}（可能有并发写入）；已放弃反写` }
-  }
+  if (latest === null) return { ok: false, warn: true, code: TEAM_BOARD_STALE, reason: `官方任务「${taskId}」revision 已变化（台账 ${expected}），重读不到新值；已放弃反写` }
+  if (latest === expected) return { ok: false, warn: true, code: TEAM_BOARD_STALE, reason: `官方任务「${taskId}」CAS 冲突但重读仍是 revision ${expected}（可能有并发写入）；已放弃反写` }
   try {
     const next = await complete(latest)
     return { ok: true, taskId, revision: normalizeRevision(recordOf(next)?.revision) ?? latest + 1, fromRevision: latest, reRead: true }
   } catch (error) {
     return {
-      ok: false,
-      warn: true,
-      stale: errorCodeOf(error) === TEAM_BOARD_STALE,
+      ok: false, warn: true, stale: errorCodeOf(error) === TEAM_BOARD_STALE,
       code: errorCodeOf(error) ?? 'TEAM_BOARD_UPDATE_FAILED',
       reason: `官方任务「${taskId}」重读后仍未能反写：${teamBoardText(error)}；已停手，不会继续重试`,
     }

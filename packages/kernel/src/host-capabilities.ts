@@ -34,13 +34,7 @@ export interface HostVersionProbe { version: string | undefined; source: string 
 export interface HostCouplingReport { id: string; label: string; available: boolean }
 
 /** `host.report()` 的整体诊断。 */
-export interface HostCapabilitiesReport {
-  version: HostVersionInfo
-  couplings: HostCouplingReport[]
-  available: number
-  total: number
-  missing: string[]
-}
+export interface HostCapabilitiesReport { version: HostVersionInfo; couplings: HostCouplingReport[]; available: number; total: number; missing: string[] }
 
 /** 宿主能力视图（惰性取值；所有服务按 unknown 返回，消费方按需收窄）。 */
 export interface HostCapabilities {
@@ -64,13 +58,7 @@ export interface HostCapabilities {
 export interface HostCapabilitiesContext { get?: (name: string) => unknown }
 
 /** `createHostCapabilities` 的可注入依赖（测试用 env/argv/home/readText）。 */
-export interface HostCapabilitiesOptions {
-  onWarn?: (message: string) => void
-  env?: NodeJS.ProcessEnv
-  argv?: unknown[]
-  home?: string
-  readText?: (path: string) => string
-}
+export interface HostCapabilitiesOptions { onWarn?: (message: string) => void; env?: NodeJS.ProcessEnv; argv?: unknown[]; home?: string; readText?: (path: string) => string }
 
 /** 一条耦合点的探测定义。 */
 interface CouplingProbe { id: string; label: string; probe: (host: HostCapabilities) => boolean }
@@ -95,12 +83,7 @@ export const HOST_BASELINE = Object.freeze({
 })
 
 /** 客户端注册过的宿主槽位（client/src/client.js:226/247/252/267）。缺槽位时面板入口隐藏。 */
-export const PANEL_SLOTS = Object.freeze([
-  'main',
-  'sidebar.panellist',
-  'conversation.header.leading',
-  'conversation.chat.turnTail',
-])
+export const PANEL_SLOTS = Object.freeze(['main', 'sidebar.panellist', 'conversation.header.leading', 'conversation.chat.turnTail'])
 
 const SEMVER = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
 
@@ -219,13 +202,10 @@ const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
   // P2-4（D6）：官方 Team 任务板。只读探测 isEnabled/listTasks 两个方法——
   // 缺服务/形状变了就整段降级（面板隐藏该分区），不模拟、也不新增派发路径。
   {
-    id: 'team-board',
-    label: '官方 Team 任务板（agentTeams.isEnabled / listTasks）',
+    id: 'team-board', label: '官方 Team 任务板（agentTeams.isEnabled / listTasks）',
     probe: host => {
       const teams = host.agentTeams()
-      return teams !== undefined && teams !== null
-        && typeof (teams as { isEnabled?: unknown }).isEnabled === 'function'
-        && typeof (teams as { listTasks?: unknown }).listTasks === 'function'
+      return teams !== undefined && teams !== null && typeof (teams as { isEnabled?: unknown }).isEnabled === 'function' && typeof (teams as { listTasks?: unknown }).listTasks === 'function'
     },
   },
 ])
@@ -235,16 +215,7 @@ const COUPLINGS: readonly CouplingProbe[] = Object.freeze([
  * @param ctx - 插件根上下文（cordis）；缺 get / 服务未就绪都按「不可用」处理。
  * @param options.onWarn - warn 回调（每个 key 每进程一次）；env/argv/home/readText 供测试注入。
  */
-export function createHostCapabilities(
-  ctx: HostCapabilitiesContext | null | undefined,
-  {
-    onWarn = () => {},
-    env = process.env,
-    argv = process.argv,
-    home = homedir(),
-    readText,
-  }: HostCapabilitiesOptions = {},
-): HostCapabilities {
+export function createHostCapabilities(ctx: HostCapabilitiesContext | null | undefined, { onWarn = () => {}, env = process.env, argv = process.argv, home = homedir(), readText }: HostCapabilitiesOptions = {}): HostCapabilities {
   const warned = new Set<string>()
   const cache = new Map<string, unknown>()
   const once = <T>(key: string, factory: () => T): T => {
@@ -259,11 +230,7 @@ export function createHostCapabilities(
   }
   // 唯一的 ctx.get 门：宿主可能在加载中/卸载中抛错，一律当作「当前不可用」。
   const service = (name: string): unknown => {
-    try {
-      return ctx?.get?.(name)
-    } catch {
-      return undefined
-    }
+    try { return ctx?.get?.(name) } catch { return undefined }
   }
   // 取服务只有一条路：`service()`（= 带 try/catch 的 `ctx.get`），**不读 `ctx.<服务名>` 属性**。
   // cordis 的 get trap 对没写进 index.js `inject` 的服务属性直接抛
@@ -294,18 +261,10 @@ export function createHostCapabilities(
     report: () => {
       const couplings = COUPLINGS.map(({ id, label, probe }) => {
         let available = false
-        try {
-          available = probe(host) === true
-        } catch { /* 探测本身抛错 = 不可用 */ }
+        try { available = probe(host) === true } catch { /* 探测本身抛错 = 不可用 */ }
         return { id, label, available }
       })
-      return {
-        version: host.version(),
-        couplings,
-        available: couplings.filter(row => row.available).length,
-        total: couplings.length,
-        missing: couplings.filter(row => !row.available).map(row => row.id),
-      }
+      return { version: host.version(), couplings, available: couplings.filter(row => row.available).length, total: couplings.length, missing: couplings.filter(row => !row.available).map(row => row.id) }
     },
   }
   return host
