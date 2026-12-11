@@ -94,9 +94,7 @@ export function hydrateDeclaredEnv(manifest: PackManifest, { env = process.env, 
 } = {}): { filled: string[] } {
   const filled: string[] = []
   if (env === null || typeof env !== 'object') return { filled }
-  const declaredRefs = (Array.isArray(manifest?.env) ? manifest.env : [])
-    .map(item => item?.ref)
-    .filter((ref): ref is string => typeof ref === 'string' && ENV_REF.test(ref))
+  const declaredRefs = (Array.isArray(manifest?.env) ? manifest.env : []).map(item => item?.ref).filter((ref): ref is string => typeof ref === 'string' && ENV_REF.test(ref))
   for (const ref of declaredRefs) {
     if (typeof env[ref] === 'string' && env[ref] !== '') continue
     const value = resolveEnvValue(ref, { env, declaredRefs, platform, readPersisted })
@@ -127,8 +125,7 @@ export interface EnvCommand { ok: true; mode: string; command: string; notes: st
 /** 平台命令口径（读/写/临时验证各一行）：文案与命令都从这里派生，避免三处各写一份。 */
 const PLATFORM_ENV = {
   win32: {
-    setCommand: (ref: string) => `setx ${ref} "<你的值>"`,
-    tempHint: (ref: string) => `$env:${ref}="<你的值>"`,
+    setCommand: (ref: string) => `setx ${ref} "<你的值>"`, tempHint: (ref: string) => `$env:${ref}="<你的值>"`,
     notes: [
       'setx 写入用户级环境变量（HKCU\\Environment），对之后新启动的进程可见。',
       'setx 有 1024 字符上限；值会保存在注册表里（风险自担）。',
@@ -136,8 +133,7 @@ const PLATFORM_ENV = {
     ],
   },
   darwin: {
-    setCommand: (ref: string) => `launchctl setenv ${ref} "<你的值>"`,
-    tempHint: (ref: string) => `export ${ref}="<你的值>"`,
+    setCommand: (ref: string) => `launchctl setenv ${ref} "<你的值>"`, tempHint: (ref: string) => `export ${ref}="<你的值>"`,
     notes: [
       'launchctl setenv 写 launchd 用户会话环境，只影响之后启动的进程；设置后必须彻底退出并重启 DSH。',
       '注意：该值对同用户的其它进程也可读（比 Windows HKCU 更暴露）；更稳的做法是让工具自己登录落盘（见包技能说明）。',
@@ -168,8 +164,7 @@ export interface SetxResult { ok: boolean; code?: string; error?: string }
  * 返回只含 `{ ok, code }`：值不回显、不写日志（调用方负责不记录 value）。
  */
 export function executeSetx({ ref, value, confirm, allowedRefs, platform = process.platform, spawnFn = spawn, timeoutMs = 15000 }: {
-  ref?: string; value?: string; confirm?: boolean; allowedRefs?: string[]
-  platform?: NodeJS.Platform; spawnFn?: typeof spawn; timeoutMs?: number
+  ref?: string; value?: string; confirm?: boolean; allowedRefs?: string[]; platform?: NodeJS.Platform; spawnFn?: typeof spawn; timeoutMs?: number
 } = {}): Promise<SetxResult> {
   const command = platform === 'win32' ? 'setx' : platform === 'darwin' ? 'launchctl' : undefined
   if (command === undefined) {

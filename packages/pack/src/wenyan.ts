@@ -22,19 +22,9 @@ const WENYAN_COMMANDS = new Set(['render', 'publish', 'theme', '--version'])
 
 type EnvMap = Record<string, string | undefined>
 
-export interface WenyanInvocationOk {
-  ok: true
-  node: string
-  entry: string
-  version: string
-  appDataDir?: string
-}
+export interface WenyanInvocationOk { ok: true; node: string; entry: string; version: string; appDataDir?: string }
 
-export interface WenyanInvocationFailure {
-  ok: false
-  code: string
-  error: string
-}
+export interface WenyanInvocationFailure { ok: false; code: string; error: string }
 
 export type WenyanInvocation = WenyanInvocationOk | WenyanInvocationFailure
 
@@ -113,20 +103,13 @@ export function classifyWenyanFailure({ stdout = '', stderr = '', exitCode }: { 
     return { code: 'FRONTMATTER_INVALID', error: 'Markdown frontmatter 不合法（title 必填）', hint: '在 out/article.md 顶部补 frontmatter（title 必填）。' }
   }
   return {
-    code: 'WENYAN_FAILED',
-    error: `文颜退出码 ${exitCode ?? '未知'}（未识别的错误）`,
+    code: 'WENYAN_FAILED', error: `文颜退出码 ${exitCode ?? '未知'}（未识别的错误）`,
     hint: '把 stdout/stderr 尾部给用户；不要改参数反复重试。',
   }
 }
 
 const readText = (file: string): string => readFileSync(file, 'utf8')
-const readTail = (file: string): string => {
-  try {
-    return readText(file).slice(-TAIL)
-  } catch {
-    return ''
-  }
-}
+const readTail = (file: string): string => { try { return readText(file).slice(-TAIL) } catch { return '' } }
 
 /** 默认执行器：stdout 可直接落文件（render）。返回三支状态；不抛。 */
 function createWenyanRunner({ timeoutMs = 5 * 60 * 1000, tmpRoot = tmpdir() }: { timeoutMs?: number; tmpRoot?: string } = {}): WenyanRunner {
@@ -193,8 +176,7 @@ const invocationEnv = (invocation: WenyanInvocationOk, env: EnvMap = process.env
 
 /** 一次 CLI 调用的通用外壳（runner 可注入；测试不需要真装文颜）。 */
 async function runClip({ invocation, args, env, cwd, runner, timeoutMs, stdoutFile }: {
-  invocation?: WenyanInvocation | null; args: string[]; env?: EnvMap; cwd?: string
-  runner?: WenyanRunner; timeoutMs?: number; stdoutFile?: string
+  invocation?: WenyanInvocation | null; args: string[]; env?: EnvMap; cwd?: string; runner?: WenyanRunner; timeoutMs?: number; stdoutFile?: string
 }): Promise<RunClipResult> {
   if (invocation === undefined || invocation === null || invocation.ok !== true) {
     return { ok: false, code: invocation?.code ?? 'CLI_UNAVAILABLE', error: invocation?.error ?? '文颜调用未解析（先 resolveInvocation）' }
@@ -214,8 +196,7 @@ async function runClip({ invocation, args, env, cwd, runner, timeoutMs, stdoutFi
 export async function renderToFile({ invocation, inputFile, outFile, theme = DEFAULT_THEME, env = process.env, runner, cwd, timeoutMs = 120_000 }: {
   invocation?: WenyanInvocation | null; inputFile?: unknown; outFile?: unknown; theme?: unknown
   env?: EnvMap; runner?: WenyanRunner; cwd?: string; timeoutMs?: number
-} = {}): Promise<RenderResult> {
-  if (text(inputFile) === '' || text(outFile) === '') return { ok: false, code: 'ARGUMENT_MISSING', error: 'render 需要 inputFile 与 outFile' }
+} = {}): Promise<RenderResult> {  if (text(inputFile) === '' || text(outFile) === '') return { ok: false, code: 'ARGUMENT_MISSING', error: 'render 需要 inputFile 与 outFile' }
   const input = String(inputFile)
   const out = String(outFile)
   if (!existsSync(input)) return { ok: false, code: 'INPUT_MISSING', error: `Markdown 文件不存在：${input}` }

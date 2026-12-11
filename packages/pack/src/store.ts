@@ -133,9 +133,7 @@ const STATE_FILES = ['install.json', 'health.json'] as const
 type StateFileName = (typeof STATE_FILES)[number]
 
 export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
-  stateDir: string
-  now?: () => number
-  log?: (event: string, fields?: object) => void
+  stateDir: string; now?: () => number; log?: (event: string, fields?: object) => void
 }): PackStore {
   if (text(stateDir) === '') throw new Error('createPackStore 需要 stateDir')
   const paths = packPaths(stateDir)
@@ -171,7 +169,6 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
       return { registry: emptyRegistry(), error: `registry 不是合法 JSON（按空表处理，下一次写入会覆盖）：${errorMessage(error)}` }
     }
   }
-
   const writeRegistry = (registry: unknown): PackRegistry => {
     ensureRoot()
     const normalized = normalizeRegistry(registry)

@@ -342,19 +342,19 @@
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 169,
+        "line": 167,
         "classification": "validated",
         "reason": "normalizeRegistry 对 registry 做归一化"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 238,
+        "line": 235,
         "classification": "validated",
         "reason": "读取后走 manifest/registry 校验"
       },
       {
         "file": "packages/pack/src/store.ts",
-        "line": 413,
+        "line": 410,
         "classification": "checked-cast",
         "reason": "StateRead.value 保持 unknown，由调用方收窄"
       },
