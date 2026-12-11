@@ -19,14 +19,10 @@
 
 /** 字段分组：顺序即页面上的分组顺序。 */
 export const FIELD_GROUPS = Object.freeze([
-  Object.freeze({ id: 'dispatch', label: '派发与队列' } as const),
-  Object.freeze({ id: 'watchdog', label: '看门狗与陈旧判定' } as const),
-  Object.freeze({ id: 'delivery', label: '交付与通知' } as const),
-  Object.freeze({ id: 'isolation', label: '隔离与并发' } as const),
-  Object.freeze({ id: 'memory', label: '记忆与快照' } as const),
-  Object.freeze({ id: 'preferences', label: '偏好注入' } as const),
-  Object.freeze({ id: 'policy', label: '协调者 policy' } as const),
-  Object.freeze({ id: 'context', label: '主会话' } as const),
+  Object.freeze({ id: 'dispatch', label: '派发与队列' } as const), Object.freeze({ id: 'watchdog', label: '看门狗与陈旧判定' } as const),
+  Object.freeze({ id: 'delivery', label: '交付与通知' } as const), Object.freeze({ id: 'isolation', label: '隔离与并发' } as const),
+  Object.freeze({ id: 'memory', label: '记忆与快照' } as const), Object.freeze({ id: 'preferences', label: '偏好注入' } as const),
+  Object.freeze({ id: 'policy', label: '协调者 policy' } as const), Object.freeze({ id: 'context', label: '主会话' } as const),
   Object.freeze({ id: 'packs', label: '能力包' } as const),
 ])
 
@@ -61,38 +57,25 @@ export interface FieldGroupWithFields { id: FieldGroupId; label: string; fields:
 // 字段规格表（一行一字段）：kind 决定 schema 与控件；min/max/integer 与 loadConfig 的夹取口径一致；
 // pattern 仅用于提示；default 与 loadConfig 的默认值必须一致（单测守）。
 export const CONFIG_FIELDS = Object.freeze([
-  Object.freeze({ key: 'spawnProvider', group: 'dispatch', kind: 'string', default: 'spawn', label: '子会话 provider', hint: '本地 fresh 子会话的 provider 名' } as const),
-  Object.freeze({ key: 'workerPreset', group: 'dispatch', kind: 'string', default: 'dsh-orchestrator-worker', label: '子会话预设', hint: '只认小写字母/数字/连字符；非法值回落 dsh-orchestrator-worker' } as const),
+  Object.freeze({ key: 'spawnProvider', group: 'dispatch', kind: 'string', default: 'spawn', label: '子会话 provider', hint: '本地 fresh 子会话的 provider 名' } as const), Object.freeze({ key: 'workerPreset', group: 'dispatch', kind: 'string', default: 'dsh-orchestrator-worker', label: '子会话预设', hint: '只认小写字母/数字/连字符；非法值回落 dsh-orchestrator-worker' } as const),
   // 只读：角色库的写入口只有一条（侧栏「专家角色」面板 / role_manage → roles-save → src/roles.js#saveRoles），
   // 通用表单不再直写这个键，免得出现第二条绕过宿主目录校验的写路径。
-  Object.freeze({ key: 'roles', group: 'dispatch', kind: 'string', default: '', readonly: true, label: '专家角色库', hint: 'JSON 数组字符串，每项 {id, name?, responsibility, worker?}；留空 = 只有六个内置角色（plan/research/implement/fix/refactor/review）。页面只读：请用侧栏「专家角色」面板维护（内置角色可覆盖、删除 = 恢复默认），手改走当前 profile 的 cordis.patch.yml' } as const),
-  Object.freeze({ key: 'maxQueue', group: 'dispatch', kind: 'number', min: 1, max: 10000, integer: true, default: 50, label: '队列安全阀', hint: 'pending + waiting_dep 的上限' } as const),
-  Object.freeze({ key: 'autoResumeQueue', group: 'dispatch', kind: 'boolean', default: true, label: '重启后自动恢复排队任务' } as const),
-  Object.freeze({ key: 'staleMinutes', group: 'dispatch', kind: 'number', min: 1, max: 1440, integer: true, default: 30, label: '陈旧判定（分钟）', hint: '多久无动静标陈旧 / stall 提醒间隔' } as const),
-  Object.freeze({ key: 'idleWatchdog', group: 'watchdog', kind: 'boolean', default: true, label: '空闲看门狗', hint: '只告警，不杀任务' } as const),
-  Object.freeze({ key: 'watchdogIntervalMinutes', group: 'watchdog', kind: 'number', min: 1, max: 1440, integer: true, default: 5, label: '巡检间隔（分钟）' } as const),
-  Object.freeze({ key: 'watchdogIdleMinutes', group: 'watchdog', kind: 'number', min: 1, max: 1440, integer: true, default: 15, label: '空闲阈值（分钟）', hint: '同一段空闲每任务只报一次' } as const),
-  Object.freeze({ key: 'deliveredTimeoutMinutes', group: 'delivery', kind: 'number', min: 1, max: 1440, integer: true, default: 60, label: '待确认超时（分钟）', hint: '设成 1 约等于「交付即完成」的旧行为' } as const),
-  Object.freeze({ key: 'digestAt', group: 'delivery', kind: 'string', default: '', label: '每日日报时刻', hint: 'HH:MM（如 09:00）；留空 = 关闭', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' } as const),
-  Object.freeze({ key: 'digestTimeZone', group: 'delivery', kind: 'string', default: '', label: '日报时区', hint: '如 Asia/Shanghai；留空 = 系统时区' } as const),
-  Object.freeze({ key: 'sameDirGuard', group: 'isolation', kind: 'enum', values: ['require', 'warn', 'off'], default: 'require', label: '同写域并发防护', hint: 'require = 拒绝并给可操作错误；非法值一律回落 require（默认必须安全）' } as const),
-  Object.freeze({ key: 'worktreePolicy', group: 'isolation', kind: 'enum', values: ['required', 'auto', 'off'], default: 'auto', label: 'worktree 隔离策略', hint: 'required = 每个需求都隔离；auto = 满足三条件才建议' } as const),
-  Object.freeze({ key: 'worktreeRecentDays', group: 'isolation', kind: 'number', min: 1, max: 90, integer: true, default: 7, label: '近期活跃分支窗口（天）' } as const),
-  Object.freeze({ key: 'memoryInject', group: 'memory', kind: 'boolean', default: true, label: '注入事实层记忆', hint: '新任务是否注入跨项目记忆' } as const),
-  Object.freeze({ key: 'memoryLimit', group: 'memory', kind: 'number', min: 1, max: 10, integer: true, default: 3, label: '注入记忆条数' } as const),
-  Object.freeze({ key: 'snapshotRetentionDays', group: 'memory', kind: 'number', min: 1, max: 30, integer: true, default: 7, label: '台账快照保留（天）' } as const),
+  Object.freeze({ key: 'roles', group: 'dispatch', kind: 'string', default: '', readonly: true, label: '专家角色库', hint: 'JSON 数组字符串，每项 {id, name?, responsibility, worker?}；留空 = 只有六个内置角色（plan/research/implement/fix/refactor/review）。页面只读：请用侧栏「专家角色」面板维护（内置角色可覆盖、删除 = 恢复默认），手改走当前 profile 的 cordis.patch.yml' } as const), Object.freeze({ key: 'maxQueue', group: 'dispatch', kind: 'number', min: 1, max: 10000, integer: true, default: 50, label: '队列安全阀', hint: 'pending + waiting_dep 的上限' } as const),
+  Object.freeze({ key: 'autoResumeQueue', group: 'dispatch', kind: 'boolean', default: true, label: '重启后自动恢复排队任务' } as const), Object.freeze({ key: 'staleMinutes', group: 'dispatch', kind: 'number', min: 1, max: 1440, integer: true, default: 30, label: '陈旧判定（分钟）', hint: '多久无动静标陈旧 / stall 提醒间隔' } as const),
+  Object.freeze({ key: 'idleWatchdog', group: 'watchdog', kind: 'boolean', default: true, label: '空闲看门狗', hint: '只告警，不杀任务' } as const), Object.freeze({ key: 'watchdogIntervalMinutes', group: 'watchdog', kind: 'number', min: 1, max: 1440, integer: true, default: 5, label: '巡检间隔（分钟）' } as const),
+  Object.freeze({ key: 'watchdogIdleMinutes', group: 'watchdog', kind: 'number', min: 1, max: 1440, integer: true, default: 15, label: '空闲阈值（分钟）', hint: '同一段空闲每任务只报一次' } as const), Object.freeze({ key: 'deliveredTimeoutMinutes', group: 'delivery', kind: 'number', min: 1, max: 1440, integer: true, default: 60, label: '待确认超时（分钟）', hint: '设成 1 约等于「交付即完成」的旧行为' } as const),
+  Object.freeze({ key: 'digestAt', group: 'delivery', kind: 'string', default: '', label: '每日日报时刻', hint: 'HH:MM（如 09:00）；留空 = 关闭', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' } as const), Object.freeze({ key: 'digestTimeZone', group: 'delivery', kind: 'string', default: '', label: '日报时区', hint: '如 Asia/Shanghai；留空 = 系统时区' } as const),
+  Object.freeze({ key: 'sameDirGuard', group: 'isolation', kind: 'enum', values: ['require', 'warn', 'off'], default: 'require', label: '同写域并发防护', hint: 'require = 拒绝并给可操作错误；非法值一律回落 require（默认必须安全）' } as const), Object.freeze({ key: 'worktreePolicy', group: 'isolation', kind: 'enum', values: ['required', 'auto', 'off'], default: 'auto', label: 'worktree 隔离策略', hint: 'required = 每个需求都隔离；auto = 满足三条件才建议' } as const),
+  Object.freeze({ key: 'worktreeRecentDays', group: 'isolation', kind: 'number', min: 1, max: 90, integer: true, default: 7, label: '近期活跃分支窗口（天）' } as const), Object.freeze({ key: 'memoryInject', group: 'memory', kind: 'boolean', default: true, label: '注入事实层记忆', hint: '新任务是否注入跨项目记忆' } as const),
+  Object.freeze({ key: 'memoryLimit', group: 'memory', kind: 'number', min: 1, max: 10, integer: true, default: 3, label: '注入记忆条数' } as const), Object.freeze({ key: 'snapshotRetentionDays', group: 'memory', kind: 'number', min: 1, max: 30, integer: true, default: 7, label: '台账快照保留（天）' } as const),
   // 记忆生命周期（2026-11-29）：状态/快照类事实的 TTL；0 = 关闭过期并清空过期时间。
-  Object.freeze({ key: 'memoryStateTtlDays', group: 'memory', kind: 'number', min: 0, max: 365, integer: true, default: 7, label: '状态事实过期（天）', hint: '版本/现状/快照类事实的 TTL：过期后不进 brief 注入与默认检索（context 审计视图仍可见）；启动时按当前值重算已有状态事实，0 = 关闭过期并清空过期时间' } as const),
-  Object.freeze({ key: 'preferencesInject', group: 'preferences', kind: 'boolean', default: true, label: '注入偏好段', hint: '协调者 policy 的第 4 段；关闭则整段消失' } as const),
+  Object.freeze({ key: 'memoryStateTtlDays', group: 'memory', kind: 'number', min: 0, max: 365, integer: true, default: 7, label: '状态事实过期（天）', hint: '版本/现状/快照类事实的 TTL：过期后不进 brief 注入与默认检索（context 审计视图仍可见）；启动时按当前值重算已有状态事实，0 = 关闭过期并清空过期时间' } as const), Object.freeze({ key: 'preferencesInject', group: 'preferences', kind: 'boolean', default: true, label: '注入偏好段', hint: '协调者 policy 的第 4 段；关闭则整段消失' } as const),
   Object.freeze({ key: 'preferencesMaxChars', group: 'preferences', kind: 'number', min: 200, max: 4000, integer: true, default: 2400, label: '偏好字数上限' } as const),
   // 两个键都只影响**渲染**（index.js 的 renderCoordinatorPolicy），不改变任何执行层行为。
-  Object.freeze({ key: 'policyMaxChars', group: 'policy', kind: 'number', min: 2000, max: 20000, integer: true, default: 8000, label: 'policy 字符预算', hint: '超出后按「并行→任务链→worktree→写域→推进循环→三闸门」顺序丢段；硬规则段与拍板流程段永不丢，每次丢段 warn 一次' } as const),
-  Object.freeze({ key: 'promptProfile', group: 'policy', kind: 'enum', values: ['full', 'minimal'], default: 'full', label: 'policy 档位', hint: 'full = 八段全渲染；minimal = 只留硬规则 + 拍板流程（不可逆闸门）' } as const),
-  Object.freeze({ key: 'contextPressureThreshold', group: 'context', kind: 'number', min: 0.1, max: 0.95, integer: false, default: 0.4, label: '上下文压力提醒阈值', hint: '插件**自己的提醒阈值**：主会话最近一次请求的 prompt 占该路由上下文窗口的比例（取自 tokenMeter.contextPressure）达到它时，插件弹一张问题卡问你要不要换新协调者会话。' + '它和宿主 compaction-basic 的 thresholdRatio（默认 0.8，到点由宿主自己压缩）是两回事，改这里不会改变宿主压缩行为、也不影响子会话。' + '插件只提醒、不压缩、不自动切换。保存后需重载插件或重启 DSH 生效' } as const),
-  Object.freeze({ key: 'coordinatorSession', group: 'context', kind: 'string', default: '', readonly: true, label: '协调者会话覆盖', hint: '运维兜底通道：页面只读，只在运维场景手改 cordis.patch.yml（填错会让协调者指向不存在的会话）；日常换协调者请用会话头的「设为协调者」' } as const),
+  Object.freeze({ key: 'policyMaxChars', group: 'policy', kind: 'number', min: 2000, max: 20000, integer: true, default: 8000, label: 'policy 字符预算', hint: '超出后按「并行→任务链→worktree→写域→推进循环→三闸门」顺序丢段；硬规则段与拍板流程段永不丢，每次丢段 warn 一次' } as const), Object.freeze({ key: 'promptProfile', group: 'policy', kind: 'enum', values: ['full', 'minimal'], default: 'full', label: 'policy 档位', hint: 'full = 八段全渲染；minimal = 只留硬规则 + 拍板流程（不可逆闸门）' } as const),
+  Object.freeze({ key: 'contextPressureThreshold', group: 'context', kind: 'number', min: 0.1, max: 0.95, integer: false, default: 0.4, label: '上下文压力提醒阈值', hint: '插件**自己的提醒阈值**：主会话最近一次请求的 prompt 占该路由上下文窗口的比例（取自 tokenMeter.contextPressure）达到它时，插件弹一张问题卡问你要不要换新协调者会话。' + '它和宿主 compaction-basic 的 thresholdRatio（默认 0.8，到点由宿主自己压缩）是两回事，改这里不会改变宿主压缩行为、也不影响子会话。' + '插件只提醒、不压缩、不自动切换。保存后需重载插件或重启 DSH 生效' } as const), Object.freeze({ key: 'coordinatorSession', group: 'context', kind: 'string', default: '', readonly: true, label: '协调者会话覆盖', hint: '运维兜底通道：页面只读，只在运维场景手改 cordis.patch.yml（填错会让协调者指向不存在的会话）；日常换协调者请用会话头的「设为协调者」' } as const),
   // 能力包（0.32.0）：三个扁平布尔开关（宿主 schema 只认顶层字段）。
-  Object.freeze({ key: 'capabilityPacks', group: 'packs', kind: 'boolean', default: true, label: '启用能力包', hint: '总开关：关掉后不注册内置包预设、capability_pack 工具返回停用、面板隐藏能力包入口' } as const),
-  Object.freeze({ key: 'capabilityPacksPanel', group: 'packs', kind: 'boolean', default: true, label: '显示能力包面板', hint: '面板入口与包列表；关掉不影响已注册的预设与会话' } as const),
+  Object.freeze({ key: 'capabilityPacks', group: 'packs', kind: 'boolean', default: true, label: '启用能力包', hint: '总开关：关掉后不注册内置包预设、capability_pack 工具返回停用、面板隐藏能力包入口' } as const), Object.freeze({ key: 'capabilityPacksPanel', group: 'packs', kind: 'boolean', default: true, label: '显示能力包面板', hint: '面板入口与包列表；关掉不影响已注册的预设与会话' } as const),
   Object.freeze({ key: 'capabilityPacksAllowOnWeb', group: 'packs', kind: 'boolean', default: false, label: 'Web 下也启用能力包', hint: 'Desktop-only 默认：Web 下不注册预设、工具返回 PLATFORM_UNSUPPORTED、不写文件；打开后按 Desktop 处理（自担风险）' } as const),
 ] satisfies readonly FieldSpec[])
 

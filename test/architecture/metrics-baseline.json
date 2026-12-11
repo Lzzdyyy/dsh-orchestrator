@@ -312,13 +312,13 @@
     "sites": [
       {
         "file": "packages/kernel/src/coordinator-set.ts",
-        "line": 98,
+        "line": 73,
         "classification": "validated",
         "reason": "normalizeCoordinatorIds 归一化并过滤非法项"
       },
       {
         "file": "packages/kernel/src/role-facts.ts",
-        "line": 71,
+        "line": 60,
         "classification": "validated",
         "reason": "parseRoles 对解析结果做角色表校验"
       },

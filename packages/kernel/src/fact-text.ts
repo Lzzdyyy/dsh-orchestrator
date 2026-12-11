@@ -33,21 +33,14 @@ export function topicTokens(value: unknown): string[] {
     if (run.length <= 2) tokens.push(run)
     else for (let index = 0; index < run.length - 1; index += 1) tokens.push(run.slice(index, index + 2))
   }
-  for (const word of raw.match(/[a-z0-9][a-z0-9_-]*/g) ?? []) {
-    if (word.length >= 2) tokens.push(word)
-  }
+  for (const word of raw.match(/[a-z0-9][a-z0-9_-]*/g) ?? []) if (word.length >= 2) tokens.push(word)
   return [...new Set(tokens)]
 }
 
 /** 两个 token 集合的共享词 + Jaccard（整理时预先 token 化，避免逐对重复分词）。 */
-export function overlapOfTokenSets(
-  leftTokens: ReadonlySet<string> | undefined,
-  rightTokens: ReadonlySet<string> | undefined,
-): { shared: number; jaccard: number } {
+export function overlapOfTokenSets(leftTokens: ReadonlySet<string> | undefined, rightTokens: ReadonlySet<string> | undefined): { shared: number; jaccard: number } {
   // 调用方保证两侧都 token 化过（Map 里每条 row 都有）；缺值保持「抛错而不是静默算 0」。
-  if (leftTokens === undefined || rightTokens === undefined) {
-    throw new TypeError('overlapOfTokenSets: token sets required')
-  }
+  if (leftTokens === undefined || rightTokens === undefined) throw new TypeError('overlapOfTokenSets: token sets required')
   let shared = 0
   for (const token of leftTokens) if (rightTokens.has(token)) shared += 1
   const union = leftTokens.size + rightTokens.size - shared
@@ -69,11 +62,7 @@ export function sameNumericTokens(left: unknown, right: unknown): boolean {
 }
 
 /** 近重复判定的可选输入（已有 token 集合时传，避免逐对重复分词）。 */
-export interface NearDuplicateOptions {
-  leftTokens?: ReadonlySet<string>
-  rightTokens?: ReadonlySet<string>
-  nearThreshold?: number
-}
+export interface NearDuplicateOptions { leftTokens?: ReadonlySet<string>; rightTokens?: ReadonlySet<string>; nearThreshold?: number }
 
 /**
  * 近重复判定（唯一口径）：数字 token 完全一致 **且** 主题词 Jaccard ≥ `NEAR_DUP_JACCARD`。
@@ -81,15 +70,9 @@ export interface NearDuplicateOptions {
  * 调用方若已有 token 集合（记忆的写时对账/启动整理会缓存），用 `leftTokens` / `rightTokens` 传入，
  * 避免逐对重复分词；不传就现场分词。**只判「像不像」**，同 kind / 同项目这类前提过滤留在调用方。
  */
-export function isNearDuplicate(
-  leftText: unknown,
-  rightText: unknown,
-  { leftTokens, rightTokens, nearThreshold = NEAR_DUP_JACCARD }: NearDuplicateOptions = {},
-): boolean {
+export function isNearDuplicate(leftText: unknown, rightText: unknown, { leftTokens, rightTokens, nearThreshold = NEAR_DUP_JACCARD }: NearDuplicateOptions = {}): boolean {
   if (!sameNumericTokens(leftText, rightText)) return false
-  const left = leftTokens ?? new Set(topicTokens(leftText))
-  const right = rightTokens ?? new Set(topicTokens(rightText))
-  return overlapOfTokenSets(left, right).jaccard >= nearThreshold
+  return overlapOfTokenSets(leftTokens ?? new Set(topicTokens(leftText)), rightTokens ?? new Set(topicTokens(rightText))).jaccard >= nearThreshold
 }
 
 /**
@@ -102,20 +85,13 @@ export function exactDuplicateKey(value: unknown): string {
 }
 
 /** 写入查重的选项：从池条目取文本；提供 `exactKeyOf` 才做归一化全等比较。 */
-export interface DuplicateOptions<T> {
-  getText?: (entry: T) => unknown
-  exactKeyOf?: (text: string) => string
-}
+export interface DuplicateOptions<T> { getText?: (entry: T) => unknown; exactKeyOf?: (text: string) => string }
 
 /** 写入查重结果：`level=null` 表示都不命中。 */
-export interface DuplicateMatch<T> {
-  level: 'exact' | 'near' | null
-  match: T | null
-}
+export interface DuplicateMatch<T> { level: 'exact' | 'near' | null; match: T | null }
 
 /** 默认取文本：记忆行用 `text`（偏好侧会显式传 `getText` 取 `rule`）。 */
-const defaultGetText = (entry: unknown): unknown =>
-  (entry as { text?: unknown } | null | undefined)?.text
+const defaultGetText = (entry: unknown): unknown => (entry as { text?: unknown } | null | undefined)?.text
 
 /**
  * 写入查重判定：给定候选文本与候选池，返回「完全重复 / 近重复」的最佳命中（**只判定，不决定动作**）。
@@ -127,37 +103,23 @@ const defaultGetText = (entry: unknown): unknown =>
  * 偏好侧据此分支：exact → 覆盖同 id；near → 拒绝写入并回执候选；记忆侧不走这里（它需要
  * 「一次写入取代多个旧行」并要求同 kind 过滤，用的是 `isNearDuplicate` 逐对判定，见文件头注释）。
  */
-export function assessDuplicate<T>(
-  candidateText: unknown,
-  pool: readonly T[] | null | undefined,
-  { getText = defaultGetText, exactKeyOf }: DuplicateOptions<T> = {},
-): DuplicateMatch<T> {
+export function assessDuplicate<T>(candidateText: unknown, pool: readonly T[] | null | undefined, { getText = defaultGetText, exactKeyOf }: DuplicateOptions<T> = {}): DuplicateMatch<T> {
   const candidate = typeof candidateText === 'string' ? candidateText.trim() : ''
   const list = Array.isArray(pool) ? pool : []
   if (candidate === '') return { level: null, match: null }
-  if (typeof exactKeyOf === 'function') {
-    const key = exactKeyOf(candidate)
-    if (key !== '') {
-      for (const entry of list) {
-        const entryText = getText(entry)
-        if (typeof entryText === 'string' && entryText.trim() !== '' && exactKeyOf(entryText) === key) {
-          return { level: 'exact', match: entry }
-        }
-      }
-    }
+  const key = typeof exactKeyOf === 'function' ? exactKeyOf(candidate) : ''
+  const texts = list.map(entry => getText(entry)).map(value => typeof value === 'string' ? value.trim() : '')
+  if (key !== '') {
+    const index = texts.findIndex(value => value !== '' && exactKeyOf !== undefined && exactKeyOf(value) === key)
+    if (index !== -1) return { level: 'exact', match: list[index] }
   }
   const tokens = new Set(topicTokens(candidate))
   let best: T | null = null
   let bestJaccard = 0
-  for (const entry of list) {
-    const entryText = getText(entry)
-    if (typeof entryText !== 'string' || entryText.trim() === '') continue
-    if (!sameNumericTokens(candidate, entryText)) continue
+  for (const [index, entryText] of texts.entries()) {
+    if (entryText === '' || !sameNumericTokens(candidate, entryText)) continue
     const { jaccard } = overlapOfTokenSets(tokens, new Set(topicTokens(entryText)))
-    if (jaccard >= NEAR_DUP_JACCARD && jaccard > bestJaccard) {
-      best = entry
-      bestJaccard = jaccard
-    }
+    if (jaccard >= NEAR_DUP_JACCARD && jaccard > bestJaccard) { best = list[index]; bestJaccard = jaccard }
   }
   return best === null ? { level: null, match: null } : { level: 'near', match: best }
 }

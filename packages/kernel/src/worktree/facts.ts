@@ -13,9 +13,7 @@
 export type WorktreeState = 'none' | 'requested' | 'created' | 'reused' | 'degraded' | 'rejected' | 'failed' | 'cleaned'
 
 /** 能力字段清单（派生列表与测试都按它遍历）。 */
-const WORKTREE_CAP_KEYS = Object.freeze([
-  'occupiesTarget', 'needsCreate', 'hasCheckout', 'liveCheckout', 'retryable', 'isolationTracked',
-] as const)
+const WORKTREE_CAP_KEYS = Object.freeze(['occupiesTarget', 'needsCreate', 'hasCheckout', 'liveCheckout', 'retryable', 'isolationTracked'] as const)
 
 /** 能力字段联合类型（清单即真源）。 */
 export type WorktreeCapKey = (typeof WORKTREE_CAP_KEYS)[number]
@@ -30,9 +28,7 @@ const capsFrom = (truthy: readonly WorktreeCapKey[]): WorktreeCaps => {
   return Object.freeze(caps)
 }
 
-export const WORKTREE_STATES: readonly WorktreeState[] = Object.freeze([
-  'none', 'requested', 'created', 'reused', 'degraded', 'rejected', 'failed', 'cleaned',
-])
+export const WORKTREE_STATES: readonly WorktreeState[] = Object.freeze(['none', 'requested', 'created', 'reused', 'degraded', 'rejected', 'failed', 'cleaned'])
 
 /**
  * worktree 状态 → 能力（唯一事实源，审计 §2.4）。
