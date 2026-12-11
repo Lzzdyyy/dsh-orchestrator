@@ -48,6 +48,7 @@ import { dirname, join } from 'node:path'
 import { CONFIG_FIELDS } from './config-fields.ts'
 import type { FieldSpec } from './config-fields.ts'
 import { assertNever } from './result.ts'
+import { recordOf } from './util.ts'
 
 /** schemastery 包名（主路径与兜底路径共用这一处，避免两处写法漂移）。 */
 const SCHEMA_PACKAGE = '@deepseek-ai/schemastery'
@@ -69,8 +70,7 @@ interface SchemaNode {
 }
 
 interface SchemaFactory {
-  boolean(): SchemaNode; number(): SchemaNode; string(): SchemaNode
-  union(values: readonly unknown[]): SchemaNode
+  boolean(): SchemaNode; number(): SchemaNode; string(): SchemaNode; union(values: readonly unknown[]): SchemaNode
   object(dict: Record<string, SchemaNode>): SchemaNode
 }
 
@@ -96,15 +96,12 @@ export interface SchemaAnchorOptions {
 const processWithResources = process as NodeJS.Process & { resourcesPath?: string }
 
 /** 是不是 schemastery 工厂（ESM/CJS 互操作后只看 `object()` 工厂这一个判据）。 */
-const isSchemaFactory = (value: unknown): value is SchemaFactory => {
-  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false
-  return typeof (value as { object?: unknown }).object === 'function'
-}
+const isSchemaFactory = (value: unknown): value is SchemaFactory =>
+  (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as { object?: unknown }).object === 'function'
 
 /** ESM 互操作取工厂：`require` 拿到的是 module.exports，工厂可能在 `default` 上。 */
 const pickFactory = (loaded: unknown): SchemaFactory | undefined => {
-  const record = loaded !== null && typeof loaded === 'object' ? loaded as { default?: unknown } : undefined
-  const candidate = record?.default ?? loaded
+  const candidate = recordOf(loaded)?.default ?? loaded
   return isSchemaFactory(candidate) ? candidate : undefined
 }
 
@@ -136,17 +133,13 @@ export function schemaAnchors({
   exists = existsSync,
 }: SchemaAnchorOptions = {}): string[] {
   const candidates: string[] = []
-  const push = (value: unknown): void => {
-    if (typeof value === 'string' && value.trim() !== '') candidates.push(value)
-  }
+  const push = (value: unknown): void => { if (typeof value === 'string' && value.trim() !== '') candidates.push(value) }
   // 1) 宿主给会话进程的标准环境变量：profile 的 node_modules 里通常就有一份 schemastery。
   push(env.DSH_PROFILE_DIR)
   push(env.DSH_HOME)
   push(env.DSH_INSTALL_DIR)
   // 2) 宿主进程自己的参数：`…/app.asar/dsh`、profile 目录、host 的 entry 脚本都可能在里面。
-  for (const arg of Array.isArray(argv) ? argv : []) {
-    if (typeof arg === 'string' && /[\\/]/.test(arg)) push(arg)
-  }
+  for (const arg of Array.isArray(argv) ? argv : []) if (typeof arg === 'string' && /[\\/]/.test(arg)) push(arg)
   // 3) Electron 打包目录：resourcesPath 只在 Electron 里有；exe 路径兜底同源。
   push(resourcesPath)
   for (const root of [...electronRoots(execPath), ...electronRoots(env.DSH_NODE_EXECUTABLE)]) push(root)
@@ -164,11 +157,7 @@ export function schemaAnchors({
 }
 
 /** 错误信息压成一行、限长：告警要能读，不要夹一屏 node 的解析栈。 */
-const reasonOf = (error: unknown): string => {
-  const message = error !== null && typeof error === 'object' && 'message' in error ? error.message : error
-  // split 至少返回一个片段。
-  return (String(message ?? '').split('\n')[0] ?? '').slice(0, 240)
-}
+const reasonOf = (error: unknown): string => (String(recordOf(error)?.message ?? error ?? '').split('\n')[0] ?? '').slice(0, 240)
 /**
  * 同步加载 schemastery：先按插件自身解析规则找，失败再按宿主安装目录兜底；全失败则显式告警。
  *
@@ -242,13 +231,12 @@ const nodeFor = (factory: SchemaFactory, field: FieldSpec): SchemaNode => {
     case 'boolean':
       node = factory.boolean()
       break
-    case 'number': {
+    case 'number':
       node = factory.number()
       if (typeof field.min === 'number') node = node.min(field.min)
       if (typeof field.max === 'number') node = node.max(field.max)
       if (field.integer === true) node = node.step(1)
       break
-    }
     case 'enum':
       node = factory.union([...(field.values ?? [])])
       break
@@ -289,10 +277,9 @@ export const Config: SchemaNode | undefined = z === undefined ? undefined : buil
  * @returns true = 是 Volatile 包装。
  */
 const isVolatileWrapper = (value: unknown): boolean => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const record = value as { get?: unknown }
-  if (typeof record.get !== 'function') return false
-  return Object.keys(value).length === 1 && Object.keys(value)[0] === 'get'
+  if (recordOf(value) === undefined || typeof (value as { get?: unknown }).get !== 'function') return false
+  const keys = Object.keys(value as object)
+  return keys.length === 1 && keys[0] === 'get'
 }
 
 /**
@@ -306,8 +293,6 @@ const isVolatileWrapper = (value: unknown): boolean => {
 export function unwrapVolatile(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'object' || raw === null) return {}
   const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(raw)) {
-    out[key] = isVolatileWrapper(value) ? (value as { get: () => unknown }).get() : value
-  }
+  for (const [key, value] of Object.entries(raw)) out[key] = isVolatileWrapper(value) ? (value as { get: () => unknown }).get() : value
   return out
 }

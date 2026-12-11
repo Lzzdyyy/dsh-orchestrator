@@ -149,8 +149,8 @@ test('真实模块加载：无 schemastery、无可用锚点 → Config=undefine
   // 走的是**真实模块加载**代码，不是注入替身——证明 warn 真的会出现在进程输出里。
   const dir = tempDir('orch-config-schema-')
   try {
-    // config-schema 的 assertNever 收口来自 result.ts（零依赖），副本必须带齐模块图。
-    for (const file of ['config-schema.ts', 'config-fields.ts', 'result.ts']) {
+    // config-schema 的 assertNever 收口来自 result.ts（零依赖），recordOf 来自 util.ts（只再依赖 cause.ts），副本必须带齐模块图。
+    for (const file of ['config-schema.ts', 'config-fields.ts', 'result.ts', 'util.ts', 'cause.ts']) {
       copyFileSync(new URL(`../../packages/kernel/src/${file}`, import.meta.url), join(dir, file))
     }
     const entry = join(dir, 'probe.mjs')

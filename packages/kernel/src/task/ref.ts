@@ -37,8 +37,7 @@ const TASK_REF_MAX_ATTEMPTS = 3
 
 // ── 可读错误文案（统一格式：说清「下一步怎么做」，不泄内部结构） ──────────────────
 export const TASK_REF_MISSING = '缺少任务引用：task_list 的回执里有「任务名称（tk-xxxxxx）」，把那个引用抄过来。'
-export const TASK_REF_UNKNOWN = '找不到这个任务引用。用 task_list 看任务的名称与引用（形如 tk-7f3a2c）；'
-  + '要按台账内部编号查就去台账/日志里取，别从记忆里拼。'
+export const TASK_REF_UNKNOWN = '找不到这个任务引用。用 task_list 看任务的名称与引用（形如 tk-7f3a2c）；要按台账内部编号查就去台账/日志里取，别从记忆里拼。'
 export const TASK_REF_RETIRED = '这个引用已失效（任务可能已被删除）。用 task_list 看现有任务的名称与引用。'
 
 /** 引用生成器：上限 max（不含），返回 [0, max) 内整数。测试可注入固定序列复现撞号。 */
@@ -49,6 +48,7 @@ export interface TaskRefOptions { now?: number; nextInt?: NextInt }
 const matchText = (error: unknown): string => textOf(causeOf(error ?? ''))
 const tableMissing = (error: unknown): boolean => /no such table/i.test(matchText(error))
 const uniqueViolation = (error: unknown): boolean => /UNIQUE|PRIMARY KEY/i.test(matchText(error))
+const queryable = (db: DatabaseSync | null | undefined): db is DatabaseSync => db !== null && db !== undefined && typeof db.prepare === 'function'
 
 /**
  * 生成一个 token。`nextInt(max)` 可注入（测试用固定序列复现撞号）。
@@ -67,7 +67,7 @@ export function generateTaskRef(nextInt?: NextInt): string {
  * 任务的引用（没有 / 已失效返回 null）。只读，不写库——`getTask` 用它填充行上的 `ref`。
  */
 export function taskRefOf(db: DatabaseSync | null | undefined, taskId: unknown): string | null {
-  if (db === null || db === undefined || typeof db.prepare !== 'function') return null
+  if (!queryable(db)) return null
   const id = typeof taskId === 'string' ? taskId.trim() : ''
   if (id === '') return null
   try {
@@ -209,8 +209,7 @@ export function refsInText(value: unknown, { limit = 0 }: { limit?: number } = {
  */
 export function taskRefInfo(db: DatabaseSync | null | undefined, token: unknown): { taskId: string; retired: boolean } | null {
   const value = typeof token === 'string' ? token.trim() : ''
-  if (!TASK_REF_RE.test(value)) return null
-  if (db === null || db === undefined || typeof db.prepare !== 'function') return null
+  if (!TASK_REF_RE.test(value) || !queryable(db)) return null
   try {
     const row = db.prepare('SELECT task_id, retired_at FROM task_refs WHERE token = ?').get(value)
     return row === undefined ? null : { taskId: String(row.task_id), retired: row.retired_at !== null }
@@ -223,8 +222,7 @@ export function taskRefInfo(db: DatabaseSync | null | undefined, token: unknown)
 /** 台账编号 → 它的引用 token（**含已失效的墓碑引用**；没登记过返回 null）。 */
 export function taskRefTokenOfAny(db: DatabaseSync | null | undefined, taskId: unknown): string | null {
   const id = typeof taskId === 'string' ? taskId.trim() : ''
-  if (id === '') return null
-  if (db === null || db === undefined || typeof db.prepare !== 'function') return null
+  if (id === '' || !queryable(db)) return null
   try {
     const row = db.prepare('SELECT token FROM task_refs WHERE task_id = ?').get(id)
     return row === undefined ? null : String(row.token)
