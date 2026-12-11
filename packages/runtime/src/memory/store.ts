@@ -229,22 +229,13 @@ type MemoryView = 'live' | 'all' | 'invalid'
 type MemoryScoredRow = { row: MemoryRow; score: number }
 
 /**
- * 分层配额：decision/preference 优先占满 `decisionQuota` 个槽位，其余槽位按分数留给 lesson/note。
+ * 单层配额：decision/preference 最多占 `DECISIONISH_QUOTA` 个槽位，其余槽位给 lesson/note；
  * 所有候选都是 decision/preference 时按分数补回（不为多样性少返回结果）。
  */
-function pickLayered(scored: MemoryScoredRow[], cap: number, { decisionQuota = DECISIONISH_QUOTA }: { decisionQuota?: number } = {}): MemoryScoredRow[] {
-  const picked: MemoryScoredRow[] = [], deferred: MemoryScoredRow[] = []
-  let decisionish = 0
-  for (const item of scored) {
-    if (picked.length >= cap) break
-    if (DECISIONISH_KINDS.has(item.row.kind)) {
-      if (decisionish >= decisionQuota) { deferred.push(item); continue }
-      decisionish += 1
-    }
-    picked.push(item)
-  }
-  for (const item of deferred) { if (picked.length >= cap) break; picked.push(item) }
-  return picked
+const pickLayered = (scored: readonly MemoryScoredRow[], cap: number): MemoryScoredRow[] => {
+  const decisionish = scored.filter(item => DECISIONISH_KINDS.has(item.row.kind))
+  const others = scored.filter(item => !DECISIONISH_KINDS.has(item.row.kind))
+  return [...decisionish.slice(0, DECISIONISH_QUOTA), ...others, ...decisionish.slice(DECISIONISH_QUOTA)].slice(0, cap)
 }
 
 /**

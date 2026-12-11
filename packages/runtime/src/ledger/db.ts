@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { migrateLegacyTaskDone } from '../memory.ts'
 // 版本 B《ID 出口网关》：引用 token 的生成/回填/墓碑（本模块只单向依赖它，它不 import 本模块）。
 import { backfillTaskRefs } from '../../../kernel/src/task/ref.ts'
+import { TASK_COLUMNS } from './columns.ts'
 import { backfillGroups } from './groups.ts'
 
 const artifactStoreRoots = new WeakMap<DatabaseSync, string>()
@@ -86,23 +87,10 @@ const MEMORY_COLUMNS: Readonly<Record<string, string>> = {
   superseded_by: 'TEXT', truncated: 'INTEGER NOT NULL DEFAULT 0', invalid_reason: 'TEXT',
 }
 
-// tasks 的三组补列（创建参数/计划/隔离/确认与审计、时间/版本、计数/开关），顺序与历史补列一致。
-// TEXT 列：NULL 一律表示该功能历史上没写过；含 plan_path（二次 plan_save 覆写的幂等依据）与 team_task_id。
-// 无默认值的时间列：NULL = 没有记录（排队、停滞提醒、追问必达、交付与确认时间、CAS 基线 revision、计划日）。
-// 带 0 默认值的计数/开关列：旧行因此自动是 0/false，升级当天不产生可见行为变化。
-const TASK_TEXT_COLUMNS: readonly string[] = [
-  'target_dir', 'artifacts_json', 'retry_of', 'depends_json', 'group_id', 'write_scopes_json', 'question',
-  'question_options_json', 'goal_state_json', 'last_message_json', 'plan_state', 'plan_path', 'access', 'artifact_dir',
-  'artifact_store_dir', 'delivery_pending_json', 'artifact_stage_json', 'worktree_path', 'worktree_branch', 'repo_root',
-  'worktree_base', 'worktree_mode', 'worktree_source', 'worktree_state', 'close_reason', 'acceptance_json',
-  'accepted_by', 'accepted_kind', 'team_task_id', 'last_failure_json', 'last_stop_reason',
-]
-const TASK_INTEGER_COLUMNS: readonly string[] = [
-  'queued_at', 'stall_notified_at', 'report_expected_at', 'delivered_at', 'accepted_at', 'team_task_revision', 'planned_at',
-]
-const TASK_COUNTER_COLUMNS: readonly string[] = [
-  'read_only', 'priority', 'progress_count', 'keep_alive_rounds', 'goal_rounds', 'plan_first', 'resume_count',
-]
+// tasks 的补列清单来自 ./columns.ts 的列元数据（只补 PRAGMA 里缺的列；新建库因此是零操作）。
+// TEXT 列：NULL 一律表示该功能历史上没写过；无默认值的时间列：NULL = 没有记录（排队、停滞提醒、
+// 追问必达、交付与确认时间、CAS 基线 revision、计划日）；带 0 默认值的计数/开关列：旧行自动是 0/false。
+// 列名与 DDL 定义都是代码里的常量（只用于 schema 迁移，不接受外部输入）。
 
 export async function openLedger(stateDir: string): Promise<DatabaseSync> {
   const dbPath = join(stateDir, 'tasks.sqlite')
@@ -119,9 +107,7 @@ export async function openLedger(stateDir: string): Promise<DatabaseSync> {
     for (const [column, definition] of Object.entries(MEMORY_COLUMNS)) addMemoryColumn(column, definition)
     db.exec('CREATE INDEX IF NOT EXISTS idx_memories_status ON memories(project_key, status, created_at DESC)')
     const addTaskColumn = columnAdder(db, 'tasks')
-    for (const column of TASK_TEXT_COLUMNS) addTaskColumn(column, 'TEXT')
-    for (const column of TASK_INTEGER_COLUMNS) addTaskColumn(column, 'INTEGER')
-    for (const column of TASK_COUNTER_COLUMNS) addTaskColumn(column, 'INTEGER NOT NULL DEFAULT 0')
+    for (const { col, ddl } of TASK_COLUMNS) if (ddl !== undefined) addTaskColumn(col, ddl)
     db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_planned ON tasks(planned_at)')
     // 组 backfill：存量 group_id 落一行元数据（name 默认等于 id），幂等、只补缺的。
     backfillGroups(db)

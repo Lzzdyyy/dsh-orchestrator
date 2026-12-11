@@ -9,6 +9,7 @@ import { ACCESS_FULL, PLAN_PHASE_HINT } from '../../../kernel/src/copy.ts'
 import { acceptanceDetailBlock, checksOf } from '../acceptance.ts'
 import { worktreeDetailLines, worktreeHasCap } from '../worktree/request.ts'
 import { text } from '../../../kernel/src/util.ts'
+import { assertNever } from '../../../kernel/src/result.ts'
 import { failureRecordLines } from '../failure-record.ts'
 import { list, single } from '../brief.ts'
 import type { ArtifactStage, BriefSnapshot } from '../ledger/tasks.ts'
@@ -83,6 +84,29 @@ const experienceText = (experience: DetailExperience | null | undefined): string
   return inline
 }
 
+/** 详情的一个小节（判别联合：载荷形状不同，渲染由 `renderSection` 穷尽匹配）。 */
+type DetailSection =
+  | { kind: 'lines'; lines: readonly string[] }
+  | { kind: 'plan'; label: string }
+  | { kind: 'workspaceIndex'; entries: readonly unknown[]; script: unknown }
+  | { kind: 'verbatim'; text: string }
+  | { kind: 'artifacts'; lines: readonly string[] }
+
+/** 小节 → 文本行。`lines` 承载已经渲染好的整行（含内部换行），其余变体只补自己的排版。 */
+function renderSection(section: DetailSection): readonly string[] {
+  switch (section.kind) {
+    case 'lines': return section.lines
+    case 'plan': return [`计划状态：${section.label}`, PLAN_FIRST_DETAIL]
+    case 'workspaceIndex': return [
+      `【工作区名单】仅扫描这些DSH已登记目录，不全盘递归搜git：\n${JSON.stringify(section.entries)}`,
+      `【只读索引脚本】${section.script}\n用 node 脚本路径 + 上述名单JSON作为一个参数执行（正确引用，勿拼shell）；stdout即完整JSON。只读，不fetch/pull、不写文件，单项失败继续，remote去凭证。用 task_report({status:'done',workspace_index:完整JSON字符串,summary:'索引已扫描'}) 回报；宿主验证名单并存settings快照。采样非实时、歧义列候选。`,
+    ]
+    case 'verbatim': return [`【用户原话】\n${section.text.split(/\r?\n/).map(line => `> ${line.trim()}`).join('\n')}`]
+    case 'artifacts': return [`【已有产物】\n${section.lines.join('\n')}`]
+    default: return assertNever(section)
+  }
+}
+
 /**
  * 渲染 task_detail 的只读文本。
  *
@@ -98,12 +122,8 @@ export function renderTaskDetail(
   const brief: BriefSnapshot = task.brief ?? {}
   // P9：隔离任务的「工作目录」是检出目录（派发时 target_dir 已换算成「检出 + 原 target 偏移」），
   // brief.target 仍是用户原始目录，所以这里优先用 target_dir，否则子会话会去写用户工作树。
-  // 「工作目录用检出目录」的状态只有检出真的还在的两个（`liveCheckout` 能力）。
-  const checkoutTarget = worktreeHasCap(task.worktree_state, 'liveCheckout')
-    ? text(task.target_dir)
-    : ''
-  // F：没有显式 target 的任务按「继承协调者 cwd」归一（`brief.inheritedTarget`，task_create 写入）——
-  // 详情要如实说清工作目录从哪来，否则子会话会以为「没指定 = 随便写」。
+  const checkoutTarget = worktreeHasCap(task.worktree_state, 'liveCheckout') ? text(task.target_dir) : ''
+  // F：没有显式 target 的任务按「继承协调者 cwd」归一（`brief.inheritedTarget`，task_create 写入）。
   const inheritedTarget = text(brief.inheritedTarget)
   const explicitTarget = text(brief.target ?? task.target_dir)
   const target = checkoutTarget !== '' ? checkoutTarget : (explicitTarget !== '' ? explicitTarget : inheritedTarget)
@@ -111,97 +131,82 @@ export function renderTaskDetail(
   const readOnly = brief.readOnly === true || task.read_only === true
   const planTask = isPlanTask(task)
   const planState: keyof typeof PLAN_STATE_LABEL = planStateOf(task)
-  // 计划阶段（批准前的三态：planning / waiting_user / revising）运行期是「仓库只读 + 临时目录可写」
-  // （沙箱 workspace-write，但 target 可写根不注册）。权限文案必须如实，否则子会话会以为自己能写仓库；
-  // 只有显式 approve 之后才可写。`read_only` 任务是另一档（连临时文件都写不了），两档不能合并。
+  // 计划阶段的运行期是「仓库只读 + 临时目录可写」；`read_only` 是另一档，两档不能合并。
   const planning = planTask && UNAPPROVED_PLAN_STATES.includes(planState)
   const planPhase = planning && !readOnly
-  // per-task 完整访问：只读/计划阶段永远压过它（运行期事实优先），台账与 brief 任一处标了 full 都算。
+  // per-task 完整访问：只读/计划阶段永远压过它；台账与 brief 任一处标了 full 都算。
   const fullAccess = !readOnly && !planPhase && (brief.access === 'full' || task.access === 'full')
-  // 版本 B《ID 出口网关》+ R1（人类友好展示）：首行是**任务名 + 引用**合一行——
-  // `任务：名称（tk-xxxxxx）`。子会话第一次就同时拿到「怎么称呼它」与「怎么调工具」，
-  // 给用户的回复里自然会用名称；台账内部编号（t-xxxx）仍然一个字都不出现。
   const title = single(brief.title ?? task.title)
   const ref = text(task.ref)
-  // 阶段 2：原子字段 + 两个推导事实的投影。存量任务（brief 无新键）按台账三列与计划状态现算，口径与创建期一致。
   const sandbox = text(brief.sandbox) !== '' ? text(brief.sandbox) : (readOnly ? 'readonly' : (brief.access === 'full' || task.access === 'full' ? 'full' : 'write'))
   const gate = text(brief.gate) !== '' ? text(brief.gate) : (planTask ? 'plan' : 'none')
   const rootsGranted = sandbox !== 'readonly' && !(gate === 'plan' && planning)
-  const writableRoot = rootsGranted ? 'target' : 'none'
-  const artifactDir = rootsGranted ? 'staging' : 'none'
   const modeSource = text(brief.modeSource)
-  const lines = [
-    `任务：${title === '' ? '（未命名）' : title}（${ref === '' ? '引用未生成' : ref}）`,
-    `状态：${statusLabel(task.status)}${readOnly ? '｜只读' : (fullAccess ? '｜完整访问' : '')}`,
-    `目标：${text(brief.goal ?? task.goal)}`,
-    `执行模式：sandbox=${sandbox}｜gate=${gate}｜可写根=${writableRoot}｜产物目录=${artifactDir}${modeSource === '' ? '' : `｜来源=${modeSource}`}`,
-  ]
-  // 子会话自己的上次工具失败：只读快照，避免它把同一条被拒命令再试一遍。
-  if (task.last_failure !== null && task.last_failure !== undefined) {
-    lines.push(...failureRecordLines(task.last_failure))
-  }
-  if (task.artifact_dir) lines.push(`产物目录：${task.artifact_dir}（不是工作目录；阶段文档用 artifact_save，计划用 plan_save）`)
-  if (task.artifact_store_dir) lines.push(`产物真源：${task.artifact_store_dir}（宿主私有存储；主会话目录仅暂存与引用）`)
-  if (task.delivery_pending) lines.push('交付：等待回合结束后的产物收集，不能继续修改')
-  if (task.artifact_stage) lines.push(`产物收集：${task.artifact_stage.mode}｜${task.artifact_stage.complete ? '已保存捕获范围' : '不完整'}${task.artifact_stage.git?.unarchived ? '｜Git 有未归档内容' : ''}`)
-  // 工作目录最多出现一个：就是 target_dir；写提示紧跟其后（与旧 brief 同口径）。
-  if (target !== '') {
-    lines.push(`工作目录：${target}${targetInherited ? '（继承协调者 cwd：任务没有显式 target）' : ''}`)
-    lines.push(`权限：${readOnly ? '只读' : (planPhase ? '仓库只读（临时目录可写）' : '可写')}`)
-    if (fullAccess) lines.push(`访问级别：${ACCESS_FULL.label}`)
-    lines.push(readOnly ? READ_ONLY_HINT : (planPhase ? PLAN_PHASE_HINT : (fullAccess ? FULL_ACCESS_HINT : WRITE_HINT)))
-  } else if (readOnly) {
-    lines.push('权限：只读')
-    lines.push(READ_ONLY_HINT)
-  } else if (planPhase) {
-    lines.push('权限：仓库只读（临时目录可写）')
-    lines.push(PLAN_PHASE_HINT)
-  } else if (fullAccess) {
-    lines.push(`访问级别：${ACCESS_FULL.label}`)
-    lines.push(FULL_ACCESS_HINT)
-  }
-  // P8：计划任务在详情里说明「只读是预期、出口是 task_report blocked」，并给出当前编排视图。
-  if (planTask) {
-    lines.push(`计划状态：${PLAN_STATE_LABEL[planState] ?? planState}`)
-    lines.push(PLAN_FIRST_DETAIL)
-  }
-  // P9：隔离任务说明「在哪个检出/分支、产物不在用户工作树、合并由用户决定」。
-  const worktreeLines = worktreeDetailLines(task)
-  if (worktreeLines.length > 0) lines.push(...worktreeLines)
-  // P2-4（D6）：关联了官方 Team 板任务时如实告诉子会话「它只是只读关联」——
-  // 子会话不该去 claim/complete 官方任务（确认反写是协调者的动作，走 CAS）。
-  if (typeof task.team_task_id === 'string' && task.team_task_id !== '') {
-    lines.push(`官方 Team 任务：${task.team_task_id}（只读关联；不要操作官方任务板，确认交付时由协调者按 CAS 反写）`)
-  }
-  if (Array.isArray(brief.workspaceIndexEntries)) {
-    lines.push(`【工作区名单】仅扫描这些DSH已登记目录，不全盘递归搜git：\n${JSON.stringify(brief.workspaceIndexEntries)}`)
-    lines.push(`【只读索引脚本】${brief.workspaceIndexScript}\n用 node 脚本路径 + 上述名单JSON作为一个参数执行（正确引用，勿拼shell）；stdout即完整JSON。只读，不fetch/pull、不写文件，单项失败继续，remote去凭证。用 task_report({status:'done',workspace_index:完整JSON字符串,summary:'索引已扫描'}) 回报；宿主验证名单并存settings快照。采样非实时、歧义列候选。`)
+  const permissionLines = (): string[] => {
+    if (target !== '') {
+      const level = readOnly ? '只读' : (planPhase ? '仓库只读（临时目录可写）' : '可写')
+      return [
+        `工作目录：${target}${targetInherited ? '（继承协调者 cwd：任务没有显式 target）' : ''}`,
+        `权限：${level}`,
+        ...(fullAccess ? [`访问级别：${ACCESS_FULL.label}`] : []),
+        readOnly ? READ_ONLY_HINT : (planPhase ? PLAN_PHASE_HINT : (fullAccess ? FULL_ACCESS_HINT : WRITE_HINT)),
+      ]
+    }
+    if (readOnly) return ['权限：只读', READ_ONLY_HINT]
+    if (planPhase) return ['权限：仓库只读（临时目录可写）', PLAN_PHASE_HINT]
+    if (fullAccess) return [`访问级别：${ACCESS_FULL.label}`, FULL_ACCESS_HINT]
+    return []
   }
   const acceptance = list(brief.acceptance)
-  if (acceptance.length > 0) lines.push(`【验收标准】\n${acceptance.map(item => `- ${single(item)}`).join('\n')}`)
-  // P2-1 A1：机器可判定验收——子会话一开始就知道「交付前会被跑什么」，不必等被拒一次才补。
-  const checksBlock = acceptanceDetailBlock(checksOf(task))
-  if (checksBlock !== '') lines.push(checksBlock)
   const constraints = list(brief.constraints)
-  if (constraints.length > 0) lines.push(`【约束】${constraints.map(item => `- ${single(item)}`).join('；')}`)
-  // 偏好（派发时快照，决策与预算在 src/preferences.js）：与约束同处一段，都是「怎么干」的行为口径。
-  const preferencesBlock = text(preferences)
-  if (preferencesBlock !== '') lines.push(preferencesBlock)
   const refs = list(brief.refs)
-  if (refs.length > 0) lines.push(`【背景资料】${refs.map(item => `- ${single(item)}`).join('；')}`)
   const verbatim = text(brief.user_verbatim)
-  if (verbatim !== '') lines.push(`【用户原话】\n${verbatim.split(/\r?\n/).map(line => `> ${line.trim()}`).join('\n')}`)
-  // 编排字段只在非默认时出现，避免每份详情都是噪音。
+  const checksBlock = acceptanceDetailBlock(checksOf(task))
+  const preferencesBlock = text(preferences)
   const placement = [
     task.group_id ? `分组 ${task.group_id}` : '',
     Number.isFinite(task.priority) && task.priority !== 0 ? `优先级 ${task.priority}` : '',
     Array.isArray(task.write_scopes) && task.write_scopes.length > 0 ? `写域 ${task.write_scopes.join('、')}` : '',
   ].filter(Boolean)
-  if (placement.length > 0) lines.push(`编排：${placement.join('｜')}`)
-  if (text(dependencies) !== '') lines.push(dependencies)
+  const worktreeLines = worktreeDetailLines(task)
   const experienceBlock = experienceText(experience)
-  if (experienceBlock !== '') lines.push(experienceBlock)
   const artifactLines = (Array.isArray(artifacts) ? artifacts : []).map(artifactLine).filter(Boolean)
-  if (artifactLines.length > 0) lines.push(`【已有产物】\n${artifactLines.join('\n')}`)
-  return lines.join('\n')
+  const sections: Array<DetailSection | null> = [
+    { kind: 'lines', lines: [
+      `任务：${title === '' ? '（未命名）' : title}（${ref === '' ? '引用未生成' : ref}）`,
+      `状态：${statusLabel(task.status)}${readOnly ? '｜只读' : (fullAccess ? '｜完整访问' : '')}`,
+      `目标：${text(brief.goal ?? task.goal)}`,
+      `执行模式：sandbox=${sandbox}｜gate=${gate}｜可写根=${rootsGranted ? 'target' : 'none'}｜产物目录=${rootsGranted ? 'staging' : 'none'}${modeSource === '' ? '' : `｜来源=${modeSource}`}`,
+    ] },
+    // 子会话自己的上次工具失败：只读快照，避免它把同一条被拒命令再试一遍。
+    task.last_failure === null || task.last_failure === undefined ? null : { kind: 'lines', lines: failureRecordLines(task.last_failure) },
+    task.artifact_dir ? { kind: 'lines', lines: [`产物目录：${task.artifact_dir}（不是工作目录；阶段文档用 artifact_save，计划用 plan_save）`] } : null,
+    task.artifact_store_dir ? { kind: 'lines', lines: [`产物真源：${task.artifact_store_dir}（宿主私有存储；主会话目录仅暂存与引用）`] } : null,
+    task.delivery_pending ? { kind: 'lines', lines: ['交付：等待回合结束后的产物收集，不能继续修改'] } : null,
+    task.artifact_stage ? { kind: 'lines', lines: [`产物收集：${task.artifact_stage.mode}｜${task.artifact_stage.complete ? '已保存捕获范围' : '不完整'}${task.artifact_stage.git?.unarchived ? '｜Git 有未归档内容' : ''}`] } : null,
+    { kind: 'lines', lines: permissionLines() },
+    // P8：计划任务说明「只读是预期、出口是 task_report blocked」，并给出当前编排视图。
+    planTask ? { kind: 'plan', label: PLAN_STATE_LABEL[planState] ?? planState } : null,
+    // P9：隔离任务说明「在哪个检出/分支、产物不在用户工作树、合并由用户决定」。
+    worktreeLines.length > 0 ? { kind: 'lines', lines: worktreeLines } : null,
+    // P2-4（D6）：关联了官方 Team 板任务时如实告诉子会话「它只是只读关联」。
+    typeof task.team_task_id === 'string' && task.team_task_id !== ''
+      ? { kind: 'lines', lines: [`官方 Team 任务：${task.team_task_id}（只读关联；不要操作官方任务板，确认交付时由协调者按 CAS 反写）`] } : null,
+    Array.isArray(brief.workspaceIndexEntries)
+      ? { kind: 'workspaceIndex', entries: brief.workspaceIndexEntries, script: brief.workspaceIndexScript } : null,
+    acceptance.length > 0 ? { kind: 'lines', lines: [`【验收标准】\n${acceptance.map(item => `- ${single(item)}`).join('\n')}`] } : null,
+    // P2-1 A1：机器可判定验收——子会话一开始就知道「交付前会被跑什么」。
+    checksBlock !== '' ? { kind: 'lines', lines: [checksBlock] } : null,
+    constraints.length > 0 ? { kind: 'lines', lines: [`【约束】${constraints.map(item => `- ${single(item)}`).join('；')}`] } : null,
+    // 偏好（派发时快照）：与约束同处一段，都是「怎么干」的行为口径。
+    preferencesBlock !== '' ? { kind: 'lines', lines: [preferencesBlock] } : null,
+    refs.length > 0 ? { kind: 'lines', lines: [`【背景资料】${refs.map(item => `- ${single(item)}`).join('；')}`] } : null,
+    verbatim !== '' ? { kind: 'verbatim', text: verbatim } : null,
+    // 编排字段只在非默认时出现，避免每份详情都是噪音。
+    placement.length > 0 ? { kind: 'lines', lines: [`编排：${placement.join('｜')}`] } : null,
+    text(dependencies) !== '' ? { kind: 'lines', lines: [dependencies] } : null,
+    experienceBlock !== '' ? { kind: 'lines', lines: [experienceBlock] } : null,
+    artifactLines.length > 0 ? { kind: 'artifacts', lines: artifactLines } : null,
+  ]
+  return sections.filter((section): section is DetailSection => section !== null).flatMap(renderSection).join('\n')
 }
