@@ -12,7 +12,7 @@ import { ensureTaskRef, retireTaskRef } from '../../../kernel/src/task/ref.ts'
 import { nonEmptyString, pathOf } from '../../../kernel/src/util.ts'
 import { TASK_COLUMN_NAMES, TASK_SELECT, TaskRowSchema } from './columns.ts'
 import {
-  counter, optionNumber, optionStamp, orNull, parseColumn, patchColumns, updateRow,
+  optionNumber, optionStamp, orNull, parseColumn, patchColumns, updateRow,
 } from './sql.ts'
 
 // ── 对外形状（zod 真源；类型一律 z.infer） ────────────────────────────────────

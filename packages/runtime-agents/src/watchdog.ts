@@ -15,7 +15,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { listTasks, type Task } from '../../runtime-core/src/ledger.ts'
 import { statusesWith, type TaskStatus } from '../../kernel/src/status-facts.ts'
-import { noticeIdentity } from '../../runtime-core/src/notify.ts'
+import { nameRefOf, noticeIdentity, summaryLinesOf } from '../../runtime-core/src/notify.ts'
 import { asArray, errorMessage, recordOf, safeLogOf } from '../../kernel/src/util.ts'
 import { isThenable } from '../../runtime-core/src/shared.ts'
 
@@ -74,18 +74,10 @@ export function idleSummary(entries: unknown, {
     .filter((entry): entry is Record<string, unknown> => entry !== undefined && recordOf(entry.task) !== undefined)
   if (list.length === 0) return null
   const limit = SummaryMaxField.parse(max)
-  const lineOf = (entry: Record<string, unknown>): string => {
-    const task = recordOf(entry.task)
-    const title = typeof labelFor === 'function' ? labelFor(task) : String(task?.title ?? '').trim() || '任务'
-    const ref = typeof task?.ref === 'string' && task.ref !== '' ? `（${task.ref}）` : ''
-    return `- ${title}${ref}（已 ${minutesOf(entry.idleMs)} 分钟无动静）`
-  }
-  const hidden = list.length - Math.min(limit, list.length)
   return [
     `空闲看门狗：${list.length} 个任务在 running，但已超过 ${IdleMinutesField.parse(idleMinutes)} 分钟没有心跳/消息/状态变化（可能卡住）：`,
-    ...list.slice(0, limit).map(lineOf),
-    ...(hidden > 0 ? [`- 另有 ${hidden} 个任务未列出`] : []),
-    '看门狗只告警、不改任务状态：用 task_status 查看，task_message 续派，或 task_message({ action: "stop" }) 停掉。',
+    ...summaryLinesOf(list, limit, entry => `- ${nameRefOf(recordOf(entry.task), labelFor)}（已 ${minutesOf(entry.idleMs)} 分钟无动静）`),
+    '看门狗只告警、不改任务状态：用 task_query({ view: "status", task_id }) 查看，task_message 续派，或 task_message({ action: "stop" }) 停掉。',
   ].join('\n')
 }
 export type IdleSummaryOptions = Parameters<typeof idleSummary>[1]

@@ -36,9 +36,9 @@ export const TASK_ID_RE = /^t-[0-9a-z]{4,32}$/
 const TASK_REF_MAX_ATTEMPTS = 3
 
 // ── 可读错误文案（统一格式：说清「下一步怎么做」，不泄内部结构） ──────────────────
-export const TASK_REF_MISSING = '缺少任务引用：task_list 的回执里有「任务名称（tk-xxxxxx）」，把那个引用抄过来。'
-export const TASK_REF_UNKNOWN = '找不到这个任务引用。用 task_list 看任务的名称与引用（形如 tk-7f3a2c）；要按台账内部编号查就去台账/日志里取，别从记忆里拼。'
-export const TASK_REF_RETIRED = '这个引用已失效（任务可能已被删除）。用 task_list 看现有任务的名称与引用。'
+export const TASK_REF_MISSING = '缺少任务引用：task_query({ view: "list" }) 的回执里有「任务名称（tk-xxxxxx）」，把那个引用抄过来。'
+export const TASK_REF_UNKNOWN = '找不到这个任务引用。用 task_query({ view: "list" }) 看任务的名称与引用（形如 tk-7f3a2c）；要按台账内部编号查就去台账/日志里取，别从记忆里拼。'
+export const TASK_REF_RETIRED = '这个引用已失效（任务可能已被删除）。用 task_query({ view: "list" }) 看现有任务的名称与引用。'
 
 /** 引用生成器：上限 max（不含），返回 [0, max) 内整数。测试可注入固定序列复现撞号。 */
 export type NextInt = (max: number) => number

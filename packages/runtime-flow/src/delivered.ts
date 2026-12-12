@@ -8,7 +8,7 @@
 // 状态判定不在这里：`reduce(stateOf(task), { type: 'confirm' })` 是唯一一份（见 task/lifecycle.ts），
 // 重复确认 / 并发确认都落到 none('already')，不会再迁移或二次写库。
 // P2-3 交接契约 v1：四条路径各自传 `by`（coordinator / panel / timeout / chain），
-// 落 `tasks.accepted_by` / `accepted_at` 并发一条 `task.handoff.confirmed` JSONL（见 src/handoff.ts）。
+// 落 `tasks.accepted_by` / `accepted_at` 并发一条 `task.handoff.confirmed` JSONL（见 runtime-agents/src/handoff.ts）。
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { addMessage, getTask, listTasks, setTaskAccepted, transition, type Task } from '../../runtime-core/src/ledger.ts'

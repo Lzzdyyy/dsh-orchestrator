@@ -9,7 +9,7 @@ import { ACCESS_FULL, PLAN_PHASE_HINT } from '../../../kernel/src/copy.ts'
 import { acceptanceDetailBlock, checksOf } from '../../../runtime-core/src/acceptance.ts'
 import { worktreeDetailLines, worktreeHasCap } from '../worktree/request.ts'
 import { text } from '../../../kernel/src/util.ts'
-import { assertNever } from '../../../kernel/src/result.ts'
+import { assertNever, attempt, valueOr } from '../../../kernel/src/result.ts'
 import { failureRecordLines } from '../../../runtime-core/src/failure-record.ts'
 import { list, single } from '../../../runtime-core/src/brief.ts'
 import type { ArtifactStage, BriefSnapshot } from '../../../runtime-core/src/ledger/tasks.ts'
@@ -42,24 +42,13 @@ const FULL_ACCESS_HINT = ACCESS_FULL.workerHint
 // 完成动作 / 交付口径**不在这里**（t-4f7ce108）：它们迁到 W1 任务执行者 policy（每回合注入一次），
 // 本层只给任务自己的东西（目标/验收/约束/目录与权限/隔离说明），同一句不在两层各写一份。
 
-const fileExists = (value: unknown): boolean => {
-  if (typeof value !== 'string' || value.trim() === '') return false
-  try {
-    return statSync(value).isFile()
-  } catch {
-    return false
-  }
-}
-
+const statsOf = (value: unknown): ReturnType<typeof statSync> | undefined =>
+  typeof value === 'string' && value.trim() !== '' ? valueOr(attempt(() => statSync(value)), undefined) : undefined
+const fileExists = (value: unknown): boolean => statsOf(value)?.isFile() === true
 // 产物可以是目录（产物收集允许目录条目），存在性判定与台账 normalizeArtifacts 同口径。
 const artifactExists = (value: unknown): boolean => {
-  if (typeof value !== 'string' || value.trim() === '') return false
-  try {
-    const stats = statSync(value)
-    return stats.isFile() || stats.isDirectory()
-  } catch {
-    return false
-  }
+  const stats = statsOf(value)
+  return stats !== undefined && (stats.isFile() || stats.isDirectory())
 }
 
 const artifactLine = (item: DetailArtifact): string => {

@@ -173,7 +173,7 @@ task_create({
 | `history_search` | `context({ mode: 'history', query, project?, limit? })` | 跨项目历史检索 |
 | `project_context` | `context({ mode: 'project', target, query? })` | 项目背景；工作区与仓库索引传 `context({ mode: 'workspaces' })` |
 
-`model_routes` 与 `role_manage` 已退役：角色库改由侧栏「专家角色」面板维护；派发路由以 `task_create.worker` 的授权错误为准。
+`model_routes` 与 `role_manage` 保留并全局注册（只对协调者开放）：角色库也可以用侧栏「专家角色」面板维护，两者走同一份校验与写入入口；`model_routes` 只读列出 `task_create.worker` 可填的 provider/model 与 effort 档位。
 
 ## 深入了解
 

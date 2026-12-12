@@ -120,28 +120,22 @@ const ENDS_WITH_NEWLINE = /(?:\r\n|\r|\n)$/
 /** 跑一条 git 命令，永不抛：把「git 缺失 / 超时 / 非零退出」都归一成同一形状。 */
 export function runGit(args: string[], { cwd, signal, timeout = GIT_TIMEOUT_MS }: GitRunOptions = {}): Promise<GitRunResult> {
   return new Promise<GitRunResult>(done => {
-    let settled = false
-    const finish = (value: GitRunResult): void => {
-      if (settled) return
-      settled = true
-      done(value)
-    }
     const base: Omit<GitRunResult, 'ok'> = { stdout: '', stderr: '', exitCode: null, spawnError: null, killed: false }
     try {
       // 只关可选锁（status/diff 的 index 刷新），不关 commit/add 等写操作必需的锁。
       const env = { ...process.env, GIT_OPTIONAL_LOCKS: '0' }
       execFile('git', args, { cwd, env, signal, timeout, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
         const output = { ...base, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }
-        if (error === null || error === undefined) return finish(GitRunResultSchema.parse({ ...output, ok: true, exitCode: 0 }))
+        if (error === null || error === undefined) return done(GitRunResultSchema.parse({ ...output, ok: true, exitCode: 0 }))
         // ENOENT/EACCES 这类「根本没跑起来」的 spawn 错误是字符串 code；退出码是数字。
-        finish(GitRunResultSchema.parse({
+        done(GitRunResultSchema.parse({
           ...output, ok: false, exitCode: typeof error.code === 'number' ? error.code : null,
           spawnError: typeof error.code === 'string' ? error.code : null, killed: error.killed === true,
         }))
       })
     } catch (error) {
       const code = error !== null && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined
-      finish(GitRunResultSchema.parse({ ok: false, ...base, spawnError: typeof code === 'string' ? code : 'EPERM' }))
+      done(GitRunResultSchema.parse({ ok: false, ...base, spawnError: typeof code === 'string' ? code : 'EPERM' }))
     }
   })
 }
@@ -377,9 +371,8 @@ export type WorktreeService = ReturnType<typeof createWorktreeService>
 export const WORKTREE_DISPATCH_STATES: readonly WorktreeState[] = Object.freeze([...worktreeStatesWith('needsCreate'), 'reused'])
 
 /** 重派时的行形状（Task 可结构赋值进来）。 */
-const RetryRowSchema = z.object({
-  worktree_state: z.string().nullish(), worktree_path: z.string().nullish(), repo_root: z.string().nullish(),
-  worktree_branch: z.string().nullish(), worktree_base: z.string().nullish(), worktree_source: z.string().nullish(),
+const RetryRowSchema = WorktreeTaskRowSchema.pick({
+  worktree_state: true, worktree_path: true, repo_root: true, worktree_branch: true, worktree_base: true, worktree_source: true,
 })
 export type WorktreeRetryRow = z.input<typeof RetryRowSchema>
 /**

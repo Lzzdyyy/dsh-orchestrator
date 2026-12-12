@@ -20,7 +20,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { getTask, listTasks, transition, type Task } from '../../runtime-core/src/ledger.ts'
 import { statusesWith, type TaskStatus } from '../../kernel/src/status-facts.ts'
-import { noticeIdentity } from '../../runtime-core/src/notify.ts'
+import { nameRefOf, noticeIdentity, summaryLinesOf } from '../../runtime-core/src/notify.ts'
 // A8b：会话释放的唯一推导（空 id 不调用释放，异常吞掉）。
 import { releaseTaskSession } from './delivered.ts'
 // 孤儿是终态：goal / 写占位 / 检出统一按释放计划收口（不再只放可写根）。
@@ -207,27 +207,13 @@ export function reconcileSummary(tasks: unknown, {
     return parsed.success ? [parsed.data] : []
   })
   if (list.length === 0) return null
-  const shown = list.slice(0, SummaryMaxSchema.parse(max))
-  const titleOf = (task: Record<string, unknown>): string => String(task.title ?? '').trim()
-  const nameOf = (task: Record<string, unknown>): string => typeof labelFor === 'function'
-    ? labelFor(task)
-    : (titleOf(task) !== '' ? titleOf(task) : '任务')
-  // 版本 B 出口清洗：汇总里只写名称 + 引用（tk-），不写裸编号。
-  const refOf = (task: Record<string, unknown>): string => {
-    const ref = task.ref
-    return typeof ref === 'string' && ref !== '' ? `（${ref}）` : ''
-  }
-  const lines = shown.map(task => `- ${nameOf(task)}${refOf(task)}`)
-  const hidden = list.length - shown.length
-  const tail = hidden > 0 ? [`- 另有 ${hidden} 个任务未列出`] : []
   return [
     `启动对账：${list.length} 个任务在跑，但子会话已不活跃，已标记为会话丢失（orphaned）：`,
-    ...lines,
-    ...tail,
+    ...summaryLinesOf(list, SummaryMaxSchema.parse(max), task => `- ${nameRefOf(task, labelFor)}`),
     // v0.24：默认出口改成「续跑原会话」——重启后子会话多半 durable，resume 能接着上下文干；
     // 只有确认会话真的不可达/上下文跑偏才 retry（新任务新会话）。
     '优先 task_message({ action: \'resume\' }) 续跑原会话（上下文还在）；会话确实不可达或已跑偏才用 action: \'retry\' 重派（新任务）。',
-    '详情用 task_status，全部任务用 task_list / task_list({ view: \'inbox\' })。',
+    '详情用 task_query({ view: \'status\' })，全部任务用 task_query({ view: \'list\' }) / task_query({ view: \'inbox\' })。',
   ].join('\n')
 }
 

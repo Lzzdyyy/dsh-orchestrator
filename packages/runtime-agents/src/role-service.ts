@@ -1,7 +1,7 @@
 // 角色库的**读取投影 + 保存校验**：`role_manage` 工具与侧栏「专家角色」面板（端点 roles-snapshot /
 // roles-save）共用同一份判据，避免工具和页面对「什么算合法角色」各写一遍。
 //
-// 写入仍然只有一条通道：调用方注入的 `persistRoles`（= src/roles.ts#saveRoles → 宿主 configEditor.edit）。
+// 写入仍然只有一条通道：调用方注入的 `persistRoles`（= ./roles.ts#saveRoles → 宿主 configEditor.edit）。
 // 这里不碰文件、不碰 settings，也不做第二条持久化路径。
 //
 // 生效口径 = **内置六角色 + 自定义角色**（同 id 的配置行覆盖内置默认），见 src/builtin-roles.ts。
@@ -19,7 +19,7 @@ import { z } from 'zod'
 import { RoleRowSchema, ROLE_ROW_FIELDS, StrictRoleRowSchema, WorkerPinSchema, builtinRoleOf, completeRoleTable, decorateRoles, roleFieldsOf, storedRolesOf } from './builtin-roles.ts'
 import type { DecoratedRole, RoleRow, WorkerPin } from './builtin-roles.ts'
 import { parentRouteOf, policyCodeOf, policyKindOf, readAllowedRoutes, workerRouteAllowed } from '../../kernel/src/worker-authorizer.ts'
-import type { CoordinatorAgentLike, ParentRoute, PolicyKind, PolicyRead, RoutePair } from '../../kernel/src/worker-authorizer.ts'
+import type { CoordinatorAgentLike, ParentRoute, PolicyRead, RoutePair } from '../../kernel/src/worker-authorizer.ts'
 import { compact, nonEmptyString, traverseSeries } from '../../kernel/src/util.ts'
 import { attemptAsync, attemptMessage, isSome, valueOr } from '../../kernel/src/result.ts'
 
@@ -329,17 +329,18 @@ const ROLE_PROBLEM_CODES: Readonly<Record<string, string>> = Object.freeze({
   sandbox: 'ROLE_MODE_INVALID', gate: 'ROLE_MODE_INVALID', worker: 'ROLE_WORKER_SHAPE',
 })
 
-/** zod issue → UI 可内联的问题行（`{index, field, code, message}` 格式不变）。 */
-const problemOf = (issue: z.core.$ZodIssue, index: number): RoleProblem => {
+/** zod issue → UI 可内联的问题行（单条 save 不带 index；整表保存带 index）。 */
+export const roleProblemOf = (issue: z.core.$ZodIssue, index?: number): RoleProblem => {
   const field = issue.path.length === 0 ? 'role' : String(issue.path[0])
+  const at = index === undefined ? {} : { index }
   if (issue.code === 'unrecognized_keys') {
     return field === 'worker'
-      ? { index, field, code: 'ROLE_WORKER_SHAPE', message: `worker 形状非法：${issue.message}` }
-      : { index, field: issue.keys[0] ?? 'role', code: 'ROLES_INVALID', message: `不认识的键 ${issue.keys.join('、')}（只认 ${ROLE_KEYS_TEXT}）` }
+      ? { ...at, field, code: 'ROLE_WORKER_SHAPE', message: `worker 形状非法：${issue.message}` }
+      : { ...at, field: issue.keys[0] ?? 'role', code: 'ROLES_INVALID', message: `不认识的键 ${issue.keys.join('、')}（只认 ${ROLE_KEYS_TEXT}）` }
   }
-  if (field === 'role') return { index, field, code: 'ROLES_INVALID', message: '角色必须是对象' }
-  if (field === 'worker') return { index, field, code: 'ROLE_WORKER_SHAPE', message: `worker 形状非法：${issue.message}` }
-  return { index, field, code: ROLE_PROBLEM_CODES[field] ?? 'ROLES_INVALID', message: issue.message }
+  if (field === 'role') return { ...at, field, code: 'ROLES_INVALID', message: '角色必须是对象' }
+  if (field === 'worker') return { ...at, field, code: 'ROLE_WORKER_SHAPE', message: `worker 形状非法：${issue.message}` }
+  return { ...at, field, code: ROLE_PROBLEM_CODES[field] ?? 'ROLES_INVALID', message: issue.message }
 }
 
 /**
@@ -355,7 +356,7 @@ async function validateRoleTable({ nextRoles, llm, signal }: ValidateRoleTableOp
   const scan = table.data.reduce<{ accepted: { index: number, role: RoleRow }[], problems: RoleProblem[], seen: ReadonlySet<string> }>(
     (state, item, index) => {
       const parsed = StrictRoleRowSchema.safeParse(item)
-      if (!parsed.success) return { ...state, problems: [...state.problems, ...parsed.error.issues.map(issue => problemOf(issue, index))] }
+      if (!parsed.success) return { ...state, problems: [...state.problems, ...parsed.error.issues.map(issue => roleProblemOf(issue, index))] }
       if (state.seen.has(parsed.data.id)) {
         return { ...state, problems: [...state.problems, { index, field: 'id', code: 'ROLE_ID_DUP', message: `id "${parsed.data.id}" 重复（同 id 只能有一个角色）` }] }
       }

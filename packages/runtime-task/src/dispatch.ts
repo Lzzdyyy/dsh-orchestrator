@@ -19,7 +19,7 @@ import { createPlanModeControl } from './dispatch/plan-mode.ts'
 import { createSandboxControl, SPAWN_SANDBOX } from './dispatch/sandbox.ts'
 import { createWorkerGuard, workerError } from './dispatch/worker.ts'
 import { createWriteGrant } from './dispatch/write-grant.ts'
-import { assertNever } from '../../kernel/src/result.ts'
+import { assertNever, attempt, valueOr } from '../../kernel/src/result.ts'
 import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
 import { errorMessage, errorText, nonEmptyString, recordOf } from '../../kernel/src/util.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
@@ -94,13 +94,6 @@ export type ActivationSpec = z.input<typeof ActivationSpecSchema>
 /** 旧平台包装：扁平字段会被忽略，只读 `request.*`。 */
 const ActivationLegacySpecSchema = z.looseObject({ ...ActivationBaseShape, request: ActivationRequestSchema })
 
-/** `send` 的沙箱档位：入参只推导一次，再折成 spawn 档位查 SPAWN_SANDBOX。 */
-const SendModeSchema = z.enum(['read-only', 'plan-workspace', 'full-access', 'plan-approved', 'workspace-write'])
-type SendMode = z.infer<typeof SendModeSchema>
-const SEND_MODE: Readonly<Record<SendMode, SpawnMode>> = Object.freeze({
-  'read-only': 'read-only', 'plan-workspace': 'plan', 'full-access': 'full-access', 'plan-approved': 'default', 'workspace-write': 'default',
-})
-
 const SpawnOptionsSchema = z.object({
   name: z.string().optional(), label: z.string().optional(), prompt: z.unknown().optional(), signal: z.custom<AbortSignal>().optional(),
   taskId: z.string().optional(), cwd: z.string().optional(), readOnly: z.boolean().optional(), planFirst: z.boolean().optional(),
@@ -121,7 +114,7 @@ export type SendOptions = z.input<typeof SendOptionsSchema>
 
 /** 派发计划（判别联合）：边界解析一次，后续按档位匹配，不再回读原始参数。 */
 type SpawnPlan = { kind: 'spawn', mode: SpawnMode, writable: boolean, options: z.output<typeof SpawnOptionsSchema> }
-type SendPlan = { kind: 'send', mode: SendMode, writable: boolean, planApproved: boolean, options: z.output<typeof SendOptionsSchema> }
+type SendPlan = { kind: 'send', mode: SpawnMode, writable: boolean, planApproved: boolean, options: z.output<typeof SendOptionsSchema> }
 type DispatchPlan = SpawnPlan | SendPlan
 
 const planOfSpawn = (raw: SpawnOptions): SpawnPlan => {
@@ -134,12 +127,10 @@ const planOfSend = (readOnly: boolean | undefined, access: string | undefined, r
   const options = SendOptionsSchema.parse(raw)
   const writable = readOnly !== true
   const planApproved = options.planApproved === true && writable
-  const mode: SendMode = !writable
-    ? (options.planPhase === 'workspace-write' ? 'plan-workspace' : 'read-only')
-    : access === 'full' ? 'full-access' : planApproved ? 'plan-approved' : 'workspace-write'
+  const mode: SpawnMode = !writable ? (options.planPhase === 'workspace-write' ? 'plan' : 'read-only') : access === 'full' ? 'full-access' : 'default'
   return { kind: 'send', mode, writable, planApproved, options }
 }
-const sandboxOf = (plan: DispatchPlan): SandboxMode => (plan.kind === 'spawn' ? SPAWN_SANDBOX[plan.mode] : SPAWN_SANDBOX[SEND_MODE[plan.mode]])
+const sandboxOf = (plan: DispatchPlan): SandboxMode => SPAWN_SANDBOX[plan.mode]
 
 const sleep = (ms: number): Promise<void> => (ms <= 0 ? Promise.resolve() : new Promise(resolve => setTimeout(resolve, ms)))
 
@@ -173,11 +164,11 @@ export const normalizeMessageId = (raw: unknown): string | undefined => {
 /** 两个目录是否同一个：Windows 大小写不敏感；解析失败就按原串比较。 */
 function sameDirectory(left: unknown, right: unknown): boolean {
   if (typeof left !== 'string' || typeof right !== 'string') return false
-  try {
+  return valueOr(attempt(() => {
     const a = resolvePath(left)
     const b = resolvePath(right)
     return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
-  } catch { return left === right }
+  }), left === right)
 }
 
 /** 派发器实例的运行期依赖：纯流程函数只从这里取状态，工厂本身只做装配。 */
@@ -398,7 +389,7 @@ const sendMessageTo = async (ctx: DispatchContext, target: string, message: stri
     }
     if (plan.planApproved) ctx.writeGrant.setApprovalMessageId(target, messageId)
     // 续派后幂等补一次沙箱；计划已批准走 post-send 授予，这里不再补模式。
-    if (plan.mode !== 'plan-approved') ctx.ensureModeReady(target, sandboxOf(plan))
+    if (!plan.planApproved) ctx.ensureModeReady(target, sandboxOf(plan))
     if (plan.writable) await applyPostSendGrant(ctx, target, targetDir, taskId, plan.planApproved)
     // G1：续派后目标文本可能变化 → edit（桥内部比较文本；agent 冷恢复晚出现时等一会儿）。
     if (ctx.goalBridge !== undefined && typeof ctx.goalBridge.update === 'function' && typeof objective === 'string' && objective.trim() !== '') {

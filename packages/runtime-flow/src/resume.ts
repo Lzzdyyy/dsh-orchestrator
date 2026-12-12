@@ -87,7 +87,7 @@ export function resumePrompt(task: unknown, { history = 0, message = '', fromLab
   return [
     `【续跑】任务「${data.title ?? ''}」${ref}。上一轮${ending}，这个子会话已冷恢复，接着这条任务继续——**不要重做已经完成的部分**。`,
     ...(data.last_stop_reason == null ? [] : [`- 上次结束原因：${data.last_stop_reason}`]),
-    '- 先核对现状再动手：产物/改动还在不在（git status、目标文件）、上次做到哪一步（必要时调 task_detail）。',
+    '- 先核对现状再动手：产物/改动还在不在（git status、目标文件）、上次做到哪一步（必要时调 task_query({ view: "detail", task_id })）。',
     `- 已有 ${Number.isFinite(history) ? history : 0} 条历史消息；如果上下文已跑偏、或结论已被推翻，不要在旧结论上硬续：直接 task_report blocked 说明「需要新会话重派」。`,
     '- 完成后照旧 task_report（done / blocked / needs_auth），summary 写清这一轮做了什么。',
     ...(note === '' ? [] : [`- 本次指示：${note}`]),

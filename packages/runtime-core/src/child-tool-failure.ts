@@ -51,7 +51,7 @@ const TOOL_FAILURE_TEXT_SCAN_MAX = 2000
 const TOOL_FAILURE_SEEN_MAX = 500
 
 /** 建议动作（zod 真源）：不是自动重试器，只表达下一步该怎么查。 */
-const FailureActionSchema = z.enum([
+export const FailureActionSchema = z.enum([
   'escalate_sandbox', 'request_approval', 'inspect_acl_or_sandbox', 'wait_for_git_writer', 'fix_environment', 'report_only',
 ])
 export type FailureAction = z.infer<typeof FailureActionSchema>
@@ -154,10 +154,13 @@ const firstLine = (text: unknown, pattern?: RegExp): string =>
   String(text ?? '').split(/\r?\n/).map(line => line.trim())
     .find(line => line !== '' && (pattern === undefined || pattern.test(line))) ?? ''
 
-/** 证据首行：命中正则的那一行 → 否则首个非空行；折叠空白、脱敏、截 {@link TOOL_FAILURE_HEAD_MAX}。 */
+/** 证据一行：折叠空白、脱敏 home、截 {@link TOOL_FAILURE_HEAD_MAX}（落库与展示同一口径）。 */
+export const sanitizeHead = (value: unknown): string =>
+  redactHomePath(String(value ?? '').replace(/\s+/g, ' ').trim()).slice(0, TOOL_FAILURE_HEAD_MAX)
+
+/** 证据首行：命中正则的那一行 → 否则首个非空行。 */
 export function failureHead(text: unknown, pattern: RegExp): string {
-  const line = firstLine(text, pattern) || firstLine(text)
-  return redactHomePath(line.replace(/\s+/g, ' ').trim()).slice(0, TOOL_FAILURE_HEAD_MAX)
+  return sanitizeHead(firstLine(text, pattern) || firstLine(text))
 }
 
 /**

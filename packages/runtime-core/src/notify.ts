@@ -193,6 +193,20 @@ const worktreeBlock = (worktree: NotifyWorktree): string => {
     : state === 'failed' ? `\n  隔离：创建失败（${String(worktree.error ?? '未知原因')}）` : ''
 }
 
+/** 汇总行的名称 + 引用（对账 / 看门狗共用）：label 缺省回落任务名，空名回落「任务」。 */
+export const nameRefOf = (task: Record<string, unknown> | undefined, labelFor?: (task: unknown) => string): string => {
+  const base = typeof labelFor === 'function' ? labelFor(task) : String(task?.title ?? '').trim() || '任务'
+  const ref = typeof task?.ref === 'string' && task.ref !== '' ? `（${task.ref}）` : ''
+  return `${base}${ref}`
+}
+
+/** 截断后的汇总行 + 「另有 N 个任务未列出」尾行（对账 / 看门狗共用）。 */
+export const summaryLinesOf = <T>(entries: readonly T[], max: number, lineOf: (entry: T) => string): string[] => {
+  const shown = entries.slice(0, Math.max(0, Math.floor(max)))
+  const hidden = entries.length - shown.length
+  return [...shown.map(lineOf), ...(hidden > 0 ? [`- 另有 ${hidden} 个任务未列出`] : [])]
+}
+
 const nameOf = (item: NotifyItem): string => {
   const base = String(item.displayName ?? item.title ?? '').trim() || '任务'
   const ref = typeof item.ref === 'string' ? item.ref.trim() : ''
@@ -219,8 +233,8 @@ const deliveredBatchHint = (batch: readonly NotifyItem[]): string => {
   }
   const shown = refs.slice(0, DELIVERED_BATCH_REF_MAX); const rest = delivered.length - shown.length
   const targets = shown.length === 0
-    ? `${DELIVERY_LINES.closeCall}，task_id 填该任务的引用（用 task_list 查）`
-    : `${DELIVERY_LINES.closeCall}，task_id 逐条填对应引用（${shown.join('、')}${rest > 0 ? `，其余 ${rest} 条用 task_list 查` : ''}）`
+    ? `${DELIVERY_LINES.closeCall}，task_id 填该任务的引用（用 task_query 查）`
+    : `${DELIVERY_LINES.closeCall}，task_id 逐条填对应引用（${shown.join('、')}${rest > 0 ? `，其余 ${rest} 条用 task_query 查` : ''}）`
   return `\n  交付确认：${DELIVERED_HINT.replace(DELIVERY_LINES.closeCallWithTaskId, targets)}`
 }
 

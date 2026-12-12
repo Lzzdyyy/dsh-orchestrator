@@ -1,5 +1,5 @@
 // 每日日报：配置 digestAt（HH:MM）后，在协调者主会话上挂一个 schedule，
-// 到点由平台投递一条用户消息，提示协调者用 task_list({ view: 'inbox' }) / task_list 汇总。
+// 到点由平台投递一条用户消息，提示协调者用 task_query({ view: 'inbox' }) / task_query({ view: 'list' }) 汇总。
 // 没有 schedule 服务或没配置时间时完全静默，不影响插件加载。
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -9,7 +9,7 @@ import { errorMessage } from '../../kernel/src/util.ts'
 export const DIGEST_SCHEDULE_KEY = 'digest_schedule_id'
 export const DIGEST_SPEC_KEY = 'digest_schedule_spec'
 
-const DIGEST_PROMPT = '请调用 task_list({ view: \'inbox\' }) 和 task_list({ active: false })，汇总当前任务：今日完成、待确认、在跑、待你决定、失败与产物，用简洁中文发给我。'
+const DIGEST_PROMPT = '请调用 task_query({ view: \'inbox\' }) 和 task_query({ view: \'list\', active: false })，汇总当前任务：今日完成、待确认、在跑、待你决定、失败与产物，用简洁中文发给我。'
 
 /** 日报配置里用到的两列（外部配置对象在边界按 schema 收窄）。 */
 const digestConfigSchema = z.object({ digestAt: z.string().min(1).optional().catch(undefined), digestTimeZone: z.string().min(1).optional().catch(undefined) })

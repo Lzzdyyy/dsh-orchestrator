@@ -11,7 +11,7 @@ import {
 } from '../../kernel/src/copy.ts'
 import { errorMessage, parseJsonValue, recordOf, text } from '../../kernel/src/util.ts'
 import { BODY_SUMMARY_CHARS, HOST_BODY_NO_MATCH, HOST_LOG_MISSING, bodyDigest, bodySummary, contentText, hostOrSummary } from './session-body.ts'
-import { TOOL_FAILURE_HEAD_MAX, redactHomePath } from './child-tool-failure.ts'
+import { FailureActionSchema, sanitizeHead } from './child-tool-failure.ts'
 
 // ── brief（派发时的一次性参数） ──────────────────────────────────────────────
 
@@ -267,13 +267,10 @@ export async function resolveLastMessage(
 
 const FAILURE_RECORD_VERSION = 1
 const FAILURE_KINDS = ['denied', 'env', 'reported'] as const
-const FAILURE_ACTIONS = ['escalate_sandbox', 'request_approval', 'inspect_acl_or_sandbox', 'wait_for_git_writer', 'fix_environment', 'report_only'] as const
 const CATEGORY = /^[a-z][a-z0-9_]{0,63}$/
 
 /** 记录来源：watcher 判定为 denied/env，子会话在 task_report.failure 里自报为 reported。 */
 export type FailureKind = (typeof FAILURE_KINDS)[number]
-/** 建议动作的取值域（与 child-tool-failure 的 FAILURE_ACTIONS 同集合）。 */
-export type FailureAction = (typeof FAILURE_ACTIONS)[number]
 
 const ACTION_TEXT: Readonly<Record<string, string>> = {
   escalate_sandbox: '升级沙箱后重试', request_approval: '请求审批', inspect_acl_or_sandbox: '检查 ACL/沙箱',
@@ -296,11 +293,8 @@ const failureSchema = z.object({
   tool: textField(64).optional(), code: textField(80).optional(),
   category: textField(64).pipe(z.string().regex(CATEGORY).optional()).catch(undefined),
   retryable: z.boolean().optional().catch(undefined),
-  action: z.enum(FAILURE_ACTIONS).optional().catch(undefined),
-  head: z.unknown().transform(value => {
-    const raw = text(value).slice(0, TOOL_FAILURE_HEAD_MAX)
-    return raw === '' ? undefined : raw
-  }).optional(),
+  action: FailureActionSchema.optional().catch(undefined),
+  head: z.unknown().transform(value => sanitizeHead(value) || undefined).optional(),
   observed_at: z.number().finite().optional().catch(undefined).transform(value => value !== undefined && value > 0 ? value : undefined),
   exit_code: z.number().finite().transform(value => Math.trunc(value)).optional().catch(undefined),
   sandbox_mode: textField(48).optional(),
@@ -324,7 +318,7 @@ export function normalizeFailureRecord(input: unknown, { now = Date.now(), kind,
   const parsed = failureSchema.safeParse({
     ...source,
     kind: text(kind) || text(source.kind),
-    head: redactHomePath(firstText(source.head, source.message, source.evidence).replace(/\s+/g, ' ').trim()),
+    head: sanitizeHead(firstText(source.head, source.message, source.evidence)),
     observed_at: firstFinite(observedAt, source.observed_at, source.observedAt, Number.isFinite(now) ? now : undefined),
     exit_code: source.exit_code ?? source.exitCode,
     sandbox_mode: source.sandbox_mode ?? source.sandboxMode,

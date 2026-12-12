@@ -46,7 +46,7 @@ export const PRESET_ID = 'dsh-orchestrator-coordinator'
 // （`read-only` = 沙箱 read-only + 审批 ask）。理由：协调者预设里没有 read/write/bash，
 // 而宿主给新会话的默认预设是 `workspace-write`，输入区徽标就显示「工作区写入」——徽标说能写、
 // 实际写不了。钉成只读后徽标与实际工具面一致。**只写协调者会话**，普通任务子会话照旧
-// workspace-write（`src/dispatch.ts` 显式钉，父会话覆盖会被宿主种进子会话）。
+// workspace-write（`runtime-task/src/dispatch.ts` 显式钉，父会话覆盖会被宿主种进子会话）。
 const MAIN_PERMISSION_PRESET = 'read-only'
 
 /** 宿主会话记录（只读子集：cwd / 预设名）。 */
@@ -196,7 +196,7 @@ export interface MainSession {
 }
 
 /**
- * 路径等价判断：同一目录。口径与 `src/dispatch.ts` 的 `sameDirectory` 一致——
+ * 路径等价判断：同一目录。口径与 `runtime-task/src/dispatch.ts` 的 `sameDirectory` 一致——
  * 只有 Windows 才大小写不敏感（POSIX 上 `Foo` 与 `foo` 是两个目录），解析失败按原串比较。
  */
 const sameDir = (left: unknown, right: unknown): boolean => {

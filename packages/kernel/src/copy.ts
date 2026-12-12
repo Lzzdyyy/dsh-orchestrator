@@ -239,7 +239,7 @@ export const ADVANCE_NOTICE_HINT = '下一步：推进 / 提问 / 宣布完成�
  */
 export const TASK_CHAIN_LINES = Object.freeze({
   heading: '任务链（dependsOn：依赖完成自动开始，不占你的回合）', criteria: '判据（什么时候该建链）：B 的输入是 A 的产物时就是一条链——实现 → 验收/冒烟、构建 → 发布、' + '修复 → 回归、迁移 → 回归复核都算；A 还没产出东西，B 就没法开始',
-  buildNow: '建链时机：派 A 之后**同一回合**就把 B 建出来（`task_create({ dependsOn: [A 的编号] })`，A 的编号在创建回执里）——' + '不要等 A 完成再来建 B，也不要为「等 A」跑 task_list 轮询', notBlocking: 'dependsOn 不是阻塞等待：B 先落 waiting_dep，前置全部 done 后由**插件队列自动晋升** pending 并派发，' + '不占你的回合、不用你 wait_agent 也不用轮询——这一回合没有别的事就正常结束，B 到点自己开始',
+  buildNow: '建链时机：派 A 之后**同一回合**就把 B 建出来（`task_create({ dependsOn: [A 的编号] })`，A 的编号在创建回执里）——' + '不要等 A 完成再来建 B，也不要为「等 A」跑 task_query 轮询', notBlocking: 'dependsOn 不是阻塞等待：B 先落 waiting_dep，前置全部 done 后由**插件队列自动晋升** pending 并派发，' + '不占你的回合、不用你 wait_agent 也不用轮询——这一回合没有别的事就正常结束，B 到点自己开始',
   upstreamFailed: '前置失败 → 下游自动 failed：前置 failed / cancelled / orphaned / 不存在时下游直接失败并写明原因' + '（失败沿链循环传播）；要接着做用 `task_message({ action: "retry" })` 重派，不要原地等一条已经死掉的链', deliveredNotDone: '前置「已交付待确认」（delivered）不算 done：依赖就绪只认 done——前置停在等你确认时下游一直 waiting_dep；' + '有下游在等时插件会自动确认完成，没有下游就先 `task_message({ action: "close" })` 收成 done（或等超时自动完成），' + '别重复派下游、也别把 delivered 当失败',
   // 2026-12-05 起「有下游在等就自动确认完成」是默认行为（`chain: "auto"` 保留为兼容参数，传不传结果一样）。
   // 语义：只对「交付那一刻仍有 waiting_dep 下游」生效；没有下游的交付行为一个字节都不变（仍等确认）。

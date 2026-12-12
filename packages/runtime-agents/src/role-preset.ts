@@ -43,8 +43,8 @@ export type RolePresetDefinition = z.infer<typeof RolePresetDefinitionSchema>
 const WORKER_IDENTITY = '你是 dsh-orchestrator 的任务执行者，在目标目录里按目标与验收完成最小必要的改动，并用 task_report 回报。'
 
 /**
- * 本插件自己的 `plan:policy` 文本（不复刻宿主英文段）：与 `src/dispatch/plan-mode.ts` 的 exit_plan_mode guard、
- * `src/tools/plan-save.ts` 的唯一写入口、显式批准口径同源（原子句全部来自 `src/copy.ts`，不另写一份）。
+ * 本插件自己的 `plan:policy` 文本（不复刻宿主英文段）：与 `runtime-task/src/dispatch/plan-mode.ts` 的 exit_plan_mode guard、
+ * `surfaces-tools/src/tools/plan-save.ts` 的唯一写入口、显式批准口径同源（原子句全部来自 `kernel/src/copy.ts`，不另写一份）。
  *
  * 计划正文写法只放在这里：本段是计划模式激活时的系统提示，计划角色一定看得到，
  * 不依赖它主动调用 task_detail。

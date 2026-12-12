@@ -1,7 +1,7 @@
 // 子任务计划模式（P8）：planFirst 任务「只读沙箱 + plan-mode 提示」起步，**显式批准**后才切回可写。
 //
 // 职责切分（与 docs/ARCHITECTURE.md「计划阶段」一致）：
-// - 进入/退出运行期状态（sandbox/mode、planMode.set、exit_plan_mode guard）在 src/dispatch.ts；
+// - 进入/退出运行期状态（sandbox/mode、planMode.set、exit_plan_mode guard）在 runtime-task/src/dispatch/plan-mode.ts；
 // - 台账只存编排视图：plan_first（是否计划任务）+ plan_state（六值 = 四态 + none/rejected）；
 // - 本模块放纯映射、批准前置判定与**纯记账**函数，tools.js 复用，避免两处口径。
 //
@@ -12,7 +12,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { clearTaskQuestion, setPlanState, setTaskAccepted } from '../../runtime-core/src/ledger.ts'
 import type { PlanState } from '../../runtime-core/src/ledger/tasks.ts'
-// P1-C 文案单源：计划阶段的原子句在 src/copy.ts，这里只做本域的映射与一次「批准后恢复执行」。
+// P1-C 文案单源：计划阶段的原子句在 kernel/src/copy.ts，这里只做本域的映射与一次「批准后恢复执行」。
 import { EXIT_PLAN_MODE_DENIAL, PLAN_FIRST_DETAIL, PLAN_PHASE_LINES, PLAN_STATUS_LINES } from '../../kernel/src/copy.ts'
 import { messageFieldOf } from '../../kernel/src/util.ts'
 
@@ -137,7 +137,7 @@ export type RecordApprovalOptions = z.input<typeof recordApprovalSchema>
 export type RecordApprovalResult = { ok: true, already: false, deferred: true } | { ok: false, reason: string }
 
 /** 三件记账各失败各记一条（批准本身不因其中一条失败而回滚）。 */
-function attempt(db: DatabaseSync, event: string, log: (event: string, fields?: Record<string, unknown>) => void, taskId: string, run: () => void): void {
+function attempt(event: string, log: (event: string, fields?: Record<string, unknown>) => void, taskId: string, run: () => void): void {
   try {
     run()
   } catch (error) {
@@ -163,11 +163,11 @@ export function recordApproval(options: RecordApprovalOptions): RecordApprovalRe
   if (!view.success) return { ok: false, reason: 'no-task' }
   const { id, target, session_id: sessionId, plan_path: planPath } = view.data
   const taskId = String(id)
-  attempt(db, 'task.plan.state-failed', log, taskId, () => setPlanState(db, taskId, 'approved'))
+  attempt('task.plan.state-failed', log, taskId, () => setPlanState(db, taskId, 'approved'))
   // 审批审计：与交付确认共用 accepted_by/accepted_at，用 accepted_kind='plan' 区分。
-  attempt(db, 'task.plan.audit-failed', log, taskId, () => setTaskAccepted(db, taskId, { acceptedBy, kind: 'plan', acceptedAt: now }))
+  attempt('task.plan.audit-failed', log, taskId, () => setTaskAccepted(db, taskId, { acceptedBy, kind: 'plan', acceptedAt: now }))
   // 横幅跟随：批准成功即清问题/选项（host-route 下发 question:null，列表卡/抽屉 Banner/工作台 chip 自动不渲染）。
-  attempt(db, 'task.plan.question-failed', log, taskId, () => clearTaskQuestion(db, taskId))
+  attempt('task.plan.question-failed', log, taskId, () => clearTaskQuestion(db, taskId))
   log('task.plan.approved', {
     taskId,
     sessionId: target ?? sessionId ?? null,

@@ -12,6 +12,7 @@ import { assessDuplicate, exactDuplicateKey, overlapOfTokenSets, topicTokens } f
 import { getSetting, setSetting } from '../../runtime-core/src/ledger.ts'
 import { FACT_CORRECTION_MARKER, GLOBAL_PROJECT, MEMORY_LIVE_SQL, projectKeyOf } from '../../runtime-core/src/memory.ts'
 import { parseJsonValue, recordOf } from '../../kernel/src/util.ts'
+import { attempt, valueOr } from '../../kernel/src/result.ts'
 
 /** settings 键（单键 JSON）。 */
 export const PREFERENCES_KEY = 'orchestrator_preferences'
@@ -207,19 +208,18 @@ export function loadTaskPreferences(db: DatabaseSync, projectDirs: unknown = [],
   if (keys.length === 0) return []
   const seen = new Set<string>()
   const items: TaskPreferenceItem[] = []
-  try {
-    const rows = db.prepare(`SELECT text, created_at FROM memories
-      WHERE project_key IN (${keys.map(() => '?').join(', ')}) AND kind = 'preference' AND ${MEMORY_LIVE_SQL}
-      ORDER BY created_at DESC, rowid DESC`).all(...keys, now)
-    for (const row of z.array(z.unknown()).catch([]).parse(rows)) {
-      const parsed = MemoryRowSchema.safeParse(row)
-      if (!parsed.success) continue
-      const key = ruleKeyOf(parsed.data.text)
-      if (key === '' || seen.has(key)) continue
-      seen.add(key)
-      items.push({ source: 'project', rule: parsed.data.text, priority: PROJECT_PREFERENCE_PRIORITY, addedAt: parsed.data.created_at })
-    }
-  } catch { /* 台账暂时不可用：少一段偏好，不影响详情其它字段 */ }
+  // 台账暂时不可用：少一段偏好，不影响详情其它字段。
+  const rows = valueOr(attempt(() => db.prepare(`SELECT text, created_at FROM memories
+    WHERE project_key IN (${keys.map(() => '?').join(', ')}) AND kind = 'preference' AND ${MEMORY_LIVE_SQL}
+    ORDER BY created_at DESC, rowid DESC`).all(...keys, now)), [])
+  for (const row of z.array(z.unknown()).catch([]).parse(rows)) {
+    const parsed = MemoryRowSchema.safeParse(row)
+    if (!parsed.success) continue
+    const key = ruleKeyOf(parsed.data.text)
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    items.push({ source: 'project', rule: parsed.data.text, priority: PROJECT_PREFERENCE_PRIORITY, addedAt: parsed.data.created_at })
+  }
   return items
 }
 
@@ -341,20 +341,11 @@ export function migrateLegacyPreferences({
   db, log = () => {}, now = Date.now(),
 }: MigrateLegacyPreferencesOptions = {}): MigrateLegacyPreferencesResult {
   if (db === undefined) return { migrated: 0, skipped: true, reason: 'settings-unavailable' }
-  let marker = ''
-  try {
-    marker = IdField.parse(getSetting(db, PREFERENCES_MIGRATED_KEY))
-  } catch {
-    return { migrated: 0, skipped: true, reason: 'settings-unavailable' }
-  }
-  if (marker !== '') return { migrated: 0, skipped: true, reason: 'already-migrated' }
-  let rows: unknown[] = []
-  try {
-    rows = db.prepare("SELECT id, text, created_at FROM memories WHERE project_key = ? AND kind = 'preference' ORDER BY created_at ASC, rowid ASC")
-      .all(GLOBAL_PROJECT)
-  } catch {
-    rows = []
-  }
+  const marker = attempt(() => IdField.parse(getSetting(db, PREFERENCES_MIGRATED_KEY)))
+  if (!marker.ok) return { migrated: 0, skipped: true, reason: 'settings-unavailable' }
+  if (marker.value !== '') return { migrated: 0, skipped: true, reason: 'already-migrated' }
+  const rows = valueOr(attempt(() => db.prepare("SELECT id, text, created_at FROM memories WHERE project_key = ? AND kind = 'preference' ORDER BY created_at ASC, rowid ASC")
+    .all(GLOBAL_PROJECT)), [])
   const candidates = z.array(z.unknown()).catch([]).parse(rows).flatMap(row => {
     const parsed = LegacyCandidateSchema.safeParse(row)
     return parsed.success ? [parsed.data] : []
@@ -364,24 +355,20 @@ export function migrateLegacyPreferences({
   const { kept, superseded } = mergeLegacyCandidates(candidates)
   const keptRules = kept.map(item => item.rule)
   const supersededRules = superseded.map(item => item.rule)
-  let migrated = 0
-  for (const item of kept) {
-    try {
-      upsertPreference(db, {
-        id: `p-${createHash('sha256').update(item.rule).digest('hex').slice(0, 8)}`,
-        category: 'general', rule: item.rule, scope: 'global', appliesTo: 'coordinator',
-        priority: 50, source: 'user', addedAt: item.createdAt || now,
-      })
-      migrated += 1
-    } catch { /* 单条写失败：不写标记，下次重试 */ }
-  }
+  // 单条写失败：不写标记，下次重试。
+  const migrated = kept.filter(item => attempt(() => upsertPreference(db, {
+    id: `p-${createHash('sha256').update(item.rule).digest('hex').slice(0, 8)}`,
+    category: 'general', rule: item.rule, scope: 'global', appliesTo: 'coordinator',
+    priority: 50, source: 'user', addedAt: item.createdAt || now,
+  })).ok).length
   if (migrated !== kept.length) return { migrated, skipped: false, reason: 'partial', rules: keptRules }
-  let deletedMemories = 0
-  try {
+  // 删不掉就留着：settings 已生效，下次启动标记已在。
+  const deletedMemories = valueOr(attempt(() => {
     const remove = db.prepare('DELETE FROM memories WHERE id = ?')
-    for (const item of candidates) deletedMemories += Number(remove.run(item.id).changes) || 0
-  } catch { /* 删不掉就留着：settings 已生效，下次启动标记已在 */ }
+    return candidates.reduce((sum, item) => sum + (Number(remove.run(item.id).changes) || 0), 0)
+  }), 0)
   log('memory.preferences.migrated', { detail: { migrated, deletedMemories, rules: keptRules, superseded: supersededRules } })
-  try { setSetting(db, PREFERENCES_MIGRATED_KEY, new Date(now).toISOString()) } catch { /* 标记写不进去就下次再跑（幂等） */ }
+  // 标记写不进去就下次再跑（幂等）。
+  attempt(() => setSetting(db, PREFERENCES_MIGRATED_KEY, new Date(now).toISOString()))
   return { migrated, skipped: false, rules: keptRules, deletedMemories, superseded: supersededRules }
 }

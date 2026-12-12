@@ -74,14 +74,14 @@ export function validateDepends(db: DatabaseSync, values: unknown): ValidateDepe
     const trimmed = value.trim()
     if (trimmed === '') continue
     const resolved = resolveTaskInput(db, trimmed)
-    if (resolved?.ok === false) return { ok: false, error: '前置任务引用无效：找不到这个任务，用 task_list 看任务的名称与引用' }
+    if (resolved?.ok === false) return { ok: false, error: '前置任务引用无效：找不到这个任务，用 task_query 看任务的名称与引用' }
     if (resolved?.ok === true && !ids.includes(resolved.taskId)) ids.push(resolved.taskId)
   }
   const bounded = DependsIds.safeParse(ids)
   if (!bounded.success) return { ok: false, error: bounded.error.issues[0]?.message ?? `dependsOn 最多 ${MAX_DEPENDS} 个任务` }
   for (const id of ids) {
     const task = getTask(db, id)
-    if (task === undefined) return { ok: false, error: '前置任务引用无效：找不到这个任务，用 task_list 看任务的名称与引用' }
+    if (task === undefined) return { ok: false, error: '前置任务引用无效：找不到这个任务，用 task_query 看任务的名称与引用' }
     if (FAILED_DEP.has(task.status)) {
       return { ok: false, error: `前置任务「${taskLabelWithRef(task)}」当前是${statusLabel(task.status)}，不能作为依赖；先 task_message({ action: 'retry' }) 或新建一个可用的前置任务` }
     }

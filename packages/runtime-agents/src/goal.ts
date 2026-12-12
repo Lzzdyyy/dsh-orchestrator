@@ -32,10 +32,7 @@ const GoalViewSchema = z.looseObject({
 })
 export type GoalView = z.infer<typeof GoalViewSchema>
 
-const GoalMirrorSchema = z.looseObject({
-  id: z.unknown(), revision: z.unknown(), objective: z.unknown(), phase: z.unknown(),
-  activation: z.unknown(), roundsStarted: z.unknown(), maxGoalRounds: z.unknown(), updatedAt: z.unknown(),
-})
+const GoalMirrorSchema = GoalViewSchema.required()
 export type GoalMirror = z.infer<typeof GoalMirrorSchema>
 
 const GoalRefSchema = z.object({ id: z.unknown().optional(), revision: z.unknown().optional() })

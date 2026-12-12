@@ -12,7 +12,7 @@
 // 所以执行层 `requireMain` 只放行协调者名单成员；预设层再 deny 一次（纵深防御）。
 import { z } from 'zod'
 import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from '../../../kernel/src/role-facts.ts'
-import { listRoles, roleProblem, saveRoleTable } from '../../../runtime-agents/src/role-service.ts'
+import { listRoles, roleProblem, roleProblemOf, saveRoleTable } from '../../../runtime-agents/src/role-service.ts'
 import type { LlmCatalogLike, RoleProblem, RolePersistOutcome, RoleWriteGuard } from '../../../runtime-agents/src/role-service.ts'
 import { StrictRoleRowSchema } from '../../../runtime-agents/src/builtin-roles.ts'
 import type { RoleRow } from '../../../runtime-agents/src/builtin-roles.ts'
@@ -43,21 +43,6 @@ type WriteArgs = z.infer<typeof WriteArgsSchema>
 
 const DeleteArgsSchema = z.object({ id: z.string({ error: 'delete 需要 id' }).trim().min(1, { error: 'delete 需要 id' }) })
 
-/** zod issue 的字段 → 回执错误码；文案直接取 schema 的 message，工具里不再手写第二份。 */
-const ROLE_PROBLEM_CODES: Readonly<Record<string, string>> = Object.freeze({
-  id: 'ROLE_ID_INVALID', responsibility: 'ROLE_RESPONSIBILITY_REQUIRED',
-  sandbox: 'ROLE_MODE_INVALID', gate: 'ROLE_MODE_INVALID', worker: 'ROLE_WORKER_SHAPE',
-})
-
-const problemOf = (issue: z.core.$ZodIssue): RoleProblem => {
-  const field = String(issue.path[0] ?? 'role')
-  return {
-    field,
-    code: ROLE_PROBLEM_CODES[field] ?? 'ROLES_INVALID',
-    message: field === 'worker' ? `worker 形状非法：${issue.message}` : issue.message,
-  }
-}
-
 type MergeResult = { kind: 'ok'; role: RoleRow } | { kind: 'invalid'; problems: RoleProblem[] }
 
 /** 更新语义：显式给值优先，未给沿用 base（base 缺省时保持缺省）。 */
@@ -75,7 +60,7 @@ function mergeRole(args: WriteArgs, base: RoleRow | undefined): MergeResult {
   })
   return parsed.success
     ? { kind: 'ok', role: parsed.data }
-    : { kind: 'invalid', problems: parsed.error.issues.map(problemOf) }
+    : { kind: 'invalid', problems: parsed.error.issues.map(issue => roleProblemOf(issue)) }
 }
 
 /** save/delete 共用的执行依赖。 */

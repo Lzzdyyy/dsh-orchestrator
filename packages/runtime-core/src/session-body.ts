@@ -16,6 +16,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { asArray, errorMessage, parseJsonValue, recordOf } from '../../kernel/src/util.ts'
+import { attemptAsync, valueOr } from '../../kernel/src/result.ts'
 
 /** 宿主日志读不到（会话被删/归档/迁移待办/服务缺失）时的降级码。 */
 export const HOST_LOG_MISSING = 'host-log-missing'
@@ -129,11 +130,11 @@ export function reportEntries(events: unknown): ReportEntry[] {
 export async function hostOrSummary(
   read: (() => unknown) | undefined, summary: string, unavailable = HOST_LOG_MISSING,
 ): Promise<{ text: string, source: 'host' | 'summary', unavailable?: string }> {
-  try {
-    const text = await read?.()
-    if (typeof text === 'string' && text.trim() !== '') return { text: text.trim(), source: 'host' }
-  } catch { return { text: summary, source: 'summary', unavailable } }
-  return { text: summary, source: 'summary', unavailable }
+  const text = valueOr(await attemptAsync(async () => {
+    const value = await read?.()
+    return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+  }), undefined)
+  return text === undefined ? { text: summary, source: 'summary', unavailable } : { text, source: 'host' }
 }
 
 /** unknown 对象上的方法：缺失/非函数返回 undefined，否则以 target 为 this 调用。 */
@@ -144,11 +145,9 @@ const callOf = (target: unknown, name: string, ...args: unknown[]): unknown => {
 
 /** 正文读取器（惰性 + 短缓存）。 */
 export interface BodySource {
-  readEvents: (sessionId: unknown) => Promise<unknown[] | undefined>
   lastAssistant: (sessionId: unknown) => Promise<string | undefined>
   userTextByDigest: (sessionId: unknown, digest: unknown) => Promise<string | undefined>
   reportByDigest: (sessionId: unknown, digest: unknown) => Promise<string | undefined>
-  clear: () => void
 }
 
 /** `createBodySource` 的入参（可选参数缺省由 schema 的 default 给）。 */
@@ -208,7 +207,6 @@ export function createBodySource(options: BodySourceDeps = {}): BodySource {
   }
 
   return {
-    readEvents,
     /** 子会话「最后一条 assistant 正文」；读不到返回 undefined。 */
     lastAssistant: sessionId => pick(sessionId, events => lastAssistantText(events) || undefined),
     /** 按 digest 精确找回一条用户消息（简报/追问/续跑）。 */
@@ -219,7 +217,5 @@ export function createBodySource(options: BodySourceDeps = {}): BodySource {
       const entries = reportEntries(events)
       return (typeof digest === 'string' && digest !== '' ? entries.find(item => item.digest === digest) : entries.at(-1))?.text
     }),
-    /** 兼容旧调用（缓存已移除）：无操作。 */
-    clear() {},
   }
 }

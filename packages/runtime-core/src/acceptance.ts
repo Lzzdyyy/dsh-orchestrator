@@ -16,6 +16,7 @@ import { statSync } from 'node:fs'
 import { z } from 'zod'
 import { planCheckSpawn, searchedText, type SpawnPlan } from '../../kernel/src/check-command.ts'
 import { recordOf } from '../../kernel/src/util.ts'
+import { attempt, valueOr } from '../../kernel/src/result.ts'
 
 /** 单任务最多几条检查（再多就该拆任务了，也避免交付时长时间阻塞）。 */
 export const MAX_CHECKS = 5
@@ -302,6 +303,11 @@ const errorCodeOfValue = (error: unknown): string => {
   return typeof code === 'string' ? code : 'SPAWN_FAILED'
 }
 
+/** 收尸永不抛：进程已经退出 / 没权限 kill 都只当「已经没了」。 */
+const killQuietly = (child: ReturnType<typeof spawnProcess> | undefined, signal: NodeJS.Signals): void => {
+  attempt(() => child?.kill(signal))
+}
+
 /**
  * 跑一条检查。永远 resolve（不抛）：交付流程不能因为子进程怪异行为整段崩掉。
  * spawnImpl 可注入（测试用），签名与 node:child_process.spawn 相同。
@@ -336,9 +342,7 @@ function runOne(check: Check, {
       clearTimeout(graceTimer)
       clearTimeout(hardTimer)
       // 子进程还活着（超时兜底 / 父进程放弃）→ 尽量收尸，别留孤儿。
-      if (child !== undefined && child.exitCode === null && child.killed !== true) {
-        try { child.kill('SIGKILL') } catch { /* 已经没了 */ }
-      }
+      if (child !== undefined && child.exitCode === null && child.killed !== true) killQuietly(child, 'SIGKILL')
       const endedAt = now()
       resolve({
         ...base,
@@ -383,10 +387,8 @@ function runOne(check: Check, {
     child.on('close', (code, signal) => finish({ exitCode: code, signal }))
     timeoutTimer = setTimeout(() => {
       timedOut = true
-      try { child?.kill('SIGTERM') } catch { /* 已经退出 */ }
-      graceTimer = setTimeout(() => {
-        try { child?.kill('SIGKILL') } catch { /* 已经退出 */ }
-      }, killGraceMs)
+      killQuietly(child, 'SIGTERM')
+      graceTimer = setTimeout(() => killQuietly(child, 'SIGKILL'), killGraceMs)
       // 硬兜底：close 事件没来也必须有结果（Windows 上杀进程偶尔不触发 close）。
       hardTimer = setTimeout(() => finish({ error: 'KILL_TIMEOUT' }), killGraceMs + 1_000)
     }, check.timeoutMs)
@@ -403,11 +405,10 @@ export async function runChecks(input: Partial<RunChecksInput> = {}): Promise<Ac
   const dir = cwd ?? ''
   const ranAt = now()
   const results: CheckResult[] = []
-  let dirError: string | undefined
-  if (dir === '') dirError = '任务没有目标目录：验收命令只在任务自己的 target / worktree 目录里执行'
-  else {
-    try { if (statSync(dir).isDirectory() !== true) dirError = `任务目标目录不是目录：${dir}` } catch { dirError = `任务目标目录不存在：${dir}` }
-  }
+  const dirError = dir === ''
+    ? '任务没有目标目录：验收命令只在任务自己的 target / worktree 目录里执行'
+    : valueOr(attempt(() => (statSync(dir).isDirectory() !== true ? `任务目标目录不是目录：${dir}` : undefined)),
+      `任务目标目录不存在：${dir}`)
   if (dirError !== undefined) {
     for (const check of checks) results.push({ ...failureBase(check), error: 'CWD_MISSING', outputTail: `[未执行] ${dirError}` })
     return summarize({ ranAt, cwd: dir === '' ? null : dir, results })

@@ -40,16 +40,8 @@ const trimOrEmpty = (value: unknown): unknown => (typeof value === 'string' ? va
 const cleanScope = (value: string): string => value.trim().replace(/\\/g, '/').replace(/\/+$/, '').slice(0, 200)
 
 /** 写域清单：先截断再去重（截断后相等的两条是同一个字符串，台账 write_scopes 不能留两条），最多 20 条。 */
-const normalizeScopes = (items: readonly string[]): string[] => {
-  const out: string[] = []
-  for (const item of items) {
-    const clean = cleanScope(item)
-    if (clean === '' || out.includes(clean)) continue
-    out.push(clean)
-    if (out.length >= 20) break
-  }
-  return out
-}
+const normalizeScopes = (items: readonly string[]): string[] =>
+  [...new Set(items.map(cleanScope).filter(clean => clean !== ''))].slice(0, 20)
 
 /**
  * `task_create` 的**原子参数**形状（zod 真源）。
@@ -145,28 +137,18 @@ export interface ValidatedDepends {
   ids: string[]
 }
 
-const WorkspaceSchema = z.object({
-  id: z.string().optional(),
-  title: z.string().optional(),
-  path: z.string().optional(),
-})
+/** 目录推断命中的工作区。 */
+export interface InferredWorkspace { id?: string; title?: string; path?: string }
 
 /** 目录推断的返回（调用方注入的只读判定）。 */
-const InferTargetSchema = z.union([
-  z.object({ ok: z.literal(true), workspace: WorkspaceSchema.optional() }),
-  z.object({ ok: z.literal(false), candidates: z.array(WorkspaceSchema) }),
-])
+export type InferTargetResult =
+  | { ok: true; workspace?: InferredWorkspace }
+  | { ok: false; candidates: InferredWorkspace[] }
 
 /** 官方 Team 板关联的返回（调用方注入的只读校验）。 */
-const LinkTeamTaskSchema = z.union([
-  z.object({ ok: z.literal(true), task: z.object({ id: z.string(), revision: z.number().nullish() }), note: z.string().optional() }),
-  z.object({ ok: z.literal(false), code: z.string().optional(), reason: z.string().optional() }),
-])
-
-/** 目录推断命中的工作区。 */
-export type InferredWorkspace = z.infer<typeof WorkspaceSchema>
-export type InferTargetResult = z.infer<typeof InferTargetSchema>
-export type LinkTeamTaskResult = z.infer<typeof LinkTeamTaskSchema>
+export type LinkTeamTaskResult =
+  | { ok: true; task: { id: string; revision?: number | null }; note?: string }
+  | { ok: false; code?: string; reason?: string }
 
 /** 调用方（tools/task-create.ts）注入的只读能力。 */
 export interface TaskCreateContext {
@@ -182,43 +164,39 @@ export interface TaskCreateContext {
 }
 
 /** 归一后的创建草稿（brief/receipt 与 handler 的唯一输入）。 */
-const DraftSchema = z.object({
-  sandbox: z.string(),
-  gate: z.string(),
-  modeSource: z.string(),
-  writableRoot: z.string(),
-  artifactDir: z.string(),
-  readOnly: z.boolean(),
-  planFirst: z.boolean(),
-  fullAccess: z.boolean(),
-  goalRounds: z.number(),
-  checks: z.array(z.object({ name: z.string(), argv: z.array(z.string()), timeoutMs: z.number(), skipIfMissing: z.boolean() })),
-  roleEntry: z.custom<RoleEntry>().optional(),
-  teamTask: z.object({ id: z.string(), revision: z.number().nullish() }).nullable(),
-  teamTaskNote: z.string(),
-  effectiveTarget: z.string().optional(),
-  guardTarget: z.string().optional(),
-  inferred: WorkspaceSchema.optional(),
-  title: z.string(),
-  goal: z.string(),
-  depends: z.object({ ok: z.literal(true), ids: z.array(z.string()) }),
-  groupId: z.string().nullable(),
-  writeScopes: z.array(z.string()),
-  priority: z.number(),
-})
-
-export type TaskCreateDraft = z.infer<typeof DraftSchema>
+export interface TaskCreateDraft {
+  sandbox: string
+  gate: string
+  modeSource: string
+  writableRoot: string
+  artifactDir: string
+  readOnly: boolean
+  planFirst: boolean
+  fullAccess: boolean
+  goalRounds: number
+  checks: Check[]
+  roleEntry?: RoleEntry
+  teamTask: { id: string; revision?: number | null } | null
+  teamTaskNote: string
+  effectiveTarget?: string
+  guardTarget?: string
+  inferred?: InferredWorkspace
+  title: string
+  goal: string
+  depends: { ok: true; ids: string[] }
+  groupId: string | null
+  writeScopes: string[]
+  priority: number
+}
 
 /** 可读拒绝：`detail` 里的键名与重构前的审计日志逐字一致（handler 只补 callId）。 */
-const RejectSchema = z.object({
-  ok: z.literal(false),
-  conflict: z.boolean().optional(),
-  reason: z.string(),
-  text: z.string(),
-  detail: z.record(z.string(), z.unknown()),
-})
-
-export type RejectResult = z.infer<typeof RejectSchema>
+export interface RejectResult {
+  ok: false
+  conflict?: boolean
+  reason: string
+  text: string
+  detail: Record<string, unknown>
+}
 export type TaskCreateResult = { ok: true; draft: TaskCreateDraft } | RejectResult
 
 const reject = (reason: string, text: string, extra: Record<string, unknown> = {}): RejectResult =>
@@ -234,12 +212,7 @@ const conflict = (reason: string, text: string, extra: Record<string, unknown> =
  * 其余变体来自需要查台账/注入能力的判定（角色表、Team 板、目录推断、依赖）。
  */
 type TaskCreateIssue =
-  | { kind: 'sandbox-invalid'; value: unknown }
-  | { kind: 'gate-invalid'; value: unknown }
-  | { kind: 'role-required'; value: unknown }
-  | { kind: 'goal-rounds'; value: unknown }
-  | { kind: 'chain-invalid'; value: unknown }
-  | { kind: 'group-required'; value: unknown }
+  | { kind: 'atom'; field: AtomField; value: unknown }
   | { kind: 'validation'; errors: readonly string[] }
   | { kind: 'checks'; message: string }
   | { kind: 'checks-readonly-conflict' }
@@ -254,42 +227,27 @@ type TaskCreateIssue =
 const ATOM_FIELDS = ['sandbox', 'gate', 'role', 'goalRounds', 'chain', 'group'] as const
 type AtomField = (typeof ATOM_FIELDS)[number]
 
-/** zod issue → 域 ADT：原子字段与变体一一对应，穷尽匹配。 */
-function issueOf(field: AtomField, value: unknown): TaskCreateIssue {
-  switch (field) {
-    case 'sandbox': return { kind: 'sandbox-invalid', value }
-    case 'gate': return { kind: 'gate-invalid', value }
-    case 'role': return { kind: 'role-required', value }
-    case 'goalRounds': return { kind: 'goal-rounds', value }
-    case 'chain': return { kind: 'chain-invalid', value }
-    case 'group': return { kind: 'group-required', value }
-    default: return assertNever(field)
-  }
-}
-
 /** 一次 parse 的 issues 按字段优先级收口成第一个 ADT；原子字段之外没有 issue（其余字段都有 catch/default）。 */
 const atomIssueOf = (issues: readonly { path: PropertyKey[] }[], args: Record<string, unknown>): TaskCreateIssue | undefined => {
-  for (const field of ATOM_FIELDS) {
-    if (issues.some(issue => issue.path[0] === field)) return issueOf(field, args[field] ?? null)
-  }
-  return undefined
+  const field = ATOM_FIELDS.find(item => issues.some(issue => issue.path[0] === item))
+  return field === undefined ? undefined : { kind: 'atom', field, value: args[field] ?? null }
+}
+
+/** 原子字段 → 拒绝文案（每个字段一句，值原样回显；错误码与重构前一致）。 */
+const ATOM_REJECTS: Readonly<Record<AtomField, (value: unknown) => RejectResult>> = {
+  sandbox: value => reject('sandbox-invalid', `sandbox 只接受 ${enumText(ROLE_SANDBOX_VALUES)}（write=默认、readonly=只读、full=完整访问）；收到的是 ${JSON.stringify(value)}。`, { value: String(value).trim() }),
+  gate: value => reject('gate-invalid', `gate 只接受 ${enumText(ROLE_GATE_VALUES)}（none=默认、plan=计划模式）；收到的是 ${JSON.stringify(value)}。`, { value: String(value).trim() }),
+  role: value => reject('role-required', `缺少 role：必须显式传专家角色 id（配置 roles 定义；内置角色可用）。沿用协调者请传 role:"${ROLE_INHERIT}"。收到的是 ${JSON.stringify(value)}。`, { value }),
+  goalRounds: value => reject('goal-rounds', `${GOAL_ROUNDS_ERROR}：收到的是 ${JSON.stringify(value)}。`, { value }),
+  chain: value => reject('chain-invalid', `chain 只接受 "${CHAIN_AUTO}"（兼容保留，传与不传行为一样）；收到的是 ${JSON.stringify(value)}。`, { value }),
+  group: value => reject('group-required', `缺少 group：必须传非空分组名（1–80 字），同一需求拆成的多条子任务放同一组；收到的是 ${JSON.stringify(value)}。`, { value }),
 }
 
 /** ADT → 可读拒绝（错误码与既有集合一致，文案由变体载荷拼出）。 */
 function renderIssue(issue: TaskCreateIssue): RejectResult {
   switch (issue.kind) {
-    case 'sandbox-invalid':
-      return reject('sandbox-invalid', `sandbox 只接受 ${enumText(ROLE_SANDBOX_VALUES)}（write=默认、readonly=只读、full=完整访问）；收到的是 ${JSON.stringify(issue.value)}。`, { value: String(issue.value).trim() })
-    case 'gate-invalid':
-      return reject('gate-invalid', `gate 只接受 ${enumText(ROLE_GATE_VALUES)}（none=默认、plan=计划模式）；收到的是 ${JSON.stringify(issue.value)}。`, { value: String(issue.value).trim() })
-    case 'role-required':
-      return reject('role-required', `缺少 role：必须显式传专家角色 id（配置 roles 定义；内置角色可用）。沿用协调者请传 role:"${ROLE_INHERIT}"。收到的是 ${JSON.stringify(issue.value)}。`, { value: issue.value })
-    case 'goal-rounds':
-      return reject('goal-rounds', `${GOAL_ROUNDS_ERROR}：收到的是 ${JSON.stringify(issue.value)}。`, { value: issue.value })
-    case 'chain-invalid':
-      return reject('chain-invalid', `chain 只接受 "${CHAIN_AUTO}"（兼容保留，传与不传行为一样）；收到的是 ${JSON.stringify(issue.value)}。`, { value: issue.value })
-    case 'group-required':
-      return reject('group-required', `缺少 group：必须传非空分组名（1–80 字），同一需求拆成的多条子任务放同一组；收到的是 ${JSON.stringify(issue.value)}。`, { value: issue.value })
+    case 'atom':
+      return ATOM_REJECTS[issue.field](issue.value)
     case 'validation':
       return reject('validation', `任务描述不完整：${issue.errors.join('；')}。补齐后再派。`, { message: issue.errors.join('；') })
     case 'checks':
