@@ -1,245 +1,301 @@
+# DSH Orchestrator v1 轻量化编排 Bundle 补丁（Cordis Group + 官方内置底座 + 静态 Presets）
+#
+# 单次安装/启停/卸载：全部编排服务与 4 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
+# 注意：不要在顶层 group 上 isolate 共享宿主服务（tools / agents / subagents / systemPrompt / worktrees / agentTeams）。
+
+# 开启官方 dsh-agent-team 的新会话默认启用，使 orch-coordinator 与子代理出生即可使用 team_task_* 任务板。
+- id: agent-team
+  config:
+    maxTasks: 256
+    defaultEnabled: true
+
 - insert:
-    - id: orchestrator
-      name: '@wjj865-code/dsh-orchestrator'
-    - id: orchestrator-coordinator-preset
-      name: '@deepseek-ai/dsh-agent-preset'
+    - id: dsh-orchestrator-bundle
+      name: cordis:group
+      group: true
       config:
-        id: dsh-orchestrator-coordinator
-        name: 协调者
-        description: 协调与原生自动化管理：拆任务、派子会话、看回报、交付产物；读产物用 read_workspace，需要读文件或检索时派只读子任务，不写文件、不执行命令。
-        order: 80
-        plugins:
-          - id: persona
-            name: '@deepseek-ai/dsh-persona'
-            config:
-              prefix: 你是 dsh-orchestrator 的协调者，只做协调：拆任务、派子会话、看回报，用 present 交付子会话产物；读产物用 read_workspace（工作区 ∪ 已登记产物），需要读整机文件、检索或核对代码就派只读子任务；不写文件、不执行命令。
-          - id: agent-instructions
-            name: '@deepseek-ai/dsh-agent-instructions'
-            config:
-              maxBytes: 65536
-          - id: time-context
-            name: '@deepseek-ai/dsh-time-context'
-          - id: tool-ask-user
-            name: '@deepseek-ai/dsh-tool-ask-user'
-          - id: tool-schedule
-            name: '@deepseek-ai/dsh-tool-schedule'
-          # 0.39.x（用户拍板「直接关闭，开关也不需要了」）：协调者不挂 tool-fs / tool-fs-search，
-          # 工具表里没有 read / glob / grep；唯一文件读取入口是 read_workspace（工作区 ∪ 已登记产物），
-          # 要读整机文件、检索或核对代码就派只读子任务（task_create({ readOnly: true })）。
-          # 写仍由钉死的 read-only 权限预设（沙箱写全拒）兜底。
-          # 0.44.0：随包技能统一由 skill-bundled 一个模块注册（原 skill-grill-me 单技能模块与
-          # skill-orch-guides 批量模块已合并）。模块读包内 skills/<name>/SKILL.md → 注册进**本预设作用域**
-          # （只对协调者可见；worker 预设只挂子集，见 worker 预设那一行）。tool-skill 提供模型面
-          # skill({name}) 与技能目录（目录随会话注入、只含 name+description，正文按需加载）—— 它和下面的
-          # skill-filesystem 都挂在本预设里，目录才会把「随包技能 + 本地技能」一起注入。
-          # 单文件缺失/坏格式只 warn 并跳过该技能，不阻断预设挂载；正文（判据）全在 skills/ 下，
-          # 本行只做注册——加一个随包技能 = 模块清单加一行 + skills/<name>/SKILL.md，改判据不用动本文件。
-          - id: skill-bundled
-            name: '@wjj865-code/dsh-orchestrator/skill-bundled'
-          # 0.35.0（P0，用户拍板「P0 协调者预设挂 skill-filesystem」）：**本地技能发现**。
-          # 宿主 base 补丁把 skill-filesystem / tool-skill 都 disabled 了（web-app 补丁注释：
-          # presets own local discovery），所以协调者预设不自己挂这一行，主会话技能目录里就只有
-          # 宿主内置技能 + 随包的 grill-me（本机实测 8 条），看不到 ~/.agents/skills。补上它 = 主会话
-          # 目录并入用户本地全局技能根（~/.agents/skills、~/.dsh/skills）与项目技能根
-          # （<project>/.agents/skills、<project>/.dsh/skills）—— 主会话需要看到这些本地技能，
-          # 才能判断「这项该不该派、带什么约束、要不要建议用户走某个技能」。
-          # 纯行、无 config：默认根就是全部（覆盖用户 + 项目），与 worker 预设同一形态、同一位置
-          # （紧贴 tool-skill 之前）。它只注册技能**来源**，不注册任何工具；不碰沙箱与审批。
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          # 交付：协调者用 present 把子会话产物（reports 文件）声明给客户端。
-          # 与标准预设（dsh-web-app/presets/cordis.patch.yml）和 worker 预设同形。
-          # present 在 web/desktop 由本预设行自己注册（own 工具，preset-tools 的遮挡式 deny 遮不到它）。
-          - id: present
-            name: '@deepseek-ai/dsh-tool-present'
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+        # 1) 编排内核插件（Phase 2 将切换为极轻 Hook 内核；entry id 暂留 orchestrator 以兼容现有配置卡）
+        - id: orchestrator
+          name: '@wjj865-code/dsh-orchestrator'
+
+        # 2) 官方内置 Worktree 服务（根注册服务，create_worktree 工具仅挂载到 orch-executor）
+        - id: orch-worktree-service
+          name: '@deepseek-ai/dsh-experimental-worktree'
+          config:
+            retainOnArchive: false
+            directory: '.agents/worktrees'
+            namePrefix: 'orch-'
+
+        # 3) 编排协调者 Preset：零写/Shell 工具、不钉 read-only 权限预设、直连官方 subagent + team_task_*
+        - id: orch-coordinator-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-coordinator
+            name: 编排协调者
+            description: 规划任务图、派发角色子代理、按证据验收；不直接改文件或跑写命令。
+            order: 80
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
                 config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
-          - id: preset-tools
-            name: '@wjj865-code/dsh-orchestrator/preset-tools'
-            config:
-              # 遮挡式（0.26.0 起与 worker 同形）：工具面默认全开，只点名遮「编排正确性」项。
-              # 只有这些项是**协调者不该有**的：派队友/团队板会绕过 task_create 的台账与依赖编排，
-              # 插件管理与密钥/IM 属于宿主运维面。写与执行不靠名单：协调者预设没挂 tool-bash/tool-pwsh，
-              # 也没挂 tool-fs / tool-fs-search（读走 read_workspace），写路径另有钉死的 read-only 权限预设兜底。
-              # 另外遮住执行者专属的子会话工具（task_report / plan_save）：
-              # 它们是全局工具，不遮就会出现在协调者工具表里；执行层各自还会再校验归属。
-              # `working_directory` 也在这里遮：宿主全局工具会改协调者会话的 cwd，而 cwd 是指挥锚
-              # （子会话继承目录、工作区/写域判定、记忆项目键推断都以它为准），读产物用 read_workspace 即可。
-              # 执行层 `COORDINATOR_DENY` 是同一份口径（双保险，预设层遮出生即生效）。
-              deny:
-                - wait_agent
-                - spawn_teammate
-                - send_message
-                - list_agents
-                - interrupt_agent
-                - team_task_create
-                - team_task_get
-                - team_task_list
-                - team_task_update
-                - plugin_manager
-                - request_secret
-                - request_connector
-                - list_bots
-                - message_bot
-                - post_to_group
-                - create_bot
-                - create_group
-                - delete_group
-                - update_group
-                - update_bot
-                - task_report
-                - plan_save
-                - artifact_save
-                # 宿主全局工具（dsh-tool-working-directory）：会改协调者会话 cwd，见上面的说明。
-                - working_directory
-                # 直连子代理（subagent_codex / subagent_claude_code）：绕过台账/验收/回报，
-                # 只允许子会话用（worker 预设不遮），协调者需要这类能力就派子任务。
-                - subagent_codex
-                - subagent_claude_code
-              # 正向声明：这 9 个全局工具必须对协调者「出生即可用」；挂载后校验并写 preset.keep 审计。
-              # （preset 自有工具如 present / ask_user_question / schedule_* 不受 deny 影响，不列在这里。）
-              keep:
-                - task_create
-                - task_query
-                - task_message
-                - context
-                - memory_note
-                - read_workspace
-                # 0.32.0：能力包工厂只对协调者开放（worker 与包会话也在 preset-tools 里 deny 掉）。
-                - capability_pack
-                # 角色库管理（写入是授权面）只对协调者开放（worker 与包会话也在 preset-tools 里 deny 掉）。
-                - role_manage
-    - id: orchestrator-worker-preset
-      name: '@deepseek-ai/dsh-agent-preset'
-      config:
-        id: dsh-orchestrator-worker
-        name: 任务执行者
-        description: 子会话的完整工作栈；显式指定它，避免继承协调者预设的工具收窄。
-        order: 81
-        plugins:
-          # task_report / plan_save / context 是 dsh-orchestrator 插件在 host plane 注册的**全局**工具
-          # （index.js 的 createTools(...).map(tool => ctx.tools.register(tool))），不是独立预设包，所以这里没有
-          # 对应的「工具行」——子会话工具表里直接继承它们，preset-tools 只在下面做**点名遮挡**（不遮它们）。
-          # plan_save 只在计划模式任务里被放行（普通任务/协调者调用都会被工具层拒绝）。
-          # 只读的 get_goal 由下面的 tool-goal 行提供（web-app 关掉了 host plane 的同名行）。
-          # persona：只留身份一句。任务执行者的静态提示（先读详情 / 执行中上报 / 交付回报 / 主动读 context /
-          # 装依赖授权）已迁到 W1 per-turn policy（src/copy.js 定义句子、src/prompt-layers.js 的
-          # renderWorkerPolicy 渲染、index.js 按 tasks.session_id 注册 ctx.systemPrompt.context）：
-          # 出生即带的东西现在每回合重渲染，「同一句只在一层出现」由 test/prompt/prompt-layers.test.js 锁住。
-          - id: persona
-            name: '@deepseek-ai/dsh-persona'
-            config:
-              prefix: 你是 dsh-orchestrator 的任务执行者，在目标目录里按目标与验收完成最小必要的改动，并用 task_report 回报。
-          - id: agent-instructions
-            name: '@deepseek-ai/dsh-agent-instructions'
-            config:
-              maxBytes: 65536
-          - id: time-context
-            name: '@deepseek-ai/dsh-time-context'
-          - id: tool-bash
-            name: '@deepseek-ai/dsh-tool-bash'
-            disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
-            disabled: !!js process.platform !== 'win32'
-          - id: tool-fs
-            name: '@deepseek-ai/dsh-tool-fs'
-            config:
-              applyPatch: true
-          - id: tool-fs-search
-            name: '@deepseek-ai/dsh-tool-fs-search'
-            config:
-              sampleOverCapGlobResults: false
-          - id: tool-jobs
-            name: '@deepseek-ai/dsh-tool-jobs'
-          # 子会话要能读自己的任务目标（G1 把 task.goal 写进平台 goal）：
-          # goals 服务留在 host plane（dsh-base 的 goal 行），web-app 只把模型面 tool-goal 行交给预设，
-          # 所以预设不挂这一行时子会话没有任何 goal 工具，get_goal 无从调用。
-          # 只读可用：get_goal 无权限门槛；create_goal/update_goal 需要「顶层 agent 的直接人类回合」，子会话会被拒。
-          - id: tool-goal
-            name: '@deepseek-ai/dsh-tool-goal'
-          - id: tool-ask-user
-            name: '@deepseek-ai/dsh-tool-ask-user'
-          - id: tool-todo
-            name: '@deepseek-ai/dsh-tool-todo'
-            config:
-              allowParallelInProgress: true
-          - id: tool-web
-            name: '@deepseek-ai/dsh-tool-web'
-            config:
-              fetch: true
-              searchTimeoutMs: 60000
-          - id: compaction
-            name: cordis:group
-            group: true
-            isolate:
-              compaction: true
-              toolResultPruner: true
-            config:
-              - id: compaction-basic
-                name: '@deepseek-ai/dsh-compaction-basic'
-              - id: command-compact
-                name: '@deepseek-ai/dsh-command-compact'
-              - id: tool-result-pruner
-                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                  prefix: 你是编排协调者：拆解目标、用 team_task_* 建任务图、用 subagent 按角色派发并行子代理、用只读验收角色核验真实证据后交付；不直接写代码或跑构建命令。
+              - id: agent-instructions
+                name: '@deepseek-ai/dsh-agent-instructions'
                 config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
-          # 子会话的工具面：**遮挡式**（deny 名单），与协调者的保留式（allow 补集）不同——
-          # 子会话的 bash/pwsh/fs/web/todo/skill 等工具都由本预设自有行提供（不是全局工具），
-          # 用 allow 补集要把平台所有全局工具名抄全，漏一个就会把 task_report/task_query 一起遮掉。
-          # 0.29.x（2026-11-21 用户方向「子会话执行任务也能读到很多项目背景与已有实践，也需要写记忆」）：
-          # 子会话也能写**项目级**记忆（note/lesson/decision，project 强制为自己任务的 target_dir、单任务 ≤3 条、
-          # 来源记 worker+taskId），所以这里**不再遮 memory_note**（deny 为空 = keep-only 形态）；
-          # 全局偏好（preference）与跨项目/全局记忆仍只协调者——由执行层 tools.js 按任务归属校验并拒绝。
-          # keep 是正向声明：这些全局工具必须对子会话「出生即可用」；挂载后校验并写 preset.keep 审计。
-          - id: preset-tools
-            name: '@wjj865-code/dsh-orchestrator/preset-tools'
-            config:
-              # 0.32.0：能力包工厂只属于协调者；子会话与包会话都不该创建/修改包。
-              # 0.52.0：model_routes（只读列本会话可派发路由）同理只属于协调者。
-              # role_manage（改角色库 = 改以后任务的默认路由）同理只属于协调者。
-              deny:
-                - capability_pack
-                - model_routes
-                - role_manage
-              keep:
-                - context
-                - task_query
-                - task_report
-                - memory_note
-          # 0.44.0：随包技能统一注册器（与协调者同一个模块）。worker 只取「通用编码行为」这一组——
-          # 写码准则 karpathy-guidelines 与重构技能 refactor（按任务类型路由，见两份 policy）；
-          # 编排指引（grill-me / orch-* / dispatch-gates / approval-flow）是协调者专属，子会话拿到
-          # 会以为自己也该拆任务、派子会话。config.skills 是子集清单，不在清单里的技能这里不注册。
-          - id: skill-bundled
-            name: '@wjj865-code/dsh-orchestrator/skill-bundled'
-            config:
-              skills:
-                - karpathy-guidelines
-                - plan-protocol
-                - refactor
-          - id: skill-filesystem
-            name: '@deepseek-ai/dsh-skill-filesystem'
-          - id: tool-skill
-            name: '@deepseek-ai/dsh-tool-skill'
-          - id: present
-            name: '@deepseek-ai/dsh-tool-present'
+                  maxBytes: 65536
+              - id: time-context
+                name: '@deepseek-ai/dsh-time-context'
+              - id: tool-ask-user
+                name: '@deepseek-ai/dsh-tool-ask-user'
+              - id: tool-schedule
+                name: '@deepseek-ai/dsh-tool-schedule'
+              - id: present
+                name: '@deepseek-ai/dsh-tool-present'
+              - id: delegation
+                name: cordis:group
+                group: true
+                config:
+                  - id: tool-subagent-control
+                    name: '@deepseek-ai/dsh-tool-subagent-control'
+                    config:
+                      interrupt: true
+                  - id: tool-subagent
+                    name: '@deepseek-ai/dsh-tool-subagent'
+                    config:
+                      provider: spawn
+                      toolName: subagent
+                      modelSelection: true
+                      modelDiscovery: true
+                      agentPreset: orch-explorer
+                      allowedAgentPresets:
+                        - orch-explorer
+                        - orch-executor
+                        - orch-verifier
+              - id: skill-filesystem
+                name: '@deepseek-ai/dsh-skill-filesystem'
+                config:
+                  customSkillDirs:
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/coordinator')
+              - id: tool-skill
+                name: '@deepseek-ai/dsh-tool-skill'
+              - id: compaction
+                name: cordis:group
+                group: true
+                isolate:
+                  compaction: true
+                  toolResultPruner: true
+                config:
+                  - id: compaction-basic
+                    name: '@deepseek-ai/dsh-compaction-basic'
+                  - id: command-compact
+                    name: '@deepseek-ai/dsh-command-compact'
+                  - id: tool-result-pruner
+                    name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                    config:
+                      thresholdChars: 8192
+                      headChars: 4096
+                      tailChars: 1024
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  deny:
+                    - plan_save
+                    - artifact_save
+                    - task_report
+                    - working_directory
+                    - plugin_manager
+                    - request_secret
+                    - request_connector
+                    - list_bots
+                    - message_bot
+                    - post_to_group
+                    - create_bot
+                    - create_group
+                    - delete_group
+                    - update_group
+                    - update_bot
+
+        # 4) 只读探索者 Preset：零写工具 + 零 Shell
+        - id: orch-explorer-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-explorer
+            name: 只读探索者
+            description: 检索代码、阅读文档与分析根因，零写入权限。
+            order: 81
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
+                config:
+                  prefix: 你是只读探索子代理，负责查清代码结构、定位根因与返回带文件路径和行号的证据；不修改任何文件。
+              - id: agent-instructions
+                name: '@deepseek-ai/dsh-agent-instructions'
+                config:
+                  maxBytes: 65536
+              - id: time-context
+                name: '@deepseek-ai/dsh-time-context'
+              - id: tool-fs
+                name: '@deepseek-ai/dsh-tool-fs'
+                config:
+                  read: true
+                  write: false
+                  edit: false
+                  applyPatch: false
+              - id: tool-fs-search
+                name: '@deepseek-ai/dsh-tool-fs-search'
+                config:
+                  sampleOverCapGlobResults: false
+              - id: tool-web
+                name: '@deepseek-ai/dsh-tool-web'
+                config:
+                  fetch: true
+                  searchTimeoutMs: 60000
+              - id: compaction
+                name: cordis:group
+                group: true
+                isolate:
+                  compaction: true
+                  toolResultPruner: true
+                config:
+                  - id: compaction-basic
+                    name: '@deepseek-ai/dsh-compaction-basic'
+                  - id: command-compact
+                    name: '@deepseek-ai/dsh-command-compact'
+                  - id: tool-result-pruner
+                    name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                    config:
+                      thresholdChars: 8192
+                      headChars: 4096
+                      tailChars: 1024
+
+        # 5) 代码执行者 Preset：完整读写 + Shell + 官方 create_worktree + 编码技能
+        - id: orch-executor-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-executor
+            name: 代码执行者
+            description: 按分配的写域或独立 worktree 完成最小改动并自测。
+            order: 82
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
+                config:
+                  prefix: 你是代码执行子代理。并行改码前优先用 create_worktree 隔离分支；严守指派的写域并给出真实命令验证结果。
+              - id: agent-instructions
+                name: '@deepseek-ai/dsh-agent-instructions'
+                config:
+                  maxBytes: 65536
+              - id: time-context
+                name: '@deepseek-ai/dsh-time-context'
+              - id: tool-bash
+                name: '@deepseek-ai/dsh-tool-bash'
+                disabled: !!js process.platform === 'win32'
+              - id: tool-pwsh
+                name: '@deepseek-ai/dsh-tool-pwsh'
+                disabled: !!js process.platform !== 'win32'
+              - id: tool-fs
+                name: '@deepseek-ai/dsh-tool-fs'
+                config:
+                  read: true
+                  write: true
+                  edit: true
+                  applyPatch: true
+              - id: tool-fs-search
+                name: '@deepseek-ai/dsh-tool-fs-search'
+                config:
+                  sampleOverCapGlobResults: false
+              - id: tool-jobs
+                name: '@deepseek-ai/dsh-tool-jobs'
+              - id: tool-worktree
+                name: '@deepseek-ai/dsh-experimental-tool-worktree'
+              - id: tool-todo
+                name: '@deepseek-ai/dsh-tool-todo'
+                config:
+                  allowParallelInProgress: true
+              - id: tool-web
+                name: '@deepseek-ai/dsh-tool-web'
+                config:
+                  fetch: true
+                  searchTimeoutMs: 60000
+              - id: skill-filesystem
+                name: '@deepseek-ai/dsh-skill-filesystem'
+                config:
+                  customSkillDirs:
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/worker')
+              - id: tool-skill
+                name: '@deepseek-ai/dsh-tool-skill'
+              - id: present
+                name: '@deepseek-ai/dsh-tool-present'
+              - id: compaction
+                name: cordis:group
+                group: true
+                isolate:
+                  compaction: true
+                  toolResultPruner: true
+                config:
+                  - id: compaction-basic
+                    name: '@deepseek-ai/dsh-compaction-basic'
+                  - id: command-compact
+                    name: '@deepseek-ai/dsh-command-compact'
+                  - id: tool-result-pruner
+                    name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                    config:
+                      thresholdChars: 8192
+                      headChars: 4096
+                      tailChars: 1024
+
+        # 6) 独立验收者 Preset：只读文件 + 受限测试命令（Phase 2 由 tools.guard 禁写）
+        - id: orch-verifier-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-verifier
+            name: 独立验收者
+            description: 独立复查 diff 并运行测试/类型检查，不修改业务代码。
+            order: 83
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
+                config:
+                  prefix: 你是独立验收子代理：核查实际 diff 与测试输出，给出 PASS/FAIL 与命令证据；禁止修改源码。
+              - id: agent-instructions
+                name: '@deepseek-ai/dsh-agent-instructions'
+                config:
+                  maxBytes: 65536
+              - id: time-context
+                name: '@deepseek-ai/dsh-time-context'
+              - id: tool-fs
+                name: '@deepseek-ai/dsh-tool-fs'
+                config:
+                  read: true
+                  write: false
+                  edit: false
+                  applyPatch: false
+              - id: tool-fs-search
+                name: '@deepseek-ai/dsh-tool-fs-search'
+                config:
+                  sampleOverCapGlobResults: false
+              - id: tool-bash
+                name: '@deepseek-ai/dsh-tool-bash'
+                disabled: !!js process.platform === 'win32'
+              - id: tool-pwsh
+                name: '@deepseek-ai/dsh-tool-pwsh'
+                disabled: !!js process.platform !== 'win32'
+              - id: tool-jobs
+                name: '@deepseek-ai/dsh-tool-jobs'
+              - id: compaction
+                name: cordis:group
+                group: true
+                isolate:
+                  compaction: true
+                  toolResultPruner: true
+                config:
+                  - id: compaction-basic
+                    name: '@deepseek-ai/dsh-compaction-basic'
+                  - id: command-compact
+                    name: '@deepseek-ai/dsh-command-compact'
+                  - id: tool-result-pruner
+                    name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                    config:
+                      thresholdChars: 8192
+                      headChars: 4096
+                      tailChars: 1024

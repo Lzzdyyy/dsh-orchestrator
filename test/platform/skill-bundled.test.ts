@@ -65,9 +65,13 @@ test('apply 注册全部随包技能：预设作用域、source=bundled、正文
 })
 // 统一注册器的核心不变量：清单与 skills/ 目录必须一一对应。
 // 漏登记 = 运行时只 warn 跳过、会话里静默少一个技能；多出目录 = 随包发了没人注册的死文件。
-test('BUNDLED_SKILL_NAMES 与 skills/ 目录一一对应', () => {
+test('BUNDLED_SKILL_NAMES 与 skills/ 一级技能目录一一对应（分组目录除外）', () => {
+  // v1 的 skills/coordinator、skills/worker 是官方 skill-filesystem 的 customSkillDirs 根，
+  // 由 cordis.patch.yml 直接发现，不经过本注册器；旧技能仍是一级 <name>/SKILL.md。
+  const grouped = new Set(['coordinator', 'worker'])
   const dirs = readdirSync(new URL('../../skills', import.meta.url), { withFileTypes: true })
-    .filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+    .filter(entry => entry.isDirectory() && !grouped.has(entry.name))
+    .map(entry => entry.name).sort()
   assert.deepEqual([...BUNDLED_SKILL_NAMES].sort(), dirs)
 })
 

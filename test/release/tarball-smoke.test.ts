@@ -79,12 +79,12 @@ test('tarball 必备资产齐全（`files` 白名单真正生效）', () => {
   assert.ok(!unpacked.paths.has('src/index.ts'), '旧 src/ 布局不应再随包发布'); assert.ok(!unpacked.paths.has('lib/src/index.js'), '旧 lib/src/ 布局不应再随包发布')
 })
 
-test('`exports`/`main` 目标都在 tarball 里，且 6 个键不变', () => {
+test('`exports`/`main` 目标都在 tarball 里，且 8 个键不变', () => {
   const pkg = unpacked.pkg
   assert.equal(pkg.main, './lib/index.js')
   const exportsField = pkg.exports as Record<string, unknown>
   assert.deepEqual(Object.keys(exportsField).sort(), [
-    '.', './client', './icon', './locale/*.json', './preset-tools', './skill-bundled',
+    '.', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './skill-bundled',
   ])
   for (const [key, target] of Object.entries(exportsField)) {
     if (key === './locale/*.json') {
@@ -170,7 +170,20 @@ test('安装态执行 workspace-index（旧 brief 的 .ts 绝对路径在 link �
 test('随包技能/能力包目录非空、源码子树完整（运行时读磁盘）', () => {
   const skills = readdirSync(join(unpacked.dir, 'skills'))
   assert.ok(skills.length > 0)
-  for (const name of skills) assert.ok(statSync(join(unpacked.dir, 'skills', name, 'SKILL.md')).isFile(), `技能 ${name} 缺 SKILL.md`)
+  // v1 新布局：skills/coordinator 与 skills/worker 是 skill-filesystem 的 customSkillDirs 根，
+  // 根下再按技能分目录；旧布局的技能仍是一级 <name>/SKILL.md。
+  const grouped = new Set(['coordinator', 'worker'])
+  for (const name of skills) {
+    if (grouped.has(name)) {
+      const nested = readdirSync(join(unpacked.dir, 'skills', name))
+      assert.ok(nested.length > 0, `技能组 ${name} 不能为空`)
+      for (const child of nested) {
+        assert.ok(statSync(join(unpacked.dir, 'skills', name, child, 'SKILL.md')).isFile(), `技能 ${name}/${child} 缺 SKILL.md`)
+      }
+      continue
+    }
+    assert.ok(statSync(join(unpacked.dir, 'skills', name, 'SKILL.md')).isFile(), `技能 ${name} 缺 SKILL.md`)
+  }
   assert.ok(readdirSync(join(unpacked.dir, 'packs')).length > 0)
   // workspace-index 依赖 packages/** 源码。
   const packed = walk(unpacked.dir)

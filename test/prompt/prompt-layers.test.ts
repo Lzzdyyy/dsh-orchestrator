@@ -117,9 +117,10 @@ test('W1 与 brief / persona / task_detail 的句子不重复（同一句只在�
   }
   assert.equal(policy.includes('【任务详情】'), false)
   const yml = readFileSync(new URL('../../cordis.patch.yml', import.meta.url), 'utf8')
-  const workerPrefix = yml.split('id: dsh-orchestrator-worker')[1] ?? ''
-  assert.equal(workerPrefix.includes(WORKER_CONTEXT_HINT), false, 'worker persona 不再内联上下文引导（归 W1）')
-  assert.match(workerPrefix, /你是 dsh-orchestrator 的任务执行者/, 'persona 只留身份一句')
+  // v1 起任务执行者 persona 在 orch-executor Preset 内，不再与旧 worker 预设同文。
+  const executorPrefix = yml.split('id: orch-executor\n')[1] ?? ''
+  assert.equal(executorPrefix.includes(WORKER_CONTEXT_HINT), false, 'executor persona 不再内联上下文引导（归 W1）')
+  assert.match(executorPrefix, /你是代码执行子代理/, 'executor persona 只留身份与写域约束')
   assert.match(WORKER_CONTEXT_HINT, /主动调 context/)
   assert.match(WORKER_CONTEXT_HINT, /不要等协调者注入/)
 })

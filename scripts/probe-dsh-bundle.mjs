@@ -1,0 +1,423 @@
+#!/usr/bin/env node
+// 真机集成回归探针（DSH 0.2.2-rc.5）：
+//   1. npm pack 当前工作树成 tarball（验证真实安装闭包，非 link:）
+//   2. 在隔离的 DSH_HOME（位于用户目录外挂临时根，避开 os.tmpdir() 默认可写白名单）下执行：
+//        dsh plugin add <packed-tgz>
+//   3. 挂探针插件拉起真实 `dsh web`，检查：
+//      - cordis:group 原子挂载：4 个静态 Preset（orch-coordinator / orch-explorer / orch-executor / orch-verifier）全部就绪
+//      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh，含 subagent（agent_preset enum 精确匹配 3 个子角色）、
+//        list_agents / send_message / interrupt_agent / wait_agent、官方 team_task_*（defaultEnabled 生效）
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）
+//      - orch-explorer 工具面：零写工具、零 Shell
+//      - orch-executor 工具面：含 write/edit/create_worktree + skills/worker（karpathy-guidelines / refactor）
+//      - orch-verifier 工具面：零 write/edit/apply_patch，保留只读与 shell
+//      - 同仓库根下：orch-executor 真机 write + create_worktree + 在新 worktree 内落盘全部成功
+//   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
+//
+// 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build]
+
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(__dirname, '..')
+const ARGS = new Set(process.argv.slice(2))
+const KEEP_TEMP = ARGS.has('--keep-temp')
+const SKIP_BUILD = ARGS.has('--skip-build')
+
+const DSH_BIN = process.env.DSH_CLI_PATH
+  ?? (process.platform === 'win32'
+    ? join(process.env.LOCALAPPDATA ?? '', 'Programs', 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd')
+    : 'dsh')
+
+function resolveDshLaunch(args, env) {
+  if (process.platform === 'win32' && /\.cmd$/i.test(DSH_BIN)) {
+    const binDir = dirname(DSH_BIN)
+    const exe = resolve(binDir, '..', '..', '..', '..', 'DeepSeek Harness.exe')
+    const cli = resolve(binDir, '..', '..', '..', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+    if (existsSync(exe)) {
+      return {
+        cmd: exe,
+        args: ['--expose-internals', cli, ...args],
+        env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+      }
+    }
+  }
+  return { cmd: DSH_BIN, args, env }
+}
+
+function fail(message) {
+  console.error(`[probe-dsh-bundle] FAIL: ${message}`)
+  process.exit(1)
+}
+
+function assert(condition, message) {
+  if (!condition) fail(message)
+}
+
+function runCmd(cmd, args, opts = {}) {
+  const res = spawnSync(cmd, args, {
+    encoding: 'utf8',
+    ...opts,
+  })
+  return {
+    status: res.status ?? -1,
+    stdout: res.stdout ?? '',
+    stderr: res.stderr ?? '',
+    error: res.error,
+  }
+}
+
+function runDsh(args, env) {
+  const launch = resolveDshLaunch(args, env)
+  return runCmd(launch.cmd, launch.args, { env: launch.env })
+}
+
+function log(msg) {
+  process.stderr.write(`${msg}\n`)
+}
+
+if (!existsSync(DSH_BIN) && DSH_BIN !== 'dsh') {
+  fail(`未找到本地 DSH CLI：${DSH_BIN}（可通过环境变量 DSH_CLI_PATH 指定）`)
+}
+
+// 1. 构建服务端产物并打包 tarball
+if (!SKIP_BUILD) {
+  log('[probe-dsh-bundle] 1/5 构建产物 (pnpm run build && pnpm run build:server)...')
+  const buildRes = runCmd('pnpm', ['run', 'build:server'], { cwd: REPO_ROOT, shell: process.platform === 'win32' })
+  if (buildRes.status !== 0) {
+    fail(`build:server 失败:\n${buildRes.stdout}\n${buildRes.stderr}`)
+  }
+  if (!existsSync(join(REPO_ROOT, 'dist', 'client.js'))) {
+    const clientRes = runCmd('pnpm', ['run', 'build'], { cwd: REPO_ROOT, shell: process.platform === 'win32' })
+    if (clientRes.status !== 0) {
+      fail(`build (client) 失败:\n${clientRes.stdout}\n${clientRes.stderr}`)
+    }
+  }
+}
+
+// 临时目录建在 %USERPROFILE% 下（避开 os.tmpdir() 被 DSH 沙箱默认放行导致假阴性）
+const workRoot = mkdtempSync(join(homedir(), '.dsh-bundle-probe-'))
+log(`[probe-dsh-bundle] 临时目录：${workRoot}`)
+const dshHome = join(workRoot, 'dsh-home')
+const tarballDir = join(workRoot, 'tarball')
+const targetRepo = join(workRoot, 'target-repo')
+const probeDir = join(workRoot, 'probe-plugin')
+const resultFile = join(workRoot, 'probe-result.json')
+
+function cleanup() {
+  if (KEEP_TEMP) {
+    log(`[probe-dsh-bundle] --keep-temp 保留临时目录：${workRoot}`)
+    return
+  }
+  try {
+    rmSync(workRoot, { recursive: true, force: true })
+  } catch (err) {
+    console.warn(`[probe-dsh-bundle] 清理临时目录失败 (${workRoot}): ${err.message}`)
+  }
+}
+
+try {
+  mkdirSync(dshHome, { recursive: true })
+  mkdirSync(tarballDir, { recursive: true })
+  mkdirSync(targetRepo, { recursive: true })
+  mkdirSync(probeDir, { recursive: true })
+
+  // 初始化隔离的 git 目标仓库（默认分支 main）
+  execFileSync('git', ['init', '-b', 'main'], { cwd: targetRepo, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.email', 'probe@example.com'], { cwd: targetRepo, stdio: 'pipe' })
+  execFileSync('git', ['config', 'user.name', 'Probe'], { cwd: targetRepo, stdio: 'pipe' })
+  writeFileSync(join(targetRepo, 'README.md'), '# target-repo\n', 'utf8')
+  execFileSync('git', ['add', '.'], { cwd: targetRepo, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: targetRepo, stdio: 'pipe' })
+
+  log('[probe-dsh-bundle] 2/5 打包 tarball 并执行单次 dsh plugin add...')
+  const packRes = runCmd('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', tarballDir], {
+    cwd: REPO_ROOT,
+    shell: process.platform === 'win32',
+  })
+  assert(packRes.status === 0, `npm pack 失败: ${packRes.stderr}`)
+  const packedMeta = JSON.parse(packRes.stdout)
+  assert(Array.isArray(packedMeta) && packedMeta.length === 1, 'npm pack --json 应产出一个 tarball')
+  const tgzPath = join(tarballDir, packedMeta[0].filename)
+  assert(existsSync(tgzPath), `tarball 不存在: ${tgzPath}`)
+
+  const env = { ...process.env, DSH_HOME: dshHome }
+  const addRes = runDsh(['plugin', '--profile', 'web', 'add', tgzPath], env)
+  if (addRes.status !== 0) {
+    fail(`dsh plugin add 失败 (exit=${addRes.status}):\nSTDOUT:\n${addRes.stdout}\nSTDERR:\n${addRes.stderr}`)
+  }
+  log('[probe-dsh-bundle]     dsh plugin add 成功')
+
+  // 3. 写入运行时探针插件与 --patch 覆盖文件
+  const probeJsPath = join(probeDir, 'index.mjs')
+  const probePatchPath = join(probeDir, 'probe.patch.yml')
+  writeFileSync(probeJsPath, `
+import { existsSync, writeFileSync } from 'node:fs'
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+export const name = 'dsh-bundle-probe-runner'
+export const inject = ['agentPresets', 'sessionController', 'tools', 'workingDirectory']
+
+export function apply(ctx) {
+  const progressFile = ${JSON.stringify(join(workRoot, 'progress.log'))}
+  const step = (m) => {
+    try { appendFileSync(progressFile, new Date().toISOString() + ' ' + m + '\\n') } catch {}
+    process.stderr.write('[probe-plugin] ' + m + '\\n')
+  }
+  step('apply entered')
+  const resultFile = ${JSON.stringify(resultFile)}
+  const targetRepo = ${JSON.stringify(targetRepo)}
+
+  const run = async () => {
+    const report = { ok: false, errors: [], presets: [], checks: {} }
+    try {
+      // A. 检查 4 个静态 Preset 是否由 cordis:group 原子挂载
+      step('A: listing presets')
+      const rawPresets = await ctx.agentPresets.list()
+      const presetIds = rawPresets.map(p => p.id)
+      report.presets = presetIds
+      for (const expected of ['orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
+        if (!presetIds.includes(expected)) {
+          report.errors.push('missing preset: ' + expected)
+        }
+      }
+
+      const inspectPreset = async (presetId) => {
+        step('inspectPreset: ' + presetId)
+        const created = await ctx.sessionController.create({ cwd: targetRepo, agentPreset: presetId })
+        const sessionId = created?.id ?? created?.sessionId ?? created?.session?.id
+        const resolved = await ctx.sessionController.resolveAgent(sessionId)
+        if (resolved?.error !== undefined) throw new Error('resolveAgent failed: ' + JSON.stringify(resolved.error))
+        const agent = resolved?.agent ?? resolved
+        const liveAgent = ctx.get('agents')?.get(agent.id) === agent
+        const ac = new AbortController()
+        // 用 definitions（可见定义，不求值 when 条件）：isolated profile 里 web_search 等条件工具的
+        // 可用性求值会抛 ToolActivationError，但这不影响工具面本身的断言。
+        const toolList = ctx.tools.definitions(agent)
+        const toolNames = toolList.map(t => t.name).sort()
+        const subagentTool = toolList.find(t => t.name === 'subagent')
+        const skillsSvc = ctx.get('skills')
+        const skillNames = skillsSvc && typeof skillsSvc.list === 'function'
+          ? (await skillsSvc.list({ scope: agent, cwd: targetRepo, signal: ac.signal })).map(s => s.name).sort()
+          : []
+        const agentTeams = ctx.get('agentTeams')
+        let teamEnabled = null
+        try {
+          teamEnabled = agentTeams && typeof agentTeams.isEnabled === 'function' ? agentTeams.isEnabled(agent) : null
+        } catch (err) {
+          teamEnabled = 'error: ' + (err?.message ?? String(err))
+        }
+        step('inspectPreset done: ' + presetId + ' tools=' + toolNames.length + ' team=' + teamEnabled)
+        return { sessionId, agent, liveAgent, toolNames, subagentTool, skillNames, teamEnabled }
+      }
+
+      // 不传 toolSet：只放行无条件注册的工具（write / create_worktree 都是预设立即注册的）。
+      const execOne = async (agent, name, callId, args) => {
+        const ac = new AbortController()
+        const batch = await ctx.tools.execute({
+          agent,
+          signal: ac.signal,
+          calls: [{ type: 'tool_call', id: callId, name, arguments: args }],
+        })
+        return batch.results[0]?.result
+      }
+
+      // B. 校验 orch-coordinator
+      const coord = await inspectPreset('orch-coordinator')
+      const coordHasWriteOrShell = coord.toolNames.some(n =>
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh'].includes(n)
+      )
+      const subagentPresetEnum = coord.subagentTool?.parameters?.properties?.agent_preset?.enum ?? []
+      const hasTeamTools = ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update']
+        .every(t => coord.toolNames.includes(t))
+      const hasSubagentControl = ['list_agents', 'send_message', 'interrupt_agent', 'wait_agent']
+        .every(t => coord.toolNames.includes(t))
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me']
+      const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
+      report.checks.coordinator = {
+        liveAgent: coord.liveAgent,
+        hasWriteOrShell: coordHasWriteOrShell,
+        subagentPresetEnum,
+        teamEnabled: coord.teamEnabled,
+        hasTeamTools,
+        hasSubagentControl,
+        skillNames: coord.skillNames,
+        missingCoordSkills,
+        toolCount: coord.toolNames.length,
+      }
+      if (coordHasWriteOrShell) report.errors.push('coordinator exposes write/shell tools')
+      if (JSON.stringify([...subagentPresetEnum].sort()) !== JSON.stringify(['orch-executor', 'orch-explorer', 'orch-verifier'])) {
+        report.errors.push('unexpected subagent agent_preset enum: ' + JSON.stringify(subagentPresetEnum))
+      }
+      if (!coord.teamEnabled || !hasTeamTools) {
+        report.errors.push('agent-team defaultEnabled or team_task_* tools missing on coordinator')
+      }
+      if (!hasSubagentControl) {
+        report.errors.push('subagent-control tools missing on coordinator: ' + JSON.stringify(coord.toolNames))
+      }
+      if (missingCoordSkills.length > 0) {
+        report.errors.push('missing coordinator skills: ' + missingCoordSkills.join(', '))
+      }
+
+      // C. 校验 orch-explorer（零写零 Shell）
+      const explorer = await inspectPreset('orch-explorer')
+      const explorerHasWriteOrShell = explorer.toolNames.some(n =>
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'create_worktree'].includes(n)
+      )
+      const explorerHasRead = explorer.toolNames.includes('read')
+      report.checks.explorer = {
+        hasRead: explorerHasRead,
+        hasWriteOrShell: explorerHasWriteOrShell,
+        toolNames: explorer.toolNames,
+      }
+      if (!explorerHasRead || explorerHasWriteOrShell) {
+        report.errors.push('explorer tool surface invalid')
+      }
+
+      // D. 校验 orch-verifier（零文件写工具，保留 read 与 shell）
+      const verifier = await inspectPreset('orch-verifier')
+      const verifierHasFileWrite = verifier.toolNames.some(n =>
+        ['write', 'edit', 'apply_patch', 'create_worktree'].includes(n)
+      )
+      const verifierHasShell = verifier.toolNames.includes('bash') || verifier.toolNames.includes('pwsh')
+      report.checks.verifier = {
+        hasRead: verifier.toolNames.includes('read'),
+        hasFileWrite: verifierHasFileWrite,
+        hasShell: verifierHasShell,
+      }
+      if (!verifier.toolNames.includes('read') || verifierHasFileWrite || !verifierHasShell) {
+        report.errors.push('verifier tool surface invalid: ' + JSON.stringify(report.checks.verifier))
+      }
+
+      // E. 校验 orch-executor + 同仓真机 write + create_worktree + 在 worktree 中写入
+      const executor = await inspectPreset('orch-executor')
+      const workerSkillsExpected = ['karpathy-guidelines', 'refactor']
+      const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
+      const hasWorktreeTool = executor.toolNames.includes('create_worktree')
+
+      step('E1: direct write')
+      const directFile = join(targetRepo, 'PROBE_DIRECT.txt')
+      const directWriteRes = await execOne(executor.agent, 'write', 'probe-direct-write', {
+        file_path: directFile,
+        content: 'hello direct\\n',
+      })
+
+      step('E2: create_worktree')
+      const wtRes = await execOne(executor.agent, 'create_worktree', 'probe-create-wt', {
+        name: 'probe-wt-1',
+      })
+      const wtDir = ctx.workingDirectory.get(executor.agent.session)
+      step('E3: worktree write in ' + wtDir)
+      const wtFile = join(wtDir, 'PROBE_WT.txt')
+      const wtWriteRes = await execOne(executor.agent, 'write', 'probe-wt-write', {
+        file_path: wtFile,
+        content: 'hello worktree\\n',
+      })
+
+      report.checks.executor = {
+        hasWorktreeTool,
+        skillNames: executor.skillNames,
+        missingWorkerSkills,
+        directWriteOk: directWriteRes?.isError === false,
+        directFileExists: existsSync(directFile),
+        wtCreateOk: wtRes?.isError === false,
+        wtDir,
+        wtSwitched: typeof wtDir === 'string' && wtDir !== targetRepo && wtDir.includes('worktrees'),
+        wtWriteOk: wtWriteRes?.isError === false,
+        wtFileExists: existsSync(wtFile),
+      }
+      if (!hasWorktreeTool) report.errors.push('executor missing create_worktree')
+      if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
+      if (directWriteRes?.isError !== false || !existsSync(directFile)) report.errors.push('executor direct write failed: ' + JSON.stringify(directWriteRes))
+      if (wtRes?.isError !== false || !report.checks.executor.wtSwitched) report.errors.push('executor create_worktree failed: ' + JSON.stringify(wtRes))
+      if (wtWriteRes?.isError !== false || !existsSync(wtFile)) report.errors.push('executor worktree write failed: ' + JSON.stringify(wtWriteRes))
+
+      report.ok = report.errors.length === 0
+      step('done ok=' + report.ok)
+    } catch (err) {
+      report.errors.push(String(err?.stack ?? err))
+    } finally {
+      writeFileSync(resultFile, JSON.stringify(report, null, 2), 'utf8')
+      setTimeout(() => process.exit(report.ok ? 0 : 2), 200)
+    }
+  }
+
+  setTimeout(() => { void run() }, 500)
+}
+`, 'utf8')
+
+  writeFileSync(probePatchPath, `- insert:\n    - id: dsh-bundle-probe-runner\n      name: ${JSON.stringify(pathToFileURL(probeJsPath).href)}\n`, 'utf8')
+
+  log('[probe-dsh-bundle] 3/5 启动真实 dsh web 运行探针断言...')
+  const webLaunch = resolveDshLaunch(['web', '--patch', probePatchPath, '--port', '0', '--no-open'], env)
+  const webChild = spawn(webLaunch.cmd, webLaunch.args, {
+    env: webLaunch.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+
+  let stdout = ''
+  let stderr = ''
+  webChild.stdout.on('data', chunk => { stdout += chunk.toString('utf8') })
+  webChild.stderr.on('data', chunk => { stderr += chunk.toString('utf8') })
+
+  // 实时把 progress.log 的增量打到控制台，挂住时能立刻看到卡在哪一步。
+  let printedProgress = 0
+  const progressPath = join(workRoot, 'progress.log')
+  const progressTimer = setInterval(() => {
+    try {
+      const text = readFileSync(progressPath, 'utf8')
+      if (text.length > printedProgress) {
+        process.stderr.write(text.slice(printedProgress))
+        printedProgress = text.length
+      }
+    } catch { /* not created yet */ }
+  }, 1000)
+
+  const exitCode = await new Promise((resolveExit) => {
+    const timer = setTimeout(() => {
+      try {
+        if (process.platform === 'win32' && webChild.pid) {
+          spawnSync('taskkill', ['/pid', String(webChild.pid), '/T', '/F'], { stdio: 'ignore' })
+        } else {
+          webChild.kill('SIGKILL')
+        }
+      } catch { /* ignore */ }
+      resolveExit('TIMEOUT')
+    }, 120_000)
+    webChild.on('exit', (code) => {
+      clearTimeout(timer)
+      resolveExit(code)
+    })
+  })
+  clearInterval(progressTimer)
+
+  if (exitCode === 'TIMEOUT') {
+    let progress = ''
+    try { progress = readFileSync(join(workRoot, 'progress.log'), 'utf8') } catch { /* ignore */ }
+    fail(`dsh web 探针超时 (120s)\nprogress.log:\n${progress}\nSTDOUT:\n${stdout.slice(-1500)}\nSTDERR:\n${stderr.slice(-1500)}`)
+  }
+  assert(existsSync(resultFile), `探针未产出结果文件 (exit=${exitCode})\nSTDOUT:\n${stdout.slice(-1500)}\nSTDERR:\n${stderr.slice(-1500)}`)
+
+  const report = JSON.parse(readFileSync(resultFile, 'utf8'))
+  log('[probe-dsh-bundle] 4/5 探针结果：')
+  console.log(JSON.stringify(report, null, 2))
+  assert(report.ok, `探针断言失败：\n${report.errors.join('\n')}`)
+
+  // 5. 验证单次卸载干净
+  log('[probe-dsh-bundle] 5/5 执行 dsh plugin remove 验证单次卸净...')
+  const rmRes = runDsh(['plugin', '--profile', 'web', 'remove', '@wjj865-code/dsh-orchestrator'], env)
+  if (rmRes.status !== 0) {
+    fail(`dsh plugin remove 失败 (exit=${rmRes.status}):\n${rmRes.stdout}\n${rmRes.stderr}`)
+  }
+  const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
+  assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
+
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、4 个 Preset、agent-team、customSkillDirs 与 create_worktree 全部真机通过。')
+} finally {
+  cleanup()
+}

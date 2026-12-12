@@ -11,7 +11,9 @@
     "./preset-tools": "./lib/preset-tools.js",
     "./skill-bundled": "./lib/packages/pack/src/skill-bundled.js",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
   },
   "files": [
     "lib/",

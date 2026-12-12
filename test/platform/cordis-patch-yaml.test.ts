@@ -88,34 +88,58 @@ function listOf(node: YamlRow, key: string): string[] {
   }
   return values
 }
-const presetRows = (): YamlRow[] => findAll(
+const rowsWhereId = (id: string): YamlRow[] => findAll(
   parseYamlStructure(readFileSync(PATCH_FILE, 'utf8')),
-  node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'preset-tools',
+  node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === id,
 )
 
 test('cordis.patch.yml 整文件结构可解析（同层键同列、标量不带子行）', () => {
   const tree = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
   assert.ok(tree.children.length > 0, '整份文件必须解析出顶层节点（不能是空的）')
-  // 两处 preset-tools 行都要在树里出现（解析成功 = 它们所在的层级没有错乱）。
-  const rows = presetRows()
-  assert.equal(rows.length, 2, '协调者与 worker 各有一条 preset-tools 行')
+  // 新版只有协调者一条 preset-tools（子代理工具面由各自的 preset 插件行决定）。
+  assert.equal(rowsWhereId('preset-tools').length, 1, '编排协调者一条 preset-tools 行')
 })
 
-test('两处 preset-tools 的 config 形状：deny / keep 都是字符串数组', () => {
-  const rows = presetRows()
+test('v1 bundle 拓扑：cordis:group 收口 4 个静态 preset 与内核', () => {
+  const source = readFileSync(PATCH_FILE, 'utf8')
+  const tree = parseYamlStructure(source)
+  const groups = findAll(tree, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'dsh-orchestrator-bundle')
+  assert.equal(groups.length, 1, '必须有一个 dsh-orchestrator-bundle 组')
+  const group = groups[0]
+  assert.ok(group !== undefined)
+  // 组内直接子节点（config 下的 - id: 行）包含 1 个内核 + 1 个 worktree 服务 + 4 个 preset。
+  const config = childOf(group, 'config')
+  assert.ok(config !== undefined)
+  const ids = config.children.flatMap(row => findOwnId(row))
+  for (const expected of ['orchestrator', 'orch-worktree-service', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
+    assert.ok(ids.includes(expected), `bundle 组缺少 ${expected}`)
+  }
+  for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
+    assert.ok(source.includes(`id: ${preset}`), `缺少静态 preset id：${preset}`)
+  }
+  // agent-team 默认启用，team_task_* 才对新会话暴露。
+  const agentTeam = findAll(tree, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'agent-team')
+  assert.equal(agentTeam.length, 1, '必须有一行 agent-team 覆盖')
+  const teamConfig = childOf(agentTeam[0] as YamlRow, 'config')
+  assert.ok(teamConfig !== undefined)
+  const defaultEnabled = childOf(teamConfig, 'defaultEnabled')
+  assert.ok(defaultEnabled !== undefined && defaultEnabled.text.endsWith('true'), 'agent-team.defaultEnabled 必须为 true')
+})
+
+/** 一个节点自身行的 id（`- id: x`）或它唯一子节点里的 id。 */
+function findOwnId(node: YamlRow): string[] {
+  const own = keyOf(node.text)
+  if (own?.key === 'id' && own.value !== '') return [own.value]
+  return node.children.flatMap(findOwnId)
+}
+
+test('preset-tools 的 config 形状：deny 是非空字符串数组', () => {
+  const rows = rowsWhereId('preset-tools')
   for (const row of rows) {
     const config = childOf(row, 'config')
     assert.ok(config !== undefined, `${row.lineNumber} 行的 preset-tools 缺 config`)
     assert.ok(listOf(config, 'deny').length > 0, `${row.lineNumber} 行的 config.deny 不能为空`)
-    assert.ok(listOf(config, 'keep').length > 0, `${row.lineNumber} 行的 config.keep 不能为空`)
   }
-  // worker（子会话）那条：三个协调者专属工具被点名遮挡，四个只读/记忆工具 keep 住。
-  const worker = rows.at(-1)
-  assert.ok(worker !== undefined, '两侧 preset-tools 里必须有 worker 那条')
-  const workerConfig = childOf(worker, 'config')
-  assert.ok(workerConfig !== undefined, `${worker.lineNumber} 行的 preset-tools 缺 config`)
-  assert.deepEqual(listOf(workerConfig, 'deny'), ['capability_pack', 'model_routes', 'role_manage'])
-  assert.deepEqual(listOf(workerConfig, 'keep'), ['context', 'task_query', 'task_report', 'memory_note'])
 })
 
 test('解析器能抓住阻断 1 的两种错层形态（否则这条护栏等于没写）', () => {
