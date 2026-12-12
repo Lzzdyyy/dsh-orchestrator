@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-11",
+  "frozenAt": "2026-12-12",
   "definition": {
     "codeLines": "src/** 与 packages/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减",
@@ -9,7 +9,7 @@
   "code": {
     "files": 167,
     "totalLines": 40441,
-    "codeLines": 29751,
+    "codeLines": 22470,
     "commentLines": 7956,
     "blankLines": 2734,
     "astStatements": 19914
@@ -22,7 +22,7 @@
     "catchClauses": 441,
     "anyKeywords": 0,
     "tsIgnore": 0,
-    "longFunctionCount": 47,
+    "longFunctionCount": 44,
     "longFunctions": [
       {
         "file": "packages/pack/src/install.ts",
