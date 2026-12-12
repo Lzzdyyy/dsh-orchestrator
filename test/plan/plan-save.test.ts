@@ -12,16 +12,16 @@ import {
   createTask as createTaskUnchecked,
   getTask as getTaskUnchecked,
   listTasks, transition,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
 import {
   MAX_PLAN_CHARS, PLAN_SUBDIR, escapesDir, isSafePlanFileName, planDocPath, renderPlanDocument,
-} from '../../packages/runtime/src/plan-doc.ts'
-import { PLAN_FIRST_DETAIL } from '../../packages/runtime/src/plan-mode.ts'
-import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
+} from '../../packages/runtime-core/src/plan-doc.ts'
+import { PLAN_FIRST_DETAIL } from '../../packages/runtime-agents/src/plan-mode.ts'
+import { renderTaskDetail } from '../../packages/runtime-task/src/task/detail.ts'
 import { COORDINATOR_DENY, renderCoordinatorPolicy } from '../../index.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief } from '../helpers.ts'
 

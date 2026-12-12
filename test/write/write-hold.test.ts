@@ -8,11 +8,11 @@ import assert from 'node:assert/strict'
 import {
   __resetHolds, acquireWriteHold, activeWriteHolds, createWriteHolds, heldTaskView, isWriteHeld, releaseWriteHold,
   setWriteHoldLogger, touchWriteHold, withWriteHold, writeHoldCount, writeHoldOwners,
-} from '../../packages/runtime/src/write/hold.ts'
-import { tasksWithHolds } from '../../packages/runtime/src/write/guard.ts'
-import type { TaskLike } from '../../packages/runtime/src/write/guard.ts'
-import type { WriteHoldView } from '../../packages/runtime/src/write/hold.ts'
-import { normalizeTaskCreate } from '../../packages/runtime/src/task/create-args.ts'
+} from '../../packages/runtime-task/src/write/hold.ts'
+import { tasksWithHolds } from '../../packages/runtime-task/src/write/guard.ts'
+import type { TaskLike } from '../../packages/runtime-task/src/write/guard.ts'
+import type { WriteHoldView } from '../../packages/runtime-task/src/write/hold.ts'
+import { normalizeTaskCreate } from '../../packages/runtime-task/src/task/create-args.ts'
 
 /** 日志行形状：write-hold 诊断只写下这两个字段，测试按此收窄。 */
 interface HoldLogFields { detail?: { reason?: string, drives?: string[] } }

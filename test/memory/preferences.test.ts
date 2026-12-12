@@ -9,11 +9,11 @@ import {
   PRESET_PREFERENCES, WORKER_MAX_CHARS, WORKER_MAX_ITEMS, findCorrectionTarget, findSimilarPreference,
   loadPreferences, loadTaskPreferences, migrateLegacyPreferences, normalizePreferences, preferenceBudgetLine,
   renderPreferenceBlock, renderTaskPreferenceBlock, savePreferences, setPreferenceEnabled, upsertPreference,
-} from '../../packages/runtime/src/preferences.ts'
-import type { TaskPreferenceItem } from '../../packages/runtime/src/preferences.ts'
-import { getSetting, openLedger, setSetting } from '../../packages/runtime/src/ledger.ts'
-import { addMemory, GLOBAL_PROJECT, projectKeyOf } from '../../packages/runtime/src/memory.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+} from '../../packages/runtime-agents/src/preferences.ts'
+import type { TaskPreferenceItem } from '../../packages/runtime-agents/src/preferences.ts'
+import { getSetting, openLedger, setSetting } from '../../packages/runtime-core/src/ledger.ts'
+import { addMemory, GLOBAL_PROJECT, projectKeyOf } from '../../packages/runtime-core/src/memory.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 import { tempDir } from '../helpers.ts'
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}

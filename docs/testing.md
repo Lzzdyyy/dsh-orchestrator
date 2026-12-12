@@ -78,7 +78,7 @@
 4. **工具参考表 == 代码**：`docs/TOOLS.md` 的 `## 工具清单` 两张表工具名集合必须与 `createTools()` 逐名一致；README 必须链到 `docs/TOOLS.md`。
 5. **包内文档**：`package.json.files` 里的 `docs/*.md` 必须真实存在（防止发出去 404）。
 6. **相对链接可达**：README 与 `docs/*.md` 里的 `.md` 相对链接（含锚点）必须指向存在的文件/标题。
-7. **交接契约字段同源**：`docs/ARCHITECTURE.md` 的「契约字段」表必须与 `packages/runtime/src/handoff.ts` 的 `HANDOFF_FIELDS` 逐字一致，事件名逐个出现。
+7. **交接契约字段同源**：`docs/ARCHITECTURE.md` 的「契约字段」表必须与 `packages/runtime-agents/src/handoff.ts` 的 `HANDOFF_FIELDS` 逐字一致，事件名逐个出现。
 
 ## 4. 已知 flaky / 环境限制
 

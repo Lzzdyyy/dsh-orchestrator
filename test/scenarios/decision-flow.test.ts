@@ -5,9 +5,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { createNotifier } from '../../packages/runtime/src/notify.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { createNotifier } from '../../packages/runtime-core/src/notify.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 import { PENDING_DECISION_NOTICE, renderDecisionSummary } from '../../packages/kernel/src/copy.ts'
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 const ITEMS = [

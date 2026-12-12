@@ -1,8 +1,8 @@
 // 子会话工具失败监听（`tools/result` 观察者）：子会话的权限/沙箱拒绝原本在编排面上不可见，
 // 这里把它变成一条日志 + 一条去重通知。只观察、不改结果；判定顺序与误报边界见 child-tool-failure.ts 文件头。
 import type { DatabaseSync } from 'node:sqlite'
-import { listTasks, setTaskLastFailure } from '../packages/runtime/src/ledger.ts'
-import { createChildToolFailureWatcher, type ToolFailureHit } from '../packages/runtime/src/child-tool-failure.ts'
+import { listTasks, setTaskLastFailure } from '../packages/runtime-core/src/ledger.ts'
+import { createChildToolFailureWatcher, type ToolFailureHit } from '../packages/runtime-core/src/child-tool-failure.ts'
 import { taskLabel } from '../packages/kernel/src/task/label.ts'
 import { isObject } from '../packages/kernel/src/util.ts'
 import type { OrchestratorPluginContext } from './context.ts'

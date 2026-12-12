@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transition as transitionUnchecked, failStalePending } from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transition as transitionUnchecked, failStalePending } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { WRITE_DEFER_DELAY_MS, WRITE_DEFER_MAX, createQueue } from '../../packages/runtime/src/queue.ts'
-import type { QueueDispatcher, QueueHandle, QueueMember, QueueSpawnRequest, WriteDomainJudgeInput } from '../../packages/runtime/src/queue.ts'
-import { decideDispatchGrant } from '../../packages/runtime/src/write/gate.ts'
+import { WRITE_DEFER_DELAY_MS, WRITE_DEFER_MAX, createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import type { QueueDispatcher, QueueHandle, QueueMember, QueueSpawnRequest, WriteDomainJudgeInput } from '../../packages/runtime-flow/src/queue.ts'
+import { decideDispatchGrant } from '../../packages/runtime-task/src/write/gate.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 // 台账写入入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功，局部收敛掉 undefined（不改运行时行为）。

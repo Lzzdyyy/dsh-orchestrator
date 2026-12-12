@@ -10,26 +10,26 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
 import {
   DEFAULT_SAME_DIR_GUARD, ISOLATED_WORKTREE_STATES, SAME_DIR_GUARD_MODES, checkoutConflicts, checkoutRejection,
   decideFollowupGuard, decideRegrantGuard, decideWriteGuard, deliveredTask as deliveredTaskOf, downstreamSerializedIds, guardModeOf,
   isolatedTask as isolatedTaskOf, normalizePath, occupiesCheckout as occupiesCheckoutOf, occupiesTarget as occupiesTargetOf,
   occupiesTargetOnFollowup as occupiesTargetOnFollowupOf, pathWithin, pathsOverlap,
   sameDirRejection, scopeRejection, scopesOverlap, serializedIdsOf, taskTargetDir as taskTargetDirOf,
-} from '../../packages/runtime/src/write/guard.ts'
-import type { TaskLike } from '../../packages/runtime/src/write/guard.ts'
-import type { WorktreeService as ToolWorktreeService } from '../../packages/surfaces/src/tools/deps.ts'
-import type { WorktreeService as FullWorktreeService } from '../../packages/runtime/src/worktree/service.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
-import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
+} from '../../packages/runtime-task/src/write/guard.ts'
+import type { TaskLike } from '../../packages/runtime-task/src/write/guard.ts'
+import type { WorktreeService as ToolWorktreeService } from '../../packages/surfaces-tools/src/tools/deps.ts'
+import type { WorktreeService as FullWorktreeService } from '../../packages/runtime-task/src/worktree/service.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
+import type { ConfigShape } from '../../packages/surfaces-host/src/config.ts'
 import { renderCoordinatorPolicy } from '../../index.ts'
-import { __resetHolds, isWriteHeld } from '../../packages/runtime/src/write/hold.ts'
+import { __resetHolds, isWriteHeld } from '../../packages/runtime-task/src/write/hold.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief, endReportedTurn } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功（运行时行为不变）。

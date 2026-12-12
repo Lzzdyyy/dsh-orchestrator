@@ -83,7 +83,7 @@
 - **钉只读 ≠ 锁权限**：协调者会话的 `permission preset` 显式钉成宿主出厂预设 `read-only`（沙箱只读 + 审批 ask），徽标与实际工具面一致。但宿主没有锁权限选择器的 API：`/permission` 或输入区选择器**仍能切走**（宿主 `locked` 只针对 agent 预设的 `agentPresets.select`，不覆盖权限预设），插件只在下次「打开主会话」、adopt、协调者 `agent/created` 重建时把漂移拉回（`main.session.permission-pinned`）。用户切走后到下一个观察点之前，徽标如实显示他选的值。
 - **需要宿主预设表含 `read-only`**：DSH 出厂表（`@deepseek-ai/dsh-permission-presets` 在 0.2.2 系列 profile 里）有 `read-only`（沙箱只读 + 审批 ask）。被改成只剩 `workspace-write`/`danger-full-access` 的 profile 里 `set` 会抛 `unknown preset`，插件记 `main.session.permission-pin-failed` 并保持宿主默认徽标——不挡打开主会话、不挡派单。
 - **旧主会话与升级**：升级前创建的主会话仍是 `workspace-write`；下次打开、重启后协调者 `agent/created`、或 adopt 时钉成只读。插件不改宿主全局 `permission.defaultPreset`（那会连普通新会话一起变只读）。
-- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `packages/runtime/src/dispatch.ts` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
+- **普通任务子会话仍是 `workspace-write`**：宿主会把父会话的显式 `sandbox/mode` 覆盖按 `source:'delegation'` 种进子会话，所以 `packages/runtime-task/src/dispatch.ts` 对普通任务显式写回 `workspace-write`（`subagent.workspace-write` 日志）。这不是放宽权限（与原先继承父会话的 workspace-write 等价），但子会话日志里会多一条幂等的 `sandbox/mode` 事件；只读/计划任务照旧 `read-only`，`sandbox:'full'` 照旧 `danger-full-access`。
 
 ## 主会话上下文维护（0.25.0）
 

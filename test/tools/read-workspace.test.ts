@@ -8,12 +8,12 @@ import { join } from 'node:path'
 import {
   DEFAULT_LINES, MAX_ENTRIES, MAX_FILE_BYTES, MAX_READ_CHARS,
   readWorkspaceFile, renderWorkspaceRead, resolveWorkspaceTarget,
-} from '../../packages/surfaces/src/read-workspace.ts'
-import type { DirectoryReadResult, ReadFailure, TextReadResult } from '../../packages/surfaces/src/read-workspace.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+} from '../../packages/surfaces-core/src/read-workspace.ts'
+import type { DirectoryReadResult, ReadFailure, TextReadResult } from '../../packages/surfaces-core/src/read-workspace.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
-import { openLedger } from '../../packages/runtime/src/ledger.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { openLedger } from '../../packages/runtime-core/src/ledger.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
 import { asConfig, asDispatcher, canCreateFileSymlink, SYMLINK_SKIP_REASON, tempDir } from '../helpers.ts'
 /** 本文件开过的台账：文件跑完统一关闭（断言都在关闭前完成）。 */
 const openDbs: Awaited<ReturnType<typeof openLedger>>[] = []

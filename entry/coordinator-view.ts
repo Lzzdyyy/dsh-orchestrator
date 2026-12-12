@@ -1,8 +1,8 @@
 // 协调者名单的运行时视图：台账名单是唯一真源（首位 = 主协调者），agent 在线状态向宿主 agents 注册表现查。
 import type { DatabaseSync } from 'node:sqlite'
-import { getCoordinatorIds } from '../packages/runtime/src/ledger.ts'
+import { getCoordinatorIds } from '../packages/runtime-core/src/ledger.ts'
 import type { CoordinatorStatus } from '../packages/kernel/src/coordinator-set.ts'
-import type { ConfigShape } from '../packages/surfaces/src/config.ts'
+import type { ConfigShape } from '../packages/surfaces-host/src/config.ts'
 import type { CoordinatorAgent } from './context.ts'
 
 /** 宿主 `agents` 注册表的只读窄口（非对象按「没有服务」降级）。 */

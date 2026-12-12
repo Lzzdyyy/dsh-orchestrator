@@ -9,8 +9,8 @@ import {
   TASK_ID_RE, TASK_REF_ALPHABET, TASK_REF_MISSING, TASK_REF_RE, TASK_REF_RETIRED, TASK_REF_UNKNOWN,
   backfillTaskRefs, ensureTaskRef, generateTaskRef, looksLikeTaskRef, resolveTaskInput, retireTaskRef, taskRefOf,
 } from '../../packages/kernel/src/task/ref.ts'
-import { createTask, deleteTask, getTask, listTasks, openLedger } from '../../packages/runtime/src/ledger.ts'
-import type { Task } from '../../packages/runtime/src/ledger.ts'
+import { createTask, deleteTask, getTask, listTasks, openLedger } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskInputResolution } from '../../packages/kernel/src/task/ref.ts'
 import { sampleBrief, tempDir } from '../helpers.ts'
 const newTask = (db: DatabaseSync, title = 'A'): Task =>

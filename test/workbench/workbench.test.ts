@@ -4,15 +4,15 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask, transition, getTask, setTaskPlannedAt, listGroupMeta, getGroupMeta,
   backfillGroups, setSetting, deleteSetting, GROUPS_BACKFILLED_KEY, listAutomations, addMessage, insertAutomation,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Automation, GroupMeta, Task } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Automation, GroupMeta, Task } from '../../packages/runtime-core/src/ledger.ts'
 import {
   createWorkbench, groupRollups, calendarWindow, timingText, dayKeyOf,
   nextPlanned, WORKBENCH_LIMITS, reviewStats, failureReasonOf, artifactKindOf,
-} from '../../packages/surfaces/src/workbench.ts'
-import type { AutomationRowView, CalendarAutomationInput, Workbench } from '../../packages/surfaces/src/workbench.ts'
+} from '../../packages/surfaces-domain/src/workbench.ts'
+import type { AutomationRowView, CalendarAutomationInput, Workbench } from '../../packages/surfaces-domain/src/workbench.ts'
 import type { PanelFailure } from '../../packages/kernel/src/action-errors.ts'
-import { planSetGate, groupSaveGate, groupArchiveGate, automationGate } from '../../packages/surfaces/src/panel-gates.ts'
+import { planSetGate, groupSaveGate, groupArchiveGate, automationGate } from '../../packages/surfaces-core/src/panel-gates.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 const HOUR = 60 * 60 * 1000
 /** 台账读取（缺失即测试失败）。 */
@@ -415,7 +415,7 @@ test('createWorkbench.automations：绑定任务的自动化显示「任务名 +
   const row = (await bench.automations()).rows[0]
   assert.deepEqual([row.refLabel, row.ref, row.refId], [`跟进中的活（${task.ref}）`, task.ref, task.id])
   // 任务被删掉：引用置墓碑 → 标签回落到那条引用（不再回落 t-xxxx）。
-  const { deleteTask } = await import('../../packages/runtime/src/ledger.ts')
+  const { deleteTask } = await import('../../packages/runtime-core/src/ledger.ts')
   deleteTask(db, task.id)
   const gone = (await bench.automations()).rows[0]
   assert.deepEqual([gone.refLabel, gone.ref], [task.ref, task.ref])

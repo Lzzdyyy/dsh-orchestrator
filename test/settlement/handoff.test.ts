@@ -7,16 +7,16 @@ import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskAcceptance, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { CLOSE_REASONS, autoCloseChainDelivered, closeDelivered, createDeliveredSweeper } from '../../packages/runtime/src/delivered.ts'
+import { CLOSE_REASONS, autoCloseChainDelivered, closeDelivered, createDeliveredSweeper } from '../../packages/runtime-flow/src/delivered.ts'
 import {
   ACCEPTED_BY, HANDOFF_CONTRACT_VERSION, HANDOFF_EVENT, HANDOFF_FIELDS, acceptedByLabel, acceptedByOf,
   createHandoffContext, createHandoffLog, handoffOf, handoffOfTask, handoffSnapshot, handoffStatusLines, setHandoffSink,
-} from '../../packages/runtime/src/handoff.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+} from '../../packages/runtime-agents/src/handoff.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

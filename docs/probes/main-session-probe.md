@@ -225,7 +225,7 @@ plugins:
 4. **deny 时序**：主会话 mount 时 `task_*` 可能未注册；确认 `preset-tools` 不抛错、`tools/change` 后协调者工具表 = allow + `ask_user_question`，`read/write/bash` 与 ds-bot 全局工具被 deny。
 5. **`task_report` 子会话可见**：Task 10 在真机子会话里确认；看不到就做专用轻量工具模块，不塞整个 `dsh-orchestrator`。
 6. **`show_view` / memory 决策**：Task 10 在 ds-bot 环境确认工具名后再决定是否补进协调者 allow；默认不带。
-7. **spawnProvider**：配置 `spawnProvider !== 'spawn'`（如 fork）时，打开主会话给可读错误、不创建；`packages/surfaces/src/main-session.ts` 装配时校验，不改用户配置。
+7. **spawnProvider**：配置 `spawnProvider !== 'spawn'`（如 fork）时，打开主会话给可读错误、不创建；`packages/surfaces-domain/src/main-session.ts` 装配时校验，不改用户配置。
 8. **rename 服务**：desktop 真机 `sessionController.rename({sessionId, title:'主会话'})` 成功（`sessionTitle` 已挂）。
 9. **target 目录**：`cwd=target` 时 `sandboxPolicy.resolve` 的 `workspaceRoot === target`，writes 成功、越界 writes 被拒。
 10. **预设 broken 排查**：`agentPreset` 创建失败时错误信息能看到 `agent preset …: …`（`diagnostic`），Task 10 记录一次。

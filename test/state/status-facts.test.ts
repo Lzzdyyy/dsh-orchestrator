@@ -10,11 +10,11 @@ import { CAP_KEYS, STATUS_CAPS, STATUSES, hasCap, sourcesOf, statusesWith } from
 import {
   ACTIVE_STATUSES, DELETABLE_STATUSES, FOLLOWUP_STATUSES, RETRYABLE_STATUSES, TERMINAL_STATUSES,
   canFollowup, canDelete, followupGate, stopGate, stopIsIdempotent,
-} from '../../packages/surfaces/src/panel-gates.ts'
-import { openLedger, createTask, getTask, transition } from '../../packages/runtime/src/ledger.ts'
-import { createPanelActions } from '../../packages/surfaces/src/panel-actions.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
+} from '../../packages/surfaces-core/src/panel-gates.ts'
+import { openLedger, createTask, getTask, transition } from '../../packages/runtime-core/src/ledger.ts'
+import { createPanelActions } from '../../packages/surfaces-domain/src/panel-actions.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
 import { tempDir, sampleBrief, asConfig, asDispatcher } from '../helpers.ts'
 // 未知能力位的用例刻意传 'nope'：类型层只收 StatusCap，这里放宽入口复现运行时的 false 行为。
 const hasCapLoose = hasCap as (status: unknown, cap: string) => boolean
@@ -130,7 +130,8 @@ test('转移表与能力表自洽：每条边都从「能续派/能推进」的�
 /** 扫三个包源码，跳过「允许出现状态字面量」的事实表/文案表/卡片映射（按文件名豁免，不看目录）。 */
 function* scannedSources(): Generator<{ path: string; text: string }> {
   const allowed = new Set(['status-facts.ts', 'state.ts', 'card.ts'])
-  for (const root of ['packages/kernel/src', 'packages/runtime/src', 'packages/surfaces/src']) {
+  const ROOTS = ['packages/kernel/src', 'packages/pack/src', 'packages/runtime-core/src', 'packages/runtime-agents/src', 'packages/runtime-task/src', 'packages/runtime-flow/src', 'packages/surfaces-core/src', 'packages/surfaces-domain/src', 'packages/surfaces-host/src', 'packages/surfaces-tools/src']
+  for (const root of ROOTS) {
     for (const file of readdirSync(new URL(`../../${root}`, import.meta.url), { recursive: true }).map(String)) {
       if (!file.endsWith('.js') && !file.endsWith('.ts')) continue
       if (allowed.has(file.split(/[\\/]/).pop() ?? '')) continue

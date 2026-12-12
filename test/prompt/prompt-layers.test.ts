@@ -8,16 +8,16 @@ import { readFileSync } from 'node:fs'
 import {
   DELIVERY_NOT_FINAL, PRESENT_LIMIT_TEXT, WORKER_CONTEXT_HINT,
   WORKER_MEMORY_HINT, renderRolesPolicy, renderWorkerPolicy,
-} from '../../packages/surfaces/src/prompt-layers.ts'
+} from '../../packages/surfaces-core/src/prompt-layers.ts'
 import {
   ROLE_LINES, WORKER_PERMISSION_HINT, WORKER_POLICY_HEADING, WORKER_POLICY_LINES, WORKER_SCOPE_HINT,
 } from '../../packages/kernel/src/copy.ts'
 import { renderCoordinatorPolicy } from '../../index.ts'
-import { CONFIRM_HINT, SUMMARY_FIELDS, renderBrief } from '../../packages/runtime/src/brief.ts'
-import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
-import { ONBOARDING_PROMPT } from '../../packages/surfaces/src/onboarding.ts'
-import { DELIVERED_HINT, PRESENT_HINT } from '../../packages/runtime/src/notify.ts'
-import { PRESET_PREFERENCES, renderPreferenceBlock } from '../../packages/runtime/src/preferences.ts'
+import { CONFIRM_HINT, SUMMARY_FIELDS, renderBrief } from '../../packages/runtime-core/src/brief.ts'
+import { renderTaskDetail } from '../../packages/runtime-task/src/task/detail.ts'
+import { ONBOARDING_PROMPT } from '../../packages/surfaces-core/src/onboarding.ts'
+import { DELIVERED_HINT, PRESENT_HINT } from '../../packages/runtime-core/src/notify.ts'
+import { PRESET_PREFERENCES, renderPreferenceBlock } from '../../packages/runtime-agents/src/preferences.ts'
 
 const sampleDetail = () => renderTaskDetail({
   id: 't-1', title: '示例', status: 'running',

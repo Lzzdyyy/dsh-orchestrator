@@ -13,12 +13,12 @@ import {
   createTask as createTaskUnchecked,
   getTask as getTaskUnchecked,
   setTaskPlanPath,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime-core/src/ledger.ts'
 import {
   PLAN_FALLBACK_NAME, PLAN_PATH_MAX, PLAN_STEM_MAX, PLAN_SUBDIR,
   planDocPath, planFileName, sanitizePlanStem, writePlanDocument,
-} from '../../packages/runtime/src/plan-doc.ts'
+} from '../../packages/runtime-core/src/plan-doc.ts'
 import { sampleBrief, tempDir } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功（运行时行为不变）。

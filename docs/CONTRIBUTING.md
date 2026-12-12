@@ -14,19 +14,19 @@
 ```text
 index.ts             插件入口：apply()、协调者系统提示（COORDINATOR_POLICY / worktree 策略）、
                      COORDINATOR_DENY、工具注册、派发/通知/队列/看门狗/结算的接线
-packages/kernel/src/    零依赖内核（所有包单向依赖它）
-  state.ts            状态机（STATUSES / 迁移 / 文案）
-  status-facts.ts     状态能力表（唯一真源，别在别处再写一份 Set）
-  copy.ts             文案单一真源（计划/交付/完整访问的原子句）
-packages/pack/src/      能力包与随包技能（manifest、安装、注册器）
-packages/runtime/src/   宿主侧运行时（台账/派发/验收/队列/结算）
-  ledger.ts           台账（SQLite）：任务/消息/通知/记忆/设置
-  dispatch.ts         派发（subagent）、沙箱/plan/guard 注入
-  handoff.ts          交接契约 v1（字段 + JSONL 事件）
-packages/surfaces/src/  工具与面板表面（14 个工具、host-route、提示词层）
-  tools.ts            工具注册表（schema + 文案 + 门控在 tools/<name>.ts）
-  host-route.ts       /api/orchestrator（面板只读 + 动作）
-  prompt-layers.ts    提示词分层与处置策略渲染
+packages/kernel/src/        零依赖内核（所有包单向依赖它）
+  state.ts                  状态机（STATUSES / 迁移 / 文案）
+  status-facts.ts           状态能力表（唯一真源，别在别处再写一份 Set）
+  copy.ts                   文案单一真源（计划/交付/完整访问的原子句）
+packages/pack/src/          能力包与随包技能（manifest、安装、注册器）
+packages/runtime-core/src/  运行时内核：台账（SQLite）、记忆、产物、快照、失败记录、写域边界
+packages/runtime-agents/src/ 角色/目标/偏好/交接契约 v1/看门狗/计划模式
+packages/runtime-task/src/  派发与任务执行：dispatch、worktree、workspace、write 闸门
+packages/runtime-flow/src/  流程推进：队列、结算、交付、对账、自动续跑
+packages/surfaces-core/src/ 表面共享层：面板闸门、追问、任务视图、提示词因子、宿主端口类型
+packages/surfaces-domain/src/ 面板域：main-context / main-session / main-nav / panel-actions / workbench
+packages/surfaces-host/src/ 宿主接线：config、host-route、协调策略、wiring/**
+packages/surfaces-tools/src/ 工具面：tools.ts 注册表与 tools/<name>.ts（schema + 文案 + 门控）
 client/src/**        面板/入口/抽屉/工作台（vite 构建成 dist/client.js，≤228 KiB）
 scripts/             文档预算、客户端体积、版本口径、镜像同步、发版资产与离线验证（全部 .ts）
 tools/debug-preset/ orch-debug 预设生成器（维护者工具，不随 npm 包发货）

@@ -4,13 +4,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, addMessage, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, recentMessages, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import {
   CLOSE_REASONS, DELIVERED_TIMEOUT_MINUTES, closeDelivered, closeReasonLabel, createDeliveredSweeper, findExpiredDelivered,
-} from '../../packages/runtime/src/delivered.ts'
-import { __resetHolds, acquireWriteHold, releaseWriteHold } from '../../packages/runtime/src/write/hold.ts'
+} from '../../packages/runtime-flow/src/delivered.ts'
+import { __resetHolds, acquireWriteHold, releaseWriteHold } from '../../packages/runtime-task/src/write/hold.ts'
 import type { PanelTask } from '../../client/src/types.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。

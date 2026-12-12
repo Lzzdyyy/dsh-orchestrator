@@ -8,12 +8,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { tempDir } from '../helpers.ts'
-import { openLedger, getSetting } from '../../packages/runtime/src/ledger.ts'
+import { openLedger, getSetting } from '../../packages/runtime-core/src/ledger.ts'
 import {
   ALERT_OPTION_CONTINUE, ALERT_OPTION_CREATE, ALERT_OPTION_LATER, DEFERRED_TASK_STATUSES, MAIN_CONTEXT_ALERT_KEY,
   createContextObserver, decideAlert, readAlertState, readContextPressure,
-} from '../../packages/surfaces/src/main-context.ts'
-import type { ContextObservation, ContextObserverOptions, UserQuestionsService } from '../../packages/surfaces/src/main-context/observer.ts'
+} from '../../packages/surfaces-domain/src/main-context.ts'
+import type { ContextObservation, ContextObserverOptions, UserQuestionsService } from '../../packages/surfaces-domain/src/main-context/observer.ts'
 
 const ledger = () => openLedger(tempDir('orch-context-'))
 

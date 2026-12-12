@@ -1,10 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createDispatcher, createSubagentDispatcher } from '../../packages/runtime/src/dispatch.ts'
-import type { AgentCreatedEvent, Dispatcher, DispatcherOptions, SpawnOptions } from '../../packages/runtime/src/dispatch.ts'
-import type { ActivationSpec } from '../../packages/runtime/src/dispatch.ts'
-import type { ActivationHandle, ActivationResult } from '../../packages/runtime/src/dispatch/activation.ts'
-import type { AgentLike, SessionLike, SubagentsService } from '../../packages/runtime/src/dispatch/parent.ts'
+import { createDispatcher, createSubagentDispatcher } from '../../packages/runtime-task/src/dispatch.ts'
+import type { AgentCreatedEvent, Dispatcher, DispatcherOptions, SpawnOptions } from '../../packages/runtime-task/src/dispatch.ts'
+import type { ActivationSpec } from '../../packages/runtime-task/src/dispatch.ts'
+import type { ActivationHandle, ActivationResult } from '../../packages/runtime-task/src/dispatch/activation.ts'
+import type { AgentLike, SessionLike, SubagentsService } from '../../packages/runtime-task/src/dispatch/parent.ts'
 type Call = [string, ...unknown[]]
 /** 审计字段包里的对象值按需收窄（detail 等由事件自行定义）。 */
 const recordOf = (value: unknown): Record<string, unknown> =>

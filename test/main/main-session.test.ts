@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import { basename, join } from 'node:path'
 import { tempDir } from '../helpers.ts'
-import { openLedger, createTask, getSetting, getMainSessionId, setMainSessionId, getMainSessionPreset, setMainSessionPreset, setSetting, getCoordinatorIds, setCoordinatorIds } from '../../packages/runtime/src/ledger.ts'
-import { createMainSession, PRESET_ID } from '../../packages/surfaces/src/main-session.ts'
+import { openLedger, createTask, getSetting, getMainSessionId, setMainSessionId, getMainSessionPreset, setMainSessionPreset, setSetting, getCoordinatorIds, setCoordinatorIds } from '../../packages/runtime-core/src/ledger.ts'
+import { createMainSession, PRESET_ID } from '../../packages/surfaces-domain/src/main-session.ts'
 import type {
   MainSession, MainSessionAgent, MainSessionCoordinatorResult, MainSessionCreated, MainSessionDeps, MainSessionOpenResult,
   MainSessionPermissionPresetsService, MainSessionSession, MainSessionWorkspacesService,
-} from '../../packages/surfaces/src/main-session.ts'
+} from '../../packages/surfaces-domain/src/main-session.ts'
 import { panelFailure } from '../../packages/kernel/src/action-errors.ts'
-import { onboardingKey } from '../../packages/surfaces/src/onboarding.ts'
+import { onboardingKey } from '../../packages/surfaces-core/src/onboarding.ts'
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {

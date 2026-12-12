@@ -11,7 +11,7 @@ import { PLAN_APPROVAL_OPTIONS_TEXT } from '../../packages/kernel/src/copy.ts'
 import {
   POLICY_DROP_ORDER, POLICY_MINIMAL_SEGMENTS, renderAdvanceLoopPolicy, renderDecisionPolicy,
   renderParallelPolicy, renderTaskChainPolicy, renderWorkerPolicy,
-} from '../../packages/surfaces/src/prompt-layers.ts'
+} from '../../packages/surfaces-core/src/prompt-layers.ts'
 
 /** 码点计长（与 policyMaxChars 同口径）。 */
 const chars = (text: string): number => [...text].length

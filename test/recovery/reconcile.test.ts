@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskDeliveryPending, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { reconcileOrphans, createStartupReconciler, reconcileSummary } from '../../packages/runtime/src/reconcile.ts'
-import type { ReconcileOrphansResult } from '../../packages/runtime/src/reconcile.ts'
-import { createDispatcher } from '../../packages/runtime/src/dispatch.ts'
-import type { SubagentsService } from '../../packages/runtime/src/dispatch/parent.ts'
-import { createAutoResumer } from '../../packages/runtime/src/auto-resume.ts'
+import { reconcileOrphans, createStartupReconciler, reconcileSummary } from '../../packages/runtime-flow/src/reconcile.ts'
+import type { ReconcileOrphansResult } from '../../packages/runtime-flow/src/reconcile.ts'
+import { createDispatcher } from '../../packages/runtime-task/src/dispatch.ts'
+import type { SubagentsService } from '../../packages/runtime-task/src/dispatch/parent.ts'
+import { createAutoResumer } from '../../packages/runtime-flow/src/auto-resume.ts'
 import { tempDir, sampleBrief, markDone, waitUntil } from '../helpers.ts'
 
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

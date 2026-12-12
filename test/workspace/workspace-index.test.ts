@@ -4,11 +4,11 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tempDir } from '../helpers.ts'
-import { openLedger, setSetting, getSetting } from '../../packages/runtime/src/ledger.ts'
-import type { Task } from '../../packages/runtime/src/ledger.ts'
-import { redactRemote, scanWorkspaces, saveWorkspaceIndex, loadWorkspaceIndex, registeredWorkspaces } from '../../packages/runtime/src/workspace/scan.ts'
-import { createOnboarding, onboardingKey, ONBOARDING_PROMPT } from '../../packages/surfaces/src/onboarding.ts'
-import type { OnboardingStartResult } from '../../packages/surfaces/src/onboarding.ts'
+import { openLedger, setSetting, getSetting } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task } from '../../packages/runtime-core/src/ledger.ts'
+import { redactRemote, scanWorkspaces, saveWorkspaceIndex, loadWorkspaceIndex, registeredWorkspaces } from '../../packages/runtime-task/src/workspace/scan.ts'
+import { createOnboarding, onboardingKey, ONBOARDING_PROMPT } from '../../packages/surfaces-core/src/onboarding.ts'
+import type { OnboardingStartResult } from '../../packages/surfaces-core/src/onboarding.ts'
 
 /** 测试读 `phase` 前先把「成功」钉住：失败成员没有 phase（回执只给可读 error）。 */
 const phaseOf = (result: OnboardingStartResult): 'sent' | 'skipped' => {

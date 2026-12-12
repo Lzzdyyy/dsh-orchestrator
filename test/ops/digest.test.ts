@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, getSetting, setSetting } from '../../packages/runtime/src/ledger.ts'
-import { ensureDigest, DIGEST_SCHEDULE_KEY, DIGEST_SPEC_KEY } from '../../packages/runtime/src/digest.ts'
+import { openLedger, getSetting, setSetting } from '../../packages/runtime-core/src/ledger.ts'
+import { ensureDigest, DIGEST_SCHEDULE_KEY, DIGEST_SPEC_KEY } from '../../packages/runtime-core/src/digest.ts'
 import { tempDir } from '../helpers.ts'
 
 /** 一次 create 的入参（schedule 服务按契约收宽，这里按用到的字段显式收窄便于断言）。 */

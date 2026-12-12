@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
-import { takeDailySnapshot } from '../../packages/runtime/src/snapshot.ts'
+import { openLedger, createTask as createTaskUnchecked } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime-core/src/ledger.ts'
+import { takeDailySnapshot } from '../../packages/runtime-core/src/snapshot.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 /** 台账写入口按契约返回 `Task | undefined`；夹具断言调用必然成功（不改运行时行为）。 */

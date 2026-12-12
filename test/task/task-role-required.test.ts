@@ -3,11 +3,11 @@
 // 断言只看外部行为：拒绝文案与审计事件、台账是否建了任务、建出来的任务三列与 brief 快照。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, listTasks } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { openLedger, listTasks } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
 import { tempDir, asConfig, asDispatcher } from '../helpers.ts'
-import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
+import type { ConfigShape } from '../../packages/surfaces-host/src/config.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
 type LogEvent = [string, { detail?: { reason?: string } } | undefined]
 function fakeDispatcher() {

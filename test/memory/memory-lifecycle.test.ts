@@ -5,16 +5,16 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openLedger } from '../../packages/runtime/src/ledger.ts'
+import { openLedger } from '../../packages/runtime-core/src/ledger.ts'
 import {
   DEFAULT_STATE_TTL_DAYS, GLOBAL_PROJECT, LESSON_KIND, LESSONS_DIRNAME, MAX_FACT_CHARS, MEMORY_AGE_HINT,
   MEMORY_STATUS_ACTIVE, MEMORY_STATUS_ARCHIVED, MEMORY_STATUS_SUPERSEDED, TASK_LOG_KIND, addMemory,
   forgetMemory, isStateFact, lessonPointerBlock, maintainMemories, memoryAgeLabel, memoryBlockFromRows,
   memoryHiddenCounts, memoryInvalidLabel, memoryLineLabel, memoryRowState, projectKeyOf, reconcileStateExpiry,
   renderLessonFile, remember, searchMemories,
-} from '../../packages/runtime/src/memory.ts'
-import type { MemoryEntry, MemoryWriteResult } from '../../packages/runtime/src/memory.ts'
-import type { ForgetMemoryResult, MaintenanceCounts, ReconcileResult } from '../../packages/runtime/src/memory.ts'
+} from '../../packages/runtime-core/src/memory.ts'
+import type { MemoryEntry, MemoryWriteResult } from '../../packages/runtime-core/src/memory.ts'
+import type { ForgetMemoryResult, MaintenanceCounts, ReconcileResult } from '../../packages/runtime-core/src/memory.ts'
 import { tempDir } from '../helpers.ts'
 const DAY = 86_400_000
 const recordOf = (value: unknown): Record<string, unknown> =>

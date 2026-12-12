@@ -13,26 +13,26 @@ import {
   transition as transitionUnchecked,
   setPlanState as setPlanStateUnchecked,
   setTaskPlanPath,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import { createSubagentDispatcher } from '../../packages/runtime/src/dispatch.ts'
-import type { AgentCreatedEvent } from '../../packages/runtime/src/dispatch.ts'
-import type { AgentLike, ContextLike, SessionLike } from '../../packages/runtime/src/dispatch/parent.ts'
-import { createHostRoute } from '../../packages/surfaces/src/host-route.ts'
-import { createPanelActions } from '../../packages/surfaces/src/panel-actions.ts'
-import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import { createSubagentDispatcher } from '../../packages/runtime-task/src/dispatch.ts'
+import type { AgentCreatedEvent } from '../../packages/runtime-task/src/dispatch.ts'
+import type { AgentLike, ContextLike, SessionLike } from '../../packages/runtime-task/src/dispatch/parent.ts'
+import { createHostRoute } from '../../packages/surfaces-host/src/host-route.ts'
+import { createPanelActions } from '../../packages/surfaces-domain/src/panel-actions.ts'
+import { renderTaskDetail } from '../../packages/runtime-task/src/task/detail.ts'
 import {
   PLAN_STATE_LABEL, PLAN_STATES, PLAN_FIRST_DETAIL, EXIT_PLAN_MODE_DENIAL, UNAPPROVED_PLAN_STATES,
   planApproveGate, planListMarker, planStatusLine, dispatchReadOnly,
-} from '../../packages/runtime/src/plan-mode.ts'
-import type { PlanApproveGateResult } from '../../packages/runtime/src/plan-mode.ts'
-import { __resetHolds, isWriteHeld, writeHoldCount } from '../../packages/runtime/src/write/hold.ts'
+} from '../../packages/runtime-agents/src/plan-mode.ts'
+import type { PlanApproveGateResult } from '../../packages/runtime-agents/src/plan-mode.ts'
+import { __resetHolds, isWriteHeld, writeHoldCount } from '../../packages/runtime-task/src/write/hold.ts'
 import { tempDir, sampleBrief, markDone, asConfig, asDispatcher } from '../helpers.ts'
-import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
+import type { ConfigShape } from '../../packages/surfaces-host/src/config.ts'
 
 const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve))
 

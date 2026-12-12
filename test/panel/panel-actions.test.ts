@@ -4,15 +4,15 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, transition as transitionUnchecked,
   addMessage, addNotification, setTaskAcceptance, setTaskArtifacts, setTaskLastMessage, deleteTask,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createPanelActions } from '../../packages/surfaces/src/panel-actions.ts'
-import type { PanelActions, PanelConfig, PanelDispatcher } from '../../packages/surfaces/src/panel-actions.ts'
+import { createPanelActions } from '../../packages/surfaces-domain/src/panel-actions.ts'
+import type { PanelActions, PanelConfig, PanelDispatcher } from '../../packages/surfaces-domain/src/panel-actions.ts'
 import type { CoordinatorStatus } from '../../packages/kernel/src/coordinator-set.ts'
-import type { QueueHandle } from '../../packages/runtime/src/queue.ts'
-import { resolveMessageBody } from '../../packages/runtime/src/message-body.ts'
-import { __resetHolds, isWriteHeld } from '../../packages/runtime/src/write/hold.ts'
+import type { QueueHandle } from '../../packages/runtime-flow/src/queue.ts'
+import { resolveMessageBody } from '../../packages/runtime-core/src/message-body.ts'
+import { __resetHolds, isWriteHeld } from '../../packages/runtime-task/src/write/hold.ts'
 import { tempDir, sampleBrief, markDone } from '../helpers.ts'
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

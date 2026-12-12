@@ -1,51 +1,51 @@
 // dsh-orchestrator：协调者会话 + 子任务。唯一写入是 $DSH_HOME/state/orchestrator。
 import { join } from 'node:path'
-import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './packages/surfaces/src/config.ts'
+import { loadConfig, parseRoles, DEFAULT_WORKER_PRESET } from './packages/surfaces-host/src/config.ts'
 // 内置六角色（模板 + 可覆盖）：生效表 = 内置 + 自定义；落盘只存自定义与改动过的内置覆盖。
-import { completeRoleTable } from './packages/runtime/src/builtin-roles.ts'
+import { completeRoleTable } from './packages/runtime-agents/src/builtin-roles.ts'
 import { createHostCapabilities } from './packages/kernel/src/host-capabilities.ts'
 import { Config, unwrapVolatile } from './packages/kernel/src/config-schema.ts'
 import {
   openLedger, failStalePending, findTaskBySession,
   getTask, listTasks,
-} from './packages/runtime/src/ledger.ts'
-import { artifactProtection } from './packages/runtime/src/artifact/protection.ts'
+} from './packages/runtime-core/src/ledger.ts'
+import { artifactProtection } from './packages/runtime-core/src/artifact/protection.ts'
 // P1 去重：正文（简报/回报/最后一条消息）只在宿主会话日志里存一份，台账留借条。
-import { createBodySource } from './packages/runtime/src/session-body.ts'
-import { createMainSession } from './packages/surfaces/src/main-session.ts'
-import { createOnboarding } from './packages/surfaces/src/onboarding.ts'
-import { createDispatcher } from './packages/runtime/src/dispatch.ts'
+import { createBodySource } from './packages/runtime-core/src/session-body.ts'
+import { createMainSession } from './packages/surfaces-domain/src/main-session.ts'
+import { createOnboarding } from './packages/surfaces-core/src/onboarding.ts'
+import { createDispatcher } from './packages/runtime-task/src/dispatch.ts'
 // 角色预设（阶段 1 最小切片）：worker 预设模板 + 角色差异（职责写 persona）+ 窄注册封装。
-import { createRolePresetRegistry } from './packages/runtime/src/role-preset.ts'
+import { createRolePresetRegistry } from './packages/runtime-agents/src/role-preset.ts'
 // P0-2 写域 chokepoint：派发层（spawn/send/queue preflight）注入同一个判定闭包（唯一判定在 write/gate）。
-import { decideDispatchGrant } from './packages/runtime/src/write/gate.ts'
+import { decideDispatchGrant } from './packages/runtime-task/src/write/gate.ts'
 // 写域瞬时占位：cleanup/终态要强清占位；合并/并列视图日志走同一个 logger。
-import { setWriteHoldLogger } from './packages/runtime/src/write/hold.ts'
-import { createTools } from './packages/surfaces/src/tools.ts'
-import { createContextObserver } from './packages/surfaces/src/main-context.ts'
-import { createMainNav, coordinatorToNavInput, planCoordinatorNav } from './packages/surfaces/src/main-nav.ts'
+import { setWriteHoldLogger } from './packages/runtime-task/src/write/hold.ts'
+import { createTools } from './packages/surfaces-tools/src/tools.ts'
+import { createContextObserver } from './packages/surfaces-domain/src/main-context.ts'
+import { createMainNav, coordinatorToNavInput, planCoordinatorNav } from './packages/surfaces-domain/src/main-nav.ts'
 // 2026-11-23：子会话工具失败监听（只观察 tools/result，不改结果、不拦子会话自我纠错）。
-import { createChildToolFailureWatcher } from './packages/runtime/src/child-tool-failure.ts'
-import { createGoalBridge } from './packages/runtime/src/goal.ts'
+import { createChildToolFailureWatcher } from './packages/runtime-core/src/child-tool-failure.ts'
+import { createGoalBridge } from './packages/runtime-agents/src/goal.ts'
 import { createLogger } from './packages/kernel/src/log.ts'
-import { startSnapshotLoop } from './packages/runtime/src/snapshot.ts'
+import { startSnapshotLoop } from './packages/runtime-core/src/snapshot.ts'
 import { errorMessage, isObject } from './packages/kernel/src/util.ts'
-import { ensureDigest } from './packages/runtime/src/digest.ts'
+import { ensureDigest } from './packages/runtime-core/src/digest.ts'
 // 装配分段（apply() 按顺序调用，块内细节见各文件头）：启动自愈 / 交接 / worktree / Team 板 / 能力包 / 通知 / 角色库。
-import { runStartupMaintenance } from './packages/surfaces/src/wiring/startup.ts'
-import { wireHandoff } from './packages/surfaces/src/wiring/handoff.ts'
-import { wireWorktree } from './packages/surfaces/src/wiring/worktree.ts'
-import { wireTeamBoard } from './packages/surfaces/src/wiring/team-board.ts'
-import { createPackWiring, registerBuiltinPacks } from './packages/surfaces/src/wiring/packs.ts'
-import { wireNotifier } from './packages/surfaces/src/wiring/notifier.ts'
-import { wireRoles } from './packages/surfaces/src/wiring/roles.ts'
-import { createLifecycle } from './packages/surfaces/src/wiring/lifecycle.ts'
-import { wirePanel } from './packages/surfaces/src/wiring/panel.ts'
+import { runStartupMaintenance } from './packages/surfaces-host/src/wiring/startup.ts'
+import { wireHandoff } from './packages/surfaces-host/src/wiring/handoff.ts'
+import { wireWorktree } from './packages/surfaces-host/src/wiring/worktree.ts'
+import { wireTeamBoard } from './packages/surfaces-host/src/wiring/team-board.ts'
+import { createPackWiring, registerBuiltinPacks } from './packages/surfaces-host/src/wiring/packs.ts'
+import { wireNotifier } from './packages/surfaces-host/src/wiring/notifier.ts'
+import { wireRoles } from './packages/surfaces-host/src/wiring/roles.ts'
+import { createLifecycle } from './packages/surfaces-host/src/wiring/lifecycle.ts'
+import { wirePanel } from './packages/surfaces-host/src/wiring/panel.ts'
 // policy 面已拆到 surfaces/coordinator-policy；入口继续 re-export，既有 import 路径（测试/外部）不变。
 export {
   COORDINATOR_DENY, COORDINATOR_POLICY, renderCoordinatorPolicy, renderInteractionPolicy,
   renderWorktreePolicy, renderWriteGuardPolicy, resetPolicyDropWarnings,
-} from './packages/surfaces/src/coordinator-policy.ts'
+} from './packages/surfaces-host/src/coordinator-policy.ts'
 // 入口装配的模块化拆分：上下文类型 / 协调者视图 / 工具面 / 提示词 / 失败监听 / 启动恢复 / 能力快照。
 import { createCoordinatorView } from './entry/coordinator-view.ts'
 import { createCoordinatorSurface } from './entry/coordinator-surface.ts'
@@ -57,27 +57,27 @@ import type {
   AgentPresetsPresetService, CoordinatorAgent, HostLlmRegistry, OrchestratorPluginContext, SessionEventView,
 } from './entry/context.ts'
 export type { OrchestratorPluginContext, PluginToolsService } from './entry/context.ts'
-import type { RoleRow } from './packages/runtime/src/builtin-roles.ts'
-import type { Task } from './packages/runtime/src/ledger/tasks.ts'
+import type { RoleRow } from './packages/runtime-agents/src/builtin-roles.ts'
+import type { Task } from './packages/runtime-core/src/ledger/tasks.ts'
 import type {
   MainSession, MainSessionAgentsService, MainSessionController, MainSessionPersistenceService,
   MainSessionPermissionPresetsService, MainSessionSessionsService, MainSessionWorkspacesService,
-} from './packages/surfaces/src/main-session.ts'
-import type { TokenMeter } from './packages/surfaces/src/main-context/facts.ts'
-import type { UserQuestionsService } from './packages/surfaces/src/main-context/observer.ts'
-import type { RolePresetHost } from './packages/runtime/src/role-preset.ts'
-import type { DigestSchedule } from './packages/runtime/src/digest.ts'
-import type { SandboxPolicyLike, SessionLike, SessionsService as DispatchSessionsService, SubagentsService } from './packages/runtime/src/dispatch/parent.ts'
-import type { ProtectionPolicy } from './packages/runtime/src/artifact/protection.ts'
+} from './packages/surfaces-domain/src/main-session.ts'
+import type { TokenMeter } from './packages/surfaces-core/src/main-context/facts.ts'
+import type { UserQuestionsService } from './packages/surfaces-domain/src/main-context/observer.ts'
+import type { RolePresetHost } from './packages/runtime-agents/src/role-preset.ts'
+import type { DigestSchedule } from './packages/runtime-core/src/digest.ts'
+import type { SandboxPolicyLike, SessionLike, SessionsService as DispatchSessionsService, SubagentsService } from './packages/runtime-task/src/dispatch/parent.ts'
+import type { ProtectionPolicy } from './packages/runtime-core/src/artifact/protection.ts'
 import type {
   GoalBridgeLike, SessionQueryService, SessionsService as ToolsSessionsService,
   WorkspaceService,
-} from './packages/surfaces/src/tools/deps.ts'
-import type { QueueHandle } from './packages/runtime/src/queue.ts'
-import type { StartupReconciler } from './packages/runtime/src/reconcile.ts'
-import type { ArtifactDeliveryInput } from './packages/runtime/src/artifact/delivery.ts'
-import type { PacksServiceAccessor } from './packages/surfaces/src/wiring/packs.ts'
-import type { LifecycleServiceAccessor } from './packages/surfaces/src/wiring/lifecycle.ts'
+} from './packages/surfaces-tools/src/tools/deps.ts'
+import type { QueueHandle } from './packages/runtime-flow/src/queue.ts'
+import type { StartupReconciler } from './packages/runtime-flow/src/reconcile.ts'
+import type { ArtifactDeliveryInput } from './packages/runtime-flow/src/artifact/delivery.ts'
+import type { PacksServiceAccessor } from './packages/surfaces-host/src/wiring/packs.ts'
+import type { LifecycleServiceAccessor } from './packages/surfaces-host/src/wiring/lifecycle.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'agents', 'systemPrompt', 'subagents']

@@ -3,13 +3,13 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transition as transitionUnchecked, addMessage, touchTask,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import {
   findIdleTasks, lastActivityAt, idleSummary, createIdleWatchdog,
   DEFAULT_WATCHDOG_INTERVAL_MINUTES, DEFAULT_WATCHDOG_IDLE_MINUTES,
-} from '../../packages/runtime/src/watchdog.ts'
+} from '../../packages/runtime-agents/src/watchdog.ts'
 import { tempDir, sampleBrief, markDone } from '../helpers.ts'
 
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

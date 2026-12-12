@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { createHostRoute } from '../../packages/surfaces/src/host-route.ts'
-import type { HostRoutePackPanel } from '../../packages/surfaces/src/host-route.ts'
+import { createHostRoute } from '../../packages/surfaces-host/src/host-route.ts'
+import type { HostRoutePackPanel } from '../../packages/surfaces-host/src/host-route.ts'
 
 // P4 路由：能力包端点只做参数窄化 + 幂等 + 状态码；值绝不出现在响应/日志。
 // 这里用假 packs，验证「路由没有偷偷多做一层业务」——confirm/planHash 必须原样交回 service。

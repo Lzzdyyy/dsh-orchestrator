@@ -12,7 +12,7 @@
 
 解析顺序：`config.coordinatorSession`（显式覆盖，不写台账，等价「名单只有这一个」）→ 台账 `settings.main_session_ids`（0.36.0 起的真源：有序名单，`[0]` = 主协调者）→ 回落老的 `settings.main_session_id`（存量单协调者零迁移）→ 未打开（`task_*` 返回「尚未打开主会话」）。名单上限 4 个（`packages/kernel/src/coordinator-set.ts` 的 `MAX_COORDINATORS` 常量，不进配置面）；写入永远同步 `main_session_id = ids[0]`，启动时自愈脏名单/漂移镜像（`main.session.ids-sanitized` / `ids-repaired`）。`open-main` 确保主协调者的工作区存在（重建跟随原主协调者 `header.cwd`，取不到才回落指挥舱），用协调者预设创建会话、`rename` 成「主会话」、写名单首位；首位失效重建时**原位替换首位**（其余成员保留、名单不增长）。复用判定以台账 `settings.main_session_preset` 为准；UI 空白会话可能被 rebind 成默认预设，插件在 `agent/created` 与复用前调 `agentPresets.select` 拉回，失败只记日志并由 guard 兜底。**「失效」= 持久层里查不到这条会话**（`sessionPersistence.stat`，`main.session.recreate` 记 `session-missing`）：宿主重启后台账首位只是没被加载（`agents.get` 拿不到），不算失效——直接把这个 id 交回客户端打开（`main.session.reuse-cold`），否则一次重启就会把主协调者换成新建的空会话。宿主没有持久层服务时（老宿主/裁剪 profile）按「不重建、原样交回」处理。
 
-**权限（C：徽标 = 实际工具面）**：协调者会话的 `permission preset` 显式钉成宿主出厂预设 `read-only`（沙箱 `read-only` + 审批 `ask`，`packages/surfaces/src/main-session.ts` 的 `MAIN_PERMISSION_PRESET` / `pinPermission`）。0.26.0 起协调者预设带着 `read_workspace` 与技能加载器（`skill`），但**没有任何写工具**（预设不挂 `tool-fs`、`write`/`edit`/`bash`/`pwsh`），所以徽标「Read Only / 仅可查看」与工具面一致；宿主给新会话的默认预设是 `workspace-write`，不钉的话徽标会显示「工作区写入」。写路径只有宿主公开的 `ctx.permissionPresets.set(session,'read-only')`（追加 `permission/preset` + `sandbox/mode` + `approval/policy` 三条事件，`permissions` 投影 = 徽标数据源随之变）。覆盖四条路：open 新建、代建、adopt、复用已有主会话时把用户切走的预设拉回（`main.session.permission-pinned`）。**这不是锁**：宿主没有锁权限选择器的 API，`/permission` 与输入区选择器仍可切（宿主的 `locked` 只针对 agent 预设 `agentPresets.select`），漂移一律在下次观察点拉回。失败只记 `main.session.permission-pin-failed`，不挡打开；宿主没有 `permissionPresets` 服务时整段降级（老宿主/裁剪 profile）。
+**权限（C：徽标 = 实际工具面）**：协调者会话的 `permission preset` 显式钉成宿主出厂预设 `read-only`（沙箱 `read-only` + 审批 `ask`，`packages/surfaces-domain/src/main-session.ts` 的 `MAIN_PERMISSION_PRESET` / `pinPermission`）。0.26.0 起协调者预设带着 `read_workspace` 与技能加载器（`skill`），但**没有任何写工具**（预设不挂 `tool-fs`、`write`/`edit`/`bash`/`pwsh`），所以徽标「Read Only / 仅可查看」与工具面一致；宿主给新会话的默认预设是 `workspace-write`，不钉的话徽标会显示「工作区写入」。写路径只有宿主公开的 `ctx.permissionPresets.set(session,'read-only')`（追加 `permission/preset` + `sandbox/mode` + `approval/policy` 三条事件，`permissions` 投影 = 徽标数据源随之变）。覆盖四条路：open 新建、代建、adopt、复用已有主会话时把用户切走的预设拉回（`main.session.permission-pinned`）。**这不是锁**：宿主没有锁权限选择器的 API，`/permission` 与输入区选择器仍可切（宿主的 `locked` 只针对 agent 预设 `agentPresets.select`），漂移一律在下次观察点拉回。失败只记 `main.session.permission-pin-failed`，不挡打开；宿主没有 `permissionPresets` 服务时整段降级（老宿主/裁剪 profile）。
 
 ## 队列与并发
 
@@ -25,10 +25,10 @@
 - 前置未完成 → `waiting_dep`；`queue.pump` 前先晋升：全部 `done` → `pending` 入队；任一失败/取消/丢失/不存在 → 下游 `failed`（写明原因）；晋升是循环的，失败沿依赖链传播。**晋升前再判一次写域（C）**：目标目录还被活跃任务占着就**不迁移、不入队**，留在 `waiting_dep`（日志 `task.dep.deferred`），释放后下一次 pump 立即晋升——不判死、不连坐。
 - **写域被占 = 等，不判死（C）**：spawn 前 preflight 的写域拒绝（`WRITE_DOMAIN_DENIED`）不再标 `failed`，而是留在 `pending`（`task.spawn.write-deferred`）按 **12 次 × 30 秒**（常量 `WRITE_DEFER_MAX` / `WRITE_DEFER_DELAY_MS`，不加配置键）自动重试；**晋升（`waiting_dep → pending`）被挡也走同一份预算**（`task.dep.deferred-wait`，留 `waiting_dep`）。首次与到上限各推一条 `stalled` 通知（上限那条每周期只推一次），**到上限只通知、仍不判失败、不再自排轮询**，释放后任何一次 pump 都能派发。两个依赖已就绪的同写域 `waiting_dep` 会互相推迟（谁都不会有「占用方交付」），队列按判定给出的占用方 id 识别这种互推并推一条 `task.dep.deadlock` 通知（每组只一次）。非写域拒绝（内容/权限类）仍标 `failed`。
 - 前置任务摘要与产物不在派发时预渲染：子会话用 `task_query` 按**当前**台账现读。
-- **任务链规则进 L1（0.28.0；C2-3b 起只渲染判据一句）**：`renderTaskChainPolicy()`（`packages/surfaces/src/prompt-layers.ts`，拼在推进循环之后、worktree/写域之前）把既有机制写成协调者每回合都读得到的判断口径——**L1 只渲染标题 + 一句判据**（`packages/kernel/src/copy.ts` 的 `TASK_CHAIN_CRITERIA`：「B 的输入是 A 的产物就在派 A 的同一回合建 `dependsOn`」），六条细则的完整展开（`TASK_CHAIN_LINES`：建链时机 / 晋升不占回合 / 前置失败传播 / 只认 `done` / 同检出串行 / `chain:'auto'` 自动放行）留在 `packages/kernel/src/copy.ts`，供 `task_create.dependsOn` 描述（`TASK_CHAIN_TOOL_DESC`）、`waiting_dep` 回执（`TASK_CHAIN_WAITING_NOTE`）与 `skills/orch-task-chain/SKILL.md` 逐字引用。**只改提示词与工具描述**：`packages/runtime/src/deps.ts`/`packages/runtime/src/queue.ts`/状态机/权限一行未动。
-- **并行策略进 L1（t-c8adaeb1；C2-3b 起只渲染判据一句）**：`renderParallelPolicy()`（`packages/surfaces/src/prompt-layers.ts`，拼在任务链之后、worktree/写域之前）回答「没依赖时不要排队」——**L1 只渲染标题 + 一句判据**（`PARALLEL_CRITERIA`：互不依赖 / 无需复用同一子会话上下文 / 同写域会撞车三条同时满足 → 优先 `worktree:true` 隔离并行，不排 `dependsOn` 链），三条的完整口径与代价（合并由用户决定、检出要先装依赖、并发 commit 争 `.git` 锁）留在 `PARALLEL_LINES` 与 `skills/orch-parallel/SKILL.md`；与 worktree / 写域 / 任务链三段互相引用、不出现「默认先串行」。**C3 起 L1 整体受预算控制**：`policyMaxChars` 超限按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，`promptProfile` 分 `full`（八段）/ `minimal`（只留硬规则 + 拍板流程），**硬规则段与拍板流程段永不降级**。**只改提示词**：派发、队列、写域判定一行未动。
+- **任务链规则进 L1（0.28.0；C2-3b 起只渲染判据一句）**：`renderTaskChainPolicy()`（`packages/surfaces-core/src/prompt-layers.ts`，拼在推进循环之后、worktree/写域之前）把既有机制写成协调者每回合都读得到的判断口径——**L1 只渲染标题 + 一句判据**（`packages/kernel/src/copy.ts` 的 `TASK_CHAIN_CRITERIA`：「B 的输入是 A 的产物就在派 A 的同一回合建 `dependsOn`」），六条细则的完整展开（`TASK_CHAIN_LINES`：建链时机 / 晋升不占回合 / 前置失败传播 / 只认 `done` / 同检出串行 / `chain:'auto'` 自动放行）留在 `packages/kernel/src/copy.ts`，供 `task_create.dependsOn` 描述（`TASK_CHAIN_TOOL_DESC`）、`waiting_dep` 回执（`TASK_CHAIN_WAITING_NOTE`）与 `skills/orch-task-chain/SKILL.md` 逐字引用。**只改提示词与工具描述**：`packages/runtime-core/src/deps.ts`/`packages/runtime-flow/src/queue.ts`/状态机/权限一行未动。
+- **并行策略进 L1（t-c8adaeb1；C2-3b 起只渲染判据一句）**：`renderParallelPolicy()`（`packages/surfaces-core/src/prompt-layers.ts`，拼在任务链之后、worktree/写域之前）回答「没依赖时不要排队」——**L1 只渲染标题 + 一句判据**（`PARALLEL_CRITERIA`：互不依赖 / 无需复用同一子会话上下文 / 同写域会撞车三条同时满足 → 优先 `worktree:true` 隔离并行，不排 `dependsOn` 链），三条的完整口径与代价（合并由用户决定、检出要先装依赖、并发 commit 争 `.git` 锁）留在 `PARALLEL_LINES` 与 `skills/orch-parallel/SKILL.md`；与 worktree / 写域 / 任务链三段互相引用、不出现「默认先串行」。**C3 起 L1 整体受预算控制**：`policyMaxChars` 超限按「并行→任务链→worktree→写域→推进循环→三闸门」丢段，`promptProfile` 分 `full`（八段）/ `minimal`（只留硬规则 + 拍板流程），**硬规则段与拍板流程段永不降级**。**只改提示词**：派发、队列、写域判定一行未动。
 - `group` 在 `task_create` 里**必填**（单条任务也要按需求语义命名）；`group_id` 只用于展示/过滤与 worktree 复用；`priority` 只影响队列顺序。
-- **同写域并发防护**（`packages/runtime/src/write/guard.ts`，默认拒绝）：`task_create` 在「去重 / 容量 / worktree 决定」之后、`createTask` 之前的**同一个同步段**里判定——新任务 target 与活跃未隔离任务的 target 相同或互相包含，或两者 `writeScopes` 重叠 → 按 `config.sameDirGuard` 处理（`require` 拒绝 / `warn` 只警告 / `off` 关闭）。不参与判定：`sandbox:'readonly'`、`requested/created/reused` 隔离任务、`dependsOn` 祖先、终态任务。例外是 `degraded`（不是 git 仓库而降级）：仍在原工作树里写，必须继续占目录。**`delivered`（已交付待确认）不占目录**：交付那一刻就释放该会话的可写根，同目录可以新派；要接着改用追问，追问回 `running` 前由 `decideFollowupGuard` 复判 target/写域（工具与面板同口径，被拒返回 `MESSAGE_WRITE_CONFLICT`、记 `task.followup.rejected`）。**隔离任务重新拿写根**（resume / 追问 / retry / 派发 chokepoint）只判它那份检出：`decideRegrantGuard`（内部唯一判定 `findConflicts`）算「同一份检出（含 `worktreeMode:'continue'` 复用）」与「别人写进我的检出」，**原 target 不判**——检出天生在仓库根内（`<repo>/.agents/worktrees/<taskId>`），父子包含不是同一份工作树（0.34.x 修掉的误拦：仓库根任务在跑时隔离任务 resume/追问被拒）。唯一显式放行是 `allowConcurrent:true`（记 `task.create.concurrent-write`）。拒绝对应 `task.create.rejected`（`reason: same-dir | write-scope | checkout-busy`）。
+- **同写域并发防护**（`packages/runtime-task/src/write/guard.ts`，默认拒绝）：`task_create` 在「去重 / 容量 / worktree 决定」之后、`createTask` 之前的**同一个同步段**里判定——新任务 target 与活跃未隔离任务的 target 相同或互相包含，或两者 `writeScopes` 重叠 → 按 `config.sameDirGuard` 处理（`require` 拒绝 / `warn` 只警告 / `off` 关闭）。不参与判定：`sandbox:'readonly'`、`requested/created/reused` 隔离任务、`dependsOn` 祖先、终态任务。例外是 `degraded`（不是 git 仓库而降级）：仍在原工作树里写，必须继续占目录。**`delivered`（已交付待确认）不占目录**：交付那一刻就释放该会话的可写根，同目录可以新派；要接着改用追问，追问回 `running` 前由 `decideFollowupGuard` 复判 target/写域（工具与面板同口径，被拒返回 `MESSAGE_WRITE_CONFLICT`、记 `task.followup.rejected`）。**隔离任务重新拿写根**（resume / 追问 / retry / 派发 chokepoint）只判它那份检出：`decideRegrantGuard`（内部唯一判定 `findConflicts`）算「同一份检出（含 `worktreeMode:'continue'` 复用）」与「别人写进我的检出」，**原 target 不判**——检出天生在仓库根内（`<repo>/.agents/worktrees/<taskId>`），父子包含不是同一份工作树（0.34.x 修掉的误拦：仓库根任务在跑时隔离任务 resume/追问被拒）。唯一显式放行是 `allowConcurrent:true`（记 `task.create.concurrent-write`）。拒绝对应 `task.create.rejected`（`reason: same-dir | write-scope | checkout-busy`）。
 
 ## 回报、通知、收件箱、日报
 
@@ -42,7 +42,7 @@
 | needs_auth | interrupt | 立即投递，可带 `question` / `options` |
 
 - 通知走 `agent.steer` 直插**任务的协调者**（0.36.0：投给派它的那个协调者会话；它已不在名单或不在线时回落主协调者，日志 `notify.route.fallback`；汇总/系统类通知固定投主协调者），不经过 Team 的 `sendMessage`；每次投递写 `notifications` 行（`delivered`/`failed`/`skipped`，合并后续行 `merged_into` 指向首条）。
-- **追问必达**（`tasks.report_expected_at`）：`task_message` / `resume` 投递成功后置位（面板「追加」同口径，`packages/surfaces/src/panel-actions.ts`）；下一份回报带 `answeredFollowup` → progress 跳过水位与合并窗口立刻投递。回报一到就清标记——必达只对**第一条**生效，长任务不会因为一次追问变成每条 progress 都即时唤醒。
+- **追问必达**（`tasks.report_expected_at`）：`task_message` / `resume` 投递成功后置位（面板「追加」同口径，`packages/surfaces-domain/src/panel-actions.ts`）；下一份回报带 `answeredFollowup` → progress 跳过水位与合并窗口立刻投递。回报一到就清标记——必达只对**第一条**生效，长任务不会因为一次追问变成每条 progress 都即时唤醒。
 - `task_query({ view: 'inbox' })` 汇总待决、失败/丢失、长时间没动静；问题/选项来自台账 `question` / `question_options_json`，`progress`/`done`/`task_message` 会清掉旧问题。
 - **卡住提醒**：连续 3 次 progress 且距上次提醒超过 `staleMinutes` 推一次「可能卡住」（与上面的送达并列，不互相替代）。
 - 日报：`digestAt`（HH:MM）开启后在**主协调者**上维护一条每日 `schedule`（只有一个、跟名单首位），到点提示协调者汇总；主协调者变化/重建/时区变化会重建，配置为空会删除。
@@ -51,21 +51,21 @@
 
 `done` 是不可逆终态，但「子会话说做完了」不等于「用户验收过」。状态机在 `running` 与 `done` 之间加了 `delivered`（已交付待确认）：
 
-- **进入**：`task_report done`，或结算 `completed` 且没上报过 progress（`task/lifecycle.ts` 的 `reduce`）。**默认行为（链式自动放行）**：交付时台账里若仍有 `waiting_dep` 的下游依赖它，交付钩子（`packages/runtime/src/delivered.ts` 的 `chainAutoGate` + `autoCloseChainDelivered`）在**同一同步段**立刻复用 `closeDelivered`（`reason`/`by` 都是 `chain`）收成 `done`——`accepted_by='chain'`、`accepted_kind='delivery'`、`close_reason='chain'`；没有下游则停在 `delivered` 等确认。`task_create.chain:'auto'` 保留为兼容参数（传不传结果一样）。
+- **进入**：`task_report done`，或结算 `completed` 且没上报过 progress（`task/lifecycle.ts` 的 `reduce`）。**默认行为（链式自动放行）**：交付时台账里若仍有 `waiting_dep` 的下游依赖它，交付钩子（`packages/runtime-flow/src/delivered.ts` 的 `chainAutoGate` + `autoCloseChainDelivered`）在**同一同步段**立刻复用 `closeDelivered`（`reason`/`by` 都是 `chain`）收成 `done`——`accepted_by='chain'`、`accepted_kind='delivery'`、`close_reason='chain'`；没有下游则停在 `delivered` 等确认。`task_create.chain:'auto'` 保留为兼容参数（传不传结果一样）。
 - **出口 1 · 确认**：`task_message({action:'close'})`（或面板「确认交付」）→ `done`，`close_reason=coordinator`；超过 `deliveredTimeoutMinutes`（默认 60）由 sweeper 自动收成 `done`，`close_reason=timeout`。
 - **出口 2 · 追问**：`task_message` 投递成功 → `running`，复用同一个子会话（**可写根不释放**），完成后再次交付。
 - **出口 3 · 停止/丢失**：`stop` → `cancelled`；追问时子会话不可达 → `orphaned`。
 - 归属：`delivered` 是活跃状态（`listTasks(active)`、面板门控、`inboxCount` 都算），但不是终态；状态集合与转移表只有一份（`packages/kernel/src/status-facts.ts`，见下「状态事实源」）。
 - 依赖就绪仍只认 `done`；goal 不收口（`delivered` 期间保持 active + disarmed，只有 `done` 才 `complete`）；对账不查 `delivered` 的 liveness（成果已落库，超时 sweeper 兜底）。
 - 审计：`tasks.delivered_at` 记录本次交付时间（追问后再交付会重写），`close_reason` 记关闭原因，`messages` 里 `kind='close'` 写「协调者确认 / 超时自动完成 / 链式自动放行」。
-- 四条关闭路径（工具 / 面板 / 超时 / 链式自动放行）共用 `packages/runtime/src/delivered.ts` 的 `closeDelivered`，副作用顺序固定：迁移 + 审计消息 → 释放写占位 → 释放可写根 → goal 收口 → 按档位清检出 → 唤醒队列。
+- 四条关闭路径（工具 / 面板 / 超时 / 链式自动放行）共用 `packages/runtime-flow/src/delivered.ts` 的 `closeDelivered`，副作用顺序固定：迁移 + 审计消息 → 释放写占位 → 释放可写根 → goal 收口 → 按档位清检出 → 唤醒队列。
 - 通知去重：进入 `delivered` 发一条（带 `close`/追问指令），确认/超时**不再发**通知，只写审计消息；**链式自动放行**例外——交付那一刻就收成 `done`，发的是 `done` 通知（不再渲染「已交付待确认」、不给 close 指引），正文追加「链式自动放行」一句。
 
 ## 任务资源释放（策略表 + 端口）
 
-状态机之外，任务还占着写占位 / 可写根 / 平台 goal / 检出。释放不再散在各条收尾路径里，而是拆成策略与端口两层（`packages/runtime/src/task/resources.ts` + `packages/runtime/src/task/commit.ts`）：
+状态机之外，任务还占着写占位 / 可写根 / 平台 goal / 检出。释放不再散在各条收尾路径里，而是拆成策略与端口两层（`packages/runtime-task/src/task/resources.ts` + `packages/runtime-task/src/task/commit.ts`）：
 
-- **策略（纯函数）**：`heldResources(task)` 只读台账字段回答「此刻可能占着什么」（没有子会话就没有可写根；goal 镜像已 `complete`/`cleared` 不算占着；只有 `liveCheckout` 算检出）；`resourceAction(kind, status)` / `planRelease(task, to)` 只读 `status-facts` 能力位——`releases`（done/failed/cancelled/orphaned）释放写占位与可写根、收口 goal（`done` → complete，其余 → clear）、清检出；`delivered` 是唯一的半收尾（只放写根）；其余状态 keep。内存**队列位不在表里**：它由 `packages/runtime/src/queue.ts` 在派发/停止时自己 remove、重启即空；策略表也不并回 `STATUS_CAPS.releases`（后者只回答「要不要释放」，这里回答「放哪几样、goal 怎么收」）。
+- **策略（纯函数）**：`heldResources(task)` 只读台账字段回答「此刻可能占着什么」（没有子会话就没有可写根；goal 镜像已 `complete`/`cleared` 不算占着；只有 `liveCheckout` 算检出）；`resourceAction(kind, status)` / `planRelease(task, to)` 只读 `status-facts` 能力位——`releases`（done/failed/cancelled/orphaned）释放写占位与可写根、收口 goal（`done` → complete，其余 → clear）、清检出；`delivered` 是唯一的半收尾（只放写根）；其余状态 keep。内存**队列位不在表里**：它由 `packages/runtime-flow/src/queue.ts` 在派发/停止时自己 remove、重启即空；策略表也不并回 `STATUS_CAPS.releases`（后者只回答「要不要释放」，这里回答「放哪几样、goal 怎么收」）。
 - **端口**：`applyReleasePlan(plan, ports)` 按种类调端口，顺序固定**写占位 → 可写根 → goal → 检出**（先松内存占位，再收外部资源）；没注入的端口显式跳过，单个端口抛错只记在该项结果里、不阻断其余（状态已落库，能放多少放多少）。结算 / 确认交付（含超时与链式）/ 工具与面板的终态路径 / 孤儿收口 / 启动收敛都走这份计划，只各自注入端口。
 - **启动收敛**：`convergeReleaseResources` 只补放**持久**资源（goal 镜像、磁盘检出），只处理 `releases` 状态且台账仍显示占着的任务，正常收尾过的不会被重复打扰；它排在 S2 启动对账**之前**——对账新标出的 orphaned 由对账自己收口一次，同一任务不会被清两遍。
 
@@ -77,14 +77,14 @@
 
 | 入口 | `acceptedBy` | `close_reason` |
 |---|---|---|
-| `task_message({action:'close'})`（`packages/surfaces/src/tools/task-message.ts`） | `coordinator` | `coordinator` |
-| 面板「确认交付」（`packages/surfaces/src/panel-actions.ts`） | `panel` | `coordinator` |
-| 超时 sweeper（`packages/runtime/src/delivered.ts`） | `timeout` | `timeout` |
-| 链式自动放行（交付钩子，`packages/runtime/src/delivered.ts`：交付时仍有下游在等） | `chain` | `chain` |
+| `task_message({action:'close'})`（`packages/surfaces-tools/src/tools/task-message.ts`） | `coordinator` | `coordinator` |
+| 面板「确认交付」（`packages/surfaces-domain/src/panel-actions.ts`） | `panel` | `coordinator` |
+| 超时 sweeper（`packages/runtime-flow/src/delivered.ts`） | `timeout` | `timeout` |
+| 链式自动放行（交付钩子，`packages/runtime-flow/src/delivered.ts`：交付时仍有下游在等） | `chain` | `chain` |
 
 ### 契约字段
 
-`handoff` 出现在 `task_query`、面板 detail 端点、JSONL 事件三处，字段与顺序以此表为唯一真源（`packages/runtime/src/handoff.ts` 的 `HANDOFF_FIELDS`；`scripts/check-docs.ts` 断言两边逐字一致，防止代码与文档漂移）：
+`handoff` 出现在 `task_query`、面板 detail 端点、JSONL 事件三处，字段与顺序以此表为唯一真源（`packages/runtime-agents/src/handoff.ts` 的 `HANDOFF_FIELDS`；`scripts/check-docs.ts` 断言两边逐字一致，防止代码与文档漂移）：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -176,7 +176,7 @@
 | `orphaned` | 会话丢了（上报过 progress 的回合异常结束；重启后常见） | `resume` 续跑 / `retry` 新派 |
 
 - **`resume` vs `retry`**：`resume` = 同一任务同一子会话接着跑（失败/额度中断/重启中断的默认出口）；`retry` = 新任务编号 + 新子会话（上下文跑偏、换检出/权限、会话真的不可达时用）。会话不可达时 `resume` **报错回退**、不静默新建；历史消息 > 60 条只**建议** `retry`，不拦截。
-- **自动续跑（B）**：`stopReason=error` 不再直接落 `failed`——结算器在迁移前把任务交给 `packages/runtime/src/auto-resume.ts` 冷恢复**同一会话 1 次**（预算 = `resume_count`，**发起即 +1**、只记自动续跑，手动 resume 不占；投递在途时重复到达的结算/对账事件不重投、不动状态；审计 `messages(kind='resume', meta.auto/trigger)` + 日志 `task.auto-resume`）；用尽 / 投递失败或超时 / 写域被占 → `waiting_user`（带 `question`+`options`），下游保持 `waiting_dep` **不连坐**。`max-tokens` / `refusal` 仍直接 `failed`（同一轮结果不可用，续跑价值低）。
+- **自动续跑（B）**：`stopReason=error` 不再直接落 `failed`——结算器在迁移前把任务交给 `packages/runtime-flow/src/auto-resume.ts` 冷恢复**同一会话 1 次**（预算 = `resume_count`，**发起即 +1**、只记自动续跑，手动 resume 不占；投递在途时重复到达的结算/对账事件不重投、不动状态；审计 `messages(kind='resume', meta.auto/trigger)` + 日志 `task.auto-resume`）；用尽 / 投递失败或超时 / 写域被占 → `waiting_user`（带 `question`+`options`），下游保持 `waiting_dep` **不连坐**。`max-tokens` / `refusal` 仍直接 `failed`（同一轮结果不可用，续跑价值低）。
 - 状态集合与转移表只有一份（`packages/kernel/src/status-facts.ts`），面板、工具、结算、对账都从它派生。
 
 ## 状态事实源（`packages/kernel/src/status-facts.ts`）
@@ -188,14 +188,14 @@
 | `active` | 还算「没落终态」吗？ | `listTasks(active)`、面板筛选、`ledger` 的 SQL |
 | `followup` / `resumable` | 能续派吗 / 续派后要迁回 running 吗？ | `task_message`、面板 |
 | `deletable` / `retryable` | 能删吗 / 能重派吗？ | 面板删除、`retry` |
-| `resume` | 能续跑**原会话**吗？（`failed`/`orphaned`/超时收尾的 `done`） | `task_message({action:'resume'})`（判定与阈值在 `packages/runtime/src/resume.ts`） |
+| `resume` | 能续跑**原会话**吗？（`failed`/`orphaned`/超时收尾的 `done`） | `task_message({action:'resume'})`（判定与阈值在 `packages/runtime-flow/src/resume.ts`） |
 | `terminal` / `releases` | 是流程终态吗 / 要释放可写根与 goal 吗？ | `close` 判定、结算收尾、面板与工具的 stop 幂等判定 |
 | `waiting` | 是等人（用户/授权）的停顿态吗？ | `task_message` 续派 / 面板门控（计划批准另走显式 `approve`） |
 | `liveness` / `catalog` / `watchdog` | 要对账活着吗 / 要查目录吗 / 要巡检空闲吗？ | `reconcile`、`watchdog` |
 | `planSettled` | 计划任务进这个状态要收口 `plan_state` 吗？ | `ledger.transition` |
 
 - **不可达边**（`running→done`、`orphaned→pending`）已删：它们自加入起就没有调用点，而测试曾把它们写成 `allowed`——**测试在保护死代码**。矩阵现在从 `TRANSITIONS` 派生，另有正向用例断言这些边必须被拒。
-- **v0.24 重开三条入边给 `resume`**：`failed→running`、`orphaned→running`、`done→running`（`done` 还多一道行级白名单：只认 `close_reason='timeout'`，判定在 `packages/runtime/src/resume.ts`）。它们只服务「续跑同一 task_id 的同一子会话」，`retry` 仍是新建任务；`cancelled→running` 刻意没有（用户主动停的不复活）。
+- **v0.24 重开三条入边给 `resume`**：`failed→running`、`orphaned→running`、`done→running`（`done` 还多一道行级白名单：只认 `close_reason='timeout'`，判定在 `packages/runtime-flow/src/resume.ts`）。它们只服务「续跑同一 task_id 的同一子会话」，`retry` 仍是新建任务；`cancelled→running` 刻意没有（用户主动停的不复活）。
 - **`failed` 的语义分开了**：`terminal:false`（还能重派）但 `releases:true`（要释放资源）；stop 幂等判定改用 `releases`，不再把失败任务改成「已取消」。
 - **迁移有审计日志**：`transition` 是全部状态变化的唯一入口，`index.ts` 挂一次 `task.transition` 日志（`{taskId, from, to, reason, closeReason}`）。
 
@@ -212,9 +212,9 @@
 | `retryable` | created / reused / failed / cleaned | 重派时沿用/重建检出 |
 | `isolationTracked` | requested / created / reused / degraded / failed / cleaned | 这条任务走过隔离流程（`none` / `rejected` 不算）；通知条目要不要带 worktree 块问的是这个 |
 
-`setTaskWorktree` 校验 `WORKTREE_TRANSITIONS`（非法转移抛错）；同状态重复写入幂等。叶子模块（不 import 任何东西）是刻意为之：`packages/runtime/src/worktree/service.ts` 与 `packages/runtime/src/worktree/request.ts` 互相引用，能力表放在其中一边会在模块求值期撞 TDZ。
+`setTaskWorktree` 校验 `WORKTREE_TRANSITIONS`（非法转移抛错）；同状态重复写入幂等。叶子模块（不 import 任何东西）是刻意为之：`packages/runtime-task/src/worktree/service.ts` 与 `packages/runtime-task/src/worktree/request.ts` 互相引用，能力表放在其中一边会在模块求值期撞 TDZ。
 
-## 提示词分层（`packages/surfaces/src/prompt-layers.ts`）
+## 提示词分层（`packages/surfaces-core/src/prompt-layers.ts`）
 
 六层文本各有独占职责，**一条口径只许有一个所有者层**：
 
@@ -222,10 +222,10 @@
 |---|---|---|---|
 | **L1** | `ctx.systemPrompt.context().text`（`index.ts`，order 130） | 每回合重渲染 | 协调者行为规则：硬规则段只保留**工具边界**与**派发/交付**；能力判级、提问与批准放交互三闸门/拍板流程，回报后的动作放推进循环。含 **能直接答就不委派**、工具可用/禁用（`read_workspace` 与 `skill`；读文件/检索派只读子任务；直连子代理只允许子会话用）、交付与确认口径（**不主动问「能否关闭」**；done 后可再派全新只读子任务独立复核、不复用原会话避免自证）、`present`/`read_workspace`、**`grill-me` 澄清**、任务链/并行/worktree/写域、**用户偏好**与能力诊断 |
 | **W1** | 同一个 `ctx.systemPrompt.context`（`index.ts`，order 131，**只命中 `tasks.session_id` 属于任务的子会话**） | 每回合重渲染 | 任务子会话的回报与确认：开工先读 `task_query`（`WORKER_DETAIL_HINT`）、执行中 `blocked` 上报（`BLOCKED_HINT`）、交付 `task_report` 四状态 + summary + 两段式终态（`CONFIRM_HINT`）、隔离任务装依赖授权（`WORKTREE_INSTALL_HINT`，条件渲染）、主动调 `context`（`WORKER_CONTEXT_HINT`）；句子真源 `packages/kernel/src/copy.ts` 的 `WORKER_POLICY_LINES`，渲染入口 `renderWorkerPolicy` |
-| **L2** | 派发消息（`packages/runtime/src/brief.ts`）＋ worker 预设 persona（`cordis.patch.yml`） | 每次派发/续派；persona 出生即带 | 只留**一次性参数**：任务编号、访问级别（`sandbox:'full'`）、一行 `task_query` 指针；persona 只说身份 |
-| **L3** | 子会话按需调用（`packages/runtime/src/task/detail.ts`） | 按需 | 任务创建详情（目标/验收/约束/背景/原话/目录与权限/前置/经验/产物/计划/隔离说明） |
-| **L4** | 一次性 `agent.steer`（`packages/surfaces/src/onboarding.ts`） | 仅新主会话首次 | 只开场：一句话自我介绍 + 派索引任务（能力边界一条都不重复） |
-| 旁路 | 通知（`packages/runtime/src/notify.ts`） | 每次通知 | 只讲「现在要你做什么」的动作指令 |
+| **L2** | 派发消息（`packages/runtime-core/src/brief.ts`）＋ worker 预设 persona（`cordis.patch.yml`） | 每次派发/续派；persona 出生即带 | 只留**一次性参数**：任务编号、访问级别（`sandbox:'full'`）、一行 `task_query` 指针；persona 只说身份 |
+| **L3** | 子会话按需调用（`packages/runtime-task/src/task/detail.ts`） | 按需 | 任务创建详情（目标/验收/约束/背景/原话/目录与权限/前置/经验/产物/计划/隔离说明） |
+| **L4** | 一次性 `agent.steer`（`packages/surfaces-core/src/onboarding.ts`） | 仅新主会话首次 | 只开场：一句话自我介绍 + 派索引任务（能力边界一条都不重复） |
+| 旁路 | 通知（`packages/runtime-core/src/notify.ts`） | 每次通知 | 只讲「现在要你做什么」的动作指令 |
 
 - **W1 是 t-4f7ce108 新增的层**（用户原话：「协调者预设有 policy，但任务执行者却没有……将静态提示词内容都统一移入任务执行者的 policy」）：brief 与 persona 只在出生那一刻到达子会话，续派/多轮之后容易被上下文挤掉；per-turn policy 每回合重渲染。注入判定：`subagent.spawn.accepted` 事件先记「子会话 id → 任务 id」，台账 `tasks.session_id`（`transition(..., 'running', { sessionId })` 写入）是唯一真相，两者都查；协调者、无关会话、孙会话一律拿到空串。两条 context 用不同 `order`（130 / 131）分开注册，互不覆盖。
 
@@ -243,7 +243,7 @@
 - **堵塞项四类**（措辞真源 `packages/kernel/src/copy.ts` 的 `BLOCKER_RULE`，brief 的 `BLOCKED_HINT` 共用同一句）：B1 已确认的验收/范围/方案不可达；B2 要新授权（权限/远端写/发布/删数据/不可逆）；B3 子会话报 `blocked` 且选项要用户定；B4 事实在协调者工具面外查不到。其余（进度、能否关闭、可给默认值的细节、自己查得清的事实、能回退的取舍）**不算堵塞项**；一个堵塞项只问一次，多个合成一条清单，用户不答按建议继续——B2 与计划批准除外（必须等明确答复、不代批）。
 - **追加调整（R0–R2）**：先给评估三行（`CHANGE_REVIEW_FIELDS`：影响面 / 风险 / 建议），再分档——R0 只补细节、不动验收与已交付结论 → 直接 `task_message` 转原会话；R1 动验收/范围/方案 → 评估 + 确认；R2 不可逆/权限/推翻已交付结论/换 target 或仓库 → 必须拍板。**顺序闸门**：评估与确认必须早于 `task_message`；计划任务上的普通 message 只记讨论/修订、**不会批准计划**（批准必须显式 `approve`，见「计划阶段（P8）」）。
 - 与既有机制衔接：T3 的唯一闸门就是 `gate:'plan'`（审批四步不变）；T2/R1/R2 的确认只用宿主 `ask_user_question`（由协调者发起，子会话调用会被平台拒）；「少打扰」限定在执行期，与硬规则里「不催关闭」「能直接回答就不派任务」同向，不推翻任何既有口径。
-- **回报之后必须推进（推进循环，独立一段）**：`renderCoordinatorPolicy()` 在三闸门之后、worktree/写域之前拼 `packages/surfaces/src/prompt-layers.ts` 的 `renderAdvanceLoopPolicy()`（句子全部来自 `packages/kernel/src/copy.ts` 的 `ADVANCE_LOOP_LINES`）。三闸门回答「**什么时候可以打断用户**」，这一段回答「**回报之后必须做什么**」——分开成段是因为混在一起时模型容易只记住「少打扰」，把「不推进」当成合规：收到任何回报（progress / done / delivered / blocked / needs_auth）或用户消息后必须落到三类动作之一（推进 = 按已批准计划 `task_message` 续派/追问；提问 = `ask_user_question`；问新任务 = 仅无活跃且无待确认时问「还有新任务吗」），**禁止只输出汇报文字**；已批准计划立即续派实现；卡点必须提问、不自批；全部完成先问新任务、同一事件只问一次、不许宣称「已全部完成」后静默。边界：与「不催关闭」明确区分（问新任务 ≠ 问能否关闭，交付仍默认待确认）、与 T0 直答不冲突（直接回答就是本轮动作）、与「少打扰」同向（不新增打断点）。通知侧用同一份文案（`ADVANCE_NOTICE_HINT`）贴在 done / delivered / blocked / needs_auth 通知末尾；progress 已有追问指令、不重复贴，结算异常（failed/cancelled/orphaned）只报事实。**这是提示词约束（软门禁），没有执行层拦截**。
+- **回报之后必须推进（推进循环，独立一段）**：`renderCoordinatorPolicy()` 在三闸门之后、worktree/写域之前拼 `packages/surfaces-core/src/prompt-layers.ts` 的 `renderAdvanceLoopPolicy()`（句子全部来自 `packages/kernel/src/copy.ts` 的 `ADVANCE_LOOP_LINES`）。三闸门回答「**什么时候可以打断用户**」，这一段回答「**回报之后必须做什么**」——分开成段是因为混在一起时模型容易只记住「少打扰」，把「不推进」当成合规：收到任何回报（progress / done / delivered / blocked / needs_auth）或用户消息后必须落到三类动作之一（推进 = 按已批准计划 `task_message` 续派/追问；提问 = `ask_user_question`；问新任务 = 仅无活跃且无待确认时问「还有新任务吗」），**禁止只输出汇报文字**；已批准计划立即续派实现；卡点必须提问、不自批；全部完成先问新任务、同一事件只问一次、不许宣称「已全部完成」后静默。边界：与「不催关闭」明确区分（问新任务 ≠ 问能否关闭，交付仍默认待确认）、与 T0 直答不冲突（直接回答就是本轮动作）、与「少打扰」同向（不新增打断点）。通知侧用同一份文案（`ADVANCE_NOTICE_HINT`）贴在 done / delivered / blocked / needs_auth 通知末尾；progress 已有追问指令、不重复贴，结算异常（failed/cancelled/orphaned）只报事实。**这是提示词约束（软门禁），没有执行层拦截**。
 
 ## 文案单源（`packages/kernel/src/copy.ts`）
 
@@ -264,11 +264,11 @@
 
 ## 结算闭环（S1）
 
-子会话不一定都会回报：模型可能忘了 `task_report`，也可能被打断或起不来。`packages/runtime/src/settlement.ts` 消费平台的**结算**信号，把 `running` 推到终态（自然结束先落 `delivered`）：
+子会话不一定都会回报：模型可能忘了 `task_report`，也可能被打断或起不来。`packages/runtime-flow/src/settlement.ts` 消费平台的**结算**信号，把 `running` 推到终态（自然结束先落 `delivered`）：
 
 | 事件源 | 覆盖 |
 |---|---|
-| `packages/runtime/src/dispatch/activation.ts` 的 `subagent.settled` / `subagent.failed` | 本次派发的那一次 activation |
+| `packages/runtime-task/src/dispatch/activation.ts` 的 `subagent.settled` / `subagent.failed` | 本次派发的那一次 activation |
 | 平台 `subagent/end`（`local === true`） | 含 `task_message` / 冷恢复起的新 activation |
 
 （映射 `task/lifecycle.ts` 的 `reduce`：`completed` 且没上报过 progress → `delivered`；`completed` 但上报过 progress → `orphaned`；`aborted` → `cancelled`；`error`/`max-tokens`/`refusal` → `failed`；缺失/未知 → `orphaned`。）
@@ -289,7 +289,7 @@
 | `tasks.brief_json`（创建快照：目标/验收/约束/背景/原话/checks/workspaceIndex/worktreeCleanup） | **没有**（这是用户输入的编排参数，宿主不存） | **原样保留**——删了 `task_query` 会丢字段、A1 机器验收拿不到 `checks` |
 | 交付确认（`delivered`/`accepted_*`/`close_reason`）、依赖链、验收证据、`notifications`、`question`、goal/worktree/team 列、`memories`/`groups_v1`/`automations` | **没有** | **一律不删**（删了就丢编排语义） |
 
-**读侧口径**（`packages/runtime/src/message-body.ts` + `packages/runtime/src/last-message.ts`）：
+**读侧口径**（`packages/runtime-core/src/message-body.ts` + `packages/runtime-core/src/last-message.ts`）：
 
 - 新行：`meta.body === 'host'` → brief 用 `renderBriefForTask(task)` **确定性重渲染**（`source:'derived'`）；followup/resume 按 `digest` 在宿主 `user/message` 里精确找回；report 按 `digest` 在 `task_report` 的 `tool/call` 参数里找回（`source:'host'`）。
 - 旧行（P1 之前的行）：没有 `body` 标记 → `rendered`/`text`/`path` 就是正文，**原样返回**（`source:'inline'|'file'`），不需要任何数据迁移。
@@ -298,9 +298,9 @@
 
 ## 启动对账（S2）
 
-进程重启/崩溃后，子会话的结算事件可能没人消费，台账会留下「running 但实际没人在跑」的幽灵。`packages/runtime/src/reconcile.ts` 在 `apply()` 与协调者 `agent/created` 晚加载时各对一次账：
+进程重启/崩溃后，子会话的结算事件可能没人消费，台账会留下「running 但实际没人在跑」的幽灵。`packages/runtime-flow/src/reconcile.ts` 在 `apply()` 与协调者 `agent/created` 晚加载时各对一次账：
 
-- 活跃性对账只认 `running`：`agents.get(session_id)` 不存在 → 先走**自动续跑**（B：与结算同一入口 `packages/runtime/src/auto-resume.ts`，冷恢复原会话 1 次；成功则任务留在 `running`、不进汇总；预算用尽落 `waiting_user`，下游保持 `waiting_dep`），不适用（无会话 / 检出已清）才标 `orphaned`。**live 的 `running` 只信活跃性**，不再做目录判定——目录滞后 / 没进目录不该触发假续跑或假 `orphaned`。
+- 活跃性对账只认 `running`：`agents.get(session_id)` 不存在 → 先走**自动续跑**（B：与结算同一入口 `packages/runtime-flow/src/auto-resume.ts`，冷恢复原会话 1 次；成功则任务留在 `running`、不进汇总；预算用尽落 `waiting_user`，下游保持 `waiting_dep`），不适用（无会话 / 检出已清）才标 `orphaned`。**live 的 `running` 只信活跃性**，不再做目录判定——目录滞后 / 没进目录不该触发假续跑或假 `orphaned`。
 - 目录（catalog）判定按**任务自己的协调者**归属：名单里每个成员各读一份 `catalog(...)`，任务只拿 `coordinator_session` 那一份判「查不到 → 已丢失」；owner 不在名单 / 那份目录读不到 = **无法判定、保持现状**（不拿别人的目录并集当存在性证据）。存量行 `coordinator_session` 为空时按「全部 owner 可读才判」的保守口径。`waiting_user`/`waiting_auth` 不 live 但自己那份目录有 → 保持原状态（靠 `task_message` 冷恢复）。
 - 「已交付待收集」（`delivery_pending`）不参与对账：子会话已经 `task_report done`、交付自述已落库，只差回合末收集/结算；启动时的补收集循环会按**已交付**把它结算掉（`source:'startup-recovery'` 用 `stopReason:'completed'`，`pending.summary` 进台账消息与通知）。对账抢先标 `orphaned` 会把这次交付语义整段丢掉。
 - catalog 读失败只 warn，`running` 的 liveness 判定照做；标记前重读状态，已落终态的不覆盖，重复启动幂等。
@@ -309,11 +309,11 @@
 
 ## 空闲看门狗（W1）
 
-结算/对账管「没人跑却挂着 running」，但**有人在跑、却长时间没进展**的回合仍要人来看。`packages/runtime/src/watchdog.ts` 每 `watchdogIntervalMinutes`（默认 5）巡检一次：只看 `running`；判定数据源三源取最新（`last_event_at` / `updated_at` / `messages.at`），最新活动早于 `watchdogIdleMinutes`（默认 15）即判空闲；**只告警**（按任务所属协调者分组的 `stalled` 汇总通知，同组超过 10 条折叠），不改状态、不 kill、不重派；同一段空闲每任务只报一次（去重表在内存）；启动时放在 S2 之后，避免同一任务既报丢失又报卡住；`idleWatchdog:false` 可关。
+结算/对账管「没人跑却挂着 running」，但**有人在跑、却长时间没进展**的回合仍要人来看。`packages/runtime-agents/src/watchdog.ts` 每 `watchdogIntervalMinutes`（默认 5）巡检一次：只看 `running`；判定数据源三源取最新（`last_event_at` / `updated_at` / `messages.at`），最新活动早于 `watchdogIdleMinutes`（默认 15）即判空闲；**只告警**（按任务所属协调者分组的 `stalled` 汇总通知，同组超过 10 条折叠），不改状态、不 kill、不重派；同一段空闲每任务只报一次（去重表在内存）；启动时放在 S2 之后，避免同一任务既报丢失又报卡住；`idleWatchdog:false` 可关。
 
 ## 子会话工具失败监听（tools/result 观察者）
 
-- **为什么**：子会话被权限/沙箱拒绝时，协调者原本只拿得到 `task_report` 的 summary，这条事实在编排面上会消失。`packages/runtime/src/child-tool-failure.ts` 订阅宿主 `tools/result`（`index.ts` 装配，只观察、不改结果、不拦子会话自我纠错），把 denied/env 失败落成日志 + 任务行上的最近一次结构化快照；denied 另发一条去重通知。
+- **为什么**：子会话被权限/沙箱拒绝时，协调者原本只拿得到 `task_report` 的 summary，这条事实在编排面上会消失。`packages/runtime-core/src/child-tool-failure.ts` 订阅宿主 `tools/result`（`index.ts` 装配，只观察、不改结果、不拦子会话自我纠错），把 denied/env 失败落成日志 + 任务行上的最近一次结构化快照；denied 另发一条去重通知。
 - **判定三通道（顺序固定）**：`result.error.info.code` 结构化优先 → pwsh/bash 的 `value.sandbox.denied` → `value.stderr` 文本兜底；**不要求退出码非零**（`git add` 撞 `.git/index.lock` 的拒绝退出码就是 0），`timedOut`/`aborted`/`stopped`/`signal` 一律不算失败。命中再细分为 `category`（sandbox / approval / filesystem ACL / `git_index_locked` / `git_index_write_denied` / environment）、`retryable` 与建议 `action`：并发锁可等待/确认后清理，`index.lock: Permission denied` 归 ACL/受限令牌，不按锁盲目重试；环境类只写日志。
 - **归属与告警**：`workerTaskOf(exec.agent.id)` 归任务，协调者自身调用与包会话/普通 root 会话直接丢弃，只有任务还在 `followup` 状态集合（running / waiting_user / waiting_auth / delivered）才打断；`subagent.tool.failure` 日志每个命中都写（被窗口压住的重复另写 `…suppressed`），`denied` 走 notifier 并按 `(taskId, tool, category)` 10 分钟去重（文案带脱敏后的 stderr 首行）；denied/env 都只把最近一次结构化快照写进 `tasks.last_failure_json`（不改状态/活跃时间），`task_query`/`task_query` 直接展示，`task_report.failure` 可自报同类结构；外部子会话与文本误判是盲区，见 [LIMITATIONS](LIMITATIONS.md)。
 
@@ -321,7 +321,7 @@
 
 平台有完整的 `ctx.goals` 子系统（durable `goal/change` + 进程内 activation + `dsh-goal-round-driver`）。**插件是子任务 goal 的唯一写方**：只做 `create` / `edit` / `complete` / `clear`（外加只读 `get` 做镜像与降级），续跑完全委托宿主 driver——<!-- docrefs:history:start -->自建的 `agent/turn-stopping` 注入器（`src/keepalive.js`，246 行）已删除。<!-- docrefs:history:end -->
 
-- **spawn（默认 `goalRounds: 0`）**：`dispatch.spawn` 拿到 childId 后，`packages/runtime/src/goal.ts` 的桥在子 agent 进注册表时 `create(agent, { objective })`，**紧接着** `disarm(agent)`，顺序固定；goal 只当只读镜子，不驱动续轮。
+- **spawn（默认 `goalRounds: 0`）**：`dispatch.spawn` 拿到 childId 后，`packages/runtime-agents/src/goal.ts` 的桥在子 agent 进注册表时 `create(agent, { objective })`，**紧接着** `disarm(agent)`，顺序固定；goal 只当只读镜子，不驱动续轮。
 - **spawn（`goalRounds: N`，1–50）**：`create(agent, { objective, maxGoalRounds: N })` 后**不 disarm**，由宿主 driver 按预算续轮，跑满自行停。插件**不注入消息、不写轮次预算**（`tasks.keep_alive_rounds` 停写、列保留兼容旧库），轮次真源是 `goal.roundsStarted` / `goal.maxGoalRounds`。派发层不需要新参数：桥按 `taskId` 从台账读 `goal_rounds`。
 - **task_message / 面板**：投递成功后用 `objectiveForMessage(task.goal, message)` 得到「原目标 + 最新指示」，文本变了才 `edit`；`goalRounds=0` 时若发现 goal 是 armed（宿主 `/goal resume` 或上一段 activation 残留），压回 `disarmed`——「默认不续跑」是硬约束，不靠运气。目标文本上限 2000 字符。
 - **done**：`task_report done` 与结算自动 `done` 走 `complete`；**stop/cancelled/failed/orphaned/retry** 走 `clear`。没有 live agent 时只收口台账镜像，平台侧不调用。
@@ -335,7 +335,7 @@
 
 - **形态**：`renderBrief({ taskRef, access })` 输出两行（完整访问多一行【访问级别】）——`【任务引用】tk-xxxxxx` + `【任务详情】先调 task_query 读完整详情（task_id 就是上面的任务引用）。`（版本 B：brief 只写**引用**，不写台账内部编号）。目标、验收、约束、背景、用户原话、工作目录/权限、经验/前置/产物都不内联；`worktree_state` 不进 brief（装依赖提示归 W1，按同一台账字段条件渲染）。
 - **静态提示归 W1（per-turn policy）**：`WORKER_DETAIL_HINT`（先读 `task_query` 的字段清单与「不要凭 brief 猜任务内容」）、`BLOCKED_HINT`（执行中要拍板 → `blocked` 上报「问题 + 选项」，协调者问用户后续派）、`CONFIRM_HINT`（`task_report` 四状态；交付把 summary 写成「结论 + 改了什么/改了哪些文件/怎么验证的」；子会话**不能**调 `ask_user_question`——平台对 `origin === 'subagent'` 抛 `DELEGATED_CALLER`；`done` 会清空 `question`/`options`；交付后协调者**不会为「任务能否关闭」提问**，任务保持「已交付待确认」、等 `deliveredTimeoutMinutes` 超时自动完成，用户要改再 `task_message` 追问）、`WORKTREE_INSTALL_HINT`（隔离任务：可以装依赖，**只安装不升级**）、`WORKER_CONTEXT_HINT`（主动读上下文）、`WORKER_MEMORY_HINT`（收尾沉淀项目经验：只写自己任务 `target_dir` 的 `note`/`lesson`/`decision`，不写 `preference`/全局/日志）。句子真源都在 `packages/kernel/src/copy.ts`，渲染在 `renderWorkerPolicy`，注入在 `index.ts` 的第二条 `systemPrompt.context`。
-- **task_query（只读）**：`packages/runtime/src/task/detail.ts` 渲染编号/标题/状态 → 目标全文 → 工作目录 + 可写/只读提示 → `【验收标准】`/`【可执行检查】`/`【约束】`/`【背景资料】`/`【用户原话】` → 编排（非默认才出现）→ `【前置任务】`（按**当前**台账现读）→ `【经验文件】<路径>（N 条）` → `【已有产物】`。实现只读台账：不写消息、不改状态/时间戳；交付/完成口径不在这里重复（归 W1）。
+- **task_query（只读）**：`packages/runtime-task/src/task/detail.ts` 渲染编号/标题/状态 → 目标全文 → 工作目录 + 可写/只读提示 → `【验收标准】`/`【可执行检查】`/`【约束】`/`【背景资料】`/`【用户原话】` → 编排（非默认才出现）→ `【前置任务】`（按**当前**台账现读）→ `【经验文件】<路径>（N 条）` → `【已有产物】`。实现只读台账：不写消息、不改状态/时间戳；交付/完成口径不在这里重复（归 W1）。
 - **越权拒绝**：只允许任务自己的子会话；主会话或别的子会话调用返回「读取被拒绝…主会话查任务用 task_query」，并记 `task.detail.rejected`。
 - **挂载链**：和其它 `task_*` 一样由 `index.ts` 注册成 host plane 全局工具；协调者预设的 `preset-tools` 把 `task_query` 列进 `deny`（0.26.0 起它与 `task_report` / `plan_save` 一起按「角色专属」遮在预设层），主会话看不到/调不到。
 
@@ -347,7 +347,7 @@
 
 | 工具 | 协调者（主会话） | 子会话 | 依据 |
 |---|---|---|---|
-| `context` | 可调（只读） | 可调（只读，**同一条实现**，同参数输出逐字一致） | worker 预设 `preset-tools` 的 `keep: [context, …]`；`packages/surfaces/src/tools/context.ts` 三种 mode 都不再拦主会话 |
+| `context` | 可调（只读） | 可调（只读，**同一条实现**，同参数输出逐字一致） | worker 预设 `preset-tools` 的 `keep: [context, …]`；`packages/surfaces-tools/src/tools/context.ts` 三种 mode 都不再拦主会话 |
 | `memory_note` | 可写（任意项目 + 全局偏好） | 可写，但**只能写自己任务 `target_dir` 的项目记忆**（`note`/`lesson`/`decision`，单任务 ≤3 条、同 `kind`+`text` 幂等、行上记 `source:'worker'` + taskId/sessionId）；`preference`、`global`/跨项目一律拒绝并给替代路径 | worker 预设 `preset-tools` 的 `keep`（keep-only，不遮任何工具）；执行层 `taskOfWorker` + `countWorkerMemories` 做归属与护栏校验，拒绝记 `memory.note.rejected`（见 [LIMITATIONS](LIMITATIONS.md)「子会话与检查」） |
 | `task_report` / `task_query` / `plan_save` | 不可见（协调者预设 `preset-tools` 的 `deny`） | 只对任务自己的子会话 | 预设层遮挡 + 执行层 `task.detail.rejected` 等归属校验 |
 
@@ -371,8 +371,8 @@
 新产物登记宿主 `artifact_store_dir` 内的稳定副本，历史产物仍可位于 target 或主会话工作区；不批量迁移历史路径。读取边界仍是**两个判据的并集**：工作区包含性 **OR** 已登记产物（台账 `tasks.artifacts_json`），不因存在 `storage.json` 引用而开放整个私有库。
 
 - **为什么必须是它（协调者唯一的文件读取入口）**：平台文件工具没有产物白名单、看得到全盘凭据（`dsh-fs-sandbox` 只给写操作加栅栏，`dsh-fs-local` 的 `cwd` 只是相对路径基准，检索会 spawn ripgrep 全树枚举）。0.39.x 起协调者预设不挂 `tool-fs`/`tool-fs-search`，所以 `read_workspace` 是**产物边界**的唯一受控读：只认工作区 ∪ 已登记产物，越界/`../`/符号链接逃逸/未登记都拒并写 `workspace.read.rejected`；要整机读或检索就派只读子任务。
-- **实现分层**：`packages/surfaces/src/read-workspace.ts` 是纯函数 + 一次有界读（路径判定、行窗口切分、目录列条目、二进制识别、文案渲染）；`packages/surfaces/src/tools/read-workspace.ts` 只做 `requireMain` 身份校验、调用、审计日志。
-- **判据分层**：`packages/runtime/src/artifact/location.ts` 是产物唯一合法性判据（`registeredArtifacts` / `registeredMatch` / `deliverableOf`）；`read_workspace`、`preview`、右侧栏、`present` 四条路径对「什么算合法产物」同源。
+- **实现分层**：`packages/surfaces-core/src/read-workspace.ts` 是纯函数 + 一次有界读（路径判定、行窗口切分、目录列条目、二进制识别、文案渲染）；`packages/surfaces-tools/src/tools/read-workspace.ts` 只做 `requireMain` 身份校验、调用、审计日志。
+- **判据分层**：`packages/runtime-core/src/artifact/location.ts` 是产物唯一合法性判据（`registeredArtifacts` / `registeredMatch` / `deliverableOf`）；`read_workspace`、`preview`、右侧栏、`present` 四条路径对「什么算合法产物」同源。
 - **闸**：① 形状（空 / NUL / `~` 拒绝，不做家目录展开）；② `realpathSync` 真实路径包含性（挡符号链接逃逸）；③ 解析失败时退回词法包含性，把「越界」与「不存在」分开报；④ 都不放行时查**已登记产物**（文件本身或已登记目录子树），登记表不借符号链接放行。
 - **体积与截断**：单文件 > 4 MB 直接拒绝；正文按行窗口返回（默认 400 行 / 上限 2000 行，单次 ≤ 64 K 字符），截断给 `nextOffset`；单行超上限时截断该行并标 `truncatedLine`。目录只列一层、最多 200 项。
 
@@ -442,7 +442,7 @@
 
 ## 能力包（0.32.0）
 
-- **分层**：`packages/pack/src/manifest.ts`（schemaVersion 2 校验：路径不越界、精确版本、pnpm + registry 白名单、env 只声明不落值）→ `packages/pack/src/store.ts`（唯一写入根 `$DSH_HOME/state/orchestrator/capability-packs`、原子写、`.trash` 回退）→ `packages/pack/src/preset-template.ts`（固定预设行：写/执行/skill/web/todo，禁 `task_*`/`plan_save`/`capability_pack`）→ `packages/pack/src/preset-registry.ts`（`agentPresets.register()` 运行时注册，失败降级静态 YAML）→ `packages/pack/src/install.ts`（包内 pnpm 安装、确认卡、版本校验、realpath 入口、render 冒烟）→ `packages/pack/src/wenyan.ts`（render/publish 封装、错误映射、草稿记账）→ `packages/pack/src/service.ts`（dry-run/confirm/幂等/回滚的唯一闸门）→ `packages/pack/src/tool.ts`（`capability_pack` 工具）与 `packages/pack/src/panel.ts` + `packages/surfaces/src/host-route.ts`（面板只读快照 + 窄写口）。
+- **分层**：`packages/pack/src/manifest.ts`（schemaVersion 2 校验：路径不越界、精确版本、pnpm + registry 白名单、env 只声明不落值）→ `packages/pack/src/store.ts`（唯一写入根 `$DSH_HOME/state/orchestrator/capability-packs`、原子写、`.trash` 回退）→ `packages/pack/src/preset-template.ts`（固定预设行：写/执行/skill/web/todo，禁 `task_*`/`plan_save`/`capability_pack`）→ `packages/pack/src/preset-registry.ts`（`agentPresets.register()` 运行时注册，失败降级静态 YAML）→ `packages/pack/src/install.ts`（包内 pnpm 安装、确认卡、版本校验、realpath 入口、render 冒烟）→ `packages/pack/src/wenyan.ts`（render/publish 封装、错误映射、草稿记账）→ `packages/pack/src/service.ts`（dry-run/confirm/幂等/回滚的唯一闸门）→ `packages/pack/src/tool.ts`（`capability_pack` 工具）与 `packages/pack/src/panel.ts` + `packages/surfaces-host/src/host-route.ts`（面板只读快照 + 窄写口）。
 - **数据**：内置包随插件只读发（`packs/`，如 `packs/wechat-mp-article`、`packs/style-film-forge`）；用户包与全部运行期状态在 `capability-packs/{packs,tools,.trash,registry.json}`。`cli.invocation` 是运行期事实，写在 `.state/install.json`，不回写内置 `pack.json`。
 - **安装链路**：argv 数组 + `shell:false`，`--ignore-workspace --ignore-scripts --registry=https://registry.npmjs.org --store-dir <tools>/.store`；装后校验锁定版本、`realpathSync.native()` 解析 bin 入口、跑 `--version` 与 `render` 冒烟（带 `APPDATA`/`LOCALAPPDATA` 重定向）；任一步失败删 `tools/<id>`、记 failed、包与技能照常可用。
 - **闸门**：`create/update/delete/install` 都要 `confirm:true`（安装还要求 `planHash`）；`clientRequestId` 请求级幂等；更新失败把旧目录从 `.trash` 搬回；内置包只读；能力包会话只调 `sessionController.create({cwd, agentPreset})`，不写台账、不进队列。
@@ -462,7 +462,7 @@
 | `detail` | 任务详情、消息、依赖、产物、最新回复、交接、官方板关联 |
 | `artifacts` | 产物汇总（项目/日期分组所需字段） |
 | `preview` | 预览台账里登记的文本产物（前 64 KiB） |
-| `stop` / `retry` / `message` / `delete` | 面板动作（门控见 `packages/surfaces/src/panel-gates.ts`；`message` 仅可续派状态，但面板已无「追加」按钮） |
+| `stop` / `retry` / `message` / `delete` | 面板动作（门控见 `packages/surfaces-core/src/panel-gates.ts`；`message` 仅可续派状态，但面板已无「追加」按钮） |
 
 面板 2s 轮询，连续失败退避 30s；`canDelete` 由服务端判定并随 snapshot/detail 下发。
 
@@ -474,7 +474,7 @@
 
 - **构建链与产物路径**：客户端源码在 `client/src/**`（ESM），由 `vite.client.config.ts` 构建成 `dist/client.js`（iife classic script + `.map`），**产物不入库**（`.gitignore` 忽略，`pretest` / `prepack` 现建）。平台按 `exports["./client"]` 把该文件原样 serve 成 `/plugins/<id>/client.js`，路由只服务这一个 JS（+ 同名 `.map`），`.css` 一律 404 → 样式必须 `?inline` 回 JS（构建期内联成 `STYLE_TEXT`，`ensureStyles()` 按 id 去重注入）。改 UI = 改 `client/src/` + `pnpm run build`。
 - **三段式与抽屉**：顶部命令栏（标题/主会话状态/搜索/刷新/打开主会话 + 4 张指标卡）、中部（筛选轨 + 任务卡列表 / 产物库）、右侧详情抽屉（概览、最新回复、Brief、验收、交接、目标状态、消息、依赖、产物）。抽屉常驻挂载、`data-open` 驱动 `transform` 过渡；每区块可折叠（`aria-expanded` + `0fr↔1fr`）都有空态。列表侧纯逻辑提到组件外（`countTasks` / `matchesFilter` / `matchesQuery` / `groupArtifacts`），单测直接断言行为。
-- **按钮可见性与动作门控同源**：`packages/surfaces/src/panel-gates.ts` 是唯一判定（`followupGate` / `deleteGate`），服务端面板动作与 `task_message` 都先过它，`snapshot`/`detail` 把 `canFollowup` / `canDelete` 下发，客户端只读这两个布尔值渲染按钮。删除 = 终态且没有活跃下游依赖，只清台账行（任务 + messages + notifications），不删产物文件与 memories。
+- **按钮可见性与动作门控同源**：`packages/surfaces-core/src/panel-gates.ts` 是唯一判定（`followupGate` / `deleteGate`），服务端面板动作与 `task_message` 都先过它，`snapshot`/`detail` 把 `canFollowup` / `canDelete` 下发，客户端只读这两个布尔值渲染按钮。删除 = 终态且没有活跃下游依赖，只清台账行（任务 + messages + notifications），不删产物文件与 memories。
 - **P2 的只读视图**：官方 Team 板分区（折叠、行内无按钮、`enabled !== true` 整区不渲染且不显示提示条；`enabled:true` 但这次读不到时只给一条降级提示）、抽屉「交接」区块（契约版本/交付与确认时间/谁确认/轮次/验收结论/官方板关联）、任务卡「验收 2/2」小标（来自 `snapshot.tasks[].acceptance`）。
 
 ### 产物预览复用宿主右侧栏（U2.1）
@@ -495,7 +495,7 @@
 - `stop`：已结束再 stop 返回 `{ok:true, already:true}`；收子会话失败不阻断取消（`warnings[].code=STOP_DISPATCH_FAILED`）。
 - `retry`：只允许 failed/orphaned/waiting_user（能力表的 `retryable`；waiting_user 的落点选项就写着重派，必须能执行）；已有活跃重派直接返回那条任务（工具层与面板层同口径）；同 title+goal 的**链外**活跃任务返回 `RETRY_DUPLICATE_ACTIVE`——比对时排除任务自己与 `retry_of` 链上的祖先/子孙（否则 `A waiting_user → 重派出 B → B 又失败 → 重派 B` 会被祖先 A 顶掉），文案点名占位任务并带引用。
 - `message`：只允许 running / waiting_user / waiting_auth / delivered 且已有子会话（`delivered` 上是追问）；错误码 `MESSAGE_TASK_ENDED` / `MESSAGE_WAITING_DEP` / `MESSAGE_NO_SESSION` / `MESSAGE_NOT_FOLLOWABLE` / `MESSAGE_DELIVERY_FAILED`。面板每次点击生成 `clientRequestId`，按 `(taskId, clientRequestId)` 进程内去重。
-- `resume`：只允许 `failed` / `orphaned` / 超时收尾的 `done`，且已有子会话、隔离检出未清理（`packages/runtime/src/resume.ts` 的 `resumeGate`，与 `retry` 的分工写在文件头）。投递走 `dispatch.send` 的同一条冷恢复链（幂等补沙箱/可写根/goal），成功后 `attempts` 自增、清死因与 `close_reason`（`resume_count` 只记自动续跑，手动 resume 不写）；**投递失败只报错回退**（`RESUME_UNREACHABLE` / `RESUME_DELIVERY_FAILED`，文案指向 retry），绝不静默新建任务。历史消息 > 60 条只回「建议 retry」，不拦截。台账列 `resume_count` / `last_stop_reason` 由旧库 ALTER 补。
+- `resume`：只允许 `failed` / `orphaned` / 超时收尾的 `done`，且已有子会话、隔离检出未清理（`packages/runtime-flow/src/resume.ts` 的 `resumeGate`，与 `retry` 的分工写在文件头）。投递走 `dispatch.send` 的同一条冷恢复链（幂等补沙箱/可写根/goal），成功后 `attempts` 自增、清死因与 `close_reason`（`resume_count` 只记自动续跑，手动 resume 不写）；**投递失败只报错回退**（`RESUME_UNREACHABLE` / `RESUME_DELIVERY_FAILED`，文案指向 retry），绝不静默新建任务。历史消息 > 60 条只回「建议 retry」，不拦截。台账列 `resume_count` / `last_stop_reason` 由旧库 ALTER 补。
 - `delete`：只允许终态；还有活跃下游返回 `DELETE_HAS_ACTIVE_DEPENDENTS`；成功时级联删 messages / notifications，产物文件与 memories 不动。
 - **边界**：依赖只能指向已存在任务、不支持编辑；`writeScopes` 是冲突提示不是文件锁；`done` 不可逆、不提供 reopen；台账每天快照，损坏要手工恢复（见 [LIMITATIONS](LIMITATIONS.md)）。
 

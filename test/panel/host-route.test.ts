@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, transition as transitionUnchecked, markQueued, setTaskArtifacts, insertAutomation,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import type { PanelActions } from '../../packages/surfaces/src/panel-actions.ts'
-import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from '../../packages/surfaces/src/host-route.ts'
-import { createWorkbench } from '../../packages/surfaces/src/workbench.ts'
-import type { ScheduleHost } from '../../packages/surfaces/src/workbench.ts'
-import type { MainNavHandle, MainNavRecord } from '../../packages/surfaces/src/main-nav.ts'
+import type { PanelActions } from '../../packages/surfaces-domain/src/panel-actions.ts'
+import { createHostRoute, HOST_ROUTE, HOST_ROUTE_OPTIONS } from '../../packages/surfaces-host/src/host-route.ts'
+import { createWorkbench } from '../../packages/surfaces-domain/src/workbench.ts'
+import type { ScheduleHost } from '../../packages/surfaces-domain/src/workbench.ts'
+import type { MainNavHandle, MainNavRecord } from '../../packages/surfaces-domain/src/main-nav.ts'
 import { tempDir, sampleBrief, markDone } from '../helpers.ts'
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

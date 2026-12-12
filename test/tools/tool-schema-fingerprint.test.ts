@@ -9,7 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
 /** 各工具 parameters 去掉 description 后的结构指纹（历史结构变更见行内注释）。 */
 const FINGERPRINTS = {

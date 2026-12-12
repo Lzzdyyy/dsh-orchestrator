@@ -33,7 +33,7 @@ interface Unpacked {
 const REQUIRED_PACKED = [
   'package.json', '.dsh-package-root', 'lib/index.js', 'lib/preset-tools.js', 'lib/scripts/workspace-index.js',
   'lib/packages/pack/src/skill-bundled.js', 'dist/client.js', 'cordis.patch.yml', 'scripts/workspace-index.ts',
-  'packages/runtime/src/workspace/scan.ts', 'locale/zh.json', 'locale/en.json', 'icon.svg',
+  'packages/runtime-task/src/workspace/scan.ts', 'locale/zh.json', 'locale/en.json', 'icon.svg',
 ] as const
 
 const TEMP_PARENT = join(ROOT, 'node_modules')
@@ -142,11 +142,11 @@ test('安装态入口 / 配置页 / 工具注册表都可加载', async () => {
   const bundled = await load('lib/packages/pack/src/skill-bundled.js') as { BUNDLED_SKILL_NAMES?: unknown }
   assert.ok(Array.isArray(bundled.BUNDLED_SKILL_NAMES) && bundled.BUNDLED_SKILL_NAMES.length > 0, '随包技能清单应非空')
   // 配置页加载覆盖 config-schema 的 createRequire 锚点。
-  const config = await load('lib/packages/surfaces/src/config.js') as { loadConfig: (raw: unknown) => Record<string, unknown> }
+  const config = await load('lib/packages/surfaces-host/src/config.js') as { loadConfig: (raw: unknown) => Record<string, unknown> }
   assert.equal(typeof config.loadConfig, 'function')
   const normalized = config.loadConfig({})
   assert.equal(normalized.workerPreset, 'dsh-orchestrator-worker'); assert.equal(typeof normalized.staleMinutes, 'number')
-  const tools = await load('lib/packages/surfaces/src/tools.js') as { createTools?: unknown }
+  const tools = await load('lib/packages/surfaces-tools/src/tools.js') as { createTools?: unknown }
   assert.equal(typeof tools.createTools, 'function')
   const registry = (tools.createTools as (deps: unknown) => Array<{ name: string }>)({ db: {}, config: config.loadConfig({}) })
   assert.equal(registry.length, 10); assert.ok(registry.map(tool => tool.name).includes('task_query'))
@@ -174,6 +174,6 @@ test('随包技能/能力包目录非空、源码子树完整（运行时读磁�
   assert.ok(readdirSync(join(unpacked.dir, 'packs')).length > 0)
   // workspace-index 依赖 packages/** 源码。
   const packed = walk(unpacked.dir)
-  assert.ok(packed.includes('packages/kernel/src/package-root.ts')); assert.ok(packed.includes('packages/runtime/src/ledger.ts'))
-  assert.ok(packed.includes('packages/surfaces/src/config.ts'))
+  assert.ok(packed.includes('packages/kernel/src/package-root.ts')); assert.ok(packed.includes('packages/runtime-core/src/ledger.ts'))
+  assert.ok(packed.includes('packages/surfaces-host/src/config.ts'))
 })

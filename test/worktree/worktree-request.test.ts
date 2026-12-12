@@ -9,10 +9,10 @@ import {
   decideWorktreeFacts, decideWorktreeIntent, isWorktreeTask, notifyWorktreeOf,
   parseWorktreeRequest, reusableCheckoutCandidates, worktreeDetailLines, worktreeListMarker,
   worktreeNoteLines, worktreeStatusLine,
-} from '../../packages/runtime/src/worktree/request.ts'
-import type { WorktreeRequest } from '../../packages/runtime/src/worktree/request.ts'
-import type { RepoFacts } from '../../packages/runtime/src/worktree/service.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+} from '../../packages/runtime-task/src/worktree/request.ts'
+import type { WorktreeRequest } from '../../packages/runtime-task/src/worktree/request.ts'
+import type { RepoFacts } from '../../packages/runtime-task/src/worktree/service.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 
 const requestOf = (args: Parameters<typeof parseWorktreeRequest>[0] = {}): WorktreeRequest => {
   const parsed = parseWorktreeRequest(args)

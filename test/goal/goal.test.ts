@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState } from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime-core/src/ledger.ts'
 import {
   GOAL_CAPABILITY_METHODS, createGoalBridge, goalStateOf, missingGoalMethods, normalizeGoalRounds, objectiveForMessage,
-} from '../../packages/runtime/src/goal.ts'
-import type { AgentLike, GoalBridge, GoalBridgeOptions, GoalRef, GoalView } from '../../packages/runtime/src/goal.ts'
+} from '../../packages/runtime-agents/src/goal.ts'
+import type { AgentLike, GoalBridge, GoalBridgeOptions, GoalRef, GoalView } from '../../packages/runtime-agents/src/goal.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。

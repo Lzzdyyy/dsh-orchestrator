@@ -8,16 +8,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openLedger, createTask, getTask, listTasks } from '../../packages/runtime/src/ledger.ts'
-import type { Task } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { openLedger, createTask, getTask, listTasks } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolArgs, ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import type { QueueMember, QueueSpawnRequest } from '../../packages/runtime/src/queue.ts'
-import type { Dispatcher } from '../../packages/runtime/src/dispatch.ts'
-import { createNotifier } from '../../packages/runtime/src/notify.ts'
-import { reconcileSummary } from '../../packages/runtime/src/reconcile.ts'
-import { idleSummary } from '../../packages/runtime/src/watchdog.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import type { QueueMember, QueueSpawnRequest } from '../../packages/runtime-flow/src/queue.ts'
+import type { Dispatcher } from '../../packages/runtime-task/src/dispatch.ts'
+import { createNotifier } from '../../packages/runtime-core/src/notify.ts'
+import { reconcileSummary } from '../../packages/runtime-flow/src/reconcile.ts'
+import { idleSummary } from '../../packages/runtime-agents/src/watchdog.ts'
 import { sanitizeUserFacing } from '../../packages/kernel/src/user-facing.ts'
 import { taskRefOf } from '../../packages/kernel/src/task/ref.ts'
 import { taskLabel, taskLabelWithRef } from '../../packages/kernel/src/task/label.ts'
@@ -228,7 +228,7 @@ test('出口：brief / task_detail / resume 里没有 t-xxxx，只有 tk-', asyn
   const detail = String(await tools.task_query.execute({ view: 'detail', task_id: ref }, agentOf(task)))
   assert.doesNotMatch(detail, BARE_ID, detail); assert.match(detail, new RegExp(`任务：派发（${ref}）`))
   // 续跑文案同样只写引用。
-  const { resumePrompt } = await import('../../packages/runtime/src/resume.ts')
+  const { resumePrompt } = await import('../../packages/runtime-flow/src/resume.ts')
   const prompt = resumePrompt(task)
   assert.doesNotMatch(prompt, BARE_ID, prompt); assert.match(prompt, new RegExp(`（${ref}）`))
   db.close()

@@ -9,23 +9,23 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, recentMessages,
   setTaskWorktree as setTaskWorktreeUnchecked, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import { createNotifier } from '../../packages/runtime/src/notify.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import { createNotifier } from '../../packages/runtime-core/src/notify.ts'
 import {
   checkoutPathFor, classifyGitFailure, cleanupTaskWorktree, createWorktreeService, prepareTaskWorktree,
   retryWorktreeOf, targetInCheckout, targetOffset,
-} from '../../packages/runtime/src/worktree.ts'
+} from '../../packages/runtime-task/src/worktree.ts'
 import type {
   CleanupResult, CreateResult, EnsureExcludedResult, GitRunResult, PrepareResult, RemoveResult, RepoFacts, WorktreeService,
-} from '../../packages/runtime/src/worktree.ts'
+} from '../../packages/runtime-task/src/worktree.ts'
 import { WORKTREE_INSTALL_HINT } from '../../packages/kernel/src/copy.ts'
-import { renderWorkerPolicy } from '../../packages/surfaces/src/prompt-layers.ts'
-import { wireWorktree } from '../../packages/surfaces/src/wiring/worktree.ts'
+import { renderWorkerPolicy } from '../../packages/surfaces-core/src/prompt-layers.ts'
+import { wireWorktree } from '../../packages/surfaces-host/src/wiring/worktree.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief, markDone, waitUntil } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
