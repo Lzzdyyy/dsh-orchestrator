@@ -5,12 +5,12 @@
 // 断言分三块：schema 契约、回执行结构、任务行结构（`ref` 是新增字段，`id` 等原有字段一个不少）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, createTask, getTask, listTasks } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { openLedger, createTask, getTask, listTasks } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ObjectSchema, SchemaNode, ToolArgs, ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import type { QueueMember, QueueSpawnRequest } from '../../packages/runtime/src/queue.ts'
-import type { Dispatcher } from '../../packages/runtime/src/dispatch.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import type { QueueMember, QueueSpawnRequest } from '../../packages/runtime-flow/src/queue.ts'
+import type { Dispatcher } from '../../packages/runtime-task/src/dispatch.ts'
 import { sampleBrief, tempDir, asConfig, asDispatcher } from '../helpers.ts'
 type FakeDispatcher = {
   spawn: (input: QueueSpawnRequest) => Promise<QueueMember>

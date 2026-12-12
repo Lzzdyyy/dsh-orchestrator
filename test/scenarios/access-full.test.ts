@@ -3,12 +3,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, listTasks, transition } from '../../packages/runtime/src/ledger.ts'
-import type { Task } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { openLedger, listTasks, transition } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolArgs, ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import type { Dispatcher, SpawnOptions, SpawnResult } from '../../packages/runtime/src/dispatch.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import type { Dispatcher, SpawnOptions, SpawnResult } from '../../packages/runtime-task/src/dispatch.ts'
 import { tempDir, sampleBrief, endReportedTurn, asConfig, asDispatcher } from '../helpers.ts'
 /** 派发器桩记录的一次调用。 */
 interface DispatcherCall {

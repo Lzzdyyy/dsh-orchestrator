@@ -6,21 +6,21 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { renderCoordinatorPolicy } from '../../index.ts'
-import { renderBrief } from '../../packages/runtime/src/brief.ts'
-import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
-import { DELIVERED_HINT, createNotifier } from '../../packages/runtime/src/notify.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
-import { DELIVERY_NOT_FINAL, renderWorkerPolicy } from '../../packages/surfaces/src/prompt-layers.ts'
+import { renderBrief } from '../../packages/runtime-core/src/brief.ts'
+import { renderTaskDetail } from '../../packages/runtime-task/src/task/detail.ts'
+import { DELIVERED_HINT, createNotifier } from '../../packages/runtime-core/src/notify.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
+import { DELIVERY_NOT_FINAL, renderWorkerPolicy } from '../../packages/surfaces-core/src/prompt-layers.ts'
 import {
   EXIT_PLAN_MODE_DENIAL, PLAN_FIRST_DETAIL, PLAN_PHASE_LINES, PLAN_STATE_LABEL, PLAN_STATUS_LINES,
-} from '../../packages/runtime/src/plan-mode.ts'
-import * as planMode from '../../packages/runtime/src/plan-mode.ts'
+} from '../../packages/runtime-agents/src/plan-mode.ts'
+import * as planMode from '../../packages/runtime-agents/src/plan-mode.ts'
 import {
   ACCESS_FULL, CHANGE_REVIEW_FIELDS, DELIVERY_LINES, DELIVERY_NOT_FINAL as DELIVERY_NOT_FINAL_COPY, PROGRESS_NOTICE_HINT,
   PLAN_SAVE_TOOL_DESC, planCreateReceipt, planDocPathText,
 } from '../../packages/kernel/src/copy.ts'
-import { planSavedNote } from '../../packages/runtime/src/plan-doc.ts'
+import { planSavedNote } from '../../packages/runtime-core/src/plan-doc.ts'
 import { STATUS_LABEL } from '../../packages/kernel/src/state.ts'
 
 const toolsOf = (): ReturnType<typeof createTools> => createTools({ db: {} as DatabaseSync, config: loadConfig({}) })

@@ -1,13 +1,13 @@
 // 系统提示装配：协调者拿 L1（硬规则 + worktree/写域策略 + 偏好 + 能力诊断），任务子会话拿 W1。
 // 两条 context 各自按 agent id 判定归属，互不覆盖；其它会话两条都空。
 import type { DatabaseSync } from 'node:sqlite'
-import { loadPreferences, renderPreferenceBlock } from '../packages/runtime/src/preferences.ts'
-import { roleOfTask } from '../packages/runtime/src/roles.ts'
-import { renderCoordinatorPolicy } from '../packages/surfaces/src/coordinator-policy.ts'
-import { renderWorkerPolicy } from '../packages/surfaces/src/prompt-layers.ts'
-import type { RoleRow } from '../packages/runtime/src/builtin-roles.ts'
-import type { Task } from '../packages/runtime/src/ledger/tasks.ts'
-import type { ConfigShape } from '../packages/surfaces/src/config.ts'
+import { loadPreferences, renderPreferenceBlock } from '../packages/runtime-agents/src/preferences.ts'
+import { roleOfTask } from '../packages/runtime-agents/src/roles.ts'
+import { renderCoordinatorPolicy } from '../packages/surfaces-host/src/coordinator-policy.ts'
+import { renderWorkerPolicy } from '../packages/surfaces-core/src/prompt-layers.ts'
+import type { RoleRow } from '../packages/runtime-agents/src/builtin-roles.ts'
+import type { Task } from '../packages/runtime-core/src/ledger/tasks.ts'
+import type { ConfigShape } from '../packages/surfaces-host/src/config.ts'
 import type { CoordinatorAgent, OrchestratorPluginContext, PromptContext } from './context.ts'
 
 export interface PromptWiringInput {

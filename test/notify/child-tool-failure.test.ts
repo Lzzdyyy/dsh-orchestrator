@@ -9,8 +9,8 @@ import assert from 'node:assert/strict'
 import {
   DENIED_CODES, ENV_CODES, FAILURE_ACTIONS, INTERRUPT_CODES, TOOL_FAILURE_DEDUPE_MS, TOOL_FAILURE_HEAD_MAX,
   classifyToolFailure, createChildToolFailureWatcher, failureHead, redactHomePath, toolFailureDedupeMs,
-} from '../../packages/runtime/src/child-tool-failure.ts'
-import type { ToolFailureHit } from '../../packages/runtime/src/child-tool-failure.ts'
+} from '../../packages/runtime-core/src/child-tool-failure.ts'
+import type { ToolFailureHit } from '../../packages/runtime-core/src/child-tool-failure.ts'
 import { toolFailureNotice } from '../../packages/kernel/src/copy.ts'
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}

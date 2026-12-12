@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ROLE_PRESET_ORDER, buildRolePresetDefinition, createRolePresetRegistry, rolePresetId } from '../../packages/runtime/src/role-preset.ts'
-import type { PresetPlugin, RolePresetDefinition, RolePresetHost, RolePresetRegistry } from '../../packages/runtime/src/role-preset.ts'
+import { ROLE_PRESET_ORDER, buildRolePresetDefinition, createRolePresetRegistry, rolePresetId } from '../../packages/runtime-agents/src/role-preset.ts'
+import type { PresetPlugin, RolePresetDefinition, RolePresetHost, RolePresetRegistry } from '../../packages/runtime-agents/src/role-preset.ts'
 const role = {
   id: 'e2e-temp',
   name: 'E2E 临时角色',

@@ -6,14 +6,14 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   createTask as createTaskUnchecked, getTask as getTaskUnchecked, incrementResumeCount, openLedger, recentMessages, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createSettlementReporter } from '../../packages/runtime/src/settlement.ts'
-import { AUTO_RESUME_LIMIT, createAutoResumer } from '../../packages/runtime/src/auto-resume.ts'
-import type { AutoResumeOutcome, AutoResumer } from '../../packages/runtime/src/auto-resume.ts'
-import { reduce, stateOf } from '../../packages/runtime/src/task/lifecycle.ts'
-import { isWriteHeld } from '../../packages/runtime/src/write/hold.ts'
+import { createSettlementReporter } from '../../packages/runtime-flow/src/settlement.ts'
+import { AUTO_RESUME_LIMIT, createAutoResumer } from '../../packages/runtime-flow/src/auto-resume.ts'
+import type { AutoResumeOutcome, AutoResumer } from '../../packages/runtime-flow/src/auto-resume.ts'
+import { reduce, stateOf } from '../../packages/runtime-core/src/task/lifecycle.ts'
+import { isWriteHeld } from '../../packages/runtime-task/src/write/hold.ts'
 import { sampleBrief, tempDir, waitUntil } from '../helpers.ts'
 /** 读 `action` 前先把「已处理」钉住（未处理成员只有 reason）。 */
 const autoActionOf = (outcome: AutoResumeOutcome): 'auto-resumed' | 'waiting-user' => {

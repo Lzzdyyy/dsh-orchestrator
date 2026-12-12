@@ -5,12 +5,12 @@ import assert from 'node:assert/strict'
 import { canTransition, nextStatus, STATUSES } from '../../packages/kernel/src/state.ts'
 import { CAP_KEYS, STATUS_CAPS, TRANSITIONS, statusesWith } from '../../packages/kernel/src/status-facts.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { PLAN_STATES, PLAN_STATE_LABEL, PLAN_FIRST_DETAIL, PLAN_PHASE_LINES, UNAPPROVED_PLAN_STATES } from '../../packages/runtime/src/plan-mode.ts'
+import { PLAN_STATES, PLAN_STATE_LABEL, PLAN_FIRST_DETAIL, PLAN_PHASE_LINES, UNAPPROVED_PLAN_STATES } from '../../packages/runtime-agents/src/plan-mode.ts'
 import { ACCESS_FULL, DELIVERY_LINES, planDocPathText } from '../../packages/kernel/src/copy.ts'
-import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
-import type { TaskDetailInput } from '../../packages/runtime/src/task/detail.ts'
-import { renderWorkerPolicy } from '../../packages/surfaces/src/prompt-layers.ts'
-import type { BriefSnapshot, PlanState } from '../../packages/runtime/src/ledger.ts'
+import { renderTaskDetail } from '../../packages/runtime-task/src/task/detail.ts'
+import type { TaskDetailInput } from '../../packages/runtime-task/src/task/detail.ts'
+import { renderWorkerPolicy } from '../../packages/surfaces-core/src/prompt-layers.ts'
+import type { BriefSnapshot, PlanState } from '../../packages/runtime-core/src/ledger.ts'
 // 轮换能力位在 0.25.0 已删除，用例仍按字符串探测它确实不存在。
 const statusesWithLoose = statusesWith as (cap: string) => TaskStatus[]
 /** 固定种子（0x9e3779b9 = 黄金比例常数）：失败只报种子，任何人都能复现同一条路径。 */

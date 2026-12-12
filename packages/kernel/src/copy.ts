@@ -489,3 +489,9 @@ export const CHANGE_REVIEW_FIELDS = '影响面（哪些任务/产物/已交付�
 export const TASK_CHAIN_CRITERIA = '任务链判据：B 的输入是 A 的产物就是一条链（实现→验收、构建→发布、修复→回归），' + '派 A 的同一回合就建 B，详见 skill({ name: \'orch-task-chain\' })'
 
 export const PARALLEL_CRITERIA = '并行判据：互不依赖、不复用同一子会话上下文、同写域会撞车三条同时满足，' + '就直接 worktree:true 并行，详见 skill({ name: \'orch-parallel\' })'
+
+/**
+ * `task_create.chain` 的唯一合法值（2026-12-05 起不影响行为，仅作工具面兼容标记）。
+ * 定义在 kernel 是因为同时被工具面校验（task/create-args）与结算面（delivered）引用，避免两包互指。
+ */
+export const CHAIN_AUTO = 'auto'

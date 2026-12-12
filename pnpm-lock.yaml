@@ -47,9 +47,21 @@ importers:
 
   packages/pack: {}
 
-  packages/runtime: {}
+  packages/runtime-agents: {}
 
-  packages/surfaces: {}
+  packages/runtime-core: {}
+
+  packages/runtime-flow: {}
+
+  packages/runtime-task: {}
+
+  packages/surfaces-core: {}
+
+  packages/surfaces-domain: {}
+
+  packages/surfaces-host: {}
+
+  packages/surfaces-tools: {}
 
 packages:
 

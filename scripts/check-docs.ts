@@ -18,10 +18,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import { dirname, join, resolve } from 'node:path'
 
 import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
-import { loadConfig } from '../packages/surfaces/src/config.ts'
-import { createTools } from '../packages/surfaces/src/tools.ts'
+import { loadConfig } from '../packages/surfaces-host/src/config.ts'
+import { createTools } from '../packages/surfaces-tools/src/tools.ts'
 // P2-3 交接契约 v1：文档里的字段表 / 事件名必须与代码同源（防止「发布即契约」的字段漂移）。
-import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../packages/runtime/src/handoff.ts'
+import { HANDOFF_EVENT, HANDOFF_FIELDS } from '../packages/runtime-agents/src/handoff.ts'
 
 /**
  * 文档总行数预算（P2-6 从 2,250 收到 1,800；减码重构收尾再收到 1,550）。

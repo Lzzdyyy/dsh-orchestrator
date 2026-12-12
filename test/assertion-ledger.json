@@ -1030,6 +1030,16 @@
       },
       "replacements": [],
       "reason": "worker 预设 deny 名单不再含 role_manage（工具已退役），对应断言删除；按 P2 授权登记。"
+    },
+    {
+      "removed": {
+        "file": "test/architecture/package-map.test.ts",
+        "line": 36,
+        "count": 1,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "包映射改为目录前缀后，barrel 与目录同包由前缀蕴含，原循环断言不再有独立判定力；已知包下的未知文件归属由同文件的新断言恢复。"
     }
   ]
 }

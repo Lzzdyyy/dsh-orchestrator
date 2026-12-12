@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Config, unwrapVolatile, configSchemaAvailable } from '../../packages/kernel/src/config-schema.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 import { CONFIG_FIELDS, FIELD_KEYS, FIELD_BY_KEY, FIELDS_BY_GROUP, FIELD_GROUPS, EDITABLE_KEYS } from '../../packages/kernel/src/config-fields.ts'
 import type { FieldSpec } from '../../packages/kernel/src/config-fields.ts'
 import {
   CONTEXT_PRESSURE_THRESHOLD_DEFAULT, CONTEXT_PRESSURE_THRESHOLD_MIN, CONTEXT_PRESSURE_THRESHOLD_MAX,
-} from '../../packages/surfaces/src/main-context.ts'
-import { SAME_DIR_GUARD_MODES } from '../../packages/runtime/src/write/guard.ts'
-import { WORKTREE_POLICIES } from '../../packages/runtime/src/worktree/request.ts'
+} from '../../packages/surfaces-domain/src/main-context.ts'
+import { SAME_DIR_GUARD_MODES } from '../../packages/runtime-task/src/write/guard.ts'
+import { WORKTREE_POLICIES } from '../../packages/runtime-task/src/worktree/request.ts'
 import { serverSource } from '../helpers.ts'
 
 // 宿主侧配置 schema：只守「对外契约」，不测内部实现细节。

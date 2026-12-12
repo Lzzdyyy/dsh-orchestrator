@@ -3,10 +3,10 @@
 // 这两层只回答两个问题：1) 这个任务此刻**可能占着**哪些资源？（heldResources，纯读台账字段）2) 迁到目标状态后，**按策略**该对哪些资源做什么？（planRelease，纯函数）真正碰资源的是 applyReleasePlan：端口一个个执行、单个失败不阻断其余。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { heldResources, planRelease, resourceAction, sessionIdOf } from '../../packages/runtime/src/task/resources.ts'
-import type { ReleaseOp, ResourceAction, ResourceKind, ResourceTask } from '../../packages/runtime/src/task/resources.ts'
-import { applyReleasePlan, convergeReleaseResources } from '../../packages/runtime/src/task/commit.ts'
-import type { Task } from '../../packages/runtime/src/ledger.ts'
+import { heldResources, planRelease, resourceAction, sessionIdOf } from '../../packages/runtime-task/src/task/resources.ts'
+import type { ReleaseOp, ResourceAction, ResourceKind, ResourceTask } from '../../packages/runtime-task/src/task/resources.ts'
+import { applyReleasePlan, convergeReleaseResources } from '../../packages/runtime-task/src/task/commit.ts'
+import type { Task } from '../../packages/runtime-core/src/ledger.ts'
 type ResourceTaskFixture = ResourceTask & { status?: string; worktree_path?: string | null }
 const task = (overrides: Partial<ResourceTaskFixture> = {}): ResourceTaskFixture => ({
   id: 't-1', status: 'running', session_id: 'c-1', target: 'c-1', goal_state: { phase: 'active' },

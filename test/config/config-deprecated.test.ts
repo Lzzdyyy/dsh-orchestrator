@@ -1,7 +1,7 @@
 // 已删除配置键的处理：静默忽略（不再逐键 warn），值不回填。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 
 const collect = (raw?: unknown) => {
   const warnings: string[] = []

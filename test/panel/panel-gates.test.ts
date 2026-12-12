@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import {
   ACTIVE_STATUSES, TERMINAL_STATUSES, FOLLOWUP_STATUSES, DELETABLE_STATUSES, CLOSABLE_STATUSES,
   followupGate, canFollowup, closeGate, canClose, deleteGate, canDelete,
-} from '../../packages/surfaces/src/panel-gates.ts'
-import type { GateTask } from '../../packages/surfaces/src/panel-gates.ts'
+} from '../../packages/surfaces-core/src/panel-gates.ts'
+import type { GateTask } from '../../packages/surfaces-core/src/panel-gates.ts'
 // 面板按钮的显示与后端动作的接受必须是同一判定（前后端同源）：
 // 这里把判定本身钉死，client 只消费快照/detail 下发的 canFollowup / canDelete。
 const task = (status: string, extra: Partial<GateTask> = {}): GateTask & { id: string } => ({ id: `t-${status}`, status, target: `c-${status}`, ...extra })

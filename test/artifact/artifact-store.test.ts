@@ -4,9 +4,9 @@ import { readFileSync, writeFileSync, realpathSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { tempDir, sampleBrief, linkDirectory, DIRECTORY_LINK_SKIP_REASON } from '../helpers.ts'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
-import { ensureArtifactDirectory, saveArtifactDocument } from '../../packages/runtime/src/artifact/store.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime-core/src/ledger.ts'
+import { ensureArtifactDirectory, saveArtifactDocument } from '../../packages/runtime-core/src/artifact/store.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

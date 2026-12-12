@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { collectWorkspaceArtifacts, changedEventsOf } from '../../packages/runtime/src/artifact/collect.ts'
+import { collectWorkspaceArtifacts, changedEventsOf } from '../../packages/runtime-flow/src/artifact/collect.ts'
 import { tempDir } from '../helpers.ts'
 
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => { assert.ok(value, message); return value }

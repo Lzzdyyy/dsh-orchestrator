@@ -3,18 +3,18 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { getTask, transition } from '../packages/runtime/src/ledger.ts'
-import type { Task } from '../packages/runtime/src/ledger.ts'
-import { createSettlementReporter } from '../packages/runtime/src/settlement.ts'
-import type { SettlementNotifier, SettlementReportResult } from '../packages/runtime/src/settlement.ts'
+import { getTask, transition } from '../packages/runtime-core/src/ledger.ts'
+import type { Task } from '../packages/runtime-core/src/ledger.ts'
+import { createSettlementReporter } from '../packages/runtime-flow/src/settlement.ts'
+import type { SettlementNotifier, SettlementReportResult } from '../packages/runtime-flow/src/settlement.ts'
 import { assertNever } from '../packages/kernel/src/result.ts'
-import { createArtifactDelivery } from '../packages/runtime/src/artifact/delivery.ts'
-import type { WorkspaceChangesService } from '../packages/runtime/src/artifact/collect.ts'
+import { createArtifactDelivery } from '../packages/runtime-flow/src/artifact/delivery.ts'
+import type { WorkspaceChangesService } from '../packages/runtime-flow/src/artifact/collect.ts'
 import { canTransition } from '../packages/kernel/src/state.ts'
 import type { TaskStatus } from '../packages/kernel/src/status-facts.ts'
-import type { BriefSnapshot } from '../packages/runtime/src/ledger/tasks.ts'
-import type { ConfigShape } from '../packages/surfaces/src/config.ts'
-import type { Dispatcher } from '../packages/runtime/src/dispatch.ts'
+import type { BriefSnapshot } from '../packages/runtime-core/src/ledger/tasks.ts'
+import type { ConfigShape } from '../packages/surfaces-host/src/config.ts'
+import type { Dispatcher } from '../packages/runtime-task/src/dispatch.ts'
 
 /**
  * 测试替身只实现被用到的窄面，而装配契约收完整类型：集中在这里做一次显式收窄。
@@ -158,9 +158,14 @@ export function clientModuleSource(name: string): string {
   return files.map(file => readFileSync(new URL(file, base), 'utf8')).join('\n')
 }
 
-/** 服务端源码全文（三个 `packages/<包>/src`）：字段口径这类「整个服务端」的源码断言用它（拆包/拆文件后仍成立）。 */
+const SERVER_ROOTS = [
+  'kernel', 'pack', 'runtime-core', 'runtime-agents', 'runtime-task', 'runtime-flow',
+  'surfaces-core', 'surfaces-domain', 'surfaces-host', 'surfaces-tools',
+].map(name => `packages/${name}/src`)
+
+/** 服务端源码全文（全部 `packages/<包>/src`）：字段口径这类「整个服务端」的源码断言用它（拆包/拆文件后仍成立）。 */
 export function serverSource(): string {
-  return ['packages/kernel/src', 'packages/runtime/src', 'packages/surfaces/src'].flatMap(root => {
+  return SERVER_ROOTS.flatMap(root => {
     const base = new URL(`../${root}/`, import.meta.url)
     return sourceFilesOf(base, ['.js', '.ts']).map(name => readFileSync(new URL(name, base), 'utf8'))
   }).join('\n')

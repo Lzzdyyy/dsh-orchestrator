@@ -21,8 +21,8 @@ import {
   setTaskArtifactStage as setTaskArtifactStageUnchecked,
   markReportExpected as markReportExpectedUnchecked,
   clearReportExpected as clearReportExpectedUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { ArtifactStageWrite, LastMessage, Task, TaskArtifact, TaskCreateOptions, TransitionEvent, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { ArtifactStageWrite, LastMessage, Task, TaskArtifact, TaskCreateOptions, TransitionEvent, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import { tempDir, sampleBrief, markDone } from '../helpers.ts'
 

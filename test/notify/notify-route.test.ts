@@ -2,8 +2,8 @@
 // 汇总/系统类通知固定投主协调者；目标由 index.js 的 send 解析（这里锁 notify 层的分组与透传）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createNotifier } from '../../packages/runtime/src/notify.ts'
-import type { NotifyItem, NotifyRecordEntry } from '../../packages/runtime/src/notify.ts'
+import { createNotifier } from '../../packages/runtime-core/src/notify.ts'
+import type { NotifyItem, NotifyRecordEntry } from '../../packages/runtime-core/src/notify.ts'
 /** 路由用到的额外字段（NotifyItem 只描述公共面；协调者归属由 send/targetOf 读取）。 */
 interface RoutedItem extends NotifyItem {
   coordinatorSession?: string

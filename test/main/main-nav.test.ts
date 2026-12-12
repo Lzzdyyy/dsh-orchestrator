@@ -1,4 +1,4 @@
-// packages/surfaces/src/main-nav.ts 的单测（t-a79e12d8：压力提醒「新建协调者会话」之后的跳转待办）。
+// packages/surfaces-domain/src/main-nav.ts 的单测（t-a79e12d8：压力提醒「新建协调者会话」之后的跳转待办）。
 // 守三件事：
 //   1. 代建结果 → 待办（成功=跳转、失败=可读提示，旧主会话保持不动）；
 //   2. 待办只存一条、短命（TTL），ack 要 id 匹配（多客户端时不重复导航）；
@@ -7,12 +7,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MAIN_NAV_TTL_MS, coordinatorToNavInput, createMainNav, planCoordinatorNav,
-} from '../../packages/surfaces/src/main-nav.ts'
+} from '../../packages/surfaces-domain/src/main-nav.ts'
 import type {
   CoordinatorNavNavigate, CoordinatorNavNotice, CoordinatorNavPlan, MainNavAckResult, MainNavRecord,
-} from '../../packages/surfaces/src/main-nav.ts'
-import type { MainSessionCoordinatorResult } from '../../packages/surfaces/src/main-session.ts'
-import type { RequestNewCoordinatorOutcome } from '../../packages/surfaces/src/main-context/observer.ts'
+} from '../../packages/surfaces-domain/src/main-nav.ts'
+import type { MainSessionCoordinatorResult } from '../../packages/surfaces-domain/src/main-session.ts'
+import type { RequestNewCoordinatorOutcome } from '../../packages/surfaces-domain/src/main-context/observer.ts'
 const recordOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}
 const foundOf = <T>(value: T | null | undefined, message = '期望值应存在'): T => {

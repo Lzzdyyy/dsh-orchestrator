@@ -5,7 +5,7 @@ import vm from 'node:vm'
 import { buildOps, isDirty, clampFieldNumber, CONFIG_ENTRY_ID, CONFIG_SLOT_KEY } from '../../client/src/config-logic.ts'
 import { CONFIG_FIELDS, EDITABLE_KEYS, FIELD_BY_KEY } from '../../packages/kernel/src/config-fields.ts'
 import type { FieldSpec } from '../../packages/kernel/src/config-fields.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 import { Config } from '../../packages/kernel/src/config-schema.ts'
 // 客户端配置卡片：只守「保存什么」与「注册在哪」两个对外契约 + 一次四态渲染冒烟。
 // 纯函数直接 import（config-logic.js 不含 JSX）；渲染断言跑构建产物 dist/client.js。

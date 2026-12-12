@@ -6,16 +6,16 @@ import type { DatabaseSync } from 'node:sqlite'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transitionDynamic as transitionUnchecked, addMessage, recentMessages,
   recordProgress, setTaskArtifacts, setTaskAcceptance, incrementAttempts,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createSettlementReporter } from '../../packages/runtime/src/settlement.ts'
-import type { SettlementAutoResume, SettlementAutoResumeInput, SettlementReportResult } from '../../packages/runtime/src/settlement.ts'
+import { createSettlementReporter } from '../../packages/runtime-flow/src/settlement.ts'
+import type { SettlementAutoResume, SettlementAutoResumeInput, SettlementReportResult } from '../../packages/runtime-flow/src/settlement.ts'
 import { assertNever } from '../../packages/kernel/src/result.ts'
-import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../../packages/runtime/src/last-message.ts'
-import { HOST_LOG_MISSING } from '../../packages/runtime/src/session-body.ts'
-import { saveWorkspaceIndex } from '../../packages/runtime/src/workspace/scan.ts'
-import { acquireWriteHold, isWriteHeld } from '../../packages/runtime/src/write/hold.ts'
+import { MAX_INLINE_BYTES, SUMMARY_CHARS, resolveLastMessage } from '../../packages/runtime-core/src/last-message.ts'
+import { HOST_LOG_MISSING } from '../../packages/runtime-core/src/session-body.ts'
+import { saveWorkspaceIndex } from '../../packages/runtime-task/src/workspace/scan.ts'
+import { acquireWriteHold, isWriteHeld } from '../../packages/runtime-task/src/write/hold.ts'
 import { tempDir, sampleBrief, markDone, settledOf, autoSettledOf, skippedOf, failedOf } from '../helpers.ts'
 /** 只有 updated 与自动续跑成员带 `to`；读之前先把结局钉住。 */
 const toOf = (result: SettlementReportResult): TaskStatus => {

@@ -7,10 +7,10 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
-import { openLedger, createTask as createTaskUnchecked, setTaskWorktree, transition as transitionUnchecked } from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions } from '../../packages/runtime/src/ledger.ts'
-import { decideCreate, decideDispatchGrant } from '../../packages/runtime/src/write/gate.ts'
-import { acquireWriteHold, __resetHolds, createWriteHolds } from '../../packages/runtime/src/write/hold.ts'
+import { openLedger, createTask as createTaskUnchecked, setTaskWorktree, transition as transitionUnchecked } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions } from '../../packages/runtime-core/src/ledger.ts'
+import { decideCreate, decideDispatchGrant } from '../../packages/runtime-task/src/write/gate.ts'
+import { acquireWriteHold, __resetHolds, createWriteHolds } from '../../packages/runtime-task/src/write/hold.ts'
 import { tempDir, sampleBrief } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言这些调用必然成功（运行时行为不变）。
@@ -20,7 +20,8 @@ const transition = (db: DatabaseSync, id: string, to: Parameters<typeof transiti
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 const read = (relative: string): string => readFileSync(join(root, relative), 'utf8')
-const sourceFiles = (): string[] => ['packages/runtime/src', 'packages/surfaces/src'].flatMap(base =>
+const SERVER_ROOTS = ['packages/kernel/src', 'packages/pack/src', 'packages/runtime-core/src', 'packages/runtime-agents/src', 'packages/runtime-task/src', 'packages/runtime-flow/src', 'packages/surfaces-core/src', 'packages/surfaces-domain/src', 'packages/surfaces-host/src', 'packages/surfaces-tools/src']
+const sourceFiles = (): string[] => SERVER_ROOTS.flatMap(base =>
   readdirSync(join(root, base), { recursive: true })
     .filter(name => String(name).endsWith('.js') || String(name).endsWith('.ts'))
     .map(name => `${base}/${String(name).replace(/\\/g, '/')}`))
@@ -35,7 +36,7 @@ const sourceFiles = (): string[] => ['packages/runtime/src', 'packages/surfaces/
 test('S3\'：动作层不直接 import 判定入口（decideWriteGuard/decideFollowupGuard/decideRegrantGuard）', () => {
   const banned = ['decideWriteGuard', 'decideFollowupGuard', 'decideRegrantGuard']
   // 工具层拆成每工具一个文件后，动作层 = 注册表 + src/tools/** + 面板动作，判定入口的禁令对整层成立。
-  const actionFiles = ['packages/surfaces/src/tools.ts', 'packages/surfaces/src/panel-actions.ts', ...sourceFiles().filter(file => file.includes('/src/tools/'))]
+  const actionFiles = ['packages/surfaces-tools/src/tools.ts', 'packages/surfaces-domain/src/panel-actions.ts', ...sourceFiles().filter(file => file.includes('/src/tools/'))]
   for (const file of actionFiles) {
     const source = read(file)
     const imports = [...source.matchAll(/import\s*\{([\s\S]*?)\}\s*from\s*'[^']*write\/guard\.(?:js|ts)'/g)]
@@ -55,7 +56,7 @@ test('S3\'：动作层不直接 import 判定入口（decideWriteGuard/decideFol
 test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finally 一律带 token", () => {
   const singleArg = (source: string): RegExpMatchArray[] => [...source.matchAll(/releaseWriteHold\(\s*([^,)]*)\)/g)]
   const toolFiles = sourceFiles().filter(name => name.includes('/src/tools/'))
-  for (const file of ['packages/surfaces/src/tools.ts', ...toolFiles, 'packages/surfaces/src/panel-actions.ts', 'packages/surfaces/src/followup.ts', 'packages/runtime/src/delivered.ts', 'index.ts']) {
+  for (const file of ['packages/surfaces-tools/src/tools.ts', ...toolFiles, 'packages/surfaces-domain/src/panel-actions.ts', 'packages/surfaces-core/src/followup.ts', 'packages/runtime-flow/src/delivered.ts', 'index.ts']) {
     const source = read(file)
     const lines = source.split('\n')
     for (const match of singleArg(source)) {
@@ -66,7 +67,7 @@ test("S10'：无 token 的 releaseWriteHold 只允许 stop/close/终态；finall
     }
   }
   // 工具/面板的投递 finally 必须是双参数（带自己的 owner token）。
-  assert.equal(read('packages/surfaces/src/followup.ts').includes('releaseWriteHold(task.id, holdToken)'), true)
+  assert.equal(read('packages/surfaces-core/src/followup.ts').includes('releaseWriteHold(task.id, holdToken)'), true)
 })
 
 // —— 行为：派发 chokepoint ——

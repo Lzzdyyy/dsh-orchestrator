@@ -1,14 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState, transition as transitionUnchecked } from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+import { openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, setTaskGoalState, transition as transitionUnchecked } from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
-import { createPanelActions } from '../../packages/surfaces/src/panel-actions.ts'
-import { createHostRoute } from '../../packages/surfaces/src/host-route.ts'
-import { objectiveForMessage } from '../../packages/runtime/src/goal.ts'
+import { createPanelActions } from '../../packages/surfaces-domain/src/panel-actions.ts'
+import { createHostRoute } from '../../packages/surfaces-host/src/host-route.ts'
+import { objectiveForMessage } from '../../packages/runtime-agents/src/goal.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief, endReportedTurn } from '../helpers.ts'
 
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
@@ -207,7 +207,7 @@ test('G1 面板快照：goalState 只给生命周期字段，不下发 objective
 })
 
 test('G1 结算挂钩：completed 落待确认不收口 goal；cancelled 收口 clear', async () => {
-  const { createSettlementReporter } = await import('../../packages/runtime/src/settlement.ts')
+  const { createSettlementReporter } = await import('../../packages/runtime-flow/src/settlement.ts')
   const db = await openLedger(tempDir())
   const seen: Array<[string, string]> = []
   const reporter = createSettlementReporter({

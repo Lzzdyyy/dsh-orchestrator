@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
-import { loadConfig, parseRoles } from '../../packages/surfaces/src/config.ts'
+import { loadConfig, parseRoles } from '../../packages/surfaces-host/src/config.ts'
 import { BUNDLED_SKILL_NAMES } from '../../packages/pack/src/skill-bundled.ts'
 import { pluginSource } from '../helpers.ts'
 

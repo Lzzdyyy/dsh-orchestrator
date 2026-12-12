@@ -6,12 +6,12 @@ import { readdirSync, readFileSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import { renderCoordinatorPolicy, renderWorktreePolicy, renderWriteGuardPolicy } from '../../index.ts'
 import { PARALLEL_CRITERIA, PARALLEL_LINES } from '../../packages/kernel/src/copy.ts'
-import { renderParallelPolicy } from '../../packages/surfaces/src/prompt-layers.ts'
-import { renderBrief } from '../../packages/runtime/src/brief.ts'
-import { renderTaskDetail } from '../../packages/runtime/src/task/detail.ts'
-import { sameDirRejection } from '../../packages/runtime/src/write/guard.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { loadConfig } from '../../packages/surfaces/src/config.ts'
+import { renderParallelPolicy } from '../../packages/surfaces-core/src/prompt-layers.ts'
+import { renderBrief } from '../../packages/runtime-core/src/brief.ts'
+import { renderTaskDetail } from '../../packages/runtime-task/src/task/detail.ts'
+import { sameDirRejection } from '../../packages/runtime-task/src/write/guard.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { loadConfig } from '../../packages/surfaces-host/src/config.ts'
 
 const policy = () => renderCoordinatorPolicy({})
 const SKILL = readFileSync(new URL('../../skills/orch-parallel/SKILL.md', import.meta.url), 'utf8')

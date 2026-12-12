@@ -2,12 +2,12 @@
 // 顺序有语义：资源收敛在对账之前（避免同一任务的 goal / 检出被重复清两遍）；
 // 看门狗在对账之后（先标 orphaned，剩下的 running 才交给空闲判定）。
 import type { DatabaseSync } from 'node:sqlite'
-import { listTasks } from '../packages/runtime/src/ledger.ts'
-import type { ConfigShape } from '../packages/surfaces/src/config.ts'
-import type { createLifecycle } from '../packages/surfaces/src/wiring/lifecycle.ts'
-import type { QueueHandle } from '../packages/runtime/src/queue.ts'
-import type { StartupReconciler } from '../packages/runtime/src/reconcile.ts'
-import type { ArtifactDeliveryInput } from '../packages/runtime/src/artifact/delivery.ts'
+import { listTasks } from '../packages/runtime-core/src/ledger.ts'
+import type { ConfigShape } from '../packages/surfaces-host/src/config.ts'
+import type { createLifecycle } from '../packages/surfaces-host/src/wiring/lifecycle.ts'
+import type { QueueHandle } from '../packages/runtime-flow/src/queue.ts'
+import type { StartupReconciler } from '../packages/runtime-flow/src/reconcile.ts'
+import type { ArtifactDeliveryInput } from '../packages/runtime-flow/src/artifact/delivery.ts'
 
 export interface StartupSettleInput {
   db: DatabaseSync

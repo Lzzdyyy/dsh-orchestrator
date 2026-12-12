@@ -2,7 +2,7 @@
 // 并生成三类迁移清单：跨包 import、`new URL`/读目录里的 `src/` 路径、根入口 import。
 //
 // 失败条件：
-//   - 已知包之间的值级 import 违反 PACKAGE_DEPS（如 runtime → surfaces）；
+//   - 已知包之间的值级 import 违反 PACKAGE_DEPS（如 runtime-task → surfaces-*，或 surfaces-core → surfaces-domain）；
 //   - 相对 import / `src/` 路径解析不到真实文件（文件搬走后未更新）。
 // 允许：同包 import、root 指向任意包、test/scripts 等未归属路径（只进清单）。
 //
@@ -13,7 +13,7 @@ import { API } from 'typescript/unstable/sync'
 import type { Project } from 'typescript/unstable/sync'
 import type { Node, SourceFile } from 'typescript/unstable/ast'
 import {
-  isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isNamedImports,
+  SyntaxKind, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isNamedImports,
   isNamespaceImport, isNewExpression, isPropertyAccessExpression, isStringLiteral,
 } from 'typescript/unstable/ast'
 import type { ImportDeclaration } from 'typescript/unstable/ast'
@@ -46,6 +46,7 @@ const isTsSpecifier = (specifier: string): boolean =>
 const isValueImport = (declaration: ImportDeclaration): boolean => {
   const clause = declaration.importClause
   if (clause === undefined) return true
+  if (clause.phaseModifier === SyntaxKind.TypeKeyword) return false
   if (clause.name !== undefined) return true
   const bindings = clause.namedBindings
   if (bindings === undefined) return false

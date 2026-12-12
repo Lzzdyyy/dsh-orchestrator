@@ -9,8 +9,8 @@ import type { Readable } from 'node:stream'
 import {
   MAX_CHECKS, MAX_OUTPUT_BYTES, acceptanceCountText, acceptanceDetailBlock, acceptanceFailureText,
   acceptanceGapOf, acceptancePassText, acceptanceStatusLines, checksOf, commandText, executionDirOf, normalizeChecks, runChecks,
-} from '../../packages/runtime/src/acceptance.ts'
-import type { Check } from '../../packages/runtime/src/acceptance.ts'
+} from '../../packages/runtime-core/src/acceptance.ts'
+import type { Check } from '../../packages/runtime-core/src/acceptance.ts'
 import { canSpawnWithPipes, PIPE_SPAWN_SKIP_REASON, tempDir } from '../helpers.ts'
 
 const dir = () => tempDir('orch-accept-')

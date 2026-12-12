@@ -1,6 +1,6 @@
 // 插件根上下文与宿主事件的**最小只读面**（纯类型）。index.ts 原样再导出；装配逻辑按需从这里收窄。
-import type { AgentLike, SessionLike } from '../packages/runtime/src/dispatch/parent.ts'
-import type { AgentCreatedEvent } from '../packages/runtime/src/dispatch.ts'
+import type { AgentLike, SessionLike } from '../packages/runtime-task/src/dispatch/parent.ts'
+import type { AgentCreatedEvent } from '../packages/runtime-task/src/dispatch.ts'
 import type { LlmRegistryLike as WorkerLlmRegistry } from '../packages/kernel/src/worker-authorizer.ts'
 
 /** 工具执行上下文（`tools.guard` / `tools/result` 用到的最小面）。 */

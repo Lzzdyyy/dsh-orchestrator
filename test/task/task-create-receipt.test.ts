@@ -1,13 +1,13 @@
 // Step 1 安全网：`task_create` 回执是协调者/用户看到的契约，但它由**两份顺序不同**的 note 列表拼出来 （`waiting_dep` 一份、已派发一份）。这里对代表性组合做整段文本快照：回执里的引用（tk-）、子会话 id（c-N）是随机/自增的，只归一化这两处与临时目录，其余一个字都不许变（含标点、换行、重复行）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, listTasks } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
+import { openLedger, listTasks } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
 import { asConfig, asDispatcher, sampleBrief, tempDir } from '../helpers.ts'
-import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
+import type { ConfigShape } from '../../packages/surfaces-host/src/config.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
-import type { RepoFacts } from '../../packages/runtime/src/worktree.ts'
+import type { RepoFacts } from '../../packages/runtime-task/src/worktree.ts'
 function fakeDispatcher() {
   let counter = 0
   return {

@@ -5,11 +5,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
-import { closeDelivered, CLOSE_REASONS } from '../../packages/runtime/src/delivered.ts'
+import { closeDelivered, CLOSE_REASONS } from '../../packages/runtime-flow/src/delivered.ts'
 import {
   openLedger, createTask as createTaskUnchecked, getTask as getTaskUnchecked, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
 import {
   TEAM_BOARD_DISABLED, TEAM_BOARD_STALE, TEAM_BOARD_UNAVAILABLE, boardRowOf, confirmOnBoard,

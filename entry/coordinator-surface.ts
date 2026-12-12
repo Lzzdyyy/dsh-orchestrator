@@ -1,6 +1,6 @@
 // 协调者工具面：名单成员的工具白名单（运行期 restrict）+ 执行层硬闸（guard）+ 自动化能力诊断。
 // 白名单去不掉 agent scope 注册的 wait_agent，所以执行层再拦一道；名单只覆盖「编排正确性」。
-import { COORDINATOR_DENY } from '../packages/surfaces/src/coordinator-policy.ts'
+import { COORDINATOR_DENY } from '../packages/surfaces-host/src/coordinator-policy.ts'
 import { legacyToolHint } from '../packages/kernel/src/tool-migrations.ts'
 import { errorMessage } from '../packages/kernel/src/util.ts'
 import type { CoordinatorAgent, PluginToolsService } from './context.ts'

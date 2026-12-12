@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { openLedger } from '../../packages/runtime/src/ledger.ts'
+import { openLedger } from '../../packages/runtime-core/src/ledger.ts'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   GLOBAL_PROJECT, LESSONS_DIRNAME, LESSON_KIND, MAX_FACT_CHARS, MAX_LESSON_SUMMARY_CHARS, MAX_LOG_CHARS,
@@ -10,8 +10,8 @@ import {
   buildLessonBlock, buildMemoryBlock, countWorkerMemories, distillFacts, distillLessons, distillText,
   lessonFilePath, lessonPointerBlock, memoryLayerOf, memoryTokens, normalizeProjectKeys, projectKeyOf,
   renderLessonFile, searchMemories, taskLogText, writeLessonFile,
-} from '../../packages/runtime/src/memory.ts'
-import type { MemoryEntry, MemoryWriteResult } from '../../packages/runtime/src/memory.ts'
+} from '../../packages/runtime-core/src/memory.ts'
+import type { MemoryEntry, MemoryWriteResult } from '../../packages/runtime-core/src/memory.ts'
 import { tempDir } from '../helpers.ts'
 const rowOf = <T>(value: unknown): T => value as T
 const rowsOf = <T>(value: unknown): T[] => Array.isArray(value) ? value as T[] : []

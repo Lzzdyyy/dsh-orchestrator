@@ -4,14 +4,14 @@
 // 这类静默降级放回来。断言只看可观察结果：归一 draft、台账三列、派发层 spawn 收到的参数、brief 快照、插件事件、task_detail 投影。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { openLedger, createTask, listTasks } from '../../packages/runtime/src/ledger.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import { normalizeTaskCreate } from '../../packages/runtime/src/task/create-args.ts'
-import { completeRoleTable } from '../../packages/runtime/src/builtin-roles.ts'
+import { openLedger, createTask, listTasks } from '../../packages/runtime-core/src/ledger.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import { normalizeTaskCreate } from '../../packages/runtime-task/src/task/create-args.ts'
+import { completeRoleTable } from '../../packages/runtime-agents/src/builtin-roles.ts'
 import { asConfig, asDispatcher, tempDir, sampleBrief } from '../helpers.ts'
-import type { ConfigShape } from '../../packages/surfaces/src/config.ts'
-import type { RoleSource } from '../../packages/surfaces/src/tools/deps.ts'
+import type { ConfigShape } from '../../packages/surfaces-host/src/config.ts'
+import type { RoleSource } from '../../packages/surfaces-tools/src/tools/deps.ts'
 import type { ToolDefinition } from '../../packages/kernel/src/tool-kit.ts'
 type LogEvent = [string, Record<string, unknown> | undefined]
 function fakeDispatcher() {

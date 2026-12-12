@@ -6,8 +6,8 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { apply, inject, name, COORDINATOR_DENY } from '../../index.ts'
 import {
   openLedger, listTasks, createTask, transition, getTask, setTaskDeliveryPending, setSetting,
-} from '../../packages/runtime/src/ledger.ts'
-import { closeDelivered, CLOSE_REASONS } from '../../packages/runtime/src/delivered.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import { closeDelivered, CLOSE_REASONS } from '../../packages/runtime-flow/src/delivered.ts'
 import { tempDir, waitUntil } from '../helpers.ts'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))

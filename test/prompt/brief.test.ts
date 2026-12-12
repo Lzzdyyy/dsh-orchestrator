@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import {
   BLOCKED_HINT, CONFIRM_HINT, DETAIL_POINTER_TEXT, SUMMARY_FIELDS, WORKTREE_INSTALL_HINT,
   renderBrief, renderBriefForTask, validateBrief, validateTargetDir,
-} from '../../packages/runtime/src/brief.ts'
+} from '../../packages/runtime-core/src/brief.ts'
 import { BLOCKER_RULE } from '../../packages/kernel/src/copy.ts'
-import type { BriefInput, BriefTask } from '../../packages/runtime/src/brief.ts'
+import type { BriefInput, BriefTask } from '../../packages/runtime-core/src/brief.ts'
 
 const valid = {
   title: '修复空数据文案',

@@ -9,21 +9,21 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import {
   createTask as createTaskUnchecked, getTask as getTaskUnchecked, listTasks, openLedger, recentMessages, transition as transitionUnchecked,
-} from '../../packages/runtime/src/ledger.ts'
-import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime/src/ledger.ts'
+} from '../../packages/runtime-core/src/ledger.ts'
+import type { Task, TaskCreateOptions, TransitionPatch } from '../../packages/runtime-core/src/ledger.ts'
 import type { TaskStatus } from '../../packages/kernel/src/status-facts.ts'
-import { createTools } from '../../packages/surfaces/src/tools.ts'
+import { createTools } from '../../packages/surfaces-tools/src/tools.ts'
 import type { ToolDefinition, ToolExecContext } from '../../packages/kernel/src/tool-kit.ts'
-import { createQueue } from '../../packages/runtime/src/queue.ts'
-import { createSettlementReporter } from '../../packages/runtime/src/settlement.ts'
+import { createQueue } from '../../packages/runtime-flow/src/queue.ts'
+import { createSettlementReporter } from '../../packages/runtime-flow/src/settlement.ts'
 import {
   CHAIN_AUTO, CLOSE_REASONS, autoCloseChainDelivered, chainAutoGate, closeDelivered, createDeliveredSweeper,
-} from '../../packages/runtime/src/delivered.ts'
-import { listWaitingDependents, promoteDependents } from '../../packages/runtime/src/deps.ts'
-import { ACCEPTED_BY, acceptedByLabel, setHandoffSink } from '../../packages/runtime/src/handoff.ts'
+} from '../../packages/runtime-flow/src/delivered.ts'
+import { listWaitingDependents, promoteDependents } from '../../packages/runtime-core/src/deps.ts'
+import { ACCEPTED_BY, acceptedByLabel, setHandoffSink } from '../../packages/runtime-agents/src/handoff.ts'
 import { shouldReverseConfirm } from '../../packages/kernel/src/team-board.ts'
 import { CHAIN_AUTO_TOOL_DESC } from '../../packages/kernel/src/copy.ts'
-import type { BriefSnapshot } from '../../packages/runtime/src/ledger/tasks.ts'
+import type { BriefSnapshot } from '../../packages/runtime-core/src/ledger/tasks.ts'
 import { asConfig, asDispatcher, sampleBrief, tempDir, endReportedTurn, settledOf, capturedOf } from '../helpers.ts'
 // 台账写入口按契约返回 `Task | undefined`；测试夹具断言调用必然成功（不改运行时行为）。
 const createTask = (db: DatabaseSync, options: TaskCreateOptions): Task => createTaskUnchecked(db, options)!

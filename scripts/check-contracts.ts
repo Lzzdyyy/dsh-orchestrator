@@ -22,10 +22,10 @@ import { apply as pluginApply, Config, inject as pluginInject, name as pluginNam
 import { apply as presetApply, inject as presetInject, name as presetName } from '../preset-tools.ts'
 import { ACTION_ERRORS, WRITE_DOMAIN_DENIED } from '../packages/kernel/src/action-errors.ts'
 import { CONFIG_FIELDS } from '../packages/kernel/src/config-fields.ts'
-import { loadConfig } from '../packages/surfaces/src/config.ts'
-import { ACCEPTED_BY, HANDOFF_CONTRACT_VERSION, HANDOFF_EVENT, HANDOFF_FIELDS } from '../packages/runtime/src/handoff.ts'
+import { loadConfig } from '../packages/surfaces-host/src/config.ts'
+import { ACCEPTED_BY, HANDOFF_CONTRACT_VERSION, HANDOFF_EVENT, HANDOFF_FIELDS } from '../packages/runtime-agents/src/handoff.ts'
 import { BUNDLED_SKILL_NAMES } from '../packages/pack/src/skill-bundled.ts'
-import { createTools } from '../packages/surfaces/src/tools.ts'
+import { createTools } from '../packages/surfaces-tools/src/tools.ts'
 import { ROOT, isMainModule } from './lib.ts'
 
 const BASELINE_PATH = join(ROOT, 'test/architecture/contract-baseline.json')
@@ -182,7 +182,7 @@ function walkTs(dir: string): string[] {
 
 function eventNames(): string[] {
   const names = new Set<string>(Object.values(HANDOFF_EVENT))
-  const roots = ['packages/kernel/src', 'packages/runtime/src', 'packages/surfaces/src', 'packages/pack/src']
+  const roots = ['packages/kernel/src','packages/pack/src','packages/runtime-core/src','packages/runtime-agents/src','packages/runtime-task/src','packages/runtime-flow/src','packages/surfaces-core/src','packages/surfaces-domain/src','packages/surfaces-host/src','packages/surfaces-tools/src']
   for (const root of roots) {
     const dir = join(ROOT, root)
     if (!existsSync(dir)) continue
