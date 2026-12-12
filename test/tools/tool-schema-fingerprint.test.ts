@@ -4,7 +4,7 @@
 // `test/scenarios/contract-snapshot.test.js` 冻结）。这里只回答「参数面结构有没有被顺手改掉」。
 //
 // 更新方式（只在**有意**改结构时）：跑
-//   node -e "import('./src/tools.ts').then(async m=>{const{createHash}=await import('node:crypto');const strip=v=>Array.isArray(v)?v.map(strip):(v&&typeof v==='object'?Object.fromEntries(Object.entries(v).filter(([k])=>k!=='description').map(([k,x])=>[k,strip(x)])):v);for(const t of m.createTools({}))console.log(t.name+' '+createHash('sha256').update(JSON.stringify(strip(t.parameters))).digest('hex'))})"
+//   node -e "import('./packages/surfaces-tools/src/tools.ts').then(async m=>{const{createHash}=await import('node:crypto');const strip=v=>Array.isArray(v)?v.map(strip):(v&&typeof v==='object'?Object.fromEntries(Object.entries(v).filter(([k])=>k!=='description').map(([k,x])=>[k,strip(x)])):v);for(const t of m.createTools({}))console.log(t.name+' '+createHash('sha256').update(JSON.stringify(strip(t.parameters))).digest('hex'))})"
 // 把对应行的指纹替换掉，并在提交信息里写清改了哪个参数/类型/必填性。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,7 +22,9 @@ const FINGERPRINTS = {
   task_report: '0f0361018a06c91292ac2d53d9ece0e36f8d8084d4e9c4d9183bcbda17cf9e35',
   plan_save: 'd89171b322393286663a3ebe2a8ed3e7db9af8248abe539375cc3461a670cec4',
   artifact_save: '4c43a16f8575fc41548cf40436b1fb1ecff6b25c303f93db64a21ce3bd49665f',
-  capability_pack: '4de3cbd7e5b04283e372e951a3f64b817706c79b5cfbb80f48176d449324404c', }
+  capability_pack: '4de3cbd7e5b04283e372e951a3f64b817706c79b5cfbb80f48176d449324404c',
+  model_routes: '8b8db4ef13a66ca2b5304aa99c5ed85be09a6f1905b06df7444ceb818a534973',
+  role_manage: '63310bba2583d835f357954ab7b6a141d07e5816db3a431e2682541a13411f7c', }
 /** 去掉所有层级的 description，只留结构。 */
 const structural = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(item => structural(item))

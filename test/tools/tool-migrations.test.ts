@@ -1,7 +1,7 @@
-// P1-B 迁移契约：工具面 15 → 10 之后，「旧名删了但不静默」这件事必须有断言锁住。
+// P1-B 迁移契约：工具面 15 → 12 之后，「旧名删了但不静默」这件事必须有断言锁住。
 //
 // 三件事各一条：
-// 1. 旧名**确实不在**工具表里（10 个，名字集合精确相等）；
+// 1. 旧名**确实不在**工具表里（12 个，名字集合精确相等）；
 // 2. 旧名调用有**可读迁移提示**（src/tool-migrations.ts → index.js guard，见 test/plugin/index.test.js 的 guard 用例）；
 // 3. 映射表在 **CHANGELOG / README 各有一处**，且新调用在文档里能照着抄。
 import test from 'node:test'
@@ -15,8 +15,8 @@ import type { RemovedToolName } from '../../packages/kernel/src/tool-migrations.
 import { asConfig, asDispatcher, tempDir } from '../helpers.ts'
 
 const EXPECTED_TOOLS = [
-  'artifact_save', 'capability_pack', 'context', 'memory_note', 'plan_save', 'read_workspace',
-  'task_create', 'task_message', 'task_query', 'task_report',
+  'artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace',
+  'role_manage', 'task_create', 'task_message', 'task_query', 'task_report',
 ]
 const EXPECTED_REMOVED: RemovedToolName[] = ['task_stop', 'task_retry', 'task_close', 'task_inbox', 'task_list', 'task_status', 'task_detail', 'history_search', 'project_context']
 
@@ -29,9 +29,9 @@ async function makeTools() {
   return createTools({ db, dispatcher: asDispatcher(dispatcher), queue, notifier, config, coordinatorStatus: () => ({ id: 's-1', live: true }) })
 }
 
-test('工具面 10（P2 合并 task_list/status/detail 为 task_query，退役 model_routes/role_manage）：名字集合精确相等，旧名一个都不在', async () => {
+test('工具面 12（P2 合并 task_list/status/detail 为 task_query + model_routes/role_manage）：名字集合精确相等，旧名一个都不在', async () => {
   const tools = await makeTools()
-  assert.equal(tools.length, 10, 'createTools 必须返回 10 个工具')
+  assert.equal(tools.length, 12, 'createTools 必须返回 12 个工具')
   assert.deepEqual(tools.map(tool => tool.name).sort(), EXPECTED_TOOLS)
   for (const removed of EXPECTED_REMOVED) {
     assert.equal(tools.some(tool => tool.name === removed), false, `${removed} 不该还注册着`)

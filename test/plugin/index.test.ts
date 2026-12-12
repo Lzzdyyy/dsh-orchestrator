@@ -473,16 +473,16 @@ test('缺 systemPrompt / tools.guard 时 warn 不崩，其余照常装配', with
   assert.ok(b.warnings.some(message => /tools\.guard/.test(message)))
 }))
 
-test('apply 注册 10 个工具（P2 合并 task_query、退役 model_routes/role_manage），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
+test('apply 注册 12 个工具（P2 合并 task_query + model_routes/role_manage），只写 $DSH_HOME/state/orchestrator', withHome(async home => {
   const { registered } = await boot({}, { coordinatorSession: 's-1' })
-  assert.equal(registered.length, 10)
+  assert.equal(registered.length, 12)
   assert.deepEqual(registered.map(tool => tool.name).sort(),
-    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'plan_save', 'read_workspace', 'task_create', 'task_message', 'task_query', 'task_report'])
+    ['artifact_save', 'capability_pack', 'context', 'memory_note', 'model_routes', 'plan_save', 'read_workspace', 'role_manage', 'task_create', 'task_message', 'task_query', 'task_report'])
   assert.deepEqual(readdirSync(home), ['state'])
   assert.deepEqual(readdirSync(join(home, 'state', 'orchestrator')).filter(file => !file.startsWith('tasks.sqlite')), ['capability-packs', 'logs', 'snapshots'])
 }))
 
-test('角色表：配置里的自定义角色同时进入 L1 与 task_create 查表（role_manage 已退役，面板同一入口）', withHome(async () => {
+test('角色表：配置里的自定义角色同时进入 L1 与 task_create 查表（role_manage 与面板同一入口）', withHome(async () => {
   const f = fakeCtx()
   f.ctx.fiber = { entry: { options: { id: 'dsh-orchestrator' } } }
   await apply(f.ctx, { coordinatorSession: 's-1', roles: JSON.stringify([{ id: 'ops', name: '运维', responsibility: '排查告警' }]) })
@@ -850,7 +850,7 @@ test('主会话保留四个原生自动化工具，团队工具仍被 guard 硬�
   }
   const create = foundOf(f.registered.find(tool => tool.name === 'task_create'), '缺少 task_create')
   assert.match(await create.execute({ title: 'new/new_once', goal: 'g', acceptance: ['a'] }, { agent: otherRoot }), /主会话/)
-  assert.equal(f.registered.length, 10, '不在 host plane 注册自动化包装')
+  assert.equal(f.registered.length, 12, '不在 host plane 注册自动化包装')
 }))
 
 test('自动化诊断在边界重查、warning 去重、恢复可见且不污染其他会话', withHome(async () => {
@@ -1654,7 +1654,7 @@ test('P2-4 快照：装了官方板就下发只读行，且读板不创建任务
   assert.equal('description' in foundOf(foundOf(body.teamBoard).rows[0]), false)
   // 只读：快照只调 isEnabled/listTasks，绝不写官方板。
   assert.deepEqual(agentTeams.calls.filter(([kind]) => kind === 'updateTask'), [])
-  assert.equal(f.registered.length, 10, '新增执行者 artifact_save')
+  assert.equal(f.registered.length, 12, '新增执行者 artifact_save')
   await f.disposers.at(-1)?.()
 }))
 

@@ -9,17 +9,33 @@
 //   1) 从协调者会话自己的事件里读宿主写下的授权集合（事件名 + payload 见下）；
 //   2) 按宿主判据的同一套语义自行判定（逐条对照见函数注释，宿主行号都是「语义参照」）；
 //   3) 预检直接调宿主公开服务 llm.resolveCallConfig（不需要包）。
+import { z } from 'zod'
 import { sessionEventsOf } from './session-events.ts'
 import { recordOf } from './util.ts'
 
 /** 宿主在 agent/created 时写入的会话事件名。语义参照：model-selection-settings.ts:73。 */
 const WORKER_POLICY_EVENT = 'subagent/model-selection-policy'
 
-/** worker pin 的三个键：形状校验（dispatch）与角色默认路由（parseRoles）都从这里取，不再各写一份白名单。 */
-const WORKER_PIN_KEYS = Object.freeze(['provider', 'model', 'reasoningEffort'])
+/** worker pin 单键的取值规则与文案（缺键 / 类型 / 空串 / 首尾空白共用一句）。 */
+const pinTextOf = (key: 'provider' | 'model' | 'reasoningEffort') => {
+  const message = `${key} 必须是非空且无首尾空白的字符串`
+  return z.string({ error: issue => issue.input === undefined ? `缺 ${key}` : message })
+    .min(1, { error: message })
+    .refine(value => value === value.trim(), { error: message })
+}
 
-/** worker pin：宿主子智能体路由的三键（reasoningEffort 省略 = 不传）。 */
-export type WorkerPin = { provider: string; model: string; reasoningEffort?: string }
+/**
+ * worker pin（zod 真源）：宿主子智能体路由的三键（reasoningEffort 省略 = 不传）。
+ * 判据与报错文案只此一份：派发期形状校验、角色库解析、`role_manage` 都读它。
+ */
+export const WorkerPinSchema = z.strictObject({
+  provider: pinTextOf('provider'),
+  model: pinTextOf('model'),
+  reasoningEffort: pinTextOf('reasoningEffort').optional(),
+}, {
+  error: issue => issue.code === 'unrecognized_keys' ? `含不认识的键 ${issue.keys.join('、')}` : '不是对象',
+})
+export type WorkerPin = z.infer<typeof WorkerPinSchema>
 /** 策略白名单里的一条路由。 */
 export type RoutePair = { provider: string; model: string }
 /** 父路由：最新请求 header 的 provider/model 优先，agent creation options 兜底（两键都可能读不到）。 */
@@ -37,36 +53,24 @@ export type LlmResolveCallConfig = { resolveCallConfig: (config: { provider: str
 /** 可选的 llm 服务（读不到时 fail closed）。 */
 export type LlmRegistryLike = { resolveCallConfig?: LlmResolveCallConfig['resolveCallConfig'] }
 
-/**
- * 判「为什么不是合法 worker pin」：合法返回 `undefined`，否则返回一句可读原因。
- * 判据与派发期形状校验同一套（dispatch.ts 的 `validateWorkerShape`）：非对象/数组、白名单外键、
- * provider/model 缺失、任一值不是「非空且无首尾空白的字符串」都不合法。
- * 拆出来只为一件事：角色库要按角色逐个报原因（`parseRoles` 的 warn），而 dispatch 只需要布尔结果。
- */
-export function workerPinProblem(value: unknown): string | undefined {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return '不是对象'
-  const record = value as Record<string, unknown>
-  const unknown = Object.keys(record).find(key => !WORKER_PIN_KEYS.includes(key))
-  if (unknown !== undefined) return `含不认识的键 ${unknown}`
-  for (const key of ['provider', 'model']) if (!Object.hasOwn(record, key)) return `缺 ${key}`
-  for (const key of WORKER_PIN_KEYS) {
-    if (!Object.hasOwn(record, key)) continue
-    const text = record[key]
-    if (typeof text !== 'string' || text === '' || text !== text.trim()) return `${key} 必须是非空且无首尾空白的字符串`
-  }
-  return undefined
+/** worker pin 读取结果（判别联合）：合法直接给 pin，非法给一句可读原因。 */
+export type WorkerPinRead = { kind: 'ok', pin: WorkerPin } | { kind: 'invalid', problem: string }
+
+/** 形状合法直接给 pin，否则给 schema 的报错文案（判据与文案都在 {@link WorkerPinSchema}）。 */
+export function readWorkerPin(value: unknown): WorkerPinRead {
+  const parsed = WorkerPinSchema.safeParse(value)
+  return parsed.success
+    ? { kind: 'ok', pin: parsed.data }
+    : { kind: 'invalid', problem: parsed.error.issues.map(issue => issue.message).join('；') }
 }
 
 /**
- * 从任意值里挑出 worker pin：判据见 {@link workerPinProblem}（合法才挑，形状非法返回 `undefined`）。
+ * 从任意值里挑出 worker pin（形状非法返回 `undefined`）。
  * **不抛错**——调用方自己决定是「拒」还是「忽略」（角色库的非法 worker 只丢默认路由）。
  */
 export function pickWorkerPin(value: unknown): WorkerPin | undefined {
-  if (workerPinProblem(value) !== undefined) return undefined
-  const record = value as Record<string, unknown>
-  const { provider, model, reasoningEffort } = record
-  if (typeof provider !== 'string' || typeof model !== 'string') return undefined
-  return typeof reasoningEffort === 'string' ? { provider, model, reasoningEffort } : { provider, model }
+  const read = readWorkerPin(value)
+  return read.kind === 'ok' ? read.pin : undefined
 }
 
 const policyCache = new WeakMap<object, PolicyRead>()
@@ -74,9 +78,9 @@ const policyCache = new WeakMap<object, PolicyRead>()
 /**
  * 策略路由项的取值规则（**不含 trim**）：`provider` / `model` 各须是非空字符串，合法才返回值对象。
  * 策略读取侧（{@link readAllowedRoutes}）与路由校验共用这一条；
- * worker pin 另用 {@link workerPinProblem}（多一条「无首尾空白」），两者不合并。
+ * worker pin 另用 {@link readWorkerPin}（多一条「无首尾空白」），两者不合并。
  */
-function routePairOf(value: unknown): RoutePair | undefined {
+export function routePairOf(value: unknown): RoutePair | undefined {
   const record = recordOf(value)
   const provider = typeof record?.provider === 'string' ? record.provider : ''
   const model = typeof record?.model === 'string' ? record.model : ''

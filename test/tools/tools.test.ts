@@ -428,7 +428,7 @@ test('内置角色默认路由：动态继承协调者当前 provider/model 与�
       '继承协调者**当前**路由；implement 的偏好序列（medium → high → low → max）命中 high')
   } finally { queue.stop() }
 })
-test('注册 10 个工具（P2 合并 task_query、退役 model_routes/role_manage），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
+test('注册 12 个工具（P2 合并 task_query + model_routes/role_manage），schema 对象根、无 minimum/maximum、有 output.schema/render', async () => {
   const { db, tools } = await setup()
   const walk = (value: unknown, path: string): void => {
     if (value === null || typeof value !== 'object') return

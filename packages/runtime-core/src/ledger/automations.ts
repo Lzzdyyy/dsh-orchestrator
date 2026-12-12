@@ -5,12 +5,13 @@ import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { column, flag, insertRow, nullableNumber, nullableText, optionStamp, patchColumns, text, updateRow } from './sql.ts'
 import { parseJsonObjectColumn } from './messages.ts'
+import { nonEmptyString } from '../../../kernel/src/util.ts'
 
 /** 自动化镜像行（真身在宿主 schedule；这里只有镜像 + 授权审计）。 */
 const automationRowShape = z.object({
   id: text, kind: text, ref_id: nullableText, title: text, prompt: text, timing_json: nullableText,
   schedule_id: nullableText, target_session: nullableText, active: flag,
-  authorized_by: column(value => typeof value === 'string' && value !== '' ? value : 'user'),
+  authorized_by: column(value => nonEmptyString(value) ?? 'user'),
   authorized_at: nullableNumber, expected_updated_at: nullableText, last_fired_at: nullableNumber,
   last_result: nullableText, deleted_at: nullableNumber,
   created_at: column(value => typeof value === 'number' ? value : 0),

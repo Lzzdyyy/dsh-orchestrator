@@ -18,6 +18,7 @@ import { noticeIdentity } from '../../../runtime-core/src/notify.ts'
 import { isPlanTask, planStateOf } from '../../../runtime-agents/src/plan-mode.ts'
 import { renderReportText } from '../../../runtime-core/src/session-body.ts'
 import { assertNever } from '../../../kernel/src/result.ts'
+import { nonEmptyString } from '../../../kernel/src/util.ts'
 import { objectSchema, str, strList, wrap } from '../../../kernel/src/tool-kit.ts'
 import type { ToolArgs, ToolDefinition, ToolExecContext } from '../../../kernel/src/tool-kit.ts'
 import { saveWorkspaceIndex } from '../../../runtime-task/src/workspace/scan.ts'
@@ -104,7 +105,7 @@ const baseDirOf = (deps: ToolDeps, task: Task): string => {
   try {
     fallback = typeof deps.defaultCwd === 'function' ? deps.defaultCwd(task) : deps.defaultCwd
   } catch { fallback = undefined }
-  return typeof fallback === 'string' && fallback !== '' ? fallback : process.cwd()
+  return nonEmptyString(fallback) ?? process.cwd()
 }
 
 /** 产物路径：相对路径按任务目录解析；非法条目丢弃；只 stat 存在性，不让 report 失败。 */

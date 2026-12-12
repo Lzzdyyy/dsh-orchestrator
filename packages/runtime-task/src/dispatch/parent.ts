@@ -6,6 +6,7 @@
 // 不做 zod 校验：它们描述的是宿主对象，不是本层收的输入。
 import { z } from 'zod'
 import type { ActivationHandle } from './activation.ts'
+import { nonEmptyString } from '../../../kernel/src/util.ts'
 
 /** 会话 header（平台给的最小形状；其它字段原样保留但不参与判定）。 */
 export interface SessionHeader { cwd?: string, [key: string]: unknown }
@@ -82,7 +83,7 @@ export function createParentResolver(options: ParentResolverOptions) {
   )
   /** 取派发/投递/停止要用的 parent agent；缺省回落当前主协调者（兼容旧调用方）。 */
   const requireAgent = (coordinatorSessionId?: string): AgentLike => {
-    const wanted = typeof coordinatorSessionId === 'string' && coordinatorSessionId !== '' ? coordinatorSessionId : undefined
+    const wanted = nonEmptyString(coordinatorSessionId)
     if (wanted !== undefined) {
       const found = agentOf(wanted)
       if (found === undefined) throw coordinatorOffline(wanted)

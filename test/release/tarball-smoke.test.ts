@@ -149,7 +149,7 @@ test('安装态入口 / 配置页 / 工具注册表都可加载', async () => {
   const tools = await load('lib/packages/surfaces-tools/src/tools.js') as { createTools?: unknown }
   assert.equal(typeof tools.createTools, 'function')
   const registry = (tools.createTools as (deps: unknown) => Array<{ name: string }>)({ db: {}, config: config.loadConfig({}) })
-  assert.equal(registry.length, 10); assert.ok(registry.map(tool => tool.name).includes('task_query'))
+  assert.equal(registry.length, 12); assert.ok(registry.map(tool => tool.name).includes('task_query'))
 })
 
 test('安装态执行 workspace-index（旧 brief 的 .ts 绝对路径在 link 安装下仍可跑）', () => {

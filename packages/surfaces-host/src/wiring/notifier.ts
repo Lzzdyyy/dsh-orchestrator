@@ -4,6 +4,7 @@ import { createNotifier } from '../../../runtime-core/src/notify.ts'
 import type { NotifyItem, NotifyRecordEntry, NotifierHandle } from '../../../runtime-core/src/notify.ts'
 import { addNotification, getTask } from '../../../runtime-core/src/ledger.ts'
 import { injectNotification } from '../../../kernel/src/inject.ts'
+import { nonEmptyString } from '../../../kernel/src/util.ts'
 
 const COORDINATOR_INVALID_HINT = '主会话已失效，请从面板「打开主会话」重建。'
 
@@ -61,7 +62,7 @@ export function wireNotifier({
       const taskId = item.taskId
       if (typeof taskId !== 'string' || taskId === '') return undefined
       const owner = getTask(db, taskId)?.coordinator_session
-      return typeof owner === 'string' && owner !== '' ? owner : undefined
+      return nonEmptyString(owner)
     },
     send: (text: string, items: NotifyItem[], target: string | undefined): unknown => {
       const ids = resolvedCoordinatorIds()

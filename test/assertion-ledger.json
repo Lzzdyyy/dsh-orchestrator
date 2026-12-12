@@ -1040,6 +1040,46 @@
       },
       "replacements": [],
       "reason": "包映射改为目录前缀后，barrel 与目录同包由前缀蕴含，原循环断言不再有独立判定力；已知包下的未知文件归属由同文件的新断言恢复。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/model-routes.test.ts",
+        "line": 182,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "docs/TOOLS.md 工具表与 createTools 逐项一致已由 pretest 的 check-docs 用同一解析函数双向校验；用例只是复述文档检查，无独立行为边际。"
+    },
+    {
+      "removed": {
+        "file": "test/roles/role-tool.test.ts",
+        "line": 117,
+        "count": 8,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "删除三处复述类型/ZOD 的断言：revision 为 string 由 RoleToolResult 类型保证；responsibility 非空与 sandbox 枚举拒绝由 RoleActionSchema / RoleModeSchema 直接表达；字段级问题映射仍由「非法 id 拒绝」用例覆盖。"
+    },
+    {
+      "removed": {
+        "file": "test/tools/model-routes.test.ts",
+        "line": 165,
+        "count": 7,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "删除合成 12 条路由的规模用例（实现没有截断逻辑，2 条路由已覆盖同一契约）与两条 advisory 文案正则；保留策略四态、错误码、父路由回退与 provider 过滤等外部契约。"
+    },
+    {
+      "removed": {
+        "file": "test/roles/role-tool.test.ts",
+        "line": 143,
+        "count": 2,
+        "kind": "rewrite-removed"
+      },
+      "replacements": [],
+      "reason": "删除 persistRoles 调用次数的内部断言（落盘内容已由 list 回读与内置覆盖用例证明）；list/delete 用例合并后不再重复同一 setup。"
     }
   ]
 }

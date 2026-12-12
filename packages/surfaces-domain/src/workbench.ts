@@ -22,7 +22,7 @@ import { statusesWith } from '../../kernel/src/status-facts.ts'
 import { statusLabel } from '../../kernel/src/state.ts'
 import { taskLabel, taskLabelWithRef } from '../../kernel/src/task/label.ts'
 import { taskRefTokenOfAny } from '../../kernel/src/task/ref.ts'
-import { text } from '../../kernel/src/util.ts'
+import { nonEmptyString, text } from '../../kernel/src/util.ts'
 import { dayKeyOf } from '../../kernel/src/workbench/date.ts'
 import { automationGate, groupArchiveGate, groupSaveGate, planSetGate } from '../../surfaces-core/src/panel-gates.ts'
 import type { AutomationGateResult } from '../../surfaces-core/src/panel-gates.ts'
@@ -813,7 +813,7 @@ export function createWorkbench({
   const mainIdOf = (): string | undefined => {
     let value: unknown
     try { value = typeof mainSessionId === 'function' ? mainSessionId() : mainSessionId } catch { value = undefined }
-    return typeof value === 'string' && value !== '' ? value : (getMainSessionId(db) ?? undefined)
+    return nonEmptyString(value) ?? (getMainSessionId(db) ?? undefined)
   }
   // 0.36.0：自动化绑**创建它的协调者**；名单为空时整页不可创建，名单外的 sessionId → 可读错误码，
   // 没传（旧客户端）→ 回落主协调者。

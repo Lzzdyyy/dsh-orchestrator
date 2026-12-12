@@ -3,11 +3,11 @@
   "entries": [
     {
       "label": "工具名",
-      "reason": "P2 工具面合并：task_list/task_status/task_detail 并入 task_query 的四个视图；model_routes 与 role_manage 退役（角色库改由侧栏「专家角色」面板维护）。"
+      "reason": "P2 工具面合并：task_list/task_status/task_detail 并入 task_query 的四个视图；model_routes 与 role_manage 保留（2026-12-12 恢复注册，与面板共用写入口）。"
     },
     {
       "label": "cordis 工具挂载",
-      "reason": "P2 工具面合并后 cordis 预设的 keep/deny 名单改列 task_query，并删除 model_routes / role_manage 的引用。"
+      "reason": "P2 工具面合并后 cordis 预设的 keep/deny 名单改列 task_query；model_routes / role_manage 恢复（keep 与 worker deny 各一行）。"
     }
   ]
 }

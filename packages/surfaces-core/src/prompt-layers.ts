@@ -53,6 +53,7 @@ import {
   WORKER_CONTEXT_HINT, WORKER_MEMORY_HINT, WORKER_POLICY_HEADING,
   WORKER_POLICY_LINES,
 } from '../../kernel/src/copy.ts'
+import { nonEmptyString } from '../../kernel/src/util.ts'
 
 export {
   DELIVERY_NOT_FINAL, WORKER_CONTEXT_HINT, WORKER_MEMORY_HINT,
@@ -174,7 +175,7 @@ ${PARALLEL_CRITERIA}。`
 export function renderWorkerPolicy({ worktreeState, role }: { worktreeState?: unknown, role?: { name?: unknown, responsibility?: unknown, id?: unknown } } = {}): string {
   // 专家角色（R6）：职责原文来自用户配置，每回合注入——续派/多轮后不会被上下文挤掉。
   const roleResponsibility = typeof role?.responsibility === 'string' ? role.responsibility.trim() : ''
-  const roleName = typeof role?.name === 'string' && role.name !== '' ? role.name : role?.id
+  const roleName = nonEmptyString(role?.name) ?? role?.id
   const lines = [
     `## ${WORKER_POLICY_HEADING}`,
     '',

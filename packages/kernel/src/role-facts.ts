@@ -3,7 +3,7 @@
 // 放 kernel 的原因：`roles.ts`（runtime）解析配置串、`role-service.ts`（surfaces）做保存校验、
 // `builtin-roles.ts`（surfaces）投影内置角色——三处都依赖同一份形状，不能让 runtime 反向 import
 // surfaces 的 `config.ts`。`ConfigShape` 仍留在 `config.ts`：它含宿主配置面，不是内核事实。
-import { pickWorkerPin, workerPinProblem } from './worker-authorizer.ts'
+import { readWorkerPin } from './worker-authorizer.ts'
 import type { WorkerPin } from './worker-authorizer.ts'
 
 /** 预设 id / 角色 id 共用的规则（小写字母/数字/连字符，不能以连字符开头）。 */
@@ -45,7 +45,7 @@ export interface ParseRolesOptions { onWarn?: (message: string) => void }
  *   - `name`：可缺省，缺省 = id；
  *   - `responsibility`：必填非空字符串（去首尾空白后）；
  *   - `worker`：可选，只认 provider/model/reasoningEffort 三键、值必须非空且无首尾空白
- *     （判据与派发期形状校验同源，见 worker-authorizer 的 workerPinProblem）；形状非法时**保留职责、
+ *     （判据与派发期形状校验同源，见 worker-authorizer 的 readWorkerPin）；形状非法时**保留职责、
  *     只丢默认路由**（等价于「没配 worker」），并按下述口径 warn，不静默。
  *   - `sandbox` / `gate`：可选的角色默认（枚举与 `task_create` 同源）；取值非法时**保留角色、
  *     只丢这一键**（等价于「不提供默认」）并 warn，不静默。
@@ -74,11 +74,11 @@ export function parseRoles(text: unknown, { onWarn }: ParseRolesOptions = {}): R
     seen.add(id)
     const name = nonEmpty(record.name, id)
     // worker 缺省 = 没钉路由（合法）；配了但形状非法 = 逐个 warn（带角色名 + 原因）后丢路由、保留职责。
-    const problem = record.worker === undefined ? undefined : workerPinProblem(record.worker)
-    if (problem !== undefined && typeof onWarn === 'function') {
-      onWarn(`dsh-orchestrator: 专家角色「${name}」的 worker 形状非法（${problem}）；已保留职责、忽略默认路由`)
+    const workerRead = record.worker === undefined ? undefined : readWorkerPin(record.worker)
+    if (workerRead?.kind === 'invalid' && typeof onWarn === 'function') {
+      onWarn(`dsh-orchestrator: 专家角色「${name}」的 worker 形状非法（${workerRead.problem}）；已保留职责、忽略默认路由`)
     }
-    const worker: WorkerPin | undefined = problem === undefined && record.worker !== undefined ? pickWorkerPin(record.worker) : undefined
+    const worker: WorkerPin | undefined = workerRead?.kind === 'ok' ? workerRead.pin : undefined
     // 角色默认两键（阶段 2）：只做枚举形状校验；非法值丢键 + warn，角色本身保留。
     const mode: { sandbox?: RoleSandbox, gate?: RoleGate } = {}
     for (const [key, values] of [['sandbox', ROLE_SANDBOX_VALUES], ['gate', ROLE_GATE_VALUES]] as const) {

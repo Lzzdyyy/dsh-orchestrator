@@ -9,7 +9,7 @@ import type { DeliverableKind } from './artifact/location.ts'
 import { ADVANCE_NOTICE_HINT, DELIVERED_HINT, DELIVERY_LINES, PENDING_DECISION_NOTICE, PROGRESS_NOTICE_HINT } from '../../kernel/src/copy.ts'
 import { worktreeHasCap } from '../../kernel/src/worktree/facts.ts'
 import { assertNever } from '../../kernel/src/result.ts'
-import { asArray, errorMessage } from '../../kernel/src/util.ts'
+import { asArray, errorMessage, nonEmptyString } from '../../kernel/src/util.ts'
 import { isThenable } from './shared.ts'
 
 export { DELIVERED_HINT }
@@ -185,8 +185,8 @@ const questionBlock = (question: string, options: readonly unknown[]): string =>
 const worktreeBlock = (worktree: NotifyWorktree): string => {
   const state = worktree.state
   if (worktreeHasCap(state, 'hasCheckout')) {
-    const branch = typeof worktree.branch === 'string' && worktree.branch !== '' ? worktree.branch : '未知'
-    const path = typeof worktree.path === 'string' && worktree.path !== '' ? worktree.path : '未知'
+    const branch = nonEmptyString(worktree.branch) ?? '未知'
+    const path = nonEmptyString(worktree.path) ?? '未知'
     return `\n  隔离：产物在分支 ${branch} 的检出目录 ${path}，合并到你当前分支由你决定`
   }
   return state === 'degraded' ? '\n  隔离：未隔离（目标不是 git 仓库，已降级）；产物落在当前工作树'
@@ -461,7 +461,7 @@ export function createNotifier({
   onEvent = () => {},
 }: CreateNotifierOptions): NotifierHandle {
   const routeOf = (item: NotifyItem): string | undefined => {
-    try { const value = targetOf(item); return typeof value === 'string' && value !== '' ? value : undefined } catch { return undefined }
+    try { const value = targetOf(item); return nonEmptyString(value) } catch { return undefined }
   }
   const recorder = createRecorder({ record, onEvent, onWarn })
   const deliver = createDelivery(send, recorder, onWarn)

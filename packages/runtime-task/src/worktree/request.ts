@@ -5,7 +5,7 @@
 // 插件只做校验与执行。本模块只放纯映射与文案，创建期（tools.ts）与派发期（worktree/service.ts）共用同一份口径。
 import { z } from 'zod'
 import { branchNameLooksValid, type RepoFacts } from './service.ts'
-import { text as trim } from '../../../kernel/src/util.ts'
+import { nonEmptyString, text as trim } from '../../../kernel/src/util.ts'
 // 状态事实源在叶子模块（无依赖），这里 re-export 保持既有 import 路径可用。
 export { WORKTREE_STATES, worktreeHasCap } from '../../../kernel/src/worktree/facts.ts'
 import { WORKTREE_STATES, worktreeHasCap, type WorktreeState } from '../../../kernel/src/worktree/facts.ts'
@@ -155,7 +155,7 @@ export function decideWorktreeIntent({
     if (existingCheckout === undefined || trim(existingCheckout.path) === '') return { action: 'reject', code: 'NO_CHECKOUT', source, error: `${NO_CHECKOUT_HINT}。` }
     return {
       action: 'reuse', source, path: trim(existingCheckout.path), branch: trim(existingCheckout.branch),
-      repoRoot: typeof existingCheckout.repoRoot === 'string' && existingCheckout.repoRoot !== '' ? existingCheckout.repoRoot : null,
+      repoRoot: nonEmptyString(existingCheckout.repoRoot) ?? null,
       reuseTaskId: existingCheckout.taskId ?? null, hint: `复用已有检出 ${trim(existingCheckout.path)}（分支 ${trim(existingCheckout.branch) || '未知'}）`,
     }
   }

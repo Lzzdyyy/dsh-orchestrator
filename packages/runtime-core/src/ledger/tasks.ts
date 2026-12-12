@@ -9,7 +9,7 @@ import { WORKTREE_STATES, nextWorktreeState } from '../../../kernel/src/worktree
 import { normalizeFailureRecord, parseFailureRecord } from '../failure-record.ts'
 // 版本 B《ID 出口网关》：引用 token 的生成/回填/墓碑（本模块只单向依赖它，它不 import 本模块）。
 import { ensureTaskRef, retireTaskRef } from '../../../kernel/src/task/ref.ts'
-import { pathOf } from '../../../kernel/src/util.ts'
+import { nonEmptyString, pathOf } from '../../../kernel/src/util.ts'
 import { TASK_COLUMN_NAMES, TASK_SELECT, TaskRowSchema } from './columns.ts'
 import {
   counter, optionNumber, optionStamp, orNull, parseColumn, patchColumns, updateRow,
@@ -427,7 +427,7 @@ export function setTaskAcceptance(db: DatabaseSync, id: string, record: unknown)
 
 /** `setTaskAccepted` 的入参：谁确认的（非空串才认）、确认时间（非法回落当前时刻）、确认类型（delivery|plan）。 */
 const acceptedShape = z.object({
-  acceptedBy: z.unknown().transform(value => typeof value === 'string' && value !== '' ? value : null).default(null),
+  acceptedBy: z.unknown().transform(value => nonEmptyString(value) ?? null).default(null),
   acceptedAt: optionStamp(), kind: z.enum(['delivery', 'plan']).nullable().catch(null).default(null),
 })
 /**

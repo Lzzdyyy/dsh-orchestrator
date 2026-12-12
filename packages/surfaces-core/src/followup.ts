@@ -2,7 +2,7 @@
 // 台账写序（借条先落 → 占位 → 投递 → 失败先标借条再出回执）与写域判定/占位锁语义保持原样。
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import { errorMessage } from '../../kernel/src/util.ts'
+import { errorMessage, nonEmptyString } from '../../kernel/src/util.ts'
 import { assertNever } from '../../kernel/src/result.ts'
 import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
@@ -374,5 +374,5 @@ export const attemptKeyOf = (kind: 'followup' | 'resume', taskId: string, seq: n
 
 /** 写域占位 owner token（面板用 requestId、工具用 callId，缺失回落随机串）。 */
 export const holdTokenOf = (prefix: 'panel' | 'tool', id: unknown): string =>
-  `${prefix}:${typeof id === 'string' && id !== '' ? id : randomUUID()}`
+  `${prefix}:${nonEmptyString(id) ?? randomUUID()}`
 

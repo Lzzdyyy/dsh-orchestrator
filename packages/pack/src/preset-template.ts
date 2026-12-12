@@ -20,6 +20,10 @@ const PACK_PRESET_ORDER = 200
 /** 包会话**不该有**的全局工具（编排与台账只属于协调者/任务子会话）。 */
 export const PACK_DENY_TOOLS = Object.freeze([
   'task_create', 'task_query', 'task_message', 'task_report', 'plan_save', 'artifact_save', 'capability_pack',
+  // 只读的「本会话可派发路由」只属于协调者：包会话没有编排职责。
+  'model_routes',
+  // 角色库管理同样是协调者的授权面：包会话不能改以后任务的默认路由。
+  'role_manage',
 ])
 
 /** 包会话声明「出生即可用」的全局只读上下文工具（不派活、只读）。 */

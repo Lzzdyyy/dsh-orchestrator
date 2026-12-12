@@ -24,6 +24,7 @@ import {
 } from './registry.ts'
 import { errorMessage, isObject, text } from '../../kernel/src/util.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
+import { attempt, valueOr } from '../../kernel/src/result.ts'
 
 /** 状态目录的磁盘布局。 */
 export interface PackPaths { root: string; packsDir: string; toolsDir: string; trashDir: string; registryPath: string }
@@ -85,7 +86,7 @@ function atomicWriteFile(file: string, content: string): void {
   try {
     renameSync(tmp, file)
   } catch (error) {
-    try { rmSync(tmp, { force: true }) } catch { /* 清理失败不掩盖原错 */ }
+    void attempt(() => rmSync(tmp, { force: true }))
     throw error
   }
 }
@@ -97,9 +98,7 @@ function atomicWriteJson(file: string, value: unknown): void {
 
 /** 同步小睡（Windows 上杀毒/索引器会短暂占用刚写完的目录，rename 会 transient EPERM）。 */
 const sleepSync = (ms: number): void => {
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  } catch { /* 不支持 SAB 时直接不睡 */ }
+  void attempt(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms))
 }
 
 /**
@@ -107,26 +106,20 @@ const sleepSync = (ms: number): void => {
  * 退避重试最多约 10 秒（20 × 50ms 递增）仍失败才交给调用方回滚。
  */
 function renameWithRetry(from: string, to: string, { attempts = 20, delayMs = 50 }: { attempts?: number; delayMs?: number } = {}): void {
-  let lastError: unknown
-  for (let attempt = 0; attempt < attempts; attempt += 1) {
-    try {
-      renameSync(from, to)
-      return
-    } catch (error) {
-      lastError = error
-      const code = errorCodeOf(error)
-      const transient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
-      if (!transient || attempt === attempts - 1) break
-      sleepSync(delayMs * (attempt + 1))
-    }
+  const step = (index: number): void => {
+    const renamed = attempt(() => renameSync(from, to))
+    if (renamed.ok) return
+    const code = errorCodeOf(renamed.error)
+    const transient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
+    if (!transient || index >= attempts - 1) throw renamed.error
+    sleepSync(delayMs * (index + 1))
+    step(index + 1)
   }
-  throw lastError
+  step(0)
 }
 
 /** 是否目录（stat 抛错按 false）。 */
-const isDirectory = (path: string): boolean => {
-  try { return statSync(path).isDirectory() } catch { return false }
-}
+const isDirectory = (path: string): boolean => valueOr(attempt(() => statSync(path).isDirectory()), false)
 
 /** 状态文件的合法名字（install / health 两个）。 */
 const STATE_FILES = ['install.json', 'health.json'] as const
@@ -156,18 +149,16 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
 
   // ── registry ────────────────────────────────────────────────
   const parseRegistry = (): RegistryRead => {
-    let raw: string
-    try {
-      raw = readFileSync(paths.registryPath, 'utf8')
-    } catch (error) {
-      if (errorCodeOf(error) === 'ENOENT') return { registry: emptyRegistry(), error: undefined }
-      return { registry: emptyRegistry(), error: `registry 读取失败：${errorMessage(error)}` }
+    const read = attempt(() => readFileSync(paths.registryPath, 'utf8'))
+    if (!read.ok) {
+      return errorCodeOf(read.error) === 'ENOENT'
+        ? { registry: emptyRegistry(), error: undefined }
+        : { registry: emptyRegistry(), error: `registry 读取失败：${errorMessage(read.error)}` }
     }
-    try {
-      return { registry: normalizeRegistry(JSON.parse(raw)), error: undefined }
-    } catch (error) {
-      return { registry: emptyRegistry(), error: `registry 不是合法 JSON（按空表处理，下一次写入会覆盖）：${errorMessage(error)}` }
-    }
+    const parsed = attempt(() => normalizeRegistry(JSON.parse(read.value)))
+    return parsed.ok
+      ? { registry: parsed.value, error: undefined }
+      : { registry: emptyRegistry(), error: `registry 不是合法 JSON（按空表处理，下一次写入会覆盖）：${errorMessage(parsed.error)}` }
   }
   const writeRegistry = (registry: unknown): PackRegistry => {
     ensureRoot()
@@ -210,34 +201,25 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
   const restoreTrash = (id: string, trashPath: string): RestoreResult => {
     const target = idDir(id)
     if (!existsSync(trashPath)) return { outcome: 'missing', error: `trash 里找不到旧版本：${trashPath}` }
-    try {
+    const restored = attempt(() => {
       if (existsSync(target)) rmSync(target, { recursive: true, force: true })
       renameWithRetry(trashPath, target)
-      log('pack.restore', { detail: { id } })
-      return { outcome: 'restored' }
-    } catch (error) {
-      return { outcome: 'missing', error: `回滚旧版本失败：${errorMessage(error)}` }
-    }
+    })
+    if (!restored.ok) return { outcome: 'missing', error: `回滚旧版本失败：${errorMessage(restored.error)}` }
+    log('pack.restore', { detail: { id } })
+    return { outcome: 'restored' }
   }
 
   // ── manifest ────────────────────────────────────────────────
   const parseManifest = (id: string): ManifestReadResult => {
-    let dir: string
-    try { dir = idDir(id) } catch (error) { return { ok: false, dir: undefined, errors: [errorMessage(error)] } }
-    let raw: string
-    try {
-      raw = readFileSync(join(dir, 'pack.json'), 'utf8')
-    } catch (error) {
-      return { ok: false, dir, errors: [`读不到 pack.json：${errorMessage(error)}`] }
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(raw)
-    } catch (error) {
-      return { ok: false, dir, errors: [`pack.json 不是合法 JSON：${errorMessage(error)}`] }
-    }
-    const result: ManifestResult = validateManifest(parsed)
-    return { ...result, dir, raw: parsed }
+    const dir = attempt(() => idDir(id))
+    if (!dir.ok) return { ok: false, dir: undefined, errors: [errorMessage(dir.error)] }
+    const raw = attempt(() => readFileSync(join(dir.value, 'pack.json'), 'utf8'))
+    if (!raw.ok) return { ok: false, dir: dir.value, errors: [`读不到 pack.json：${errorMessage(raw.error)}`] }
+    const parsed = attempt((): unknown => JSON.parse(raw.value))
+    if (!parsed.ok) return { ok: false, dir: dir.value, errors: [`pack.json 不是合法 JSON：${errorMessage(parsed.error)}`] }
+    const result: ManifestResult = validateManifest(parsed.value)
+    return { ...result, dir: dir.value, raw: parsed.value }
   }
 
   const listLocalPacks = (): LocalPackEntry[] => {
@@ -330,26 +312,21 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
     const target = idDir(id)
     ensureRoot()
     const trashPath = join(paths.trashDir, `${id}.${now()}`)
-    let deferred = false
-    try {
-      if (existsSync(target)) {
-        try {
-          renameWithRetry(target, trashPath)
-        } catch (error) {
-          const code = errorCodeOf(error)
-          const transient = code === 'EPERM' || code === 'EBUSY' || code === 'EACCES'
-          if (!transient) throw error
-          deferred = true
-          log('pack.remove.deferred', { detail: { id, reason: code } })
-        }
-      }
+    const move = existsSync(target) ? attempt(() => renameWithRetry(target, trashPath)) : undefined
+    const moveCode = move !== undefined && !move.ok ? errorCodeOf(move.error) : undefined
+    const deferred = move !== undefined && !move.ok && (moveCode === 'EPERM' || moveCode === 'EBUSY' || moveCode === 'EACCES')
+    if (move !== undefined && !move.ok && !deferred) {
+      return { outcome: 'failed', error: `删除包失败：${errorMessage(move.error)}` }
+    }
+    if (deferred) log('pack.remove.deferred', { detail: { id, reason: moveCode } })
+    const cleaned = attempt(() => {
       rmSync(toolsDir(id), { recursive: true, force: true })
       forgetPack(id)
-      log('pack.remove', { detail: { id, trash: existsSync(trashPath), deferred } })
-      return deferred ? { outcome: 'deferred' } : (existsSync(trashPath) ? { outcome: 'removed', trashPath } : { outcome: 'removed' })
-    } catch (error) {
-      return { outcome: 'failed', error: `删除包失败：${errorMessage(error)}` }
-    }
+      return existsSync(trashPath)
+    })
+    if (!cleaned.ok) return { outcome: 'failed', error: `删除包失败：${errorMessage(cleaned.error)}` }
+    log('pack.remove', { detail: { id, trash: cleaned.value, deferred } })
+    return deferred ? { outcome: 'deferred' } : (cleaned.value ? { outcome: 'removed', trashPath } : { outcome: 'removed' })
   }
 
   /**
@@ -359,33 +336,27 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
   const purgeUnregistered = (): { moved: string[]; deferred: string[] } => {
     ensureRoot()
     const known = new Set(Object.keys(parseRegistry().registry.packages))
-    const moved: string[] = []
-    const deferred: string[] = []
-    for (const name of readdirSync(paths.packsDir)) {
-      if (name.startsWith('.') || known.has(name) || !isDirectory(join(paths.packsDir, name))) continue
-      try {
-        renameWithRetry(join(paths.packsDir, name), join(paths.trashDir, `${name}.${now()}`))
-        moved.push(name)
-      } catch {
-        deferred.push(name)
-      }
-    }
+    const outcomes = readdirSync(paths.packsDir).flatMap(name => {
+      if (name.startsWith('.') || known.has(name) || !isDirectory(join(paths.packsDir, name))) return []
+      const move = attempt(() => renameWithRetry(join(paths.packsDir, name), join(paths.trashDir, `${name}.${now()}`)))
+      return [{ name, moved: move.ok }]
+    })
+    const moved = outcomes.filter(item => item.moved).map(item => item.name)
+    const deferred = outcomes.filter(item => !item.moved).map(item => item.name)
     if (moved.length > 0 || deferred.length > 0) log('pack.purge-unregistered', { detail: { moved: moved.length, deferred: deferred.length } })
     return { moved, deferred }
   }
 
   /** 清理超过 24h 的 trash（启动/面板刷新时顺手调用；失败只记日志）。 */
   const purgeTrash = ({ olderThanMs = 24 * 60 * 60 * 1000 }: { olderThanMs?: number } = {}): string[] => {
-    const removed: string[] = []
-    if (!existsSync(paths.trashDir)) return removed
+    if (!existsSync(paths.trashDir)) return []
     const cutoff = now() - olderThanMs
-    for (const name of readdirSync(paths.trashDir)) {
+    const removed = readdirSync(paths.trashDir).flatMap(name => {
       const full = join(paths.trashDir, name)
-      let mtime = 0
-      try { mtime = statSync(full).mtimeMs } catch { continue }
-      if (mtime >= cutoff) continue
-      try { rmSync(full, { recursive: true, force: true }); removed.push(name) } catch { /* 单个删不掉不影响其余 */ }
-    }
+      const stat = attempt(() => statSync(full).mtimeMs)
+      if ((stat.ok ? stat.value : 0) >= cutoff) return []
+      return attempt(() => rmSync(full, { recursive: true, force: true })).ok ? [name] : []
+    })
     if (removed.length > 0) log('pack.trash.purge', { detail: { removed: removed.length } })
     return removed
   }
@@ -401,12 +372,11 @@ export function createPackStore({ stateDir, now = Date.now, log = () => {} }: {
   const stateFile = (id: string, name: StateFileName): string => join(stateDirOf(id), name)
 
   const parseState = (id: string, name: StateFileName): StateRead => {
-    try {
-      return { value: JSON.parse(readFileSync(stateFile(id, name), 'utf8')) }
-    } catch (error) {
-      if (errorCodeOf(error) === 'ENOENT') return { value: undefined }
-      return { value: undefined, error: `读取 ${name} 失败：${errorMessage(error)}` }
-    }
+    const read = attempt((): unknown => JSON.parse(readFileSync(stateFile(id, name), 'utf8')))
+    if (read.ok) return { value: read.value }
+    return errorCodeOf(read.error) === 'ENOENT'
+      ? { value: undefined }
+      : { value: undefined, error: `读取 ${name} 失败：${errorMessage(read.error)}` }
   }
 
   const writeState = (id: string, name: StateFileName, value: unknown): unknown => {

@@ -13,6 +13,7 @@
 
 import { execFileSync, spawn } from 'node:child_process'
 import type { PackEnvDecl, PackManifest } from './manifest.ts'
+import { nonEmptyString } from '../../kernel/src/util.ts'
 
 /** 环境变量名语法（与 manifest 校验同源；这里再守一次，防绕过 tool 直接调路由）。 */
 const ENV_REF = /^[A-Z_][A-Z0-9_]*$/
@@ -84,7 +85,7 @@ export function resolveEnvValue(ref: unknown, { env = process.env, declaredRefs,
   if (typeof current === 'string' && current !== '') return current
   const read = typeof readPersisted === 'function' ? readPersisted : (candidate: string) => persistedEnvValue(candidate, { platform })
   const stored = read(ref)
-  return typeof stored === 'string' && stored !== '' ? stored : undefined
+  return nonEmptyString(stored)
 }
 
 /** 把 manifest 声明过、但进程环境里缺失的变量从平台用户环境补进 `env`（只填空位、只在内存）。 */

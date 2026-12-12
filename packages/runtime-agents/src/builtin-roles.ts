@@ -12,20 +12,14 @@
 import { z } from 'zod'
 import { ROLE_GATE_VALUES, ROLE_ID_PATTERN, ROLE_SANDBOX_VALUES } from '../../kernel/src/role-facts.ts'
 import { recordOf } from '../../kernel/src/util.ts'
+import { WorkerPinSchema } from '../../kernel/src/worker-authorizer.ts'
+import type { WorkerPin } from '../../kernel/src/worker-authorizer.ts'
 
-const WORKER_VALUE_ERROR = '必须是非空且无首尾空白的字符串'
+// worker pin 的判据与文案在 kernel（派发期与角色侧共用一份 schema），这里只转出给本包消费者。
+export { WorkerPinSchema }
+export type { WorkerPin }
+
 const ID_ERROR = 'id 必须匹配 ^[a-z0-9][a-z0-9-]*$（小写字母/数字/连字符，不能以连字符开头）'
-
-/** worker pin（zod 真源）：三键，值必须非空且无首尾空白（判据与 kernel `workerPinProblem` 同）。 */
-export const WorkerPinSchema = z.strictObject({
-  provider: z.string({ error: WORKER_VALUE_ERROR }).min(1, { error: WORKER_VALUE_ERROR })
-    .refine(value => value === value.trim(), { error: WORKER_VALUE_ERROR }),
-  model: z.string({ error: WORKER_VALUE_ERROR }).min(1, { error: WORKER_VALUE_ERROR })
-    .refine(value => value === value.trim(), { error: WORKER_VALUE_ERROR }),
-  reasoningEffort: z.string({ error: WORKER_VALUE_ERROR }).min(1, { error: WORKER_VALUE_ERROR })
-    .refine(value => value === value.trim(), { error: WORKER_VALUE_ERROR }).optional(),
-})
-export type WorkerPin = z.infer<typeof WorkerPinSchema>
 
 /** `name` 缺省/空白时回落 `id`（与 `parseRoles` 的读入口径一致）：在 schema 之前补齐，输出键序恒为六键顺序。 */
 const fillName = (value: unknown): unknown => {

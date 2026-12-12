@@ -21,7 +21,7 @@ import { createWorkerGuard, workerError } from './dispatch/worker.ts'
 import { createWriteGrant } from './dispatch/write-grant.ts'
 import { assertNever } from '../../kernel/src/result.ts'
 import { WRITE_DOMAIN_DENIED } from '../../kernel/src/action-errors.ts'
-import { errorMessage, errorText, recordOf } from '../../kernel/src/util.ts'
+import { errorMessage, errorText, nonEmptyString, recordOf } from '../../kernel/src/util.ts'
 import { errorCodeOf } from '../../kernel/src/cause.ts'
 import { loose } from '../../runtime-core/src/write/boundary.ts'
 import type { ActivationHandle } from './dispatch/activation.ts'
@@ -167,7 +167,7 @@ const isAgentPresetError = (error: unknown): boolean => {
 export const normalizeMessageId = (raw: unknown): string | undefined => {
   if (typeof raw === 'string') return raw === '' ? undefined : raw
   const value = recordOf(raw)?.messageId ?? recordOf(raw)?.id
-  return typeof value === 'string' && value !== '' ? value : undefined
+  return nonEmptyString(value)
 }
 
 /** 两个目录是否同一个：Windows 大小写不敏感；解析失败就按原串比较。 */

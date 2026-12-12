@@ -6,6 +6,10 @@
 /** 字符串去首尾空白；非字符串一律空串。 */
 export const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
+/** 非空字符串（原样返回，不 trim）；其它 → undefined。 */
+export const nonEmptyString = (value: unknown): string | undefined =>
+  (typeof value === 'string' && value !== '' ? value : undefined)
+
 /** 纯对象判定（排除 null 与数组）。 */
 export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -15,6 +19,17 @@ export const pad = (value: unknown): string => String(value).padStart(2, '0')
 
 /** 数组兜底：非数组一律空数组（替掉各处 `Array.isArray(x) ? x : []`）。 */
 export const asArray = <T = unknown>(value: unknown): T[] => (Array.isArray(value) ? value : [])
+
+/** 去 undefined/null（只丢缺失值，保留 0 与空串）。 */
+export const compact = <T>(values: readonly (T | undefined | null)[]): T[] =>
+  values.filter((value): value is T => value !== undefined && value !== null)
+
+/** 顺序遍历（副作用串行）：保持输入顺序，避免并发打爆端口；用 `compact` 过滤空项。 */
+export const traverseSeries = async <T, U>(items: readonly T[], run: (item: T, index: number) => Promise<U>): Promise<U[]> => {
+  const out: U[] = []
+  for (const [index, item] of items.entries()) out.push(await run(item, index))
+  return out
+}
 
 // 错误渲染器以 cause.ts 为唯一实现；这里保留原 import 路径的兼容出口。
 export { errorMessage, errorText, messageFieldOf, messageOf } from './cause.ts'

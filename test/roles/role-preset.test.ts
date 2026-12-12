@@ -53,7 +53,7 @@ test('工具面与技能子集按 worker 预设：preset-tools 遮挡式 deny/ke
   const definition = buildRolePresetDefinition(role)
   const presetTools = rowOf(definition, 'preset-tools')
   assert.equal(presetTools.name, '@wjj865-code/dsh-orchestrator/preset-tools')
-  assert.deepEqual(configOf(presetTools).deny, ['capability_pack'])
+  assert.deepEqual(configOf(presetTools).deny, ['capability_pack', 'model_routes', 'role_manage'])
   assert.deepEqual(configOf(presetTools).keep, ['context', 'task_query', 'task_report', 'memory_note'])
   assert.deepEqual(configOf(rowOf(definition, 'skill-bundled')).skills, ['karpathy-guidelines', 'plan-protocol', 'refactor'])
 })

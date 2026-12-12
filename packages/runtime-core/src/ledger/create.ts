@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { STATUSES } from '../../../kernel/src/status-facts.ts'
 // 版本 B《ID 出口网关》：引用 token 的生成（本模块只单向依赖它，它不 import 本模块）。
 import { ensureTaskRef } from '../../../kernel/src/task/ref.ts'
-import { isObject } from '../../../kernel/src/util.ts'
+import { isObject, nonEmptyString } from '../../../kernel/src/util.ts'
 import { ensureArtifactDirectory } from '../artifact/store.ts'
 import { getTask, type BriefSnapshot, type Task, type WorktreeSnapshot } from './tasks.ts'
 import { insertRow, optionNumber } from './sql.ts'
@@ -25,7 +25,7 @@ const createShape = z.object({
   coordinatorSession: z.unknown().transform(value => value === null || value === undefined ? '' : String(value)).default(''),
   targetDir: z.string().nullable().optional(), artifactRoot: z.string().optional(),
   readOnly: z.boolean().catch(false).default(false), planFirst: z.boolean().catch(false).default(false),
-  planState: z.unknown().transform(value => typeof value === 'string' && value !== '' ? value : undefined).optional(),
+  planState: z.unknown().transform(value => nonEmptyString(value)).optional(),
   /** P2-2：续跑轮次预算（1–50，默认 0 = 不续跑）；派发时作为平台 goal 的 maxGoalRounds。 */
   goalRounds: optionNumber(0),
   /** per-task 访问级别：null（默认）= 沿用会话策略；'full' = 子会话 danger-full-access。 */

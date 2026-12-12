@@ -34,7 +34,7 @@ import { captureLastMessage, messageText, summarizeText, type CapturedLastMessag
 import { statusLabel } from '../../kernel/src/state.ts'
 import type { TaskStatus } from '../../kernel/src/status-facts.ts'
 import type { AutoResumeOutcome } from './auto-resume.ts'
-import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
+import { errorMessage, nonEmptyString, safeLogOf } from '../../kernel/src/util.ts'
 import { reduce, stateOf, type LifecycleDecision } from '../../runtime-core/src/task/lifecycle.ts'
 import { guard, noticeOf, quiet } from '../../runtime-task/src/task/effects.ts'
 
@@ -262,7 +262,7 @@ export function createSettlementReporter({
     }
     const pendingSummary = pending?.summary
     const summary = pendingSummary === undefined || pendingSummary === null ? summarizeText(fullText) : String(pendingSummary)
-    const extra = typeof error === 'string' && error !== '' ? error : ''
+    const extra = nonEmptyString(error) ?? ''
     const detail = decision.reason ?? ''
     const errorText = [detail, summary, extra].filter(part => part !== '').join('：').slice(0, 500) || null
     // 两个成功出口（updated / auto-resumed|waiting-user）共用同一组台账与回报投影。

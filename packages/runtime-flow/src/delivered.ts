@@ -26,7 +26,7 @@ import { acceptedByOf, emitHandoffConfirmed, type AcceptedBy } from '../../runti
 // P2-4（D6）：确认成功 → 可选反写官方 Team 板（只有任务显式关联了 `team_task_id` 才动）。
 // 上报器是进程级 sink（index.js 接一次），没接 / 没关联 / 官方不可用时都是静默 no-op。
 import { emitTeamBoardConfirm } from '../../kernel/src/team-board.ts'
-import { errorMessage, safeLogOf } from '../../kernel/src/util.ts'
+import { errorMessage, nonEmptyString, safeLogOf } from '../../kernel/src/util.ts'
 import { reduce, stateOf } from '../../runtime-core/src/task/lifecycle.ts'
 import { guard, quiet } from '../../runtime-task/src/task/effects.ts'
 
@@ -84,7 +84,7 @@ const REASON_LABEL: Readonly<Record<CloseReason, string>> = Object.freeze({
 export const closeReasonLabel = (reason: unknown): string => {
   const parsed = CloseReasonSchema.safeParse(reason)
   if (parsed.success) return REASON_LABEL[parsed.data]
-  return typeof reason === 'string' && reason !== '' ? reason : '未知'
+  return nonEmptyString(reason) ?? '未知'
 }
 
 export interface FindExpiredDeliveredOptions { db: DatabaseSync; now?: number; timeoutMinutes?: unknown }

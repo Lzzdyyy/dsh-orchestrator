@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 import { packageRootUrl } from '../../kernel/src/package-root.ts'
-import { messageOf } from '../../kernel/src/util.ts'
+import { messageOf, nonEmptyString } from '../../kernel/src/util.ts'
 import { parseSkillMarkdown } from '../../kernel/src/skill-markdown.ts'
 import type { ParsedSkillMarkdown } from '../../kernel/src/skill-markdown.ts'
 
@@ -96,7 +96,7 @@ export function apply(ctx: SkillBundledContext, config: SkillBundledConfig = {})
     let skill: BundledSkill
     try {
       const override = overrides[skillName]
-      skill = readBundledSkill(skillName, typeof override === 'string' && override !== '' ? override : undefined)
+      skill = readBundledSkill(skillName, nonEmptyString(override))
     } catch (error) {
       failed.push(skillName)
       warn(`${skillName} 技能加载失败（预设照常可用，只是没有该技能）：${messageOf(error)}`)

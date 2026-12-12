@@ -38,7 +38,8 @@ import {
 import { MAX_COORDINATORS } from '../../kernel/src/coordinator-set.ts'
 import { onboardingKey } from '../../surfaces-core/src/onboarding.ts'
 import { isInside } from '../../runtime-core/src/artifact/location.ts'
-import { errorMessage, isObject } from '../../kernel/src/util.ts'
+import { asArray, errorMessage, isObject, nonEmptyString } from '../../kernel/src/util.ts'
+import { attempt, attemptAsync, filterOption, flatMapOption, valueOr } from '../../kernel/src/result.ts'
 
 export const PRESET_ID = 'dsh-orchestrator-coordinator'
 // C（主会话权限徽标一致性）：协调者会话的权限预设钉成宿主的出厂只读预设
@@ -201,13 +202,11 @@ export interface MainSession {
 const sameDir = (left: unknown, right: unknown): boolean => {
   if (typeof left !== 'string' || typeof right !== 'string') return false
   if (left.trim() === '' || right.trim() === '') return false
-  try {
+  return valueOr(attempt(() => {
     const a = resolvePath(left).replace(/[\\/]+$/, '')
     const b = resolvePath(right).replace(/[\\/]+$/, '')
     return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
-  } catch {
-    return left === right
-  }
+  }), left === right)
 }
 
 export function createMainSession({
@@ -226,6 +225,11 @@ export function createMainSession({
   let freshMain: { sessionId: string; at: number } | undefined
   // 同一时刻只允许一次「换协调者」（adopt 与代建共用同一把锁）：进行中再点直接 busy。
   let mutating = false
+  // 互斥的 Monad 包装：进入即上锁，离开（含抛错）必定解锁；调用点不再手写 try/finally。
+  const exclusive = async <T>(run: () => Promise<T>): Promise<T> => {
+    mutating = true
+    try { return await run() } finally { mutating = false }
+  }
   const liveAgent = (id: unknown): MainSessionAgent | undefined => resolve(agents)?.get?.(id)
   // 名单：配置 `coordinatorSession`（运维兜底）覆盖成单元素；否则读台账名单（首位 = 主协调者）。
   // 统一走 getCoordinatorIds，保证这里永远是数组（配置通道是字符串，直接拿会漏掉 .filter/.length 语义）。
@@ -250,12 +254,8 @@ export function createMainSession({
   // 读 live agent 实际跑的预设：优先 agentPresets.presetForSession，退到 session.header.agentPreset。
   // 读不到一律视为「不是协调者预设」——旧版建的主会话没有预设，必须重建而不是一直复用。
   const sessionPreset = (agent: MainSessionAgent | undefined): string | undefined => {
-    try {
-      const value = typeof presetFor === 'function' ? presetFor(agent) : undefined
-      if (typeof value === 'string' && value !== '') return value
-    } catch { /* 读不到就当未知 */ }
-    const header = agent?.session?.header
-    return typeof header?.agentPreset === 'string' && header.agentPreset !== '' ? header.agentPreset : undefined
+    const value = valueOr(attempt(() => (typeof presetFor === 'function' ? presetFor(agent) : undefined)), undefined)
+    return nonEmptyString(value) ?? nonEmptyString(agent?.session?.header?.agentPreset)
   }
 
   // UI 打开空白会话时可能把预设 rebind 成 default（standard）；平台允许空白会话重绑，
@@ -265,19 +265,18 @@ export function createMainSession({
     const current = sessionPreset(agent)
     if (current === PRESET_ID) return true
     if (typeof selectPreset !== 'function') return false
-    try {
-      await selectPreset(agent, PRESET_ID)
+    const selected = await attemptAsync(() => selectPreset(agent, PRESET_ID))
+    if (selected.ok) {
       log('main.session.preset-restored', { sessionId: agent.id, from: current ?? null })
       return true
-    } catch (error) {
-      const reason = errorMessage(error)
-      if (/locked|already started/i.test(reason)) {
-        log('main.session.preset-locked', { sessionId: agent.id, from: current ?? null })
-        return false
-      }
-      log('main.session.preset-restore-failed', { sessionId: agent.id, from: current ?? null, error: reason })
+    }
+    const reason = errorMessage(selected.error)
+    if (/locked|already started/i.test(reason)) {
+      log('main.session.preset-locked', { sessionId: agent.id, from: current ?? null })
       return false
     }
+    log('main.session.preset-restore-failed', { sessionId: agent.id, from: current ?? null, error: reason })
+    return false
   }
 
   /**
@@ -294,17 +293,14 @@ export function createMainSession({
     if (sameDir(cwd, workspacePath)) return true
     const services = resolve(workspaces)
     if (services === undefined) return false
-    try {
-      const found = await services.resolveByPath?.(cwd)
-      if (found !== undefined && found !== null) return true
-    } catch { /* 目录不存在/未登记：交给下面的包含性判定 */ }
-    let list: unknown
-    try { list = services.list?.() } catch { list = undefined }
-    return Array.isArray(list)
-      && list.some(item => {
-        const path = isObject(item) ? item.path : undefined
-        return typeof path === 'string' && path !== '' && isInside(path, cwd)
-      })
+    // 目录不存在/未登记时 resolveByPath 会 reject：失败不影响下面的包含性判定。
+    const found = valueOr(await attemptAsync(() => services.resolveByPath?.(cwd)), undefined)
+    if (found !== undefined && found !== null) return true
+    const list = valueOr(attempt(() => services.list?.()), undefined)
+    return asArray(list).some(item => {
+      const path = isObject(item) ? item.path : undefined
+      return typeof path === 'string' && path !== '' && isInside(path, cwd)
+    })
   }
 
   /**
@@ -319,8 +315,7 @@ export function createMainSession({
     const target = typeof cwd === 'string' && cwd.trim() !== '' ? cwd : workspacePath
     // 工作区 API 是位置参数：create(path, title?)；目录必须先存在。
     // 注意 resolveByPath 是 async（内部 realpath，目录不存在会 reject ENOENT），必须 await 才能接住。
-    let found
-    try { found = await services.resolveByPath?.(target) } catch { found = undefined }
+    const found = valueOr(await attemptAsync(() => services.resolveByPath?.(target)), undefined)
     if (found !== undefined && found !== null) return found.id
     await mkdir(target, { recursive: true })
     // 工作区名：指挥舱沿用构造参数；别的目录用目录名（不硬写「指挥舱」）。
@@ -334,19 +329,15 @@ export function createMainSession({
   /** 会话记录（用于 adopt 校验 cwd/预设）：优先 live agent，退 `sessions.get`。 */
   const sessionOf = (sessionId: unknown, agent?: MainSessionAgent): MainSessionSession | undefined => {
     if (agent?.session !== undefined) return agent.session
-    try {
-      return resolve(sessions)?.get?.(sessionId)
-    } catch {
-      return undefined
-    }
+    return valueOr(attempt(() => resolve(sessions)?.get?.(sessionId)), undefined)
   }
 
   /** 会话所在的 cwd（重建/代建都跟着它走）；读不到返回 undefined（由 ensureWorkspace 回落指挥舱）。 */
-  const sessionCwdOf = (sessionId: unknown): string | undefined => {
-    if (typeof sessionId !== 'string' || sessionId === '') return undefined
-    const cwd = sessionOf(sessionId, liveAgent(sessionId))?.header?.cwd
-    return typeof cwd === 'string' && cwd.trim() !== '' ? cwd : undefined
-  }
+  const sessionCwdOf = (sessionId: unknown): string | undefined =>
+    flatMapOption(nonEmptyString(sessionId), id => filterOption(
+      nonEmptyString(sessionOf(id, liveAgent(id))?.header?.cwd),
+      cwd => cwd.trim() !== '',
+    ))
 
   /**
    * 台账首位那个会话**还在不在宿主持久层里**（openOnce 决定「打开」还是「重建」的唯一依据）。
@@ -360,13 +351,12 @@ export function createMainSession({
   const sessionStored = async (sessionId: string): Promise<MainSessionStoredState> => {
     const store = resolve(persistence)
     if (typeof store?.stat !== 'function') return 'unknown'
-    try {
-      const snapshot = await store.stat(sessionId)
-      return snapshot === undefined ? 'missing' : 'existing'
-    } catch (error) {
-      log('main.session.stat-failed', { sessionId, error: errorMessage(error) })
+    const stored = await attemptAsync(() => store.stat?.(sessionId))
+    if (!stored.ok) {
+      log('main.session.stat-failed', { sessionId, error: errorMessage(stored.error) })
       return 'unknown'
     }
+    return stored.value === undefined ? 'missing' : 'existing'
   }
 
   /**
@@ -387,14 +377,12 @@ export function createMainSession({
     if (typeof presets?.set !== 'function') return 'unavailable'
     const session = sessionHint ?? liveAgent(sessionId)?.session ?? sessionOf(sessionId)
     if (session === undefined) return 'unavailable'
-    let current: unknown
-    try { current = presets.current?.(session) } catch { current = undefined }
+    const current = valueOr(attempt(() => presets.current?.(session)), undefined)
     if (current === MAIN_PERMISSION_PRESET) return 'unchanged'
-    try {
-      presets.set(session, MAIN_PERMISSION_PRESET)
-    } catch (error) {
+    const pinned = attempt(() => presets.set?.(session, MAIN_PERMISSION_PRESET))
+    if (!pinned.ok) {
       log('main.session.permission-pin-failed', {
-        sessionId, from: current ?? null, preset: MAIN_PERMISSION_PRESET, error: errorMessage(error),
+        sessionId, from: current ?? null, preset: MAIN_PERMISSION_PRESET, error: errorMessage(pinned.error),
       })
       return 'failed'
     }
@@ -424,47 +412,40 @@ export function createMainSession({
     // 已经是协调者（名单成员，含主协调者）：什么都不用做（不重排、不写台账、不钉权限）。
     if (currentIds().includes(sessionId)) return { ok: true, change: 'unchanged', sessionId, previous, ids: currentIds() }
     if (mutating) return { ok: false, code: 'ADOPT_BUSY' }
-    mutating = true
-    try {
+    return exclusive(async (): Promise<MainSessionCoordinatorResult> => {
       const agent = liveAgent(sessionId)
       const session = sessionOf(sessionId, agent)
       if (session === undefined) return { ok: false, code: 'ADOPT_NO_SESSION' }
-      const cwd = session?.header?.cwd
-      const inWorkspace = await acceptableWorkspace(cwd)
-      if (!inWorkspace) {
+      const cwd = session.header?.cwd
+      if (!(await acceptableWorkspace(cwd))) {
         return { ok: false, code: 'ADOPT_NOT_COCKPIT', params: { cwd: cwd ?? '未知' } }
       }
       if (agent === undefined) return { ok: false, code: 'ADOPT_NOT_LIVE' }
-      let preset = sessionPreset(agent) ?? (typeof session?.header?.agentPreset === 'string' ? session.header.agentPreset : undefined)
+      const preset = sessionPreset(agent) ?? nonEmptyString(session.header?.agentPreset)
       if (preset !== PRESET_ID) {
-        if (typeof selectPreset !== 'function') return { ok: false, code: 'ADOPT_PRESET_LOCKED', params: { preset: preset ?? '未知' } }
-        try {
-          await selectPreset(agent, PRESET_ID)
-          preset = PRESET_ID
-        } catch (error) {
-          return {
-            ok: false,
-            code: 'ADOPT_PRESET_LOCKED',
-            params: { preset: preset ?? '未知', reason: `${errorMessage(error)}` },
-          }
+        const select = selectPreset
+        if (typeof select !== 'function') return { ok: false, code: 'ADOPT_PRESET_LOCKED', params: { preset: preset ?? '未知' } }
+        const selected = await attemptAsync(() => select(agent, PRESET_ID))
+        if (!selected.ok) {
+          return { ok: false, code: 'ADOPT_PRESET_LOCKED', params: { preset: preset ?? '未知', reason: `${errorMessage(selected.error)}` } }
         }
       }
-      let outcome
-      try {
-        outcome = writeCoordinator(sessionId, 'last')
+      const written = attempt(() => {
+        const outcome = writeCoordinator(sessionId, 'last')
         // 主协调者没变 → 不碰台账 preset 标记（它是「首位会话是协调者预设」的判据）；
         // 只有名单原本为空、这次进来的会话成为首位时才补写。
         if (outcome.ids[0] === sessionId) setMainSessionPreset(db, PRESET_ID)
-      } catch (error) {
-        return { ok: false, code: 'ADOPT_FAILED', params: { reason: `${errorMessage(error)}` } }
-      }
+        return outcome
+      })
+      if (!written.ok) return { ok: false, code: 'ADOPT_FAILED', params: { reason: `${errorMessage(written.error)}` } }
+      const outcome = written.value
       // C：adopt 进来的会话也钉只读（用户选的会话可能带着 workspace-write/full 的旧权限）。
       const permission = pinPermission(sessionId, agent.session)
       log('main.session.adopted', {
         previous,
         sessionId,
         source,
-        preset,
+        preset: PRESET_ID,
         permission,
         ids: outcome.ids,
         added: outcome.added,
@@ -482,9 +463,7 @@ export function createMainSession({
         promoted: outcome.promoted,
         evicted: outcome.evicted ?? null,
       }
-    } finally {
-      mutating = false
-    }
+    })
   }
 
   /**
@@ -498,16 +477,12 @@ export function createMainSession({
   const dropSession = async ({ sessionId, source = 'panel' }: { sessionId?: unknown; source?: string } = {}): Promise<MainSessionCoordinatorResult> => {
     if (typeof sessionId !== 'string' || sessionId === '') return { ok: false, code: 'DROP_NO_SESSION' }
     if (mutating) return { ok: false, code: 'ADOPT_BUSY' }
-    mutating = true
-    try {
-      let outcome
-      try {
-        outcome = removeCoordinatorId(db, sessionId)
-      } catch (error) {
-        return { ok: false, code: 'DROP_FAILED', params: { reason: `${errorMessage(error)}` } }
-      }
+    return exclusive(async (): Promise<MainSessionCoordinatorResult> => {
+      const removed = attempt(() => removeCoordinatorId(db, sessionId))
+      if (!removed.ok) return { ok: false, code: 'DROP_FAILED', params: { reason: `${errorMessage(removed.error)}` } }
+      const outcome = removed.value
       if (outcome.dropped !== true) return { ok: false, code: 'DROP_NOT_FOUND' }
-      if (freshMain !== undefined && freshMain.sessionId === sessionId) freshMain = undefined
+      if (freshMain?.sessionId === sessionId) freshMain = undefined
       log('main.session.dropped', {
         sessionId,
         source,
@@ -522,9 +497,7 @@ export function createMainSession({
         primary: outcome.ids[0] ?? null,
         primaryChanged: outcome.primaryChanged,
       }
-    } finally {
-      mutating = false
-    }
+    })
   }
 
   /**
@@ -544,52 +517,47 @@ export function createMainSession({
    */
   const createCoordinatorSession = async ({ source = 'pressure-reminder' }: { source?: string } = {}): Promise<MainSessionCoordinatorResult> => {
     if (mutating) return { ok: false, code: 'ADOPT_BUSY' }
-    mutating = true
     const previous = currentId() ?? null
-    try {
+    return exclusive(async (): Promise<MainSessionCoordinatorResult> => {
       const engine = resolve(sessionController)
       if (engine?.create === undefined) return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: '缺少 sessionController 服务（平台尚未就绪）' } }
-      let workspaceId: string | undefined
-      try {
-        // 跟随当前主协调者所在的工作区（压力换新不该把人从用户仓库弹回指挥舱）；取不到 cwd 才回落指挥舱。
-        workspaceId = await ensureWorkspace(sessionCwdOf(previous))
-      } catch (error) {
-        return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: `主会话工作区不可用：${errorMessage(error)}` } }
+      // 跟随当前主协调者所在的工作区（压力换新不该把人从用户仓库弹回指挥舱）；取不到 cwd 才回落指挥舱。
+      const workspace = await attemptAsync(() => ensureWorkspace(sessionCwdOf(previous)))
+      if (!workspace.ok) {
+        return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: `主会话工作区不可用：${errorMessage(workspace.error)}` } }
       }
-      let created: MainSessionCreated | undefined
-      try {
-        created = await engine.create({ workspaceId, agentPreset: PRESET_ID })
-      } catch (error) {
-        log('main.adopt.create-failed', { previous, error: `${errorMessage(error)}`, source })
-        return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: `${errorMessage(error)}` } }
+      const created = await attemptAsync(() => engine.create?.({ workspaceId: workspace.value, agentPreset: PRESET_ID }))
+      if (!created.ok) {
+        log('main.adopt.create-failed', { previous, error: `${errorMessage(created.error)}`, source })
+        return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: `${errorMessage(created.error)}` } }
       }
-      const sessionId = created?.sessionId
+      const sessionId = created.value?.sessionId
       if (typeof sessionId !== 'string' || sessionId === '') {
         log('main.adopt.create-failed', { previous, reason: 'no-session-id', source })
         return { ok: false, code: 'ADOPT_CREATE_FAILED', params: { reason: '创建协作者会话没有返回 sessionId' } }
       }
-      let outcome
-      try {
+      const written = attempt(() => {
         // 压力换新必须成功：名单满 4 个时让最早加入的成员退出（会话保留，不改名不归档），
         // 而不是把用户卡在满员错误。旧主协调者仍留在名单里。
-        outcome = writeCoordinator(sessionId, 'first')
-        setMainSessionPreset(db, createdPreset(created))
-      } catch (error) {
+        const outcome = writeCoordinator(sessionId, 'first')
+        setMainSessionPreset(db, createdPreset(created.value))
+        return outcome
+      })
+      if (!written.ok) {
         // 名单没写成功：新会话留着（可见、可点开），不归档；旧协调者原样可用。
         log('main.adopt.pointer-failed', {
-          previous, newId: sessionId, error: `${errorMessage(error)}`, source,
+          previous, newId: sessionId, error: `${errorMessage(written.error)}`, source,
         })
-        return { ok: false, code: 'ADOPT_FAILED', params: { reason: `${errorMessage(error)}`, sessionId } }
+        return { ok: false, code: 'ADOPT_FAILED', params: { reason: `${errorMessage(written.error)}`, sessionId } }
       }
+      const outcome = written.value
       // 以下都只降级：名单已加，新会话可用。
       // C：新建的协调者会话同样钉只读（顺序放在写名单之后：写名单失败时它还不是协调者）。
       const permission = pinPermission(sessionId)
-      try { setSetting(db, onboardingKey(sessionId), 'sent') } catch (error) {
-        log('main.adopt.onboarding.failed', { newId: sessionId, error: `${errorMessage(error)}` })
-      }
-      try { await resolve(sessionController)?.rename?.({ sessionId, title: '主会话' }) } catch (error) {
-        log('main.adopt.rename.failed', { newId: sessionId, error: `${errorMessage(error)}` })
-      }
+      const onboarded = attempt(() => setSetting(db, onboardingKey(sessionId), 'sent'))
+      if (!onboarded.ok) log('main.adopt.onboarding.failed', { newId: sessionId, error: `${errorMessage(onboarded.error)}` })
+      const renamed = await attemptAsync(() => resolve(sessionController)?.rename?.({ sessionId, title: '主会话' }))
+      if (!renamed.ok) log('main.adopt.rename.failed', { newId: sessionId, error: `${errorMessage(renamed.error)}` })
       freshMain = { sessionId, at: now() }
       log('main.adopt.created', {
         previous, newId: sessionId, source, permission, ids: outcome.ids, evicted: outcome.evicted ?? null,
@@ -598,9 +566,7 @@ export function createMainSession({
         ok: true, change: 'created', sessionId, previous, ids: outcome.ids, primary: outcome.ids[0] ?? null,
         created: true, evicted: outcome.evicted ?? null,
       }
-    } finally {
-      mutating = false
-    }
+    })
   }
 
   /**
@@ -613,9 +579,8 @@ export function createMainSession({
    */
   const notifyOpened = (result: MainSessionOpenResult, agent: MainSessionAgent | undefined): void => {
     if (typeof onOpened !== 'function') return
-    try {
-      void Promise.resolve(onOpened({ result, agent })).catch(() => { /* 观测失败不影响打开 */ })
-    } catch { /* 同步抛错同样吞掉 */ }
+    const fired = attempt(() => onOpened({ result, agent }))
+    if (fired.ok) void Promise.resolve(fired.value).catch(() => { /* 观测失败不影响打开 */ })
   }
 
   /** 成功回执的统一出口：先走旁路通知（绝不 await），再把同一个对象交回调用方。 */
@@ -719,18 +684,12 @@ export function createMainSession({
     }
     const engines = resolve(sessionController)
     if (engines?.create === undefined) return { ok: false, error: '创建主会话失败：缺少 sessionController 服务（平台尚未就绪）' }
-    let workspaceId: string | undefined
     // 重建跟着原主协调者的工作区走（会话可能不在指挥舱）；取不到旧会话 cwd 才回落指挥舱。
-    try { workspaceId = await ensureWorkspace(sessionCwdOf(id)) } catch (error) {
-      return { ok: false, error: `主会话工作区不可用：${errorMessage(error)}` }
-    }
-    let created: MainSessionCreated | undefined
-    try {
-      created = await engines.create({ workspaceId, agentPreset: PRESET_ID })
-    } catch (error) {
-      return { ok: false, error: `创建主会话失败：${errorMessage(error)}` }
-    }
-    const sessionId = created?.sessionId
+    const workspace = await attemptAsync(() => ensureWorkspace(sessionCwdOf(id)))
+    if (!workspace.ok) return { ok: false, error: `主会话工作区不可用：${errorMessage(workspace.error)}` }
+    const created = await attemptAsync(() => engines.create?.({ workspaceId: workspace.value, agentPreset: PRESET_ID }))
+    if (!created.ok) return { ok: false, error: `创建主会话失败：${errorMessage(created.error)}` }
+    const sessionId = created.value?.sessionId
     if (typeof sessionId !== 'string' || sessionId === '') {
       return { ok: false, code: 'create-failed', error: '创建主会话失败：没有返回 sessionId' }
     }
@@ -738,25 +697,22 @@ export function createMainSession({
     // workspace-write）；失败只记日志，不影响打开。
     const permission = pinPermission(sessionId)
     // create 不接受 title；标题单独 rename，失败只记日志，不影响主会话可用。
-    try {
-      await engines.rename?.({ sessionId, title: '主会话' })
-    } catch (error) {
-      log('main.session.rename.failed', { sessionId, error: `${errorMessage(error)}` })
-    }
+    const renamed = await attemptAsync(() => engines.rename?.({ sessionId, title: '主会话' }))
+    if (!renamed.ok) log('main.session.rename.failed', { sessionId, error: `${errorMessage(renamed.error)}` })
     setSetting(db, onboardingKey(sessionId), 'pending')
     // 0.36.0：写名单——首位是本次新建的主协调者；**其余成员原位保留**（重建不增长名单）。
     // 之前没有名单（首次打开）→ 只有它一个。
     setCoordinatorIds(db, [sessionId, ...ids.slice(1)])
-    setMainSessionPreset(db, createdPreset(created))
+    setMainSessionPreset(db, createdPreset(created.value))
     log('main.session.created', {
       sessionId,
-      agentPreset: created?.agentPreset ?? null,
+      agentPreset: created.value?.agentPreset ?? null,
       permission,
       replaced: id ?? null,
       ids: [sessionId, ...ids.slice(1)],
     })
     return completed({
-      ok: true, phase: 'created', sessionId, created: true, agentPreset: created?.agentPreset,
+      ok: true, phase: 'created', sessionId, created: true, agentPreset: created.value?.agentPreset,
       onboardingError: null,
     })
   }

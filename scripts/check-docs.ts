@@ -90,7 +90,7 @@ function configKeysOf(markdown: string): string[] {
 }
 
 /** 工具清单里的工具名（只看「协调者 / 子任务」两张表；后面的迁移映射表是旧名，不算工具面）。 */
-export function toolNamesOf(markdown: string): string[] {
+function toolNamesOf(markdown: string): string[] {
   const section = sectionOf(markdown, '工具清单').split('\n### ')[0] ?? ''
   return [...section.matchAll(/^\|\s*`([a-z][a-z0-9_]*)`\s*\|/gm)].map(match => match[1] ?? '')
 }

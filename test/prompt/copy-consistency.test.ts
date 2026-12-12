@@ -145,11 +145,11 @@ test('inbox 口径落在 task_query 描述与 approval-flow 技能：L1 不再�
   assert.equal(renderCoordinatorPolicy({}).includes('inbox'), false, 'L1 不该再重抄 inbox 指引（落点是 task_query 描述 + 技能）')
 })
 
-test('文档口径：工具数一致（10 个），README 不再自带技术整表', () => {
+test('文档口径：工具数一致（12 个），README 不再自带技术整表', () => {
   for (const file of ['README.md', 'docs/ARCHITECTURE.md', 'docs/testing.md']) {
     const text = docText(file)
     for (const match of text.matchAll(/(\d+)\s*个(?:全局)?工具/g)) {
-      assert.equal(match[1], '10', `${file} 的工具数写成 ${match[1]}，实现是 10 个`)
+      assert.equal(match[1], '12', `${file} 的工具数写成 ${match[1]}，实现是 12 个`)
     }
     assert.doesNotMatch(text, /仍为\s*15|工具数\s*15/, `${file} 还写着 15 个工具`)
   }

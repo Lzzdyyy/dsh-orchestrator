@@ -13,7 +13,7 @@
 //   - `updateTask(caller, { taskId, expectedRevision, action })` → 新视图；revision 不符抛 `TEAM_TASK_STALE_REVISION`。
 // 这些是 rc 级私有契约：形状变了就整段降级，不「模拟成功」。
 import { causeOf, errorCodeOf } from './cause.ts'
-import { asArray, recordOf } from './util.ts'
+import { asArray, nonEmptyString, recordOf } from './util.ts'
 
 /** 只读快照一次最多下发多少行（官方板本身有 maxTasks=256；面板一屏用不完，别把快照撑大）。 */
 const TEAM_BOARD_MAX_ROWS = 100
@@ -84,7 +84,7 @@ const BOARD_STATUS_LABEL: Readonly<Record<string, string>> = Object.freeze({
 const boardStatusLabel = (status: unknown): string => {
   // hasOwn 挡原型链键；命中时值必为 string。
   const known = typeof status === 'string' && Object.hasOwn(BOARD_STATUS_LABEL, status) ? BOARD_STATUS_LABEL[status] : undefined
-  return known ?? (typeof status === 'string' && status !== '' ? status : '未知')
+  return known ?? (nonEmptyString(status) ?? '未知')
 }
 
 /** 官方板告警的领域口径：null →「未知错误」，非空字符串 message 优先，超长截断。 */
@@ -92,7 +92,7 @@ const teamBoardText = (error: unknown): string => {
   if (error === null || error === undefined) return '未知错误'
   const cause = causeOf(error)
   const message = cause.kind === 'unknown' ? undefined : cause.message
-  const raw = typeof message === 'string' && message !== '' ? message : String(error)
+  const raw = nonEmptyString(message) ?? String(error)
   return raw.length > 300 ? `${raw.slice(0, 300)}…` : raw
 }
 
@@ -116,10 +116,10 @@ const stringListOf = (value: unknown): string[] => asArray(value).filter((item):
 /** 一行只读投影（**不含 description**：官方允许 16 KiB 正文，快照每帧都下发会把它撑大）。 */
 export function boardRowOf(task: unknown): TeamBoardRow {
   const row = recordOf(task) ?? {}
-  const owner = typeof row.ownerName === 'string' && row.ownerName !== ''
-    ? row.ownerName
-    : (typeof row.ownerId === 'string' && row.ownerId !== '' ? row.ownerId : null)
-  const status = typeof row.status === 'string' && row.status !== '' ? row.status : 'pending'
+  const owner = nonEmptyString(row.ownerName)
+    ?? nonEmptyString(row.ownerId)
+    ?? null
+  const status = nonEmptyString(row.status) ?? 'pending'
   return {
     id: typeof row.id === 'string' ? row.id : '',
     revision: typeof row.revision === 'number' && Number.isSafeInteger(row.revision) ? row.revision : 0,

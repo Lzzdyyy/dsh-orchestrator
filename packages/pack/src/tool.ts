@@ -13,6 +13,7 @@ import { MEASURED_INSTALL, type InstallPlan } from './install.ts'
 import type { PackManifest } from './manifest.ts'
 import type { ObjectSchema, SchemaNode, ToolDefinition, ToolExecute } from '../../kernel/src/tool-kit.ts'
 import type { DescribeOk, PackFailure, PackInstallResult, PackListResult, PackService, PackWriteResult } from './service.ts'
+import { nonEmptyString } from '../../kernel/src/util.ts'
 
 const CAPABILITY_PACK_ACTIONS: readonly string[] = Object.freeze<string[]>([
   'list', 'describe', 'create', 'update', 'delete', 'open', 'install', 'uninstall', 'health', 'export-static',
@@ -158,7 +159,7 @@ export function createCapabilityPackTool({ packs, wrap, schema }: PackToolOption
     const cliIdOf = (): string | undefined => {
       const found = packs.findEntry(id)
       const manifest = found !== undefined && found.broken !== true ? found.manifest : undefined
-      return typeof args.cliId === 'string' && args.cliId !== '' ? args.cliId : manifest?.cli?.[0]?.id
+      return nonEmptyString(args.cliId) ?? manifest?.cli?.[0]?.id
     }
     if (action === 'list') return renderList(await packs.list())
     if (action === 'describe') return renderDescribe(await packs.describe(id))

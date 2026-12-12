@@ -14,7 +14,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { errorMessage, text } from '../../kernel/src/util.ts'
+import { errorMessage, nonEmptyString, text } from '../../kernel/src/util.ts'
 import type { PackCli, PackManifest } from './manifest.ts'
 import type { PackStore } from './store.ts'
 
@@ -260,7 +260,7 @@ const parseInstalledPackageJson = (path: string): { version?: unknown; bin?: unk
 
 const binPathOf = (bin: unknown): string | undefined => {
   const value = typeof bin === 'string' ? bin : (bin !== null && typeof bin === 'object' ? Object.values(bin)[0] : undefined)
-  return typeof value === 'string' && value !== '' ? value : undefined
+  return nonEmptyString(value)
 }
 
 /** 安装器：探测 → 确认卡 → 执行 → 校验 → 回填；失败清理。 */

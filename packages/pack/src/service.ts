@@ -20,7 +20,7 @@ import { capabilityPacksUsable, type PackUsableResult } from './platform.ts'
 import {
   envCommand, envSummary, executeSetx, hydrateDeclaredEnv, type EnvCommand, type EnvSummaryItem, type SetxResult,
 } from './env.ts'
-import { errorMessage, isObject, text } from '../../kernel/src/util.ts'
+import { errorMessage, isObject, nonEmptyString, text } from '../../kernel/src/util.ts'
 import { checkPackHealth, healthLine, type PackHealth } from './health.ts'
 import {
   MEASURED_INSTALL, type InstallOutcome, type InstallPlan, type InstallRecord, type InstallStatus, type MeasuredInstall, type PackInstaller, type RenderSmoke,
@@ -426,7 +426,7 @@ export function createPackService({
     try {
       const services = typeof workspaces === 'function' ? workspaces() : workspaces
       const id = ((await services?.resolveByPath?.(target)) as { id?: unknown } | undefined)?.id
-      return typeof id === 'string' && id !== '' ? id : undefined
+      return nonEmptyString(id)
     } catch {
       return undefined
     }

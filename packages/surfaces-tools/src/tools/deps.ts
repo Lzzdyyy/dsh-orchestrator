@@ -1,4 +1,4 @@
-// 工具层共享上下文（deps）：把 createTools 的装配注入收成**一个对象**，10 个工具工厂统一为 `createXxxTool(deps)`。
+// 工具层共享上下文（deps）：把 createTools 的装配注入收成**一个对象**，12 个工具工厂统一为 `createXxxTool(deps)`。
 // 端口类型在 ./host-ports.ts（这里原样再导出）；本文件只做构造与派生 helper。
 //
 // 约定：纯常量/纯小工具走 ./shared.ts；运行期能力只走 deps；工具文件不许出现第二套取数入口
@@ -13,6 +13,8 @@ import { taskLabel } from '../../../kernel/src/task/label.ts'
 import { TASK_REF_UNKNOWN, resolveTaskInput, taskRefOf } from '../../../kernel/src/task/ref.ts'
 import { createUserFacingSanitizer } from '../../../kernel/src/user-facing.ts'
 import { inferWorkspaceTarget } from '../../../kernel/src/workspace-match.ts'
+import { attempt, filterOption, valueOr } from '../../../kernel/src/result.ts'
+import { asArray, nonEmptyString, safeLogOf } from '../../../kernel/src/util.ts'
 import { createWorktreeService } from '../../../runtime-task/src/worktree.ts'
 import { runChecks } from '../../../runtime-core/src/acceptance.ts'
 import type { Dispatcher } from '../../../runtime-task/src/dispatch.ts'
@@ -83,14 +85,13 @@ export function createToolDeps({
 
   const staleMinutes = config?.staleMinutes ?? 30
   const coordinatorSession = config?.coordinatorSession ?? 'unknown'
+  // 日志口统一用 kernel 的安全包装：写失败绝不打断主流程。
+  const log = safeLogOf(logger)
   // P9：宿主侧 git 能力（测试注入 fake；生产用 execFile）。普通任务一次都不会调用它。
   const worktreeService = worktree ?? createWorktreeService({
     recentDays: config?.worktreeRecentDays ?? 7,
-    log: (event: string, fields?: object) => { try { logger?.log?.(event, fields as LogFields | undefined) } catch { /* 日志不能打断主流程 */ } },
+    log: (event: string, fields?: object) => log(event, fields as LogFields | undefined),
   })
-  const log = (event: string, fields?: LogFields): void => {
-    try { logger?.log?.(event, fields) } catch { /* 日志绝不能打断主流程 */ }
-  }
   // 对外显示名：重名短后缀要全量任务，统一用台账现查；通知的 displayName 也在这里算好。
   const labelFor = (task: Task): string => taskLabel(task, { counts: titleCountsOf(database) })
   // 版本 B《ID 出口网关》：**五个 task_* 工具的唯一解析入口**（先 t-xxxx，未命中再 tk-xxxxxx）。
@@ -147,35 +148,21 @@ export function createToolDeps({
   }
 
   // 工作区服务用惰性 getter（index 传入），取不到就按「无工作区」降级，不影响派发。
-  const workspaceList = (): WorkspaceInfo[] => {
-    try {
-      const service = typeof workspaces === 'function' ? workspaces() : workspaces
-      const list = service?.list?.()
-      return Array.isArray(list) ? list : []
-    } catch {
-      return []
-    }
-  }
+  const workspaceList = (): WorkspaceInfo[] =>
+    valueOr(attempt(() => asArray<WorkspaceInfo>((typeof workspaces === 'function' ? workspaces() : workspaces)?.list?.())), [])
 
-  const defaultDir = (): string | undefined => {
-    try {
-      const value = typeof defaultCwd === 'function' ? defaultCwd() : defaultCwd
-      return typeof value === 'string' && value.trim() !== '' ? value : undefined
-    } catch {
-      return undefined
-    }
-  }
+  const nonEmptyText = (value: unknown): string | undefined =>
+    filterOption(nonEmptyString(value), item => item.trim() !== '')
+
+  const defaultDir = (): string | undefined =>
+    valueOr(attempt(() => nonEmptyText(typeof defaultCwd === 'function' ? defaultCwd() : defaultCwd)), undefined)
   // 产物根 / 受控读根：**固定插件的指挥舱目录**（`<state>/workspace`），不跟协调者 cwd 漂移——
   // 协调者搬进用户仓库后，派任务不再往那个仓库里写 `artifacts/`，`read_workspace` 的边界也不跟着放大。
   // 产线装配见 index.js（`artifactCwd: join(dir,'workspace')`）；没给就按 stateDir 推；
   // 两者都没有的老装配（单测只注入 defaultCwd）仍沿用原来的根，行为不变。
-  const workspaceRoot = (): string | undefined => {
-    try {
-      const value = typeof artifactCwd === 'function' ? artifactCwd() : artifactCwd
-      if (typeof value === 'string' && value.trim() !== '') return value
-    } catch { /* 取不到就走下面的回落 */ }
-    return lessonStateDir === undefined ? defaultDir() : join(lessonStateDir, 'workspace')
-  }
+  const workspaceRoot = (): string | undefined =>
+    valueOr(attempt(() => nonEmptyText(typeof artifactCwd === 'function' ? artifactCwd() : artifactCwd)), undefined)
+      ?? (lessonStateDir === undefined ? defaultDir() : join(lessonStateDir, 'workspace'))
   const workspaceForPath = (path: unknown): WorkspaceInfo | undefined => {
     if (typeof path !== 'string' || path === '') return undefined
     const key = projectKeyOf(path)
@@ -188,8 +175,7 @@ export function createToolDeps({
     if (text === '') return { key: GLOBAL_PROJECT, path: undefined, title: undefined, known: false }
     if (text.toLowerCase() === 'global') return { key: GLOBAL_PROJECT, path: undefined, title: 'global', known: true }
     if (isAbsolute(text)) {
-      let exists = false
-      try { exists = statSync(text).isDirectory() } catch { exists = false }
+      const exists = valueOr(attempt(() => statSync(text).isDirectory()), false)
       const path = resolve(text)
       return {
         key: projectKeyOf(path),

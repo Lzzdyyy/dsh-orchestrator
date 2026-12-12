@@ -20,15 +20,14 @@ import { RoleRowSchema, ROLE_ROW_FIELDS, StrictRoleRowSchema, WorkerPinSchema, b
 import type { DecoratedRole, RoleRow, WorkerPin } from './builtin-roles.ts'
 import { parentRouteOf, policyCodeOf, policyKindOf, readAllowedRoutes, workerRouteAllowed } from '../../kernel/src/worker-authorizer.ts'
 import type { CoordinatorAgentLike, ParentRoute, PolicyKind, PolicyRead, RoutePair } from '../../kernel/src/worker-authorizer.ts'
-import { messageOf, recordOf } from '../../kernel/src/util.ts'
-import { assertNever } from '../../kernel/src/result.ts'
-import { ROLE_GATE_VALUES, ROLE_SANDBOX_VALUES } from '../../kernel/src/role-facts.ts'
+import { compact, nonEmptyString, traverseSeries } from '../../kernel/src/util.ts'
+import { attemptAsync, attemptMessage, isSome, valueOr } from '../../kernel/src/result.ts'
 
 /** 校验失败/错误回执（zod 真源）：统一 `{ok:false, code, message, ...}`，让调用方一次改对。 */
 const RoleProblemDetailSchema = z.looseObject({ ok: z.literal(false), code: z.string(), message: z.string() })
 export type RoleProblemDetail = z.infer<typeof RoleProblemDetailSchema>
 
-const invalid = (code: string, message: string, extra: Record<string, unknown> = {}): RoleProblemDetail =>
+export const roleProblem = (code: string, message: string, extra: Record<string, unknown> = {}): RoleProblemDetail =>
   RoleProblemDetailSchema.parse({ ok: false, code, message, ...extra })
 
 /** 归一：只留六键、键序固定 —— revision 与回读比对都按它算（投影元数据与键序都不参与）。 */
@@ -133,9 +132,9 @@ export function routeProblemOf(agent: CoordinatorAgentLike | undefined, worker: 
   if (routeCodeOf(policy, parent, worker) === undefined) return undefined
   const kind = policyKindOf(policy.kind)
   if (kind.modelCode !== undefined) {
-    return invalid('ROLES_POLICY_UNREADABLE', '读不到本会话的模型授权策略（事件通道不可用或 payload 损坏），无法校验 worker：去掉 worker 路由（留空即默认继承 worker），或重启会话后再保存')
+    return roleProblem('ROLES_POLICY_UNREADABLE', '读不到本会话的模型授权策略（事件通道不可用或 payload 损坏），无法校验 worker：去掉 worker 路由（留空即默认继承 worker），或重启会话后再保存')
   }
-  return invalid('ROLE_ROUTE_NOT_AUTHORIZED', kind.routes === 'policy'
+  return roleProblem('ROLE_ROUTE_NOT_AUTHORIZED', kind.routes === 'policy'
     ? `worker ${worker.provider}/${worker.model} 不在本会话冻结白名单内；改用下面可派路由之一`
     : '本会话没有模型白名单：worker 只能等于父路由（或省略 worker）', { allowedRoutes: allowedRoutesOf(policy, parent) })
 }
@@ -149,9 +148,8 @@ export interface LlmCatalogLike {
 
 /** 目录条目（provider / model）的 id 与显示名；坏条目直接丢，不编造。 */
 const CatalogEntrySchema = z.looseObject({ id: z.string().optional().catch(undefined), name: z.string().optional().catch(undefined) })
-const entryNameOf = (entry: z.infer<typeof CatalogEntrySchema>, fallback: string): string => (
-  entry.name === undefined || entry.name === '' ? fallback : entry.name
-)
+const entryNameOf = (entry: z.infer<typeof CatalogEntrySchema>, fallback: string): string =>
+  nonEmptyString(entry.name) ?? fallback
 
 /** 宿主目录里该模型的 reasoning 档位 id 列表（读不到/没声明 = 空数组，不编造）。 */
 const ModelInfoSchema = z.looseObject({
@@ -160,13 +158,11 @@ const ModelInfoSchema = z.looseObject({
 async function effortsOf(llm: LlmCatalogLike | undefined, provider: string, model: string, signal?: AbortSignal): Promise<string[]> {
   if (llm === undefined || typeof llm.resolveModelInfo !== 'function') return []
   const resolveModelInfo = llm.resolveModelInfo
-  try {
+  return valueOr(await attemptAsync(async () => {
     const info = await resolveModelInfo.call(llm, provider, model, signal)
-    const efforts = z.array(CatalogEntrySchema).catch([]).parse(ModelInfoSchema.catch({}).parse(info).reasoning?.efforts)
-    return efforts.flatMap(item => (item.id === undefined || item.id === '' ? [] : [item.id]))
-  } catch {
-    return []
-  }
+    return z.array(CatalogEntrySchema).catch([]).parse(ModelInfoSchema.catch({}).parse(info).reasoning?.efforts)
+      .flatMap(item => (item.id === undefined || item.id === '' ? [] : [item.id]))
+  }), [])
 }
 
 /** 路由下拉目录里的一条模型 / 一个 provider。 */
@@ -184,42 +180,56 @@ type CatalogRead =
   | { kind: 'ok'; groups: RoleCatalogGroup[] }
   | { kind: 'unavailable'; message: string }
 
+/** 目录读取的最小能力面（方法存在性由 scanCatalog 先收窄）。 */
+interface ReadableCatalog extends LlmCatalogLike {
+  listProviders: (signal: AbortSignal | undefined) => Promise<unknown>
+  listModels: (provider: string, signal: AbortSignal | undefined) => Promise<unknown>
+}
+type CatalogEntry = z.infer<typeof CatalogEntrySchema>
+
+const catalogModelOf = (model: CatalogEntry, id: string, efforts: string[]): RoleCatalogModel => ({
+  id, name: entryNameOf(model, id), reasoning: { efforts: efforts.map(effort => ({ id: effort, name: effort })) },
+})
+
+async function catalogGroupOf(llm: ReadableCatalog, provider: CatalogEntry, signal: AbortSignal | undefined): Promise<RoleCatalogGroup | undefined> {
+  const id = provider.id ?? ''
+  if (id === '') return undefined
+  const models = valueOr(await attemptAsync(() => llm.listModels(id, signal)), [])
+  const entries = compact(await traverseSeries(
+    z.array(CatalogEntrySchema).catch([]).parse(models),
+    async model => {
+      const modelId = model.id ?? ''
+      return modelId === '' ? undefined : catalogModelOf(model, modelId, await effortsOf(llm, id, modelId, signal))
+    },
+  ))
+  return { id, name: entryNameOf(provider, id), models: entries }
+}
+
 async function scanCatalog(llm: LlmCatalogLike | undefined, signal?: AbortSignal): Promise<CatalogRead> {
   if (llm === undefined || typeof llm.listProviders !== 'function' || typeof llm.listModels !== 'function') {
     return { kind: 'unavailable', message: '读不到宿主模型目录（llm 服务缺 listProviders/listModels）' }
   }
-  let providers: unknown
-  try { providers = await llm.listProviders(signal) } catch (error) { return { kind: 'unavailable', message: `读宿主模型目录失败：${messageOf(error)}` } }
-  const groups: RoleCatalogGroup[] = []
-  for (const provider of z.array(CatalogEntrySchema).catch([]).parse(providers)) {
-    const id = provider.id ?? ''
-    if (id === '') continue
-    const models = await llm.listModels(id, signal).catch(() => [])
-    const entries: RoleCatalogModel[] = []
-    for (const model of z.array(CatalogEntrySchema).catch([]).parse(models)) {
-      const modelId = model.id ?? ''
-      if (modelId === '') continue
-      const efforts = await effortsOf(llm, id, modelId, signal)
-      entries.push({ id: modelId, name: entryNameOf(model, modelId), reasoning: { efforts: efforts.map(effort => ({ id: effort, name: effort })) } })
-    }
-    groups.push({ id, name: entryNameOf(provider, id), models: entries })
-  }
+  const catalog: ReadableCatalog = { listProviders: llm.listProviders, listModels: llm.listModels, resolveModelInfo: llm.resolveModelInfo }
+  const providers = await attemptAsync(() => catalog.listProviders(signal))
+  if (!providers.ok) return { kind: 'unavailable', message: `读宿主模型目录失败：${attemptMessage(providers)}` }
+  const groups = compact(await traverseSeries(
+    z.array(CatalogEntrySchema).catch([]).parse(providers.value),
+    provider => catalogGroupOf(catalog, provider, signal),
+  ))
   return { kind: 'ok', groups }
 }
 
 /** 保存期路由校验（与派发期授权解耦）：只看宿主目录里这个 provider/model/effort 存不存在。 */
-async function catalogProblemOf(llm: LlmCatalogLike | undefined, worker: WorkerPin, signal?: AbortSignal): Promise<RoleProblemDetail | undefined> {
-  const catalog = await scanCatalog(llm, signal)
-  if (catalog.kind === 'unavailable') return invalid('ROLES_CATALOG_UNAVAILABLE', `${catalog.message}，无法校验路由；稍后重试`)
+function catalogProblemFrom(catalog: Extract<CatalogRead, { kind: 'ok' }>, worker: WorkerPin): RoleProblemDetail | undefined {
   const providers = catalog.groups.map(group => group.id)
   const provider = catalog.groups.find(group => group.id === worker.provider)
-  if (provider === undefined) return invalid('ROLE_PROVIDER_NOT_FOUND', `宿主目录里没有 provider "${worker.provider}"（可用：${providers.join('、') || '无'}）`, { providers })
+  if (provider === undefined) return roleProblem('ROLE_PROVIDER_NOT_FOUND', `宿主目录里没有 provider "${worker.provider}"（可用：${providers.join('、') || '无'}）`, { providers })
   const model = provider.models.find(item => item.id === worker.model)
-  if (model === undefined) return invalid('ROLE_MODEL_NOT_FOUND', `provider "${worker.provider}" 下没有模型 "${worker.model}"`, { models: provider.models.map(item => item.id) })
+  if (model === undefined) return roleProblem('ROLE_MODEL_NOT_FOUND', `provider "${worker.provider}" 下没有模型 "${worker.model}"`, { models: provider.models.map(item => item.id) })
   if (worker.reasoningEffort === undefined) return undefined
   const efforts = model.reasoning.efforts.map(effort => effort.id)
   if (efforts.includes(worker.reasoningEffort)) return undefined
-  return invalid('ROLE_EFFORT_UNSUPPORTED', efforts.length === 0
+  return roleProblem('ROLE_EFFORT_UNSUPPORTED', efforts.length === 0
     ? `模型 ${worker.provider}/${worker.model} 没有声明任何 reasoning 档位，不能设置 reasoningEffort="${worker.reasoningEffort}"`
     : `模型 ${worker.provider}/${worker.model} 不支持 reasoningEffort="${worker.reasoningEffort}"`, { efforts })
 }
@@ -228,7 +238,7 @@ async function catalogProblemOf(llm: LlmCatalogLike | undefined, worker: WorkerP
 export async function roleCatalog(llm: LlmCatalogLike | undefined, signal?: AbortSignal): Promise<RoleCatalogResult | RoleProblemDetail> {
   const catalog = await scanCatalog(llm, signal)
   if (catalog.kind === 'unavailable') {
-    return invalid('ROLES_CATALOG_UNAVAILABLE', '读不到宿主模型目录（llm 服务缺 listProviders/listModels）；请手填 provider/model')
+    return roleProblem('ROLES_CATALOG_UNAVAILABLE', '读不到宿主模型目录（llm 服务缺 listProviders/listModels）；请手填 provider/model')
   }
   return RoleCatalogResultSchema.parse({ ok: true, groups: catalog.groups })
 }
@@ -255,11 +265,12 @@ export async function resolveRoleWorker({ role, agent, llm, signal }: ResolveRol
   const builtin = builtinRoleOf(parsed.data.id)
   if (builtin === undefined) return undefined
   const parent = parentRouteOf(agent)
-  if (typeof parent.provider !== 'string' || parent.provider === '') return undefined
-  if (typeof parent.model !== 'string' || parent.model === '') return undefined
-  const efforts = await effortsOf(llm, parent.provider, parent.model, signal)
+  const provider = nonEmptyString(parent.provider)
+  const model = nonEmptyString(parent.model)
+  if (!isSome(provider) || !isSome(model)) return undefined
+  const efforts = await effortsOf(llm, provider, model, signal)
   const preferred = builtin.effortPreference.find(effort => efforts.includes(effort))
-  return WorkerPinSchema.parse({ provider: parent.provider, model: parent.model, ...(preferred === undefined ? {} : { reasoningEffort: preferred }) })
+  return WorkerPinSchema.parse({ provider, model, ...(preferred === undefined ? {} : { reasoningEffort: preferred }) })
 }
 
 /** 写闸门：`reload-required` 之后本进程读不回新表时的待生效表 + 写入拦截。 */
@@ -312,51 +323,23 @@ export interface ValidateRoleTableOptions { nextRoles?: unknown; llm?: LlmCatalo
 
 const ROLE_KEYS_TEXT = 'id/name/responsibility/worker/sandbox/gate'
 
-/** 一条 zod issue 的分类（判别联合，载荷随类别不同）。 */
-type IssueProblem =
-  | { kind: 'unknown-key'; field: string; keys: string[] }
-  | { kind: 'role-not-object' }
-  | { kind: 'id' }
-  | { kind: 'responsibility' }
-  | { kind: 'mode'; field: 'sandbox' | 'gate' }
-  | { kind: 'worker-shape'; detail?: string }
-  | { kind: 'other'; field: string; message: string }
+/** zod 字段 → 错误码；文案直接取 schema 的 message（`builtin-roles` 是唯一真源）。 */
+const ROLE_PROBLEM_CODES: Readonly<Record<string, string>> = Object.freeze({
+  id: 'ROLE_ID_INVALID', responsibility: 'ROLE_RESPONSIBILITY_REQUIRED',
+  sandbox: 'ROLE_MODE_INVALID', gate: 'ROLE_MODE_INVALID', worker: 'ROLE_WORKER_SHAPE',
+})
 
-const issueProblemOf = (issue: z.core.$ZodIssue): IssueProblem => {
+/** zod issue → UI 可内联的问题行（`{index, field, code, message}` 格式不变）。 */
+const problemOf = (issue: z.core.$ZodIssue, index: number): RoleProblem => {
   const field = issue.path.length === 0 ? 'role' : String(issue.path[0])
   if (issue.code === 'unrecognized_keys') {
     return field === 'worker'
-      ? { kind: 'worker-shape', detail: `含不认识的键 ${issue.keys.join('、')}` }
-      : { kind: 'unknown-key', field: issue.keys[0] ?? '', keys: issue.keys }
+      ? { index, field, code: 'ROLE_WORKER_SHAPE', message: `worker 形状非法：${issue.message}` }
+      : { index, field: issue.keys[0] ?? 'role', code: 'ROLES_INVALID', message: `不认识的键 ${issue.keys.join('、')}（只认 ${ROLE_KEYS_TEXT}）` }
   }
-  if (field === 'role') return { kind: 'role-not-object' }
-  if (field === 'id') return { kind: 'id' }
-  if (field === 'responsibility') return { kind: 'responsibility' }
-  if (field === 'sandbox' || field === 'gate') return { kind: 'mode', field }
-  if (field === 'worker') {
-    // worker 本身不是对象（null / 数字 / 数组）：收敛回 UI 文案。
-    return { kind: 'worker-shape', ...(issue.code === 'invalid_type' && issue.path.length === 1 ? {} : { detail: issue.message }) }
-  }
-  return { kind: 'other', field, message: issue.message }
-}
-
-/** 分类 → UI 可内联的问题行（错误码与 `{index, field, code, message}` 格式不变）。 */
-const problemOf = (issue: z.core.$ZodIssue, index: number): RoleProblem => {
-  const problem = issueProblemOf(issue)
-  switch (problem.kind) {
-    case 'unknown-key': return { index, field: problem.field, code: 'ROLES_INVALID', message: `不认识的键 ${problem.field}（只认 ${ROLE_KEYS_TEXT}）` }
-    case 'role-not-object': return { index, field: 'role', code: 'ROLES_INVALID', message: '角色必须是对象' }
-    case 'id': return { index, field: 'id', code: 'ROLE_ID_INVALID', message: 'id 必须匹配 ^[a-z0-9][a-z0-9-]*$（小写字母/数字/连字符，不能以连字符开头）' }
-    case 'responsibility': return { index, field: 'responsibility', code: 'ROLE_RESPONSIBILITY_REQUIRED', message: '职责不能为空' }
-    case 'mode': {
-      const values = problem.field === 'sandbox' ? ROLE_SANDBOX_VALUES : ROLE_GATE_VALUES
-      return { index, field: problem.field, code: 'ROLE_MODE_INVALID', message: `${problem.field} 只接受 ${values.join(' / ')}` }
-    }
-    case 'worker-shape':
-      return { index, field: 'worker', code: 'ROLE_WORKER_SHAPE', message: problem.detail === undefined ? 'worker 形状非法：不是对象' : `worker 形状非法：${problem.detail}` }
-    case 'other': return { index, field: problem.field, code: 'ROLES_INVALID', message: problem.message }
-    default: return assertNever(problem)
-  }
+  if (field === 'role') return { index, field, code: 'ROLES_INVALID', message: '角色必须是对象' }
+  if (field === 'worker') return { index, field, code: 'ROLE_WORKER_SHAPE', message: `worker 形状非法：${issue.message}` }
+  return { index, field, code: ROLE_PROBLEM_CODES[field] ?? 'ROLES_INVALID', message: issue.message }
 }
 
 /**
@@ -368,30 +351,43 @@ async function validateRoleTable({ nextRoles, llm, signal }: ValidateRoleTableOp
   if (!table.success) {
     return { code: 'ROLES_INVALID', problems: [{ field: 'roles', code: 'ROLES_INVALID', message: 'roles 必须是数组（整表替换）' }] }
   }
-  const problems: RoleProblem[] = []
-  const seen = new Set<string>()
-  const accepted: { index: number, role: RoleRow }[] = []
-  for (const [index, item] of table.data.entries()) {
-    // 形状（六键 + id 形状 + 职责 + sandbox/gate 枚举 + worker）全由 schema 判，这里只做跨行唯一性。
-    const parsed = StrictRoleRowSchema.safeParse(item)
-    if (!parsed.success) { problems.push(...parsed.error.issues.map(issue => problemOf(issue, index))); continue }
-    if (seen.has(parsed.data.id)) { problems.push({ index, field: 'id', code: 'ROLE_ID_DUP', message: `id "${parsed.data.id}" 重复（同 id 只能有一个角色）` }); continue }
-    seen.add(parsed.data.id)
-    accepted.push({ index, role: RoleRowSchema.parse(parsed.data) })
+  // 形状（六键 + id 形状 + 职责 + sandbox/gate 枚举 + worker）全由 schema 判，这里只做跨行唯一性。
+  const scan = table.data.reduce<{ accepted: { index: number, role: RoleRow }[], problems: RoleProblem[], seen: ReadonlySet<string> }>(
+    (state, item, index) => {
+      const parsed = StrictRoleRowSchema.safeParse(item)
+      if (!parsed.success) return { ...state, problems: [...state.problems, ...parsed.error.issues.map(issue => problemOf(issue, index))] }
+      if (state.seen.has(parsed.data.id)) {
+        return { ...state, problems: [...state.problems, { index, field: 'id', code: 'ROLE_ID_DUP', message: `id "${parsed.data.id}" 重复（同 id 只能有一个角色）` }] }
+      }
+      return {
+        accepted: [...state.accepted, { index, role: RoleRowSchema.parse(parsed.data) }],
+        problems: state.problems,
+        seen: new Set([...state.seen, parsed.data.id]),
+      }
+    },
+    { accepted: [], problems: [], seen: new Set() },
+  )
+  if (scan.problems.length > 0) return { code: scan.problems[0]!.code, problems: scan.problems }
+  // 路由与 effort 看宿主目录：整表只扫一次目录，问题带 index（UI 按行内联）。
+  const workers = scan.accepted.flatMap(entry => (entry.role.worker === undefined ? [] : [{ index: entry.index, worker: entry.role.worker }]))
+  if (workers.length === 0) return { roles: scan.accepted.map(entry => entry.role) }
+  const catalog = await scanCatalog(llm, signal)
+  if (catalog.kind === 'unavailable') {
+    return {
+      code: 'ROLES_CATALOG_UNAVAILABLE',
+      problems: workers.map(({ index }) => ({ index, field: 'worker', code: 'ROLES_CATALOG_UNAVAILABLE', message: `${catalog.message}，无法校验路由；稍后重试` })),
+    }
   }
-  if (problems.length > 0) return { code: problems[0]!.code, problems }
-  // 路由与 effort 看宿主目录：按角色逐个查，问题同样带 index（UI 按行内联）。
-  for (const entry of accepted) {
-    if (entry.role.worker === undefined) continue
-    const problem = await catalogProblemOf(llm, entry.role.worker, signal)
-    if (problem === undefined) continue
+  const routeProblems = workers.flatMap(({ index, worker }) => {
+    const problem = catalogProblemFrom(catalog, worker)
+    if (problem === undefined) return []
     const efforts = z.array(z.string()).optional().catch(undefined).parse(problem.efforts)
-    problems.push({
-      index: entry.index, field: problem.code === 'ROLE_EFFORT_UNSUPPORTED' ? 'reasoningEffort' : 'worker',
+    return [{
+      index, field: problem.code === 'ROLE_EFFORT_UNSUPPORTED' ? 'reasoningEffort' : 'worker',
       code: problem.code, message: problem.message, ...(efforts === undefined ? {} : { efforts }),
-    })
-  }
-  return problems.length > 0 ? { code: problems[0]!.code, problems } : { roles: accepted.map(entry => entry.role) }
+    }]
+  })
+  return routeProblems.length > 0 ? { code: routeProblems[0]!.code, problems: routeProblems } : { roles: scan.accepted.map(entry => entry.role) }
 }
 
 /** 写入口返回（`saveRoles` 的成功/失败回执，结构对齐；zod 真源）。 */
