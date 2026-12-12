@@ -13,8 +13,8 @@ import { API } from 'typescript/unstable/sync'
 import type { Project } from 'typescript/unstable/sync'
 import type { Node, SourceFile } from 'typescript/unstable/ast'
 import {
-  SyntaxKind, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isNamedImports,
-  isNamespaceImport, isNewExpression, isPropertyAccessExpression, isStringLiteral,
+  SyntaxKind, isCallExpression, isExportDeclaration, isIdentifier, isImportDeclaration, isImportTypeNode,
+  isLiteralTypeNode, isNamedImports, isNamespaceImport, isNewExpression, isPropertyAccessExpression, isStringLiteral,
 } from 'typescript/unstable/ast'
 import type { ImportDeclaration } from 'typescript/unstable/ast'
 import { PACKAGE_DEPS, packageOf } from './package-map.ts'
@@ -82,13 +82,12 @@ function edgeAllowed(edge: Edge): boolean {
   return PACKAGE_DEPS[edge.from].includes(edge.to)
 }
 
-function moduleSpecifier(node: Node): { text: string; line: number } | undefined {
+function moduleSpecifier(node: Node): { text: string; line: number; typeOnly: boolean } | undefined {
   if (!isImportDeclaration(node) && !isExportDeclaration(node)) return undefined
-  if (isExportDeclaration(node) && node.isTypeOnly) return undefined
-  if (isImportDeclaration(node) && !isValueImport(node)) return undefined
+  const typeOnly = isExportDeclaration(node) ? node.isTypeOnly : !isValueImport(node)
   const module = node.moduleSpecifier
   if (module === undefined || !isStringLiteral(module)) return undefined
-  return { text: module.text, line: module.getStart() }
+  return { text: module.text, line: module.getStart(), typeOnly }
 }
 
 function stringArg(node: Node): { text: string; line: number } | undefined {
@@ -113,6 +112,7 @@ function stringArg(node: Node): { text: string; line: number } | undefined {
 /** 一次扫描的完整结果；package-graph 测试直接复用同一份值级边，不另写解析器。 */
 export interface BoundaryReport {
   edges: Edge[]
+  typeEdges: Edge[]
   pathRefs: PathRef[]
   violations: string[]
   stale: string[]
@@ -126,6 +126,7 @@ export function collectBoundaries(): BoundaryReport {
     ...projectFiles(snapshot.getProject('tsconfig.client.json')),
   ]
   const edges: Edge[] = []
+  const typeEdges: Edge[] = []
   const pathRefs: PathRef[] = []
   const violations: string[] = []
   const stale: string[] = []
@@ -133,16 +134,26 @@ export function collectBoundaries(): BoundaryReport {
   for (const source of files) {
     const file = toRepo(source.fileName)
     const from = packageOf(file)
+    const record = (kind: 'value' | 'type', text: string, position: number): void => {
+      if (!text.startsWith('.') || !isTsSpecifier(text)) return
+      const line = lineAt(source.text, position)
+      const target = resolveTarget(file, text)
+      const edge: Edge = { file, line, specifier: text, from, to: target === undefined ? undefined : packageOf(target), target }
+      if (kind === 'value') edges.push(edge)
+      else typeEdges.push(edge)
+      if (target === undefined) stale.push(`${file}:${line} import ${text} 解析不到文件`)
+      else if (!edgeAllowed(edge)) violations.push(`${file}:${line} ${from} → ${edge.to}（${text}）`)
+    }
     walk(source, node => {
       const spec = moduleSpecifier(node)
       if (spec !== undefined) {
-        if (!spec.text.startsWith('.') || !isTsSpecifier(spec.text)) return
-        const line = lineAt(source.text, spec.line)
-        const target = resolveTarget(file, spec.text)
-        const edge: Edge = { file, line, specifier: spec.text, from, to: target === undefined ? undefined : packageOf(target), target }
-        edges.push(edge)
-        if (target === undefined) stale.push(`${file}:${line} import ${spec.text} 解析不到文件`)
-        else if (!edgeAllowed(edge)) violations.push(`${file}:${line} ${from} → ${edge.to}（${spec.text}）`)
+        record(spec.typeOnly ? 'type' : 'value', spec.text, spec.line)
+        return
+      }
+      if (isImportTypeNode(node)) {
+        const argument = node.argument
+        const literal = isLiteralTypeNode(argument) ? argument.literal : argument
+        if (isStringLiteral(literal)) record('type', literal.text, literal.getStart())
         return
       }
       const ref = stringArg(node)
@@ -154,24 +165,26 @@ export function collectBoundaries(): BoundaryReport {
       if (target === undefined) stale.push(`${file}:${line} 路径 ${ref.text} 解析不到文件`)
     })
   }
-  return { edges, pathRefs, violations, stale }
+  return { edges, typeEdges, pathRefs, violations, stale }
 }
 
 function main(): void {
   const args = new Set(process.argv.slice(2))
-  const { edges, pathRefs, violations, stale } = collectBoundaries()
+  const { edges, typeEdges, pathRefs, violations, stale } = collectBoundaries()
   const crossPackage = edges.filter(edge => edge.from !== undefined && edge.to !== undefined && edge.from !== edge.to)
+  const typeCross = typeEdges.filter(edge => edge.from !== undefined && edge.to !== undefined && edge.from !== edge.to)
   const outside = edges.filter(edge => edge.from === undefined && edge.to !== undefined)
   if (args.has('--json')) {
-    console.log(JSON.stringify({ violations, stale, crossPackage, outside, pathRefs }, null, 2))
+    console.log(JSON.stringify({ violations, stale, crossPackage, typeCross, outside, pathRefs }, null, 2))
   } else {
     if (args.has('--inventory')) {
       for (const edge of crossPackage) console.log(`cross ${edge.file}:${edge.line} ${edge.from} → ${edge.to} ${edge.specifier}`)
+      for (const edge of typeCross) console.log(`ctype ${edge.file}:${edge.line} ${edge.from} → ${edge.to} ${edge.specifier}`)
       for (const edge of outside) console.log(`outside ${edge.file}:${edge.line} → ${edge.to} ${edge.specifier}`)
       for (const ref of pathRefs) console.log(`path ${ref.file}:${ref.line} ${ref.text} → ${ref.target ?? 'MISSING'}`)
     }
     console.log(
-      `check-boundaries: 跨包 import ${crossPackage.length}、未归属路径 import ${outside.length}、`
+      `check-boundaries: 跨包 import ${crossPackage.length}、类型级 ${typeCross.length}、未归属路径 import ${outside.length}、`
       + `路径引用 ${pathRefs.length}、越层 ${violations.length}、失效 ${stale.length}`,
     )
     for (const problem of violations) console.error(`  - 越层：${problem}`)

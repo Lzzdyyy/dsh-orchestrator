@@ -33,7 +33,7 @@ async function setup() {
   const pushed: Array<Record<string, unknown>> = []
   const notifier = { pushed, push(item: Record<string, unknown>) { pushed.push(item) } }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1' })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   const tools = Object.fromEntries(createTools({
     db, dispatcher: asDispatcher(dispatcher), queue, notifier, config,
     coordinatorStatus: () => ({ id: 's-1', live: true }), defaultCwd: () => tempDir(),

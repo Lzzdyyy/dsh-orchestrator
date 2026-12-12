@@ -224,7 +224,7 @@ async function toolFixture() {
   const { workspace, target, secretDir } = locationFixture()
   const db = await openLedger(tempDir())
   const events: Array<[string, Record<string, unknown> | undefined]> = []
-  const queue = createQueue({ db, dispatcher: asQueueDispatcher({ async spawn() { throw new Error('不应派发') } }), config: {} })
+  const queue = createQueue({ db, dispatcher: asQueueDispatcher({ async spawn() { throw new Error('不应派发') } }) })
   const tools = toolsOf({
     db,
     dispatcher: asDispatcher({}),

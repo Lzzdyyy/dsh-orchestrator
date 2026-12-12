@@ -25,7 +25,7 @@ async function makeTools() {
   const dispatcher = { async spawn() { throw new Error('不该派发') }, async send() {}, async stop() {}, slug: () => 's' }
   const notifier = { push() {} }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1' })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   return createTools({ db, dispatcher: asDispatcher(dispatcher), queue, notifier, config, coordinatorStatus: () => ({ id: 's-1', live: true }) })
 }
 

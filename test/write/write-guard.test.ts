@@ -345,7 +345,7 @@ async function setup({ config: overrides = {}, worktree, logger }: SetupOptions 
   const notifier = { pushed, push(item: Record<string, unknown>) { pushed.push(item) } }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', sameDirGuard: 'require', ...overrides })
   const queue = createQueue({
-    db, dispatcher: asDispatcher(dispatcher), config, notifier, logger,
+    db, dispatcher: asDispatcher(dispatcher), notifier, logger,
     worktree: worktree as Parameters<typeof createQueue>[0]['worktree'],
   })
   const tools: Record<string, StringTool> = {}

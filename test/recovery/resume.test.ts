@@ -26,7 +26,7 @@ const transition = (db: DatabaseSync, id: string, to: TaskStatus, patch?: Transi
 type StringTool = Omit<ToolDefinition, 'execute'> & { execute: (args?: object, exec?: ToolExecContext) => Promise<string> }
 type ToolsByName = Record<string, StringTool>
 const toolsOf = (db: DatabaseSync, dispatcher: object): ToolsByName => Object.fromEntries(createTools({
-  db, dispatcher: asDispatcher(dispatcher), queue: createQueue({ db, dispatcher: asDispatcher({}), config: asConfig({}) }), notifier: { push() {} },
+  db, dispatcher: asDispatcher(dispatcher), queue: createQueue({ db, dispatcher: asDispatcher({}) }), notifier: { push() {} },
   defaultCwd: tempDir(), config: asConfig({}), coordinatorStatus: () => ({ id: 's-1', live: true }), logger: { log() {} },
 }).map((tool): [string, StringTool] => [tool.name, tool as StringTool]))
 const TASK_COUNT = (db: DatabaseSync): number => (db.prepare('SELECT count(*) AS n FROM tasks').get() as { n: number }).n

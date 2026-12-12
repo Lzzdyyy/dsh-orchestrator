@@ -117,7 +117,7 @@ export function createToolDeps({
       anyLive: true,
     })
   // 记忆文件目录：插件唯一写入根（$DSH_HOME/state/orchestrator）；没给就退回内联记忆块。
-  const configStateDir = (config as Record<string, unknown> | undefined)?.stateDir
+  const configStateDir = config?.stateDir
   const lessonStateDir = stateDir ?? (typeof configStateDir === 'string' ? configStateDir : undefined)
   const coordinatorIds = (): string[] => coordinatorIdsOf(status())
   // 失效提示：只看「有没有任何一个协调者在线」——副协调者在跑也算可用，不该劝用户重建主会话。

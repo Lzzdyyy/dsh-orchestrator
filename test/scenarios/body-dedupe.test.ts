@@ -35,7 +35,7 @@ async function setup(options: { bodySource?: LastMessageBodyPort } = {}) {
   const db = await openLedger(tempDir())
   dbRef = db
   const dispatcher = asDispatcher(noopDispatcher)
-  const queue = createQueue({ db, dispatcher, config: {} })
+  const queue = createQueue({ db, dispatcher })
   const common = {
     db, defaultCwd: tempDir(), dispatcher, queue,
     config: asConfig({ coordinatorSession: 's-1', staleMinutes: 30 }),

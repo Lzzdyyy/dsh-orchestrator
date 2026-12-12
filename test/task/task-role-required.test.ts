@@ -32,7 +32,7 @@ async function setup() {
   const dispatcher = fakeDispatcher()
   const events: LogEvent[] = []
   const config: Partial<ConfigShape> = { staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', sameDirGuard: 'off' }
-  const queue = createQueue({ db, dispatcher, config })
+  const queue = createQueue({ db, dispatcher })
   const pushed: unknown[] = []
   const notifier = { pushed, push(item: Record<string, unknown>): void { pushed.push(item) } }
   const tools = Object.fromEntries(createTools({

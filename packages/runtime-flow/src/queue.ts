@@ -85,7 +85,6 @@ type SpawnAttempt =
 
 export interface CreateQueueOptions {
   db: DatabaseSync; dispatcher: QueueDispatcher
-  config?: Partial<import('../../surfaces-host/src/config.ts').ConfigShape>
   logger?: QueueLogger; notifier?: QueueNotifier; worktree?: QueueWorktreeService
   cleanupWorktree?: (task: Task | undefined) => unknown; retryDelaysMs?: number[]
   writableRootJudge?: (input: WriteDomainJudgeInput) => WriteDomainVerdict | undefined

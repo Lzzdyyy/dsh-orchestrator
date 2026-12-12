@@ -108,7 +108,7 @@ const pushed: PushedNote[] = []
 const notifier = { pushed, push(item: Record<string, unknown>): void { pushed.push(item) } }
 const events: Array<[string, Record<string, unknown>]> = []
 const config = loadConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-parent' })
-const queue = createQueue({ db, dispatcher, config })
+const queue = createQueue({ db, dispatcher })
 const tools: Record<string, ToolDefinition> = Object.fromEntries(createTools({
   db,
   dispatcher,

@@ -84,7 +84,7 @@ const setup = async (): Promise<SetupApi> => {
   const pushed: Array<Record<string, unknown>> = []
   const logs: Array<[string, Record<string, unknown> | undefined]> = []
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', sameDirGuard: 'off' })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   const tools: ToolsByName = Object.fromEntries(createTools({
     db, dispatcher: asDispatcher(dispatcher), queue,
     notifier: { push: (item: Record<string, unknown>) => pushed.push(item) },

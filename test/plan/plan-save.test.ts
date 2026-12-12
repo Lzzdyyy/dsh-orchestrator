@@ -73,7 +73,7 @@ async function setupTools({ mainDir }: { mainDir?: string } = {}): Promise<Tools
   const dispatcher = fakeDispatcher()
   const notifier = { push() {} }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1' })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   const tools: Record<string, StringTool> = {}
   for (const tool of createTools({
     db, dispatcher: asDispatcher(dispatcher), queue, notifier, config,

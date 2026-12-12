@@ -36,7 +36,7 @@ async function setup({ roles }: { roles?: RoleSource } = {}) {
   const dispatcher = fakeDispatcher()
   const events: LogEvent[] = []
   const config: Partial<ConfigShape> = { staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', sameDirGuard: 'off' }
-  const queue = createQueue({ db, dispatcher, config: asConfig(config) })
+  const queue = createQueue({ db, dispatcher })
   const tools: Record<string, ToolDefinition> = Object.fromEntries(createTools({
     db, dispatcher: asDispatcher(dispatcher), queue, notifier: { push(_notice: Record<string, unknown>) {} },
     config: asConfig(config), defaultCwd: tempDir(), coordinatorStatus: () => ({ id: 's-1', live: true }),

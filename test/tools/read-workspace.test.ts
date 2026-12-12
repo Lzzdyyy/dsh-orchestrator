@@ -250,7 +250,7 @@ async function toolFixture(defaultCwd?: () => string | undefined) {
   openDbs.push(db)
   const events: AuditEvent[] = []
   const queue = createQueue({
-    db, dispatcher: asDispatcher({ async spawn() { throw new Error('不应派发') } }), config: {}, })
+    db, dispatcher: asDispatcher({ async spawn() { throw new Error('不应派发') } }) })
   const tools = Object.fromEntries(createTools({
     db,
     dispatcher: asDispatcher({}),

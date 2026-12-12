@@ -107,7 +107,7 @@ export function createLifecycle({
     const row = task !== null && typeof task === 'object' ? task as LabelTask : {}
     return taskLabel(row, { counts: titleCountsOf(db) })
   }
-  const queue = createQueue({ db, dispatcher, config, logger, notifier, worktree: worktreeService, cleanupWorktree, writableRootJudge })
+  const queue = createQueue({ db, dispatcher, logger, notifier, worktree: worktreeService, cleanupWorktree, writableRootJudge })
   // S10'：终态允许无 token 强清该任务的写域占位（在途投递已随会话收口）。
   const releaseHold = (taskId: string | null): void => { try { releaseWriteHold(taskId) } catch { /* 占位释放失败只影响 TTL */ } }
   // G1：终态收敛平台 goal：done → complete；其余终态（cancelled/failed/orphaned）→ clear。

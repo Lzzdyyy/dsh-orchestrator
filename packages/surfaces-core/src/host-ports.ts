@@ -2,7 +2,6 @@
 // deps.ts 只保留派生 helper 与构造器；工具文件与测试从这里（经 deps.ts 再导出）拿端口类型。
 import type { DatabaseSync } from 'node:sqlite'
 import type { Task } from '../../runtime-core/src/ledger.ts'
-import type { ConfigShape } from '../../surfaces-host/src/config.ts'
 import type { Dispatcher } from '../../runtime-task/src/dispatch.ts'
 import type { RoleRow } from '../../runtime-agents/src/builtin-roles.ts'
 import type { RolePersistOutcome, RoleWriteGuard } from '../../runtime-agents/src/role-service.ts'
@@ -154,13 +153,29 @@ export interface WorktreeService {
   branchExists: (repoRoot: string | undefined, ref: string) => Promise<boolean>
 }
 
+/** 工具面实际读取的配置子集（宿主 `ConfigShape` 结构上可赋值；端口不反向 import surfaces-host）。 */
+export interface ToolConfig {
+  staleMinutes?: number
+  coordinatorSession?: string
+  worktreeRecentDays?: number
+  memoryStateTtlDays?: number
+  maxQueue?: number
+  worktreePolicy?: string
+  memoryInject?: boolean
+  memoryLimit?: number
+  sameDirGuard?: string
+  deliveredTimeoutMinutes?: number
+  stateDir?: string
+  roles?: string | readonly RoleRow[]
+}
+
 /** `createTools` 收到的装配注入（宿主服务/home 路径/派生读取器）；除 db 外都可以缺省。 */
 export interface ToolDepsInput {
   db?: DatabaseSync
   dispatcher?: Dispatcher
   queue?: ToolQueue
   notifier?: NotifierLike
-  config?: ConfigShape
+  config?: ToolConfig
   coordinatorStatus?: () => CoordinatorStatus
   logger?: LoggerLike
   workspaces?: WorkspacesSource

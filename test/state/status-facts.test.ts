@@ -94,7 +94,6 @@ test('③ 端到端：工具 task_stop 对 failed 任务给「已结束」，不
     queue: createQueue({
       db,
       dispatcher: { async spawn() { return { id: 's-1', name: 'w', sessionId: 's-1', target: 's-1' } }, stop() {} },
-      config: {},
     }),
     notifier: { push() {} }, config: asConfig({}),
     coordinatorStatus: () => ({ id: 's-1', live: true }), logger: { log() {} },

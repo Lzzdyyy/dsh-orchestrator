@@ -268,7 +268,7 @@ async function setupTools(options: FakeDispatcherOptions = {}): Promise<ToolsHan
   const pushed: unknown[] = []
   const notifier = { pushed, push(item: Record<string, unknown>) { pushed.push(item) } }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', ...(options.config ?? {}) })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   const tools: Record<string, StringTool> = {}
   for (const tool of createTools({
     defaultCwd: tempDir(),
@@ -728,7 +728,7 @@ test('P1-4 审计：借条行写失败时不泄漏 hold（acquire 必须在 addM
   const pushed: unknown[] = []
   const notifier = { pushed, push(item: Record<string, unknown>) { pushed.push(item) } }
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1' })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   // 台账写消息抛错（真实故障面）：hold 若在 addMessage 之前 acquire，就会带着 30s 心跳泄漏下去。
   const failingDb = new Proxy(db, {
     get(target, prop) {
@@ -863,7 +863,7 @@ test('P8 snapshot/detail：下发 planFirst/planState，非计划任务固定 fa
   const panel = createPanelActions({
     db,
     dispatcher: asDispatcher(fakeDispatcher()),
-    queue: createQueue({ db, dispatcher: asDispatcher(fakeDispatcher()), config: asConfig({}) }),
+    queue: createQueue({ db, dispatcher: asDispatcher(fakeDispatcher()) }),
     config: asConfig({}),
     coordinatorStatus: () => ({ id: 's-1', live: true }),
   })
@@ -890,7 +890,7 @@ test('P8 snapshot/detail：下发 planFirst/planState，非计划任务固定 fa
 test('P0-4 面板「追加」：不批准计划、不改 plan_state（面板无批准入口）', async () => {
   const db = await openLedger(tempDir())
   const dispatcher = fakeDispatcher()
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config: asConfig({}) })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   const panel = createPanelActions({ db, dispatcher: asDispatcher(dispatcher), queue, config: asConfig({}), defaultCwd: tempDir(), coordinatorStatus: () => ({ id: 's-1', live: true }) })
   const task = planTaskRow(db, { status: 'waiting_user', planPath: PLAN_FILE })
   setPlanState(db, task.id, 'waiting_user')

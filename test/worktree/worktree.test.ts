@@ -621,7 +621,7 @@ async function setupTools({ worktree, config: overrides = {}, defaultCwd }: Setu
     staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', worktreePolicy: 'auto', worktreeRecentDays: 7, ...overrides,
   } as Parameters<typeof asConfig>[0])
   const service = worktree ?? fakeService()
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config, notifier, worktree: service })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), notifier, worktree: service })
   const tools: ToolsByName = Object.fromEntries(createTools({
     db, dispatcher: asDispatcher(dispatcher), queue, notifier, config, worktree: service, defaultCwd,
     coordinatorStatus: () => ({ id: 's-1', live: true }),

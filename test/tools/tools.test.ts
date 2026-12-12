@@ -195,7 +195,7 @@ async function setup(options: SetupOptions = {}) {
   const dispatcher = (options.dispatcher ?? fakeDispatcher(options)) as FakeDispatcher
   const notifier = fakeNotifier()
   const config = asConfig({ staleMinutes: 30, maxQueue: 50, coordinatorSession: 's-1', sameDirGuard: 'off', ...(options.config ?? {}) })
-  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher), config })
+  const queue = createQueue({ db, dispatcher: asDispatcher(dispatcher) })
   const tools: ToolsByName = Object.fromEntries(createTools({
     db,
     dispatcher: asDispatcher(dispatcher),
