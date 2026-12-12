@@ -28,6 +28,7 @@
   "include": [
     "index.ts",
     "preset-tools.ts",
+    "src/**/*.ts",
     "packages/**/*.ts"
   ],
   "exclude": ["node_modules", "dist", "lib", "client", "test", "scripts", "packs"]

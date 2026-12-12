@@ -337,6 +337,33 @@ export function apply(ctx) {
       if (wtRes?.isError !== false || !report.checks.executor.wtSwitched) report.errors.push('executor create_worktree failed: ' + JSON.stringify(wtRes))
       if (wtWriteRes?.isError !== false || !existsSync(wtFile)) report.errors.push('executor worktree write failed: ' + JSON.stringify(wtWriteRes))
 
+      // F. v1 Hook 内核真机回归：开启编排模式后，主分支上的 executor 写入必须被 tools.guard 拒绝。
+      step('F1: orch_mode start')
+      const startRes = await execOne(coord.agent, 'orch_mode', 'probe-mode-start', { action: 'start' })
+      const freshExecutor = await inspectPreset('orch-executor')
+      const guardFile = join(targetRepo, 'PROBE_GUARD.txt')
+      step('F2: executor write on main must be denied')
+      const guardRes = await execOne(freshExecutor.agent, 'write', 'probe-guard-write', {
+        file_path: guardFile,
+        content: 'should not be written\\n',
+      })
+      const guardText = JSON.stringify(guardRes)
+      step('F3: orch_mode cancel')
+      const cancelRes = await execOne(coord.agent, 'orch_mode', 'probe-mode-cancel', { action: 'cancel' })
+      report.checks.kernel = {
+        hasOrchMode: coord.toolNames.includes('orch_mode'),
+        startOk: startRes?.isError === false,
+        blockedWrite: guardRes?.isError === true,
+        blockedText: guardText,
+        cancelled: cancelRes?.isError === false,
+      }
+      if (!report.checks.kernel.hasOrchMode) report.errors.push('kernel orch_mode tool missing')
+      if (startRes?.isError !== false) report.errors.push('orch_mode start failed: ' + JSON.stringify(startRes))
+      if (guardRes?.isError !== true) report.errors.push('executor write on protected branch was not blocked: ' + guardText)
+      if (!guardText.includes('create_worktree')) report.errors.push('guard denial missing create_worktree hint: ' + guardText)
+      if (cancelRes?.isError !== false) report.errors.push('orch_mode cancel failed: ' + JSON.stringify(cancelRes))
+      if (existsSync(guardFile)) report.errors.push('guarded write unexpectedly created a file')
+
       report.ok = report.errors.length === 0
       step('done ok=' + report.ok)
     } catch (err) {
@@ -417,7 +444,7 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、4 个 Preset、agent-team、customSkillDirs 与 create_worktree 全部真机通过。')
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、4 个 Preset、agent-team、customSkillDirs、create_worktree 与 v1 Hook 护栏全部真机通过。')
 } finally {
   cleanup()
 }

@@ -76,15 +76,16 @@ test('tarball 必备资产齐全（`files` 白名单真正生效）', () => {
   for (const path of REQUIRED_PACKED) {
     assert.ok(unpacked.paths.has(path), `tarball 缺少 ${path}`)
   }
-  assert.ok(!unpacked.paths.has('src/index.ts'), '旧 src/ 布局不应再随包发布'); assert.ok(!unpacked.paths.has('lib/src/index.js'), '旧 lib/src/ 布局不应再随包发布')
+  assert.ok(!unpacked.paths.has('src/index.ts'), '源码 src/ 不应直接随包发布（只发编译产物 lib/src/）')
+  assert.ok(unpacked.paths.has('lib/src/index.js'), 'v1 内核随包发布（exports[./kernel] 指向它）')
 })
 
-test('`exports`/`main` 目标都在 tarball 里，且 8 个键不变', () => {
+test('`exports`/`main` 目标都在 tarball 里，且 9 个键不变', () => {
   const pkg = unpacked.pkg
   assert.equal(pkg.main, './lib/index.js')
   const exportsField = pkg.exports as Record<string, unknown>
   assert.deepEqual(Object.keys(exportsField).sort(), [
-    '.', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools', './skill-bundled',
+    '.', './client', './cordis.patch.yml', './icon', './kernel', './locale/*.json', './package.json', './preset-tools', './skill-bundled',
   ])
   for (const [key, target] of Object.entries(exportsField)) {
     if (key === './locale/*.json') {

@@ -18,7 +18,11 @@
         - id: orchestrator
           name: '@wjj865-code/dsh-orchestrator'
 
-        # 2) 官方内置 Worktree 服务（根注册服务，create_worktree 工具仅挂载到 orch-executor）
+        # 2) v1 Hook 内核：guard / 状态卡 / 证据观察器 / orch_mode（旧入口 Phase 3 退役后再切换为唯一入口）
+        - id: orch-kernel-v1
+          name: '@wjj865-code/dsh-orchestrator/kernel'
+
+        # 3) 官方内置 Worktree 服务（根注册服务，create_worktree 工具仅挂载到 orch-executor）
         - id: orch-worktree-service
           name: '@deepseek-ai/dsh-experimental-worktree'
           config:

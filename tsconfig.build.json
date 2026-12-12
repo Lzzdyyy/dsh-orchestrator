@@ -12,7 +12,7 @@
     "sourceMap": true,
     "declaration": false
   },
-  "include": ["index.ts", "preset-tools.ts", "packages/**/*.ts"],
+  "include": ["index.ts", "preset-tools.ts", "src/**/*.ts", "packages/**/*.ts"],
   "files": ["scripts/workspace-index.ts"],
   "exclude": ["node_modules", "dist", "lib", "client", "test", "packs"]
 }

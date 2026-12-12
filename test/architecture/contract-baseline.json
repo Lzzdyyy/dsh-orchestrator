@@ -29,6 +29,7 @@
       "./client",
       "./cordis.patch.yml",
       "./icon",
+      "./kernel",
       "./locale/*.json",
       "./package.json",
       "./preset-tools",
@@ -127,6 +128,7 @@
       "@deepseek-ai/dsh-tool-todo",
       "@deepseek-ai/dsh-tool-web",
       "@wjj865-code/dsh-orchestrator",
+      "@wjj865-code/dsh-orchestrator/kernel",
       "@wjj865-code/dsh-orchestrator/preset-tools",
       "cordis:group"
     ],
@@ -144,6 +146,7 @@
       "orch-executor-preset",
       "orch-explorer",
       "orch-explorer-preset",
+      "orch-kernel-v1",
       "orch-verifier",
       "orch-verifier-preset",
       "orch-worktree-service",

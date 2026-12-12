@@ -1,28 +1,28 @@
 {
   "version": 1,
-  "frozenAt": "2026-12-12",
+  "frozenAt": "2026-12-11",
   "definition": {
     "codeLines": "src/** 与 packages/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减",
     "deadExports": "导出名未被任何 repo 文件 import（packages/pack/src/skill-bundled.ts 与包入口除外）"
   },
   "code": {
-    "files": 168,
-    "totalLines": 31661,
-    "codeLines": 22768,
-    "commentLines": 6341,
-    "blankLines": 2552,
-    "astStatements": 18115
+    "files": 173,
+    "totalLines": 32177,
+    "codeLines": 23156,
+    "commentLines": 6378,
+    "blankLines": 2643,
+    "astStatements": 18269
   },
   "type": {
     "asExpressions": 171,
     "asConst": 96,
-    "questionTokens": 3179,
-    "conditionalExpressions": 1534,
-    "catchClauses": 392,
+    "questionTokens": 3193,
+    "conditionalExpressions": 1520,
+    "catchClauses": 344,
     "anyKeywords": 0,
     "tsIgnore": 0,
-    "longFunctionCount": 22,
+    "longFunctionCount": 21,
     "longFunctions": [
       {
         "file": "packages/pack/src/install.ts",
@@ -39,8 +39,8 @@
       {
         "file": "packages/pack/src/store.ts",
         "name": "createPackStore",
-        "line": 135,
-        "lines": 309
+        "line": 128,
+        "lines": 286
       },
       {
         "file": "packages/runtime-flow/src/auto-resume.ts",
@@ -87,14 +87,8 @@
       {
         "file": "packages/surfaces-domain/src/main-session.ts",
         "name": "createMainSession",
-        "line": 213,
-        "lines": 569
-      },
-      {
-        "file": "packages/surfaces-domain/src/main-session.ts",
-        "name": "openOnce",
-        "line": 639,
-        "lines": 124
+        "line": 212,
+        "lines": 526
       },
       {
         "file": "packages/surfaces-domain/src/panel-actions.ts",
@@ -135,8 +129,8 @@
       {
         "file": "packages/surfaces-tools/src/tools/deps.ts",
         "name": "createToolDeps",
-        "line": 76,
-        "lines": 161
+        "line": 78,
+        "lines": 145
       },
       {
         "file": "packages/surfaces-tools/src/tools/task-create.ts",
@@ -213,6 +207,12 @@
         "line": 23,
         "classification": "best-effort",
         "reason": "技术栈探测；坏 package.json 静默忽略"
+      },
+      {
+        "file": "src/state.ts",
+        "line": 79,
+        "classification": "validated",
+        "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       }
     ],
     "unvalidatedCount": 0
@@ -224,7 +224,7 @@
     },
     "messageOf": {
       "declarations": 1,
-      "calls": 7
+      "calls": 6
     },
     "errorText": {
       "declarations": 3,
@@ -240,28 +240,28 @@
     }
   },
   "roleId": {
-    "identifierOccurrences": 5,
+    "identifierOccurrences": 3,
     "regexLiterals": [
       {
         "file": "packages/runtime-agents/src/preferences.ts",
-        "line": 36,
+        "line": 37,
         "text": "/^[a-z0-9][a-z0-9-]{0,39}$/"
       }
     ]
   },
   "deadExports": [],
   "assertions": {
-    "raw": 9272,
-    "adjusted": 9171,
+    "raw": 9301,
+    "adjusted": 9200,
     "implementationLock": 7,
     "duplicateScenario": 94,
-    "rewriteRemoved": 314,
-    "ledgerEntries": 80,
+    "rewriteRemoved": 333,
+    "ledgerEntries": 84,
     "skipped": 0
   },
   "tests": {
-    "files": 120,
-    "lines": 35134
+    "files": 125,
+    "lines": 35391
   },
   "docs": {
     "files": 9,

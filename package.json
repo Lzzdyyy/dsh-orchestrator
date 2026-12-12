@@ -13,6 +13,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
+    "./kernel": "./lib/src/index.js",
     "./package.json": "./package.json"
   },
   "files": [

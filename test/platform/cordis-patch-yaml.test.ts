@@ -111,7 +111,7 @@ test('v1 bundle 拓扑：cordis:group 收口 4 个静态 preset 与内核', () =
   const config = childOf(group, 'config')
   assert.ok(config !== undefined)
   const ids = config.children.flatMap(row => findOwnId(row))
-  for (const expected of ['orchestrator', 'orch-worktree-service', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
+  for (const expected of ['orchestrator', 'orch-kernel-v1', 'orch-worktree-service', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
     assert.ok(ids.includes(expected), `bundle 组缺少 ${expected}`)
   }
   for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
