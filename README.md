@@ -2,15 +2,15 @@
 
 > **一句话定位**：给 DeepSeek Harness 加一套轻量编排——协调者只规划与派活，执行者在 worktree 里改码，验收者用真实命令取证；插件只保留一层写域护栏、证据门禁和状态卡。
 
-- npm：`@wjj865-code/dsh-orchestrator`（当前 `1.0.3`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
+- npm：`@wjj865-code/dsh-orchestrator`（当前 `1.0.4`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
 - Node `>= 22.18`｜兼容基线 **DSH 0.3.0-rc.1**（同时兼容 0.2.2-rc.2–rc.5）：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.4.0-0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
-- 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.0.3` → **彻底退出 DSH 再启动**
+- 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.0.4` → **彻底退出 DSH 再启动**
 
 **三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、`subagent` 派 `orch-executor` / `orch-verifier` → 执行者并行开 worktree 改码 → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。
 
 ## 安装与升级
 
-1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.3`。编排内核、worktree 服务与 4 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
+1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.4`。编排内核、worktree 服务与 4 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
 2. **彻底退出 DSH 再启动**（只关窗口不生效）：宿主侧代码在进程启动时加载，刷新页面不会换版本。
 3. 自检：新建会话时能看到 `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 四个预设；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`，没有 `write` / `edit` / `pwsh` / `wait_agent`。
 4. 升级 = 装新版 + 彻底重启。`1.0.0` 是破坏性架构升级，旧 `0.55.x` 的 `task_*`、面板、能力包与 SQLite 台账已退役，迁移说明见下文「从 0.55.x 升级」。
