@@ -67,8 +67,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        # pnpm test 先跑 pretest → `vite build`（vite 是 devDependency），不装依赖会 `vite: not found`（exit 127）。
-        # 锁文件已入库，用 --frozen-lockfile：发布必须装出与仓库完全一致的依赖树。
+        # 发布前必须装出与仓库一致的依赖树（tsc、zod 等）；锁文件已入库，用 --frozen-lockfile。
         shell: bash
         run: pnpm install --frozen-lockfile
 
@@ -94,7 +93,6 @@ jobs:
       - name: Test
         run: |
           pnpm test
-          pnpm run check:client
           pnpm run check:version
 
       - name: Publish

@@ -35,7 +35,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        # pnpm test 先跑 pretest → `vite build`（vite 是 devDependency），不装依赖会 `vite: not found`（exit 127）。
+        # pnpm test 的 pretest 会跑 tsc 与 build:server，不装依赖会直接失败。
         # 仓库提交 pnpm-lock.yaml，所以用 --frozen-lockfile：锁文件与 package.json 不一致时直接失败，CI 里不悄悄改依赖树。
         shell: bash
         run: pnpm install --frozen-lockfile
@@ -46,25 +46,24 @@ jobs:
         run: node scripts/check-version.ts
 
       - name: Docs budget & consistency
-        # 文档行数预算（README + docs 顶层 ≤1830）+ README 配置表/工具表与代码一致 + 包内文档与内链可达。
+        # 文档行数预算（README + docs 顶层 ≤1550）+ README 配置表/工具表与代码一致 + 包内文档与内链可达。
         # pretest 也会跑一遍（本地 `pnpm test` 同样挡住），这里单独一步让 CI 红点直接指向文档。
         shell: bash
         run: node scripts/check-docs.ts
 
       - name: Typecheck
-        # 类型门禁：server / client / test / scripts 四份 tsconfig 分别 tsc --noEmit。
+        # 类型门禁：root / test / scripts 三份 tsconfig 分别 tsc --noEmit。
         # 测试由 Node 22 原生跑 .ts（类型不带运行时检查），类型错误只能在这里挡住。
         shell: bash
         run: pnpm run typecheck
 
       - name: Test
-        # pretest 链路：typecheck → vite build（dist/）→ build:server（lib/，发布产物）→
-        # check:client-size → check:docs，然后才是 node --test。
+        # pretest 链路：typecheck → metrics → boundaries → build:server（lib/，发布产物）→
+        # contracts → docs → docrefs，然后才是 node --test。
         shell: bash
         run: |
           set -o pipefail
           pnpm test 2>&1 | tee test-output.txt
-          pnpm run check:client
 
       - name: Report test failures
         if: failure()
