@@ -181,7 +181,7 @@
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: 你是代码执行子代理。并行改码前优先用 create_worktree 隔离分支；严守指派的写域并给出真实命令验证结果。
+                  prefix: "你是代码执行子代理。并行改码前用 create_worktree({ name: '<type>/<slug>' }) 隔离分支（name 同时是分支名与检出目录，没有 branch 参数）；严守指派的写域并给出真实命令验证结果。"
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:
