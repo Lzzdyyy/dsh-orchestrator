@@ -150,6 +150,16 @@ test('preset-tools 的 config 形状：deny 是非空字符串数组', () => {
   }
 })
 
+test('协调者 persona 带技能路由：官方技能目录不会自动加载正文', () => {
+  const source = readFileSync(PATCH_FILE, 'utf8')
+  const persona = source.split(/\r?\n/).find(line => line.includes('你是编排协调者'))
+  assert.ok(persona !== undefined, '缺少协调者 persona 行')
+  for (const skill of ['orch-plan', 'orch-execute', 'orch-verify']) {
+    assert.ok(persona.includes(skill), `协调者 persona 缺少 ${skill} 路由`)
+  }
+  assert.match(persona, /skill 工具/)
+})
+
 test('解析器能抓住阻断 1 的两种错层形态（否则这条护栏等于没写）', () => {
   // ① 同层键错列（0982678 的原样形态：`deny:` 比 `name:` / `config:` 少两格）。
   const sameColumn = [
