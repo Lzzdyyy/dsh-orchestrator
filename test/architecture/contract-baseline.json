@@ -5,12 +5,18 @@
     "name": "@wjj865-code/dsh-orchestrator",
     "main": "./lib/src/index.js",
     "enginesDsh": ">=0.2.2-rc.2 <0.4.0-0",
-    "peerDependencies": {},
+    "peerDependencies": {
+      "react": "^18.3.1 || ^19.3.1",
+      "react-dom": "^18.3.1 || ^19.3.1"
+    },
     "bundlePatch": "./cordis.patch.yml"
   },
   "exports": {
     "keys": [
       ".",
+      "./assistant",
+      "./cabin",
+      "./client",
       "./cordis.patch.yml",
       "./icon",
       "./locale/*.json",
@@ -25,6 +31,7 @@
   "files": {
     "entries": [
       "lib/",
+      "dist/",
       "skills/",
       ".dsh-package-root",
       "cordis.patch.yml",
@@ -94,23 +101,30 @@
       "@deepseek-ai/dsh-tool-present",
       "@deepseek-ai/dsh-tool-pwsh",
       "@deepseek-ai/dsh-tool-schedule",
+      "@deepseek-ai/dsh-tool-session-control",
       "@deepseek-ai/dsh-tool-skill",
       "@deepseek-ai/dsh-tool-subagent",
       "@deepseek-ai/dsh-tool-subagent-control",
       "@deepseek-ai/dsh-tool-todo",
       "@deepseek-ai/dsh-tool-web",
       "@wjj865-code/dsh-orchestrator",
+      "@wjj865-code/dsh-orchestrator/assistant",
+      "@wjj865-code/dsh-orchestrator/cabin",
       "@wjj865-code/dsh-orchestrator/preset-tools",
       "cordis:group"
     ],
     "ids": [
       "agent-instructions",
       "agent-team",
+      "assistant",
       "command-compact",
       "compaction",
       "compaction-basic",
       "delegation",
       "dsh-orchestrator-bundle",
+      "orch-assistant",
+      "orch-assistant-preset",
+      "orch-cabin",
       "orch-coordinator",
       "orch-coordinator-preset",
       "orch-executor",
@@ -134,6 +148,7 @@
       "tool-pwsh",
       "tool-result-pruner",
       "tool-schedule",
+      "tool-session-control",
       "tool-skill",
       "tool-subagent",
       "tool-subagent-control",
@@ -145,7 +160,12 @@
       "create_worktree",
       "enter_worktree",
       "orch_mode",
-      "subagent"
+      "subagent",
+      "team_task_create",
+      "team_task_get",
+      "team_task_list",
+      "team_task_update",
+      "wait_agent"
     ]
   },
   "skills": {

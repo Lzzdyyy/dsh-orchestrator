@@ -1,6 +1,6 @@
 # 工具与能力面
 
-本插件只注册一个工具 `orch_mode`；其余工具全部来自 DSH 官方插件或预设自带。日常使用看 [README](../README.md)，机制看 [ARCHITECTURE](ARCHITECTURE.md)。
+本插件服务端注册 `orch_mode` 与两个助理工具；其余工具全部来自 DSH 官方插件或预设自带。日常使用看 [README](../README.md)，机制看 [ARCHITECTURE](ARCHITECTURE.md)。
 
 ## `orch_mode`
 
@@ -17,13 +17,27 @@
 
 `complete` 的拒绝文案区分两种情况：从未有任何验证证据；最后一次文件写入之后没有新的验证证据。
 
+## 助理工具（`orch-assistant`）
+
+| 工具 | 参数 | 行为 |
+|---|---|---|
+| `assistant_list_workspaces` | — | 返回已登记工作区的 `{ id, title, path }`，最多 100 条 |
+| `assistant_create_coordinator` | `task`；`workspace_id` 或 `cwd`；`title?`；`reuse_session_id?` | 新建 `orch-coordinator` 会话、切到完整权限并投递任务，或向已有协调者会话投递；首条任务尾部追加向助理会话汇报的要求 |
+
+新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`；宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。
+
+`cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者同样遮掉终端组；`run_code` 是平台保留传输，不能 deny。
+
+协调者因此挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险。
+
 ## 各角色工具面
 
 | 工具 | 协调者 | 探索者 | 执行者 | 验收者 | 来源 |
 |---|:-:|:-:|:-:|:-:|---|
-| `orch_mode` | ✓ | ✓ | ✓ | ✓ | 本插件（四个预设都能看到全局工具） |
+| `orch_mode` | ✓ | ✓ | ✓ | ✓ | 本插件（四个编排角色都能看到全局工具；助理不用它） |
 | `subagent` / 子代理控制 | ✓ | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
 | `team_task_*` | ✓ | — | — | — | `dsh-agent-team`（`defaultEnabled`） |
+| `session_send_message` | ✓ | — | — | — | `dsh-tool-session-control`（向助理会话回报） |
 | `ask_user_question` | ✓ | — | — | — | `dsh-tool-ask-user` |
 | `schedule_*` | ✓ | — | — | — | `dsh-tool-schedule` |
 | `present` | ✓ | — | ✓ | — | `dsh-tool-present` |

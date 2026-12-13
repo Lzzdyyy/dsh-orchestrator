@@ -28,8 +28,8 @@ interface Unpacked {
 
 /** `files` 白名单下必须真实出现在 tarball 里的路径（`.dsh-package-root` 是 workspace 源码态根标记）。 */
 const REQUIRED_PACKED = [
-  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/preset-tools.js',
-  'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
+  'package.json', '.dsh-package-root', 'lib/src/index.js', 'lib/src/assistant.js', 'lib/src/cabin.js', 'lib/preset-tools.js',
+  'dist/client.js', 'cordis.patch.yml', 'locale/zh.json', 'locale/en.json', 'icon.svg',
   'skills/coordinator/orch-plan/SKILL.md', 'skills/worker/refactor/SKILL.md',
 ] as const
 
@@ -75,15 +75,14 @@ test('tarball 必备资产齐全（`files` 白名单真正生效）', () => {
   }
   assert.ok(!unpacked.paths.has('src/index.ts'), '源码 src/ 不应直接随包发布（只发编译产物 lib/src/）')
   assert.ok(!unpacked.paths.has('index.ts'), '旧入口 index.ts 不应再随包发布')
-  assert.ok(!unpacked.paths.has('dist/client.js'), '客户端构建产物已退役')
 })
 
-test('`exports`/`main` 目标都在 tarball 里，且 6 个键不变', () => {
+test('`exports`/`main` 目标都在 tarball 里，且 9 个键不变', () => {
   const pkg = unpacked.pkg
   assert.equal(pkg.main, './lib/src/index.js')
   const exportsField = pkg.exports as Record<string, unknown>
   assert.deepEqual(Object.keys(exportsField).sort(), [
-    '.', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools',
+    '.', './assistant', './cabin', './client', './cordis.patch.yml', './icon', './locale/*.json', './package.json', './preset-tools',
   ])
   for (const [key, target] of Object.entries(exportsField)) {
     if (key === './locale/*.json') {
@@ -102,7 +101,7 @@ test('`exports`/`main` 目标都在 tarball 里，且 6 个键不变', () => {
 
 test('`files` 必备资产与根标记进包，依赖里没有 workspace 协议', () => {
   const files = unpacked.pkg.files as string[]
-  for (const required of ['lib/', 'skills/', '.dsh-package-root', 'cordis.patch.yml']) {
+  for (const required of ['lib/', 'dist/', 'skills/', '.dsh-package-root', 'cordis.patch.yml']) {
     assert.ok(files.includes(required), `files 白名单缺少 ${required}`)
   }
   const deps = {
@@ -140,6 +139,12 @@ test('安装态入口 / preset-tools 都可加载，内核只注入 tools + syst
   assert.equal(configSchema.parse({}).protectDefaultBranch, true)
   const preset = await load('lib/preset-tools.js')
   assert.equal(typeof preset.apply, 'function')
+  const assistant = await load('lib/src/assistant.js')
+  assert.equal(typeof assistant.apply, 'function')
+  assert.deepEqual(assistant.inject, ['tools', 'sessionController', 'workspaceRegistry'])
+  const cabin = await load('lib/src/cabin.js')
+  assert.equal(typeof cabin.apply, 'function')
+  assert.deepEqual(cabin.inject, ['workspaceRegistry'])
 })
 
 test('随包技能目录非空、源码子树不残留旧运行时', () => {
@@ -155,6 +160,6 @@ test('随包技能目录非空、源码子树不残留旧运行时', () => {
   }
   const packed = walk(unpacked.dir)
   assert.ok(!packed.some(path => path.startsWith('packages/')), '旧 packages/** 不应再进包')
-  assert.ok(!packed.some(path => path.startsWith('dist/')), '旧客户端 dist/ 不应再进包')
+  assert.ok(packed.includes('dist/client.js'), '客户端入口 dist/client.js 必须随包发布')
   assert.ok(!packed.some(path => path.startsWith('packs/')), '能力包目录已移出核心')
 })

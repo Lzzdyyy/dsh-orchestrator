@@ -5,8 +5,8 @@
 ## 环境
 
 - Node `>= 22.18`（原生 type stripping 直接跑 `.ts`），pnpm 版本由 `packageManager` 固定。
-- 运行时依赖只有 `zod`；devDependencies 只有 `@types/node` 与 `typescript`。
-- 全部 TypeScript 使用 LF；`lib/` 是构建产物，不入库。
+- 运行时依赖只有 `zod`；客户端构建用 `vite` + React 类型，React 本体由宿主平台模块表提供（列为 optional peer）。
+- 全部 TypeScript 使用 LF；`lib/` 与 `dist/` 是构建产物，`lib/` 不入库，`dist/client.js` 随包发布。
 
 ## 仓库结构
 
@@ -16,8 +16,11 @@ src/state.ts      状态 schema 与原子读写
 src/guards.ts     角色 / 分支 / 写域 / 危险 Shell 判定
 src/observer.ts   证据记录与失效
 src/prompt.ts     每回合状态卡
+src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
+src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
-cordis.patch.yml  bundle、官方依赖插件、四个静态预设
+client/src/       左栏「主会话」入口（vite + React TS）
+cordis.patch.yml  bundle、官方依赖插件、五个静态预设
 skills/           coordinator 与 worker 两组随包技能
 scripts/          门禁、版本口径、发布资产、真机探针
 test/             kernel / architecture / platform / release
@@ -29,8 +32,9 @@ docs/             用户与维护者文档
 ```bash
 pnpm install
 pnpm test                 # 全量门禁 + node --test
-pnpm run typecheck        # 三份 tsconfig
+pnpm run typecheck        # 服务端 / 客户端 / 测试 / 脚本四份 tsconfig
 pnpm run build:server     # src/** → lib/
+pnpm run build:client     # client/src/** → dist/client.js
 ```
 
 只改文档时至少跑 `pnpm run check:docs` 与 `pnpm run check:docrefs`；改 `src/` 时跑 `pnpm test`。
@@ -41,7 +45,7 @@ pnpm run build:server     # src/** → lib/
 dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator"
 ```
 
-`link:` 安装后，改代码需要 `pnpm run build:server`，然后**彻底退出 DSH 再启动**（刷新页面不会换服务端代码）。
+`link:` 安装后，改服务端代码需要 `pnpm run build:server`，改客户端需要 `pnpm run build:client`，然后**彻底退出 DSH 再启动**（刷新页面不会换服务端代码）。
 
 ## TypeScript 约定
 

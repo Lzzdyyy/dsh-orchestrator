@@ -6,27 +6,32 @@
 - Node `>= 22.18`｜兼容基线 **DSH 0.3.0-rc.1**（同时兼容 0.2.2-rc.2–rc.5）：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.4.0-0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
 - 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.0.4` → **彻底退出 DSH 再启动**
 
-**三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、`subagent` 派 `orch-executor` / `orch-verifier` → 执行者并行开 worktree 改码 → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。
+**三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、`subagent` 派 `orch-executor` / `orch-verifier` → 执行者并行开 worktree 改码 → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。也可以点左栏「主会话」：它在固定的「指挥舱」工作区里打开 `orch-assistant` 会话，由助理按任务选择工作区并创建协调者会话。
 
 ## 安装与升级
 
-1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.4`。编排内核、worktree 服务与 4 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
+1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.4`。编排内核、worktree 服务、客户端入口与 5 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
 2. **彻底退出 DSH 再启动**（只关窗口不生效）：宿主侧代码在进程启动时加载，刷新页面不会换版本。
-3. 自检：新建会话时能看到 `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 四个预设；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`，没有 `write` / `edit` / `pwsh` / `wait_agent`。
+3. 自检：新建会话时能看到 `orch-assistant` / `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 五个预设，左栏出现「主会话」，工作区列表里出现「指挥舱」；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`、`session_send_message`，没有 `write` / `edit` / `pwsh` / `wait_agent` 与终端类工具。
 4. 升级 = 装新版 + 彻底重启。`1.0.0` 是破坏性架构升级，旧 `0.55.x` 的 `task_*`、面板、能力包与 SQLite 台账已退役，迁移说明见下文「从 0.55.x 升级」。
 
 从源码开发见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
 
-## 四个角色
+## 五个角色
 
 | 预设 | 定位 | 工具面 |
 |---|---|---|
-| `orch-coordinator` | 规划、拆 DAG、派子代理、按证据验收 | 无写文件、无 Shell；`subagent` / `subagent-control` / `team_task_*` / `orch_mode` / 技能 |
+| `orch-assistant` | 主会话：判断工作区，创建或复用协调者会话并汇总回报 | `assistant_list_workspaces` / `assistant_create_coordinator` / `ask_user_question`；无写文件、无 Shell、无终端、无任务板工具 |
+| `orch-coordinator` | 规划、拆 DAG、派子代理、按证据验收 | 无写文件、无 Shell、无终端；`subagent` / `subagent-control` / `team_task_*` / `orch_mode` / `session_send_message` / 技能 |
 | `orch-explorer` | 只读调研、定位代码与根因 | 只读 `read` / `glob` / `grep` + web |
 | `orch-executor` | 按写域或独立 worktree 改码并自测 | 完整文件读写 + Shell + worktree 工具（`enter_worktree`，0.2.x 为 `create_worktree`）+ worker 技能 |
 | `orch-verifier` | 独立复查 diff、跑测试与类型检查 | 只读文件 + Shell；Shell 禁写仓/提交/推送/删除/重定向 |
 
 协调者的只读不是权限预设，而是「预设不挂写工具 + `tools.guard` 硬拦」双保险。
+
+助理新建的协调者会话在投递任务前切到完整权限（`danger-full-access`）：协调者自己没有 Shell，但 `git` 这类命令要靠它派出的执行者 / 验收者跑，子代理继承父会话的沙箱与审批策略。切换失败不阻断派发，结果里带 `permissionWarning`。
+
+助理不做启发式路由：它先把 `workspaceRegistry` 的工作区列表交给模型，由模型按标题与路径判断归属、判断复用还是新建；判断不了就用 `ask_user_question` 问用户。左栏「主会话」只记住一个助理会话 id；打开失败时在服务端启动时登记的「指挥舱」工作区里重建，指挥舱未就绪则提示稍后重试。
 
 ## 一次完整编排
 

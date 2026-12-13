@@ -7,6 +7,9 @@
   "main": "./lib/src/index.js",
   "exports": {
     ".": "./lib/src/index.js",
+    "./assistant": "./lib/src/assistant.js",
+    "./cabin": "./lib/src/cabin.js",
+    "./client": "./dist/client.js",
     "./preset-tools": "./lib/preset-tools.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -15,6 +18,7 @@
   },
   "files": [
     "lib/",
+    "dist/",
     "skills/",
     ".dsh-package-root",
     "cordis.patch.yml",
@@ -47,12 +51,14 @@
     "url": "https://github.com/wjj865-code/dsh-orchestrator/issues"
   },
   "scripts": {
+    "build:client": "vite build --config vite.client.config.ts",
     "build:server": "pnpm run clean:lib && tsc -p tsconfig.build.json",
     "clean:lib": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\"",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
-    "pretest": "pnpm run typecheck && pnpm run build:server && pnpm run check:metrics && pnpm run check:boundaries && pnpm run check:contracts && pnpm run check:docs && pnpm run check:docrefs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
+    "pretest": "pnpm run typecheck && pnpm run build:client && pnpm run check:client && pnpm run build:server && pnpm run check:metrics && pnpm run check:boundaries && pnpm run check:contracts && pnpm run check:docs && pnpm run check:docrefs",
     "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
     "probe": "node scripts/probe-dsh-bundle.mjs",
+    "check:client": "node --check dist/client.js",
     "check:version": "node scripts/check-version.ts",
     "check:docs": "node scripts/check-docs.ts",
     "check:docrefs": "node scripts/check-docrefs.ts",
@@ -61,12 +67,20 @@
     "check:contracts": "node scripts/check-contracts.ts",
     "mirror:sync": "node scripts/mirror-sync.ts",
     "mirror:check": "node scripts/mirror-sync.ts --check",
-    "prepack": "pnpm run build:server",
+    "prepack": "pnpm run build:client && pnpm run build:server",
     "prepublishOnly": "pnpm run typecheck && pnpm test && pnpm run check:version && pnpm run check:docs"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
     }
   },
   "keywords": [
@@ -75,9 +89,26 @@
     "orchestrator",
     "tasks"
   ],
+  "peerDependencies": {
+    "react": "^18.3.1 || ^19.3.1",
+    "react-dom": "^18.3.1 || ^19.3.1"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "typescript": "^7.0.2"
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^7.3.8"
   },
   "dependencies": {
     "zod": "^4.6.7"

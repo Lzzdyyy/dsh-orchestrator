@@ -40,11 +40,22 @@
 - worktree 工具只在执行者预设挂载（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`），目录固定为 `<repo>/.agents/worktrees`。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
 - 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。
 
+## 助理与会话入口
+
+- 完成回报完全依赖模型遵守首条任务里的固定要求：协调者必须调用 `session_send_message`。漏调时助理会话不会自动收到结论；服务端没有完成监听、看门狗或重试桥。助理会话已归档时宿主直接拒收。
+- 完整权限只在**新建**协调者会话时设置，复用已有会话沿用其当前权限；手动新建的协调者会话也是默认权限，需要在会话权限里自行切到 `danger-full-access`。
+- 完整权限对协调者自身没有直接作用（它没有 Shell 与写工具），实际影响的是它派出的子代理：子代理拿到 `danger-full-access` 沙箱与 `approval: never`，不再弹审批。执行者仍受 `tools.guard` 的主分支保护与写域限制约束。
+- 助理只判断「哪个工作区、复用还是新建、要不要问用户」，不做任务拆解；任务图仍归协调者与官方 Team 板。
+- 左栏「主会话」只在浏览器 `localStorage` 记一个会话 id。换浏览器、清缓存或另一端打开时，会查找「指挥舱」工作区并重建助理会话；记录失效但对应会话仍在时，旧会话不会被识别。
+- 「指挥舱」是全局固定目录（`~/.dsh/state/orchestrator/workspace`），所有主会话共用；服务端启动时登记，登记失败只 `warn`，此时左栏显示重试提示，不会回落到当前会话 cwd。
+- 投递走宿主远程门面 `prompt(request, AbortSignal)`，来源显示为 `user`，不是 agent relay；候选更重的 `resolveAgent` + `agent.steer` 需要自行构造消息，本版不采用。
+- 客户端产物 `dist/client.js` 依赖宿主的 `window.__ModuleLoader__` 与 `react` / `react/jsx-runtime` 平台模块表；宿主不提供这些入口时侧栏入口不会渲染。
+
 ## 协调者能力面
 
-- 协调者没有 `read` / `glob` / `grep`，也没有写工具与 Shell。要看代码必须派 `orch-explorer`；要验证必须派 `orch-verifier`。
+- 协调者没有 `read` / `glob` / `grep`，也没有写工具、Shell 与终端类工具。要看代码必须派 `orch-explorer`；要验证必须派 `orch-verifier`。
 - `working_directory` 被 `preset-tools` 遮掉，避免会话 cwd 漂移；协调者无法切换自己的目录。
-- 探索者、执行者、验收者的工具面由静态预设决定；`preset-tools` 只挂在协调者行上，改预设需要改 `cordis.patch.yml` 并重启。
+- 助理、探索者、执行者、验收者的工具面由静态预设决定；`preset-tools` 只挂在协调者与助理行上，改预设需要改 `cordis.patch.yml` 并重启。
 
 ## 平台与 Windows
 

@@ -1,6 +1,6 @@
 # DSH Orchestrator v1 轻量化编排 Bundle 补丁（Cordis Group + 官方内置底座 + 静态 Presets）
 #
-# 单次安装/启停/卸载：全部编排服务与 4 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
+# 单次安装/启停/卸载：全部编排服务与 5 个标准 Preset 收口在顶层 `dsh-orchestrator-bundle`（cordis:group）。
 # 注意：不要在顶层 group 上 isolate 共享宿主服务（tools / agents / subagents / systemPrompt / worktrees / agentTeams）。
 
 # 开启官方 dsh-agent-team 的新会话默认启用，使 orch-coordinator 与子代理出生即可使用 team_task_* 任务板。
@@ -19,7 +19,11 @@
         - id: orchestrator
           name: '@wjj865-code/dsh-orchestrator'
 
-        # 3) 官方内置 Worktree 服务（根注册服务，worktree 工具仅挂载到 orch-executor；
+        # 指挥舱：主会话的固定工作区。启动时建目录并登记，客户端按标题「指挥舱」查找。
+        - id: orch-cabin
+          name: '@wjj865-code/dsh-orchestrator/cabin'
+
+        # 2) 官方内置 Worktree 服务（根注册服务，worktree 工具仅挂载到 orch-executor；
         #    0.3.0+ 工具名 enter_worktree / exit_worktree，0.2.x 为 create_worktree）
         #    宿主已有同一插件的行时跳过本行：Cordis 不允许同名 service 重复注册，重复注册会让整行
         #    激活失败并回滚插件安装（desktop 的 forge bundle 自带 worktree 行）。不能查 ctx.get('worktrees')：
@@ -32,7 +36,55 @@
             directory: '.agents/worktrees'
             namePrefix: 'orch-'
 
-        # 3) 编排协调者 Preset：零写/Shell 工具、不钉 read-only 权限预设、直连官方 subagent + team_task_*
+        # 3) 主会话助理 Preset：接收用户任务，列出工作区，交给模型判断后创建或复用协调者会话。
+        #    自己不改文件、不跑命令、不拆任务；协调者完成后通过 session_send_message 回报。
+        - id: orch-assistant-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-assistant
+            name: 主会话助理
+            description: 接收任务、判断工作区，并创建协调者会话跟踪交付。
+            order: 79
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
+                config:
+                  prefix: 你是主会话助理。收到任务先调 assistant_list_workspaces，从列表判断工作区；判断不了就用 ask_user_question 问用户，不猜。判断是新任务还是已有协调者会话的延续：延续用 assistant_create_coordinator 的 reuse_session_id，独立任务新建。创建后结束回合；收到协调者汇报后向用户汇总。你不写文件、不跑命令、不自己拆任务。
+              - id: time-context
+                name: '@deepseek-ai/dsh-time-context'
+              - id: tool-ask-user
+                name: '@deepseek-ai/dsh-tool-ask-user'
+              - id: assistant
+                name: '@wjj865-code/dsh-orchestrator/assistant'
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  deny:
+                    - write
+                    - edit
+                    - apply_patch
+                    - applyPatch
+                    - bash
+                    - pwsh
+                    - exec_command
+                    - write_stdin
+                    - terminal_open
+                    - terminal_read
+                    - terminal_send
+                    - terminal_list
+                    - terminal_signal
+                    - terminal_close
+                    - user_terminal_list
+                    - user_terminal_read
+                    - cua_run_code
+                    - wait_agent
+                    - orch_mode
+                    - team_task_create
+                    - team_task_get
+                    - team_task_list
+                    - team_task_update
+
+        # 4) 编排协调者 Preset：零写/Shell 工具、不钉 read-only 权限预设、直连官方 subagent + team_task_*
         - id: orch-coordinator-preset
           name: '@deepseek-ai/dsh-agent-preset'
           config:
@@ -57,6 +109,8 @@
                 name: '@deepseek-ai/dsh-tool-schedule'
               - id: present
                 name: '@deepseek-ai/dsh-tool-present'
+              - id: tool-session-control
+                name: '@deepseek-ai/dsh-tool-session-control'
               - id: delegation
                 name: cordis:group
                 group: true
@@ -105,6 +159,17 @@
                 name: '@wjj865-code/dsh-orchestrator/preset-tools'
                 config:
                   deny:
+                    - exec_command
+                    - write_stdin
+                    - terminal_open
+                    - terminal_read
+                    - terminal_send
+                    - terminal_list
+                    - terminal_signal
+                    - terminal_close
+                    - user_terminal_list
+                    - user_terminal_read
+                    - cua_run_code
                     - wait_agent
                     - plan_save
                     - artifact_save
@@ -122,7 +187,7 @@
                     - update_group
                     - update_bot
 
-        # 4) 只读探索者 Preset：零写工具 + 零 Shell
+        # 5) 只读探索者 Preset：零写工具 + 零 Shell
         - id: orch-explorer-preset
           name: '@deepseek-ai/dsh-agent-preset'
           config:
@@ -175,7 +240,7 @@
                       headChars: 4096
                       tailChars: 1024
 
-        # 5) 代码执行者 Preset：完整读写 + Shell + 官方 create_worktree + 编码技能
+        # 6) 代码执行者 Preset：完整读写 + Shell + 官方 create_worktree + 编码技能
         - id: orch-executor-preset
           name: '@deepseek-ai/dsh-agent-preset'
           config:
@@ -251,7 +316,7 @@
                       headChars: 4096
                       tailChars: 1024
 
-        # 6) 独立验收者 Preset：只读文件 + 受限测试命令（Phase 2 由 tools.guard 禁写）
+        # 7) 独立验收者 Preset：只读文件 + 受限测试命令（Phase 2 由 tools.guard 禁写）
         - id: orch-verifier-preset
           name: '@deepseek-ai/dsh-agent-preset'
           config:
