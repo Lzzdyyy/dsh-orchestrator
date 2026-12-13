@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.0（2026-12-14）—— 计划与报告优化：先定不变量，报告不再撞主分支
+
+**一句话**：把旧架构的计划/报告优化带回 v1：探索先做机制分析（基线、不变量、入口矩阵、接缝、分级证据），最终计划压成决策完备的 3–5 小节；子代理回报只留结论与证据；独立复核改为按需；报告统一落 `.dsh-orch/reports/`，与主分支保护不再冲突；观察器 `subagent/end` 接回真实宿主契约。
+
+**改了什么**：
+
+- **机制分析（`orch-plan`）**：重构/迁移/找 bug 先走五步——基线契约、不变量表（唯一写者/合法转移/绕过点）、入口矩阵（工具、平台事件、定时器、启动恢复、重派）、接缝与统一方案、证据分级（`verified` / `mechanism` / `static` / `ruled out`）。先探索定不变量，再实现，隐藏问题在计划阶段暴露。
+- **计划压缩**：最终计划只留决策完备的 3–5 小节（概要 / 关键改动 / 验证 / 假设与默认值）；完整证据、入口矩阵、逐分支逻辑与不受影响清单留在探索回报或任务 `description`，不贴代码、不留 TBD；长计划不再另建文件。
+- **回报格式**：派发 Prompt 增加第 5 要素「回报格式」，统一为 `结论 → 改动与文件 → 验证命令/退出码/输出 → 未做/风险/待确认`，只报真堵塞项；探索者带证据分级，验收者先给 VERDICT 再列证据；助理与协调者给用户的汇总同样结论先行。
+- **报告落点与主分支保护**：`isStatePath` 把 `.dsh-orch/` 视为本地编排产物，写入豁免主分支保护与 `writeScopes`——报告不需要先进 worktree 再迁移；角色与技能统一口径「结束消息即报告，确需文件写 `.dsh-orch/reports/`，不写进源码树」。
+- **独立复核按需**：`orch-verify` 新增复核预算——报告自证充分且低风险就直接按证据结单；自证不足、高风险（安全/权限/迁移/发布）、跨模块大改或上轮同处出过问题才派 `orch-verifier`。首次复核派新验收者，FAIL 修复后优先续派原验收者；只核改动面与直接依赖，只复验失败项与门禁。
+- **观察器 `subagent/end`**：宿主只传 `info`，改为按 `info.parentSessionId` 经 `agents` 服务反查父 agent 定位状态根，更新 `lastSubagentEndAt`；查不到父 agent 直接跳过。反查抽到 `src/agents.ts` 与看门狗共用；单测改用真实载荷；`api-probe` 增加 `subagent/end` 签名断言。
+- **文档与基线**：README、ARCHITECTURE、TOOLS、compat、LIMITATIONS 同步新口径；按变更更新 `test/architecture/metrics-baseline.json`。
+
+**验证**：`pnpm run prepublishOnly` 全绿（`pnpm test` 122/122；类型、构建、度量、边界、契约、文档、内链门禁全过）；`pnpm run probe` PASS（单次装卸、`cordis:group`、5 个 Preset、agent-team、customSkillDirs、worktree 与 v1 Hook 护栏真机 5/5）。
+
 ## 1.2.1（2026-12-14）—— 空闲看门狗接回真实宿主事件契约
 
 **一句话**：看门狗原来从 `subagent/start` 的第二实参取父 agent，真实宿主只传 `info`，导致从未生效；现在按 `info.parentSessionId` 经宿主 `agents` 服务反查父 agent。
