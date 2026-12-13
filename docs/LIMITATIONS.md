@@ -51,6 +51,7 @@
 - worktree 路径是 `<repo>/.agents/worktrees/<name>`。Windows 长路径、杀毒软件句柄与文件锁可能导致建树或清理失败；失败由官方 worktree 插件报错。
 - 并发 `git` 写操作会争 `.git` 锁；多个 worktree 各自提交时可能偶发锁冲突，需要重试或串行。
 - `bash` 与 `pwsh` 按平台二选一挂载（Windows 只有 `pwsh`）。验收者的危险命令正则同时覆盖两种语法，但只按文本匹配。
+- `workspace-write` 的 Windows ACL 受限令牌会拒绝命名管道和管道 stdio：tsgo 的 `\\.\pipe\tsgo-sync-*` 报 `Access is denied`，`child_process.spawn(..., { stdio: 'pipe' })` 报 `EPERM`。这类失败是环境限制，不是代码回归；切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access`）或在本地终端重跑，再复验。
 - 状态文件与证据日志写在仓库内，会被某些工具链的 watcher 观察到；建议加入 `.gitignore`。
 
 ## 数据与迁移

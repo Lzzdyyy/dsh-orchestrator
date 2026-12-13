@@ -17,6 +17,8 @@
 | `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |
 | `pnpm run prepublishOnly` | typecheck + test + version + docs | exit 0 |
 
+Windows 上 `workspace-write` 会拒绝 tsgo 命名管道与管道 stdio；`pnpm test` 需在 `danger-full-access` 或本地终端运行，`Access is denied` / `EPERM` 是环境阻塞，不是测试失败。
+
 `pnpm install` 必须先跑；`node_modules/` 不入库。
 
 ## 2. 测试布局

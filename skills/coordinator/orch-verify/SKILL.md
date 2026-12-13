@@ -19,10 +19,12 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 2. **核查验收报告的硬性内容**
    - **真实 Diff 审查**：确认改动未越界、无遗留 `TODO`/占位实现/`test.skip`/`.only`、无硬编码临时路径或调试垃圾。
+   - **环境阻塞单独归类**：命令因 `EPERM`、`Access is denied`、`\\.\pipe\tsgo-` 等沙箱拒绝失败时，不要判成代码回归；结论写 `VERDICT: ENV-BLOCKED`，附原始报错与受影响命令，并建议用户切到 `danger-full-access` 或本地终端重跑后复验。
    - **新鲜命令输出**：每项验收命令必须给出实际命令、退出码（0）及关键摘要输出（例如 `pass N / fail 0`），不能用“应该通过”“之前跑过”敷衍。
-   - **明确结论**：报告必须明确给出 `VERDICT: PASS` 或 `VERDICT: FAIL`（列出阻塞项与精确 `file:line`）。
+   - **明确结论**：报告必须明确给出 `VERDICT: PASS`、`VERDICT: FAIL` 或 `VERDICT: ENV-BLOCKED`（列出阻塞项与精确 `file:line`）。
 
 3. **闭环处理与交付**
+   - 若 `VERDICT: ENV-BLOCKED`：不要重试或改代码绕过；协调者用 `ask_user_question` 请用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，然后重新派 `orch-verifier` 复验。
    - 若 `VERDICT: FAIL`：不要强行结单；用 `send_message`（或新派 `orch-executor`）按阻塞项定点修复，修复后**必须重新派 `orch-verifier` 复验**（旧的验证证据在写文件后自动失效）。
    - 若 `VERDICT: PASS`：更新对应 `team_task_update` 为 `completed`，如有需交付的报告/产物文件使用 `present` 声明给用户，并在最终总结里写明：
      - 实际改动摘要（含各 worktree 分支与路径，如有）；
