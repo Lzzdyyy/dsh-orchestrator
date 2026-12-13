@@ -1,5 +1,6 @@
 // v1 Hook 内核入口：只注入 tools + systemPrompt，注册 1 个 guard、1 张状态卡、1 个 orch_mode 工具。
 import { z } from 'zod'
+import { autoMemoryLoaded } from './auto-memory.ts'
 import { cwdOf, guardExecution } from './guards.ts'
 import type { GuardExecution } from './guards.ts'
 import { createObserver, evidenceGate } from './observer.ts'
@@ -48,6 +49,7 @@ export interface KernelContext extends PromptContext {
   on?: (event: string, handler: (...args: unknown[]) => unknown) => () => void
   get?: (name: string) => unknown
   effect?: (register: () => () => void) => unknown
+  loader?: { entries?: () => unknown }
   logger?: { warn?: (message: string) => unknown; info?: (message: string) => unknown }
 }
 
@@ -173,7 +175,11 @@ export function apply(ctx: KernelContext, rawConfig: unknown = {}): void {
       }
     })
   }
-  registerPrompt(ctx)
+  const memoryMissing = !autoMemoryLoaded(ctx)
+  if (memoryMissing) {
+    warn('orchestrator: dsh-auto-memory 未加载，记忆能力未启用；安装：dsh plugin --profile <profile> add dsh-auto-memory')
+  }
+  registerPrompt(ctx, memoryMissing)
   // subagent/* 只带 info.parentSessionId；父 agent 通过 agents 服务按需反查（观察器与看门狗共用）。
   const agentsService = (): unknown => {
     try { return ctx.get?.('agents') } catch { return undefined }
