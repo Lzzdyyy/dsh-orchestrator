@@ -1,4 +1,5 @@
 # v1 收敛后只剩根包（无内部 workspace 包）；本文件保留 pnpm 11 的项目级设置位置。
 packages: []
 
-allowBuilds: {}
+allowBuilds:
+  esbuild: true

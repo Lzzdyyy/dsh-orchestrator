@@ -4,9 +4,10 @@
 //   2. 在隔离的 DSH_HOME（位于用户目录外挂临时根，避开 os.tmpdir() 默认可写白名单）下执行：
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
-//      - cordis:group 原子挂载：4 个静态 Preset（orch-coordinator / orch-explorer / orch-executor / orch-verifier）全部就绪
+//      - cordis:group 原子挂载：5 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-executor / orch-verifier）全部就绪
+//      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 3 个子角色）、
-//        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）
+//        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）
 //      - orch-explorer 工具面：零写工具、零 Shell
 //      - orch-executor 工具面：含 write/edit + worktree 工具（0.3.0+ enter_worktree / 0.2.x create_worktree）
@@ -156,7 +157,7 @@ import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const name = 'dsh-bundle-probe-runner'
-export const inject = ['agentPresets', 'sessionController', 'tools', 'workingDirectory']
+export const inject = ['agentPresets', 'sessionController', 'tools', 'workingDirectory', 'workspaceRegistry']
 
 export function apply(ctx) {
   const progressFile = ${JSON.stringify(join(workRoot, 'progress.log'))}
@@ -171,16 +172,28 @@ export function apply(ctx) {
   const run = async () => {
     const report = { ok: false, errors: [], presets: [], checks: {} }
     try {
-      // A. 检查 4 个静态 Preset 是否由 cordis:group 原子挂载
+      // A. 检查 5 个静态 Preset 是否由 cordis:group 原子挂载
       step('A: listing presets')
       const rawPresets = await ctx.agentPresets.list()
       const presetIds = rawPresets.map(p => p.id)
       report.presets = presetIds
-      for (const expected of ['orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
+      for (const expected of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
         if (!presetIds.includes(expected)) {
           report.errors.push('missing preset: ' + expected)
         }
       }
+      const TERMINAL_TOOLS = ['terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'exec_command', 'write_stdin', 'cua_run_code']
+      const cabin = await (async () => {
+        for (let i = 0; i < 50; i += 1) {
+          const found = (ctx.workspaceRegistry.list() || []).find(workspace => workspace.title === '指挥舱')
+          if (found !== undefined) return found
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        return undefined
+      })()
+      report.checks.cabin = { found: cabin !== undefined, path: cabin && cabin.path, exists: cabin !== undefined && existsSync(cabin.path) }
+      if (cabin === undefined) report.errors.push('missing cabin workspace')
+      else if (!existsSync(cabin.path)) report.errors.push('cabin workspace path missing: ' + cabin.path)
 
       const inspectPreset = async (presetId) => {
         step('inspectPreset: ' + presetId)
@@ -236,6 +249,8 @@ export function apply(ctx) {
       const hasSubagentControl = ['list_agents', 'send_message', 'interrupt_agent']
         .every(t => coord.toolNames.includes(t))
       const hasWaitAgent = coord.toolNames.includes('wait_agent')
+      const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
+      const coordTerminalTools = coord.toolNames.filter(name => TERMINAL_TOOLS.includes(name))
       const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       report.checks.coordinator = {
@@ -246,11 +261,14 @@ export function apply(ctx) {
         hasTeamTools,
         hasSubagentControl,
         hasWaitAgent,
+        hasSessionSendMessage,
+        terminalTools: coordTerminalTools,
         skillNames: coord.skillNames,
         missingCoordSkills,
         toolCount: coord.toolNames.length,
       }
       if (coordHasWriteOrShell) report.errors.push('coordinator exposes write/shell tools')
+      if (!hasSessionSendMessage) report.errors.push('coordinator missing session_send_message (completion report)')
       if (JSON.stringify([...subagentPresetEnum].sort()) !== JSON.stringify(['orch-executor', 'orch-explorer', 'orch-verifier'])) {
         report.errors.push('unexpected subagent agent_preset enum: ' + JSON.stringify(subagentPresetEnum))
       }
@@ -263,8 +281,69 @@ export function apply(ctx) {
       if (hasWaitAgent) {
         report.errors.push('coordinator must not expose wait_agent (blocking wait card)')
       }
+      if (coordTerminalTools.length > 0) {
+        report.errors.push('coordinator exposes terminal tools: ' + coordTerminalTools.join(', '))
+      }
       if (missingCoordSkills.length > 0) {
         report.errors.push('missing coordinator skills: ' + missingCoordSkills.join(', '))
+      }
+
+      // B2. 校验 orch-assistant（助理只建会话，不写不跑命令）
+      const assistant = await inspectPreset('orch-assistant')
+      const assistantHasWriteOrShell = assistant.toolNames.some(n =>
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh'].includes(n)
+      )
+      const assistantHasTaskTools = assistant.toolNames.some(n =>
+        n === 'orch_mode' || n.startsWith('team_task_')
+      )
+      const assistantTerminalTools = assistant.toolNames.filter(name => TERMINAL_TOOLS.includes(name))
+      const hasAssistantTools = ['assistant_list_workspaces', 'assistant_create_coordinator']
+        .every(t => assistant.toolNames.includes(t))
+      report.checks.assistant = {
+        liveAgent: assistant.liveAgent,
+        hasAssistantTools,
+        hasWriteOrShell: assistantHasWriteOrShell,
+        hasTaskTools: assistantHasTaskTools,
+        terminalTools: assistantTerminalTools,
+        toolNames: assistant.toolNames,
+      }
+      if (!hasAssistantTools) {
+        report.errors.push('assistant tools missing: ' + JSON.stringify(assistant.toolNames))
+      }
+      if (assistantHasWriteOrShell) report.errors.push('assistant exposes write/shell tools')
+      if (assistantHasTaskTools) report.errors.push('assistant exposes task-board/orch_mode tools')
+      if (assistantTerminalTools.length > 0) {
+        report.errors.push('assistant exposes terminal tools: ' + assistantTerminalTools.join(', '))
+      }
+      if (cabin !== undefined) {
+        step('B3: assistant creates a coordinator in the cabin')
+        const createRes = await execOne(assistant.agent, 'assistant_create_coordinator', 'probe-assistant-create', {
+          task: 'probe: 仅确认任务已投递，不要改任何文件。',
+          workspace_id: cabin.id,
+          title: 'probe-assistant',
+        })
+        const createText = JSON.stringify(createRes)
+        report.checks.assistant.create = createRes
+        if (createRes?.isError !== false) report.errors.push('assistant create failed: ' + createText)
+        if (/throwIfAborted|创建协调者会话失败|投递任务失败|参数非法|工作区不在已登记列表/.test(createText)) {
+          report.errors.push('assistant create returned an error text: ' + createText)
+        }
+        const createdId = (() => {
+          try { return JSON.parse(createRes?.value ?? '{}').sessionId } catch { return undefined }
+        })()
+        const permissionPresets = ctx.get('permissionPresets')
+        const sandboxPolicy = ctx.get('sandboxPolicy')
+        if (createdId !== undefined && permissionPresets && typeof permissionPresets.current === 'function') {
+          const found = await ctx.sessionController.resolveAgent(createdId)
+          const session = (found?.agent ?? found)?.session
+          const current = session ? permissionPresets.current(session) : undefined
+          const sandbox = session && sandboxPolicy ? sandboxPolicy.overrideOf(session) : undefined
+          report.checks.assistant.coordinatorPermission = { current, sandbox }
+          if (current !== 'danger-full-access') report.errors.push('coordinator permission preset is ' + current + ', expected danger-full-access')
+          if (sandbox !== 'danger-full-access') report.errors.push('coordinator sandbox override is ' + sandbox + ', expected danger-full-access')
+        } else {
+          report.errors.push('cannot verify coordinator permission: ' + createText)
+        }
       }
 
       // C. 校验 orch-explorer（零写零 Shell）
@@ -516,7 +595,7 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、4 个 Preset、agent-team、customSkillDirs、worktree 工具与 v1 Hook 护栏全部真机通过。')
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、5 个 Preset、agent-team、customSkillDirs、worktree 工具与 v1 Hook 护栏全部真机通过。')
 } finally {
   cleanup()
 }
