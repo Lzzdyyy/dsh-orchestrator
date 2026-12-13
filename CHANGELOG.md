@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0（2026-12-14）—— 计划按需进入：新增 orch-planner 与 plan-protocol
+
+**一句话**：计划不再每次必走：先判级，只有跨仓库、≥5 文件、重构/迁移、不可逆或推远端/发布才进入计划；计划阶段改派只读的 `orch-planner`，按 `plan-protocol` 产出分级证据与决策完备的计划草稿。
+
+**改了什么**：
+
+- **计划预算（`orch-plan`）**：四档判级——直答 / 直接做 / 先确认 / 先计划。「直接做」不加载 `orch-plan`、不建任务图、不派探索者，直接派一个 `orch-executor`；「先计划」才走机制分析、任务图与用户批准。协调者 persona 写入同样的门控，小改不会因压缩或重启退回「凡事先计划」。
+- **`orch-planner` 预设**：第六个静态预设，只读 `tool-fs` / `tool-fs-search` / `tool-web` + `skills/planner`，零写工具、零 Shell；协调者 `allowedAgentPresets` 加入，`subagent` 的 `agent_preset` 枚举可见。
+- **`plan-protocol` 技能**：机制分析五步（基线契约、不变量与唯一写者、入口矩阵、接缝与排除项、四级证据）及计划草稿/回报格式；同时挂给协调者，便于自查计划质量。
+- **执行侧**：`orch-execute` 明确「没有任务图的小改跳过波次视图，直接按 5 要素派一个执行者」。
+- **状态卡**：`orch-planner` 纳入编排角色，压缩/重启后仍能看到阶段、写域与证据新鲜度。
+- **测试与探针**：platform 拓扑、prompt、tarball 冒烟与契约基线同步；probe 扩到 6 个预设，并校验 planner 零写零 Shell、`plan-protocol` 可加载。
+- **文档**：README / ARCHITECTURE / TOOLS / CONTRIBUTING 的预设数量、角色表、工具面与技能表同步为六角色。
+
+**验证**：`pnpm run prepublishOnly` 全绿（`pnpm test` 122/122；类型、构建、度量、边界、契约、文档、内链门禁全过）；`pnpm run probe` PASS（6 个预设、planner 只读工具面、worktree 与 v1 Hook 护栏真机通过）。
+
 ## 1.3.0（2026-12-14）—— 计划与报告优化：先定不变量，报告不再撞主分支
 
 **一句话**：把旧架构的计划/报告优化带回 v1：探索先做机制分析（基线、不变量、入口矩阵、接缝、分级证据），最终计划压成决策完备的 3–5 小节；子代理回报只留结论与证据；独立复核改为按需；报告统一落 `.dsh-orch/reports/`，与主分支保护不再冲突；观察器 `subagent/end` 接回真实宿主契约。
