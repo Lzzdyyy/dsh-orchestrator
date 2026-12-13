@@ -12,7 +12,7 @@
 
 1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.3`。编排内核、worktree 服务与 4 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
 2. **彻底退出 DSH 再启动**（只关窗口不生效）：宿主侧代码在进程启动时加载，刷新页面不会换版本。
-3. 自检：新建会话时能看到 `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 四个预设；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`，没有 `write` / `edit` / `pwsh`。
+3. 自检：新建会话时能看到 `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 四个预设；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`，没有 `write` / `edit` / `pwsh` / `wait_agent`。
 4. 升级 = 装新版 + 彻底重启。`1.0.0` 是破坏性架构升级，旧 `0.55.x` 的 `task_*`、面板、能力包与 SQLite 台账已退役，迁移说明见下文「从 0.55.x 升级」。
 
 从源码开发见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
@@ -97,13 +97,15 @@ worktree 的 `.git` 指针会解析回主仓根，所以协调者与 worktree �
 
 ## 配置
 
-只有一个配置键，写在当前 profile 的 `cordis.patch.yml`（`id: orchestrator` 那一行）：
+配置写在当前 profile 的 `cordis.patch.yml`（`id: orchestrator` 那一行）：
 
 ```yaml
 - id: orchestrator
   name: '@wjj865-code/dsh-orchestrator'
   config:
     protectDefaultBranch: true
+    idleWatchdog: true
+    idleWatchdogMinutes: 15
 ```
 
 保存后重载插件或重启 DSH 生效。完整说明见 [docs/CONFIG.md](docs/CONFIG.md)。
@@ -116,7 +118,7 @@ worktree 的 `.git` 指针会解析回主仓根，所以协调者与 worktree �
 |---|---|
 | `task_create` / `task_query` / `task_message` / `task_report` 等 12 个工具 | 用官方 `team_task_*` 拆任务、`subagent` 派角色、子代理自身结果回报 |
 | 任务台 / 主会话面板 / 能力包 / 专家角色 / 跨项目记忆 | 已移出核心；需要时用对应外部插件或 DSH 原生能力 |
-| SQLite 台账、队列、自动续跑、日报、看门狗 | 已删除；任务图与状态改由 Team 板 + `.dsh-orch/state.json` 承担 |
+| SQLite 台账、队列、自动续跑、日报 | 已删除；任务图与状态改由 Team 板 + `.dsh-orch/state.json` 承担。空闲看门狗以轻量形式保留（只提醒、不改状态） |
 | `dsh-orchestrator-coordinator` / `dsh-orchestrator-worker` 预设 | 换成 `orch-coordinator` / `orch-executor`（另有 explorer / verifier） |
 | 计划审批、worktree 分支命名、机器验收 `checks` | 用技能流程、官方 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）与真实验证命令 + 证据门禁 |
 | 旧 `$DSH_HOME/state/orchestrator` 数据 | 保留不删；新版不读取。需要旧行为就继续用 `0.55.x` |
@@ -127,6 +129,7 @@ worktree 的 `.git` 指针会解析回主仓根，所以协调者与 worktree �
 |---|---|
 | 装完还是旧行为 | 没有彻底退出 DSH 再启动；刷新页面不会换版本。 |
 | 协调者工具表没有 `write` / `pwsh` | 设计如此：协调者只规划与派活。改码派 `orch-executor`。 |
+| 协调者没有 `wait_agent` / 「等待结果」 | 设计如此：派发后结束回合，子代理完成消息自动接力；根会话保持空闲，用户随时可输入（Queue 或 Steer）。 |
 | 执行者写文件被拒，提示先开 worktree | 当前在 `main`/`master` 上写。先调 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`），或由协调者登记写域并允许直写（不推荐）。 |
 | `orch_mode complete` 被拒 | 最后一次写入后没有新的测试/类型检查证据；重跑验证命令再结单。 |
 | 找不到 `orch-*` 预设 | 宿主版本不在兼容区间，或安装后没重启；看插件页报错与 [docs/compat.md](docs/compat.md)。 |

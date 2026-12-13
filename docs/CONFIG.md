@@ -1,12 +1,15 @@
 # 配置参考
 
-v1 只有一个配置键。改法：编辑当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。
+改法：编辑当前 profile 的 `cordis.patch.yml` 里 `id: orchestrator` 那一行。
 
 ## 配置
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `protectDefaultBranch` | `true` | 编排开启时禁止 `orch-executor` 直接在 `main` / `master` 上写文件，提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。`start` 与 `cancel` 会把它同步到状态里的 `requireWorktreeOnParallel`，所以设为 `false` 即关闭该保护 |
+| `idleWatchdog` | `true` | 编排子代理 running 但长时间无活动时，向父会话投递一条提醒；只提醒，不取消、不改任务状态 |
+| `idleWatchdogMinutes` | `15` | 判定空闲的阈值（分钟） |
+| `idleWatchdogIntervalMinutes` | `5` | 巡检间隔（分钟） |
 
 字段规格的唯一真源是 `src/index.ts` 的 `kernelConfigSchema`。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。
 
@@ -41,4 +44,4 @@ v1 只有一个配置键。改法：编辑当前 profile 的 `cordis.patch.yml` 
 
 ## 已删除的配置
 
-`0.55.x` 的配置面（协调者名单、worker 预设、队列与看门狗、记忆注入、能力包、日报、上下文压力提醒等）全部随重型运行时退役。旧 YAML 里留着这些键不会阻止加载，zod 会忽略它们；需要旧行为请继续使用 `0.55.x`。
+`0.55.x` 的配置面（协调者名单、worker 预设、队列与 SQLite 看门狗、记忆注入、能力包、日报、上下文压力提醒等）全部随重型运行时退役；轻量看门狗改用上面的 `idleWatchdog*` 三个键。旧 YAML 里留着这些键不会阻止加载，zod 会忽略它们；需要旧行为请继续使用 `0.55.x`。

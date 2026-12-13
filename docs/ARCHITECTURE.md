@@ -91,6 +91,10 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 `subagent/end` 只更新 `lastSubagentEndAt`，供状态卡显示活性，不参与门禁。
 
+## 空闲看门狗
+
+`src/watchdog.ts` 只盯编排子代理（`origin=subagent` 且预设是 explorer / executor / verifier）：`agent/assistant-stream`、`tools/result`、`agent/status`、`subagent/start|end` 更新内存里的活动水位；定时器按 `idleWatchdogIntervalMinutes` 巡检，running 且超过 `idleWatchdogMinutes` 没有新活动时，向父会话 `followup` 一条 `orchestrator-watchdog` 来源的 user 消息。同一段空闲只提醒一次，活动水位抬高后允许再提醒；`subagent/end` 用哨兵水位压住已结算子代理。看门狗不取消子代理、不改 Team 板或 `.dsh-orch/state.json`。
+
 ## 状态卡
 
 `systemPrompt.context` 以 `order: 134` 注册一条 `orchestrator:v1-status`，每回合对四个编排预设渲染：
@@ -114,7 +118,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 | `orch-executor` | persona、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`present`、compaction |
 | `orch-verifier` | persona、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、compaction |
 
-协调者没有任何文件读写或 Shell 工具；也不需要钉权限预设，因为工具面本身不提供写路径。`preset-tools` 用遮挡式 `deny` 遮掉 `task_report` / `plan_save` / `artifact_save`、`working_directory`、插件与密钥类工具；0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。
+协调者没有任何文件读写或 Shell 工具；也不需要钉权限预设，因为工具面本身不提供写路径。`preset-tools` 用遮挡式 `deny` 遮掉 `wait_agent`（阻塞等待卡片）、`task_report` / `plan_save` / `artifact_save`、`working_directory`、插件与密钥类工具；0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`tools.guard` 另对协调者的 `wait_agent` 调用硬拒绝，防止旧宿主 `restrict` 漏遮时又出现等待卡片。
 
 ## 随包技能
 

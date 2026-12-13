@@ -5,8 +5,8 @@
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：4 个静态 Preset（orch-coordinator / orch-explorer / orch-executor / orch-verifier）全部就绪
-//      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh，含 subagent（agent_preset enum 精确匹配 3 个子角色）、
-//        list_agents / send_message / interrupt_agent / wait_agent、官方 team_task_*（defaultEnabled 生效）
+//      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 3 个子角色）、
+//        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）
 //      - orch-explorer 工具面：零写工具、零 Shell
 //      - orch-executor 工具面：含 write/edit + worktree 工具（0.3.0+ enter_worktree / 0.2.x create_worktree）
@@ -233,8 +233,9 @@ export function apply(ctx) {
       const subagentPresetEnum = coord.subagentTool?.parameters?.properties?.agent_preset?.enum ?? []
       const hasTeamTools = ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update']
         .every(t => coord.toolNames.includes(t))
-      const hasSubagentControl = ['list_agents', 'send_message', 'interrupt_agent', 'wait_agent']
+      const hasSubagentControl = ['list_agents', 'send_message', 'interrupt_agent']
         .every(t => coord.toolNames.includes(t))
+      const hasWaitAgent = coord.toolNames.includes('wait_agent')
       const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       report.checks.coordinator = {
@@ -244,6 +245,7 @@ export function apply(ctx) {
         teamEnabled: coord.teamEnabled,
         hasTeamTools,
         hasSubagentControl,
+        hasWaitAgent,
         skillNames: coord.skillNames,
         missingCoordSkills,
         toolCount: coord.toolNames.length,
@@ -257,6 +259,9 @@ export function apply(ctx) {
       }
       if (!hasSubagentControl) {
         report.errors.push('subagent-control tools missing on coordinator: ' + JSON.stringify(coord.toolNames))
+      }
+      if (hasWaitAgent) {
+        report.errors.push('coordinator must not expose wait_agent (blocking wait card)')
       }
       if (missingCoordSkills.length > 0) {
         report.errors.push('missing coordinator skills: ' + missingCoordSkills.join(', '))

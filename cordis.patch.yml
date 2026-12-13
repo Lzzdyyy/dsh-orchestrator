@@ -105,6 +105,7 @@
                 name: '@wjj865-code/dsh-orchestrator/preset-tools'
                 config:
                   deny:
+                    - wait_agent
                     - plan_save
                     - artifact_save
                     - task_report

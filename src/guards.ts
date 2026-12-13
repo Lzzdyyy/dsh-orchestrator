@@ -154,6 +154,9 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   const context: GuardContext = { state, root, cwd, branch, config }
 
   if (preset === COORDINATOR_PRESET) {
+    if (name === 'wait_agent') {
+      return deny('编排协调者不阻塞等待子代理：派发后结束回合，完成消息会自动接力；进度用 list_agents 查看。')
+    }
     if (WRITE_TOOLS.has(name)) {
       return deny(`编排协调者禁止直接写文件（${name}）。把改动派给 orch-executor，并给出写域或 worktree 要求。`)
     }

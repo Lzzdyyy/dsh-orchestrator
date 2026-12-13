@@ -17,6 +17,7 @@ const setup = () => {
   const prompts: string[] = []
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const warnings: string[] = []
+  const cleanups: Array<() => void> = []
   const ctx = {
     tools: {
       register(tool: KernelTool) { tools.push(tool); return () => {} },
@@ -24,9 +25,10 @@ const setup = () => {
     },
     systemPrompt: { context: (entry: { name: string }) => { prompts.push(entry.name); return () => {} } },
     on(event: string, handler: (...args: unknown[]) => unknown) { handlers.set(event, handler); return () => {} },
+    effect(register: () => () => void) { cleanups.push(register()) },
     logger: { warn: (message: string) => { warnings.push(message) } },
   }
-  return { repo, tools, judges, prompts, handlers, warnings, ctx }
+  return { repo, tools, judges, prompts, handlers, warnings, cleanups, ctx }
 }
 
 const agentOf = (repo: string, preset = 'orch-coordinator'): GuardExecution['agent'] => ({
@@ -36,7 +38,7 @@ const agentOf = (repo: string, preset = 'orch-coordinator'): GuardExecution['age
 const call = async (tool: KernelTool, repo: string, args: Record<string, unknown>, preset = 'orch-coordinator'): Promise<string> =>
   String(await tool.execute(args, { agent: agentOf(repo, preset) }))
 
-test('入口契约：inject 只声明 tools 与 systemPrompt，注册一个 guard / 一张状态卡 / 一个工具 / 两个观察器', () => {
+test('入口契约：inject 保持 tools / systemPrompt，注册一个 guard / 一张状态卡 / 一个工具 / 观察器与看门狗', () => {
   assert.equal(name, 'dsh-orchestrator')
   assert.deepEqual(inject, ['tools', 'systemPrompt'])
   const f = setup()
@@ -47,12 +49,15 @@ test('入口契约：inject 只声明 tools 与 systemPrompt，注册一个 guar
   assert.deepEqual(f.prompts, ['orchestrator:v1-status'])
   assert.equal(f.handlers.has('tools/result'), true)
   assert.equal(f.handlers.has('subagent/end'), true)
+  assert.equal(f.cleanups.length, 1)
   assert.deepEqual(f.warnings, [])
 })
 
-test('kernelConfigSchema：默认保护主分支，非法配置回落默认并 warn', () => {
+test('kernelConfigSchema：默认保护主分支并启用看门狗，非法配置回落默认并 warn', () => {
   assert.equal(kernelConfigSchema.parse({}).protectDefaultBranch, true)
-  assert.equal(kernelConfigSchema.parse({ protectDefaultBranch: false }).protectDefaultBranch, false)
+  assert.equal(kernelConfigSchema.parse({}).idleWatchdog, true)
+  assert.equal(kernelConfigSchema.parse({}).idleWatchdogMinutes, 15)
+  assert.equal(kernelConfigSchema.parse({ protectDefaultBranch: false, idleWatchdog: false }).idleWatchdog, false)
   const f = setup()
   apply(f.ctx, { protectDefaultBranch: 'yes' })
   assert.match(f.warnings[0], /内核配置非法/)
@@ -103,6 +108,7 @@ test('guard 接线：协调者写工具被拒，普通角色放行；judge 内�
   const judge = f.judges[0]
   writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true })
   assert.match(String(judge({ name: 'write', agent: agentOf(f.repo) })), /禁止直接写文件/)
+  assert.match(String(judge({ name: 'wait_agent', agent: agentOf(f.repo) })), /不阻塞等待子代理/)
   assert.equal(judge({ name: 'read', agent: agentOf(f.repo) }), undefined)
   const broken = { get name(): string { throw new Error('boom') } } as unknown as GuardExecution
   assert.equal(judge(broken), undefined)
@@ -116,4 +122,5 @@ test('缺少 tools.guard 或事件服务时降级：仍注册工具并 warn', ()
   assert.equal(f.tools.length, 1)
   assert.ok(f.warnings.some(message => /tools\.guard 不可用/.test(message)))
   assert.ok(f.warnings.some(message => /证据观察器未注册/.test(message)))
+  assert.ok(f.warnings.some(message => /空闲看门狗未注册/.test(message)))
 })

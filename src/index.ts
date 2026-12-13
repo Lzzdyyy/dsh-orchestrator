@@ -9,12 +9,16 @@ import {
   defaultState, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
+import { createWatchdog, DEFAULT_WATCHDOG_IDLE_MS, DEFAULT_WATCHDOG_INTERVAL_MS } from './watchdog.ts'
 
 export const name = 'dsh-orchestrator'
 export const inject = ['tools', 'systemPrompt']
 
 export const kernelConfigSchema = z.object({
   protectDefaultBranch: z.boolean().default(true),
+  idleWatchdog: z.boolean().default(true),
+  idleWatchdogMinutes: z.number().positive().default(DEFAULT_WATCHDOG_IDLE_MS / 60_000),
+  idleWatchdogIntervalMinutes: z.number().positive().default(DEFAULT_WATCHDOG_INTERVAL_MS / 60_000),
 })
 export type KernelConfig = z.infer<typeof kernelConfigSchema>
 
@@ -42,6 +46,7 @@ export interface KernelContext extends PromptContext {
     guard?: (judge: (exec: GuardExecution) => string | undefined) => () => void
   }
   on?: (event: string, handler: (...args: unknown[]) => unknown) => () => void
+  effect?: (register: () => () => void) => unknown
   logger?: { warn?: (message: string) => unknown; info?: (message: string) => unknown }
 }
 
@@ -172,6 +177,19 @@ export function apply(ctx: KernelContext, rawConfig: unknown = {}): void {
     warn('orchestrator: 事件服务不可用，证据观察器未注册')
   } else {
     createObserver({ on: ctx.on, logger: ctx.logger })
+  }
+  if (config.idleWatchdog) {
+    if (ctx.on === undefined) {
+      warn('orchestrator: 事件服务不可用，空闲看门狗未注册')
+    } else {
+      createWatchdog({
+        on: ctx.on,
+        effect: ctx.effect,
+        logger: ctx.logger,
+        idleMs: config.idleWatchdogMinutes * 60_000,
+        intervalMs: config.idleWatchdogIntervalMinutes * 60_000,
+      })
+    }
   }
   ctx.tools.register(createOrchModeTool(config))
 }

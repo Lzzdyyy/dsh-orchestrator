@@ -141,12 +141,14 @@ function findOwnId(node: YamlRow): string[] {
   return node.children.flatMap(findOwnId)
 }
 
-test('preset-tools 的 config 形状：deny 是非空字符串数组', () => {
+test('preset-tools 的 config 形状：deny 是非空字符串数组，协调者不暴露 wait_agent', () => {
   const rows = rowsWhereId('preset-tools')
   for (const row of rows) {
     const config = childOf(row, 'config')
     assert.ok(config !== undefined, `${row.lineNumber} 行的 preset-tools 缺 config`)
-    assert.ok(listOf(config, 'deny').length > 0, `${row.lineNumber} 行的 config.deny 不能为空`)
+    const deny = listOf(config, 'deny')
+    assert.ok(deny.length > 0, `${row.lineNumber} 行的 config.deny 不能为空`)
+    assert.ok(deny.includes('wait_agent'), `${row.lineNumber} 行必须遮掉 wait_agent（等待结果卡片的来源）`)
   }
 })
 

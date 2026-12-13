@@ -22,7 +22,7 @@
 | 工具 | 协调者 | 探索者 | 执行者 | 验收者 | 来源 |
 |---|:-:|:-:|:-:|:-:|---|
 | `orch_mode` | ✓ | ✓ | ✓ | ✓ | 本插件（四个预设都能看到全局工具） |
-| `subagent` / 子代理控制 | ✓ | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control` |
+| `subagent` / 子代理控制 | ✓ | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
 | `team_task_*` | ✓ | — | — | — | `dsh-agent-team`（`defaultEnabled`） |
 | `ask_user_question` | ✓ | — | — | — | `dsh-tool-ask-user` |
 | `schedule_*` | ✓ | — | — | — | `dsh-tool-schedule` |
