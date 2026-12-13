@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.2（2026-12-13）—— 协调者等待策略调整
+
+**一句话**：协调者派发子代理后不再把 `wait_agent` 当作常规同步手段，默认结束回合、由子代理完成消息开启新回合。
+
+**改了什么**：
+
+- **`orch-execute` 技能**：明确 `subagent` 立即返回「started」，子代理完成后 DSH 自动投递 settlement 消息（父会话空闲时开启新回合，忙碌时下一步送达）；派完一波只剩等结果时直接结束回合。`wait_agent` 降为「必须留在同一回合收齐结果」时的单次最后手段，禁止循环等待。
+- **技能描述**：worktree 工具名补成 `enter_worktree` / `create_worktree` 双名称。
+
+**验证**：`pnpm test` 95/95；`check:metrics` / `check:contracts` / `check:docs` / `check:docrefs` 全过。无运行时代码变更。
+
 ## 1.0.1（2026-12-13）—— DSH 0.3.0-rc.1 兼容
 
 **一句话**：兼容区间放宽到 0.3.x，并修掉 0.3.0 下会中断启动或丢工具的三处契约变化：`tools.view()` 移除后的重入、worktree 工具改名、以及 preset-tools 的自激循环。
