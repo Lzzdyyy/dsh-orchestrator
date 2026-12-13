@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.0（2026-12-14）—— 只读边界声明化：preset deny 收口，guard 不再重复
+
+**一句话**：只读角色的工具边界统一由预设声明——挂载面不提供写路径，`preset-tools` 再用一份 YAML 锚点名单遮掉根作用域继承来的写/Shell/终端/插件管理类工具；运行期 `tools.guard` 只保留声明式表达不了的执行者分支/写域与验收者命令内容检查。
+
+**改了什么**：
+
+- **名单单一真源**：协调者行定义 `&readOnlyDeny`（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`），探索者与计划者用 YAML 锚点引用，验收者去掉自己挂载的 `bash` / `pwsh`。
+- **声明式收口**：协调者 deny 补上写/Shell；探索者、计划者、验收者新增 `preset-tools` 行；不再枚举旧运行时与飞书/机器人等第三方工具名。
+- **guard 去重**：删除协调者写/Shell/`wait_agent` 分支与验收者写工具分支；`src` 代码 1093 → 1076 行。
+- **探针**：根作用域注册 `plugin_manager` / `terminal_send` 夹具，断言执行者可见、四个只读角色不可见；四个只读角色统一检查终端与插件管理类泄漏。
+- **测试与文档**：YAML 结构检查支持锚点解析并锁定四个预设的名单差异；README / ARCHITECTURE / TOOLS / LIMITATIONS / CONTRIBUTING / compat 同步。
+- **兼容**：仍兼容 0.2.x；deny 在旧宿主上按 `tools/change` 增量补遮。
+
+**验证**：`pnpm run prepublishOnly` 全绿（`pnpm test` 123/123；类型、构建、度量、边界、契约、文档、内链门禁全过）；`pnpm run probe` PASS（锚点解析、夹具控制组、6 个预设、worktree 与 v1 Hook 护栏真机通过）。
+
 ## 1.4.0（2026-12-14）—— 计划按需进入：新增 orch-planner 与 plan-protocol
 
 **一句话**：计划不再每次必走：先判级，只有跨仓库、≥5 文件、重构/迁移、不可逆或推远端/发布才进入计划；计划阶段改派只读的 `orch-planner`，按 `plan-protocol` 产出分级证据与决策完备的计划草稿。
