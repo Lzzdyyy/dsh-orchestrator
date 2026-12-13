@@ -50,7 +50,7 @@
     "build:server": "pnpm run clean:lib && tsc -p tsconfig.build.json",
     "clean:lib": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\"",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
-    "pretest": "pnpm run typecheck && pnpm run check:metrics && pnpm run check:boundaries && pnpm run build:server && pnpm run check:contracts && pnpm run check:docs && pnpm run check:docrefs",
+    "pretest": "pnpm run typecheck && pnpm run build:server && pnpm run check:metrics && pnpm run check:boundaries && pnpm run check:contracts && pnpm run check:docs && pnpm run check:docrefs",
     "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
     "probe": "node scripts/probe-dsh-bundle.mjs",
     "check:version": "node scripts/check-version.ts",
