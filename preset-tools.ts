@@ -11,13 +11,14 @@
 //   1. `allow`（保留式）：deny 掉不在名单里的已注册全局工具。allow 必须显式非空。
 //      0.26.0 起**本插件的两个预设都不再用它**（协调者改为遮挡式，见下）；保留形态只为兼容旧 profile
 //      与 docs/probes 的语义实验，别再往新配置里用。
-//   2. `deny`（遮挡式，协调者与子会话同形）：只 deny 点名的全局工具，其余原样继承。
-//      - 协调者：只点名「编排正确性」项 + 执行者专属工具（task_report / plan_save / artifact_save）；
-//        工具面其余部分全开（read/skill 由预设行自己挂，写由 read-only 权限预设兜底）。
-//      - 子会话：**不点名遮任何工具**（deny 为空）。0.29.x 存量的「遮 memory_note（写记忆仍仅主会话）」
-//        已按用户方向撤掉：子会话也能写**项目级**记忆（note/lesson/decision，project 强制为任务 target_dir、
-//        单任务 ≤3 条），全局偏好与跨项目记忆仍只协调者——那部分由执行层按归属校验。只给 keep。
-//      两边都不用 allow 补集：那需要把平台所有全局工具名抄全，漏一个 = 悄悄少一个工具。
+//   2. `deny`（遮挡式，五个角色预设同形）：只 deny 点名的全局工具，其余原样继承。
+//      - 只读角色（协调者 / 探索者 / 计划者 / 验收者）共用一份名单：写与 Shell 工具、终端类、
+//        wait_agent、working_directory、plugin_manager；验收者去掉自身挂载的 bash / pwsh。
+//        名单本身在 cordis.patch.yml 里只写一次（YAML 锚点 &readOnlyDeny），不在这里再抄。
+//      - 只读靠**挂载面**（`tool-fs` 不注册 write/edit/apply_patch、不挂 Shell）+ 这份名单；
+//        运行期 `tools.guard` 不再重复这些名字。
+//      - 助理：同名单再加 orch_mode 与 team_task_*。
+//      都不用 allow 补集：那需要把平台所有全局工具名抄全，漏一个 = 悄悄少一个工具。
 //
 // `keep`（仅遮挡式）：正向声明「这些全局工具必须对该会话**出生即可用**」
 //   （协调者声明 7 个全局工具；子会话声明只读的 `context`、`task_query`、`task_report` 与可写的 `memory_note`）。

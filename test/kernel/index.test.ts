@@ -102,13 +102,14 @@ test('protectDefaultBranch=false：start 后执行者可直接在主分支写入
   }), undefined)
 })
 
-test('guard 接线：协调者写工具被拒，普通角色放行；judge 内部异常只 warn', () => {
+test('guard 接线：验收者破坏性命令被拒，名称级边界不在 guard 里重复；judge 内部异常只 warn', () => {
   const f = setup()
   apply(f.ctx)
   const judge = f.judges[0]
   writeStateAt(stateFileForRoot(f.repo), { ...defaultState(1), active: true })
-  assert.match(String(judge({ name: 'write', agent: agentOf(f.repo) })), /禁止直接写文件/)
-  assert.match(String(judge({ name: 'wait_agent', agent: agentOf(f.repo) })), /不阻塞等待子代理/)
+  assert.match(String(judge({ name: 'pwsh', arguments: { command: 'git commit -m x' }, agent: agentOf(f.repo, 'orch-verifier') })), /只允许读命令/)
+  assert.equal(judge({ name: 'write', agent: agentOf(f.repo) }), undefined)
+  assert.equal(judge({ name: 'wait_agent', agent: agentOf(f.repo) }), undefined)
   assert.equal(judge({ name: 'read', agent: agentOf(f.repo) }), undefined)
   const broken = { get name(): string { throw new Error('boom') } } as unknown as GuardExecution
   assert.equal(judge(broken), undefined)

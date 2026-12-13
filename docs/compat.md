@@ -48,7 +48,7 @@ pnpm run probe       # 真机 E2E：plan → 并行 worktree 执行 → 独立�
 | 服务 | 用途 | 缺失时 |
 |---|---|---|
 | `ctx.tools.register` | 注册 `orch_mode` | 插件无法提供入口 |
-| `ctx.tools.guard` | 角色与写域硬拦 | warn，护栏缺失 |
+| `ctx.tools.guard` | 分支/写域硬拦与验收者命令检查 | warn，护栏缺失 |
 | `ctx.systemPrompt.context` | 每回合状态卡 | warn，状态卡不注入 |
 | `ctx.on('tools/result')` | 证据观察 | warn，`complete` 恒因无证据拒绝 |
 | `ctx.on('subagent/end')` | 子代理结束时间 | 跳过更新（需 `agents` 服务反查父会话） |

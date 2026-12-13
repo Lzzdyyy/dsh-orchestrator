@@ -26,8 +26,9 @@ const keyOf = (text: string): KeyEntry | undefined => {
   const match = /^(?:-\s+)?([A-Za-z0-9_.@$/-]+):(?:\s+(.*))?$/.exec(text)
   return match === null ? undefined : { key: match[1], value: (match[2] ?? '').trim() }
 }
-/** 块的开头：`key:`（值留空）、单独一个 `-`，或序列项 `- key: value`（它的块映射在下一层继续）。 */
-const blockOpener = (text: string): boolean => text === '-' || text.endsWith(':') || text.startsWith('- ')
+/** 块的开头：`key:`（值留空）、`key: &anchor`、单独一个 `-`，或序列项 `- key: value`。 */
+const blockOpener = (text: string): boolean =>
+  text === '-' || text.endsWith(':') || text.startsWith('- ') || /^[^:]+:\s*&[A-Za-z0-9_-]+$/.test(text)
 /** 序列项 / 标量的字面值（去掉列表前缀与键名）。 */
 const scalarOf = (node: YamlRow): string => {
   if (node.text.startsWith('- ')) return node.text.slice(2).trim()
@@ -78,11 +79,25 @@ function findAll(node: YamlRow, predicate: (node: YamlRow) => boolean): YamlRow[
 }
 /** 取某个键的子节点（`config:`、`deny:` …）。 */
 const childOf = (node: YamlRow, key: string): YamlRow | undefined => node.children.find(item => keyOf(item.text)?.key === key)
-/** 取 `key:` 下的字符串数组（`- a` / `- b`）。 */
+/** 沿着 parent 链回到文档根（用于解析 YAML 锚点）。 */
+function rootOf(node: YamlRow): YamlRow {
+  let current: YamlRow = node
+  while (current.parent !== undefined) current = current.parent
+  return current
+}
+/** `*alias` → 同一文档里 `&alias` 所在节点的子项（YAML 锚点复用）。 */
+function anchoredChildren(node: YamlRow, name: string): string[] {
+  const hits = findAll(rootOf(node), item => keyOf(item.text)?.value === `&${name}`)
+  const anchor = hits[0]
+  if (anchor === undefined) throw new Error(`第 ${node.lineNumber} 行引用了未定义的锚点 &${name}`)
+  return anchor.children.map(scalarOf)
+}
+/** 取 `key:` 下的字符串数组（`- a` / `- b`，也可以是 `*alias`）。 */
 function listOf(node: YamlRow, key: string): string[] {
   const entry = childOf(node, key)
   if (entry === undefined) throw new Error(`第 ${node.lineNumber} 行的节点缺少 ${key}: 列表`)
-  const values = entry.children.map(scalarOf)
+  const alias = /^\*([A-Za-z0-9_-]+)$/.exec(keyOf(entry.text)?.value ?? '')
+  const values = alias !== null ? anchoredChildren(entry, alias[1] as string) : entry.children.map(scalarOf)
   for (const value of values) {
     if (value === '' || value.includes(':')) throw new Error(`${key}: 里不是纯字符串项：${JSON.stringify(value)}`)
   }
@@ -96,8 +111,8 @@ const rowsWhereId = (id: string): YamlRow[] => findAll(
 test('cordis.patch.yml 整文件结构可解析（同层键同列、标量不带子行）', () => {
   const tree = parseYamlStructure(readFileSync(PATCH_FILE, 'utf8'))
   assert.ok(tree.children.length > 0, '整份文件必须解析出顶层节点（不能是空的）')
-  // 协调者与助理各一条 preset-tools；子代理工具面由各自的 preset 插件行决定。
-  assert.equal(rowsWhereId('preset-tools').length, 2, '协调者与助理各一条 preset-tools 行')
+  // 五个角色预设各一条 preset-tools（四个只读角色 + 助理）；执行者不收窄工具面。
+  assert.equal(rowsWhereId('preset-tools').length, 5, '助理与四个只读角色各一条 preset-tools 行')
 })
 
 test('v1 bundle 拓扑：cordis:group 收口 6 个静态 preset 与内核', () => {
@@ -174,7 +189,7 @@ test('协调者预设挂官方 session_send_message（完成回报）', () => {
   assert.ok(source.includes("name: '@deepseek-ai/dsh-tool-session-control'"), '协调者缺少 tool-session-control')
 })
 
-test('preset-tools 的 config 形状：deny 是非空字符串数组，两个预设都不暴露 wait_agent', () => {
+test('preset-tools 的 config 形状：deny 是非空字符串数组，五个预设都不暴露 wait_agent', () => {
   const rows = rowsWhereId('preset-tools')
   for (const row of rows) {
     const config = childOf(row, 'config')
@@ -186,6 +201,36 @@ test('preset-tools 的 config 形状：deny 是非空字符串数组，两个预
       assert.ok(deny.includes(tool), `${row.lineNumber} 行必须遮掉终端类工具 ${tool}`)
     }
   }
+})
+
+test('只读角色的名称级边界：四个预设共用一份 deny 名单，写与 Shell 只在这里声明', () => {
+  const denyOf = (preset: string): string[] => {
+    const row = rowsWhereId(preset)[0]
+    assert.ok(row !== undefined, `缺少 ${preset}`)
+    const plugins = childOf(childOf(row, 'config') as YamlRow, 'plugins')
+    assert.ok(plugins !== undefined, `${preset} 缺 plugins`)
+    const presetTools = findAll(plugins, node => keyOf(node.text)?.key === 'id' && keyOf(node.text)?.value === 'preset-tools')[0]
+    assert.ok(presetTools !== undefined, `${preset} 缺 preset-tools`)
+    return listOf(childOf(presetTools, 'config') as YamlRow, 'deny')
+  }
+  const coordinator = denyOf('orch-coordinator-preset')
+  const expected = [
+    'write', 'edit', 'apply_patch', 'applyPatch', 'multiedit', 'bash', 'pwsh',
+    'exec_command', 'write_stdin', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_list',
+    'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'cua_run_code',
+    'wait_agent', 'working_directory', 'plugin_manager',
+  ]
+  for (const tool of expected) {
+    assert.ok(coordinator.includes(tool), `只读 deny 名单必须包含 ${tool}`)
+  }
+  assert.deepEqual(denyOf('orch-explorer-preset'), coordinator, '探索者与协调者必须逐字同名单')
+  assert.deepEqual(denyOf('orch-planner-preset'), coordinator, '计划者与协调者必须逐字同名单')
+  // 验收者自己挂载 bash / pwsh，deny 只遮继承来的同名工具，不能遮掉自己挂的。
+  assert.deepEqual(denyOf('orch-verifier-preset'), coordinator.filter(tool => tool !== 'bash' && tool !== 'pwsh'))
+  // 运行期 tools.guard 不再重复名称级边界。
+  const guards = readFileSync(new URL('../../src/guards.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(guards, /COORDINATOR_PRESET\) \{/, 'guard 不应再有协调者分支')
+  assert.doesNotMatch(guards, /独立验收者禁止修改文件/, 'guard 不应再有验收者写工具分支')
 })
 
 test('协调者 persona 带技能路由：官方技能目录不会自动加载正文', () => {

@@ -160,7 +160,16 @@
               - id: preset-tools
                 name: '@wjj865-code/dsh-orchestrator/preset-tools'
                 config:
-                  deny:
+                  # 只读角色的名称级边界只有这一份 YAML 锚点（&readOnlyDeny），探索者/计划者直接引用，验收者去掉自己挂载的 bash / pwsh。
+                  # 自带能力靠挂载面收窄；根作用域挂载的写/Shell/终端/插件管理类工具靠这里遮掉；运行时 tools.guard 不再重复这些名字。
+                  deny: &readOnlyDeny
+                    - write
+                    - edit
+                    - apply_patch
+                    - applyPatch
+                    - multiedit
+                    - bash
+                    - pwsh
                     - exec_command
                     - write_stdin
                     - terminal_open
@@ -173,22 +182,8 @@
                     - user_terminal_read
                     - cua_run_code
                     - wait_agent
-                    - plan_save
-                    - artifact_save
-                    - task_report
                     - working_directory
                     - plugin_manager
-                    - request_secret
-                    - request_connector
-                    - list_bots
-                    - message_bot
-                    - post_to_group
-                    - create_bot
-                    - create_group
-                    - delete_group
-                    - update_group
-                    - update_bot
-
         # 5) 只读探索者 Preset：零写工具 + 零 Shell
         - id: orch-explorer-preset
           name: '@deepseek-ai/dsh-agent-preset'
@@ -224,6 +219,11 @@
                 config:
                   fetch: true
                   searchTimeoutMs: 60000
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  # 与协调者同一份名单（YAML 锚点复用）
+                  deny: *readOnlyDeny
               - id: compaction
                 name: cordis:group
                 group: true
@@ -284,6 +284,11 @@
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/planner')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  # 与协调者同一份名单（YAML 锚点复用）
+                  deny: *readOnlyDeny
               - id: compaction
                 name: cordis:group
                 group: true
@@ -416,6 +421,31 @@
                 disabled: !!js process.platform !== 'win32'
               - id: tool-jobs
                 name: '@deepseek-ai/dsh-tool-jobs'
+              - id: preset-tools
+                name: '@wjj865-code/dsh-orchestrator/preset-tools'
+                config:
+                  # 与协调者同名单，去掉自身挂载的 bash / pwsh（deny 只该遮继承来的同名工具，
+                  # 验收者的 Shell 仍走挂载行并由 tools.guard 检查命令内容）
+                  deny:
+                    - write
+                    - edit
+                    - apply_patch
+                    - applyPatch
+                    - multiedit
+                    - exec_command
+                    - write_stdin
+                    - terminal_open
+                    - terminal_read
+                    - terminal_send
+                    - terminal_list
+                    - terminal_signal
+                    - terminal_close
+                    - user_terminal_list
+                    - user_terminal_read
+                    - cua_run_code
+                    - wait_agent
+                    - working_directory
+                    - plugin_manager
               - id: compaction
                 name: cordis:group
                 group: true

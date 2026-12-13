@@ -1,4 +1,6 @@
-// v1 Hook 护栏：tools.guard 的同步纯函数规则集（角色边界 / 主分支保护 / 写域硬拦截）。
+// v1 Hook 护栏：tools.guard 的同步纯函数规则集（验收者命令内容检查 / 主分支保护 / 写域硬拦截）。
+// 名称级边界（只读角色不暴露哪些工具）由各预设的 preset-tools deny 声明，这里不重复；
+// guard 只管声明式表达不了的两类：命令内容，以及依赖状态文件的路径策略。
 // guard 只看执行入参，不依赖宿主服务；状态从仓库根的 `.dsh-orch/state.json` 同步读取。
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -153,28 +155,10 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   const branch = options.branch ?? targetBranches.find(item => item !== undefined) ?? branchOf(findRepoRoot(cwd))
   const context: GuardContext = { state, root, cwd, branch, config }
 
-  if (preset === COORDINATOR_PRESET) {
-    if (name === 'wait_agent') {
-      return deny('编排协调者不阻塞等待子代理：派发后结束回合，完成消息会自动接力；进度用 list_agents 查看。')
-    }
-    if (WRITE_TOOLS.has(name)) {
-      return deny(`编排协调者禁止直接写文件（${name}）。把改动派给 orch-executor，并给出写域或 worktree 要求。`)
-    }
-    if (SHELL_TOOLS.has(name)) {
-      return deny(`编排协调者禁止运行 Shell（${name}）。验证交给 orch-verifier，构建与改动交给 orch-executor。`)
-    }
-    return undefined
-  }
-
-  if (preset === VERIFIER_PRESET) {
-    if (WRITE_TOOLS.has(name)) {
-      return deny(`独立验收者禁止修改文件（${name}）。只复查 diff、运行验证命令并给出 PASS/FAIL。`)
-    }
-    if (SHELL_TOOLS.has(name)) {
-      const command = commandOf(exec.arguments) ?? ''
-      if (isDestructiveShell(command)) {
-        return deny('独立验收者只允许读命令与测试/类型检查；禁止写仓、提交、推送、删除或重定向写文件。')
-      }
+  if (preset === VERIFIER_PRESET && SHELL_TOOLS.has(name)) {
+    const command = commandOf(exec.arguments) ?? ''
+    if (isDestructiveShell(command)) {
+      return deny('独立验收者只允许读命令与测试/类型检查；禁止写仓、提交、推送、删除或重定向写文件。')
     }
     return undefined
   }

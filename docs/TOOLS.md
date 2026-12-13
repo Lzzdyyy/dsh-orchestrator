@@ -26,7 +26,7 @@
 
 新建成功时返回 `{ sessionId, cwd, permission: 'danger-full-access', title?, reused: false }`；宿主缺 `permissionPresets` 或切换失败时 `permission` 为 `default` 并带 `permissionWarning`，任务照常投递。`reuse_session_id` 路径不改权限，返回 `{ sessionId, reused: true }`。
 
-`cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者同样遮掉终端组；`run_code` 是平台保留传输，不能 deny。
+`cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者、探索者、计划者、验收者共用一份 deny 名单（协调者行定义 YAML 锚点，探索者/计划者引用，验收者去掉自己挂载的 `bash` / `pwsh`），遮掉写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`；`run_code` 是平台保留传输，不能 deny。
 
 协调者因此挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
 
@@ -45,12 +45,13 @@
 | `write` / `edit` / `apply_patch` | — | — | — | ✓ | — | `dsh-tool-fs` |
 | `glob` / `grep` | — | ✓ | ✓ | ✓ | ✓ | `dsh-tool-fs-search` |
 | `bash` / `pwsh` | — | — | — | ✓ | ✓ | `dsh-tool-bash` / `dsh-tool-pwsh` |
+| 终端类、`plugin_manager` | — | — | — | — | — | 根作用域工具；四个只读角色用 `preset-tools` deny 遮掉 |
 | `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | — | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
 | `web_fetch` / `web_search` | — | ✓ | ✓ | ✓ | — | `dsh-tool-web` |
 | `skill` | ✓ | — | ✓ | ✓ | — | `dsh-tool-skill` |
 | `todo` / `jobs` | — | — | — | ✓ / ✓ | — / ✓ | `dsh-tool-todo` / `dsh-tool-jobs` |
 
-协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`，它同样是零写零 Shell。验收者只读文件并跑验证命令，不写源码。`working_directory` 被 `preset-tools` 遮掉，避免协调者会话 cwd 漂移。
+协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`，它同样是零写零 Shell。验收者只读文件并跑验证命令，不写源码。`working_directory` 被 `preset-tools` 遮掉，避免协调者会话 cwd 漂移。名称级边界只声明在预设的 deny 名单里，运行期 `tools.guard` 只做执行者的分支/写域与验收者的命令内容检查。
 
 ## 官方 Team 板工具
 

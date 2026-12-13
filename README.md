@@ -28,7 +28,7 @@
 | `orch-executor` | 按写域或独立 worktree 改码并自测 | 完整文件读写 + Shell + worktree 工具（`enter_worktree`，0.2.x 为 `create_worktree`）+ worker 技能 |
 | `orch-verifier` | 独立复查 diff、跑测试与类型检查 | 只读文件 + Shell；Shell 禁写仓/提交/推送/删除/重定向 |
 
-协调者的只读不是权限预设，而是「预设不挂写工具 + `tools.guard` 硬拦」双保险。
+协调者的只读不是权限预设，而是预设层的事实：预设不挂写工具与 Shell，`preset-tools` 再声明式遮掉从根作用域继承来的写/Shell/终端/插件管理类工具（探索者、计划者、验收者共用同一份名单）。运行期 `tools.guard` 只管声明式表达不了的两类：执行者的分支与写域、验收者的命令内容。
 
 助理新建的协调者会话在投递任务前切到完整权限（`danger-full-access`）：协调者自己没有 Shell，但 `git` 这类命令要靠它派出的执行者 / 验收者跑，子代理继承父会话的沙箱与审批策略。切换失败不阻断派发，结果里带 `permissionWarning`。
 
@@ -89,8 +89,8 @@
 
 ## 护栏与证据
 
-- **协调者**：任何写工具或 Shell 直接拒绝，提示改派执行者/验收者。
-- **验收者**：写工具拒绝；Shell 命中 `git commit/push/reset/checkout…`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix` 或文件重定向时拒绝。
+- **协调者 / 探索者 / 计划者**：写工具与 Shell 不在工具面里（预设不挂 + `preset-tools` deny），模型看不到也无从调用。
+- **验收者**：不挂写工具；Shell 命中 `git commit/push/reset/checkout…`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix` 或文件重定向时拒绝。
 - **执行者**：编排开启时，写入目标所在分支是 `main` / `master` 且开启 `protectDefaultBranch`（默认 true）→ 拒绝并提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；有写域时逐路径校验。`.dsh-orch/` 内的状态与报告不入库，豁免这两项检查。
 - **证据**：只观察执行者/验收者的成功验证命令；任何成功写入都会让旧证据失效；状态卡每回合注入到四个编排预设。
 

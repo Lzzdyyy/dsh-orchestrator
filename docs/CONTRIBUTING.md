@@ -13,7 +13,7 @@
 ```text
 src/index.ts      插件入口：配置、guard、状态卡、观察器、orch_mode
 src/state.ts      状态 schema 与原子读写
-src/guards.ts     角色 / 分支 / 写域 / 危险 Shell 判定
+src/guards.ts     验收者命令内容 / 分支 / 写域判定（名称级边界在 preset-tools）
 src/observer.ts   证据记录与失效
 src/prompt.ts     每回合状态卡
 src/assistant.ts  助理工具：列工作区、创建/复用协调者会话

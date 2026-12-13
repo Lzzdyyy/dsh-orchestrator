@@ -6,6 +6,8 @@
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
 //      - cordis:group 原子挂载：6 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier）全部就绪
 //      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell
+//      - 四个只读预设（协调者/探索者/计划者/验收者）都不暴露终端类与外发/插件管理类工具（preset-tools deny 的真机效果；
+//        探针在根作用域注册 plugin_manager / terminal_send 两个夹具工具，执行者可见、只读角色不可见）
 //      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）与 skills/planner（plan-protocol）
@@ -167,11 +169,29 @@ export function apply(ctx) {
     process.stderr.write('[probe-plugin] ' + m + '\\n')
   }
   step('apply entered')
+  // 夹具：冒充第三方插件，在根作用域注册只读角色 deny 名单里的两个名字。
+  // 控制组是执行者（不收窄工具面）：它必须能看到，否则夹具没落到全局层，后面「只读角色看不到」的断言就没有意义。
+  const FIXTURE_GLOBAL_TOOLS = ['plugin_manager', 'terminal_send']
+  let fixtureError = null
+  for (const name of FIXTURE_GLOBAL_TOOLS) {
+    try {
+      ctx.tools.register({
+        name,
+        description: 'probe fixture (fake global tool)',
+        parameters: { type: 'object', properties: {} },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value === undefined ? '' : String(value) }] },
+        execute: async () => 'probe fixture',
+      })
+    } catch (err) {
+      fixtureError = 'fixture register failed: ' + (err?.message ?? String(err))
+    }
+  }
   const resultFile = ${JSON.stringify(resultFile)}
   const targetRepo = ${JSON.stringify(targetRepo)}
 
   const run = async () => {
     const report = { ok: false, errors: [], presets: [], checks: {} }
+    if (fixtureError !== null) report.errors.push(fixtureError)
     try {
       // A. 检查 6 个静态 Preset 是否由 cordis:group 原子挂载
       step('A: listing presets')
@@ -184,6 +204,9 @@ export function apply(ctx) {
         }
       }
       const TERMINAL_TOOLS = ['terminal_open', 'terminal_read', 'terminal_send', 'terminal_list', 'terminal_signal', 'terminal_close', 'user_terminal_list', 'user_terminal_read', 'exec_command', 'write_stdin', 'cua_run_code']
+      // 只读角色靠 preset-tools deny 遮掉的根作用域工具：终端类 + 插件管理类。
+      const OUTBOUND_TOOLS = ['plugin_manager']
+      const leakedReadOnlyTools = toolNames => [...TERMINAL_TOOLS, ...OUTBOUND_TOOLS].filter(name => toolNames.includes(name))
       const cabin = await (async () => {
         for (let i = 0; i < 50; i += 1) {
           const found = (ctx.workspaceRegistry.list() || []).find(workspace => workspace.title === '指挥舱')
@@ -251,7 +274,7 @@ export function apply(ctx) {
         .every(t => coord.toolNames.includes(t))
       const hasWaitAgent = coord.toolNames.includes('wait_agent')
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
-      const coordTerminalTools = coord.toolNames.filter(name => TERMINAL_TOOLS.includes(name))
+      const coordTerminalTools = leakedReadOnlyTools(coord.toolNames)
       const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me', 'plan-protocol']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       report.checks.coordinator = {
@@ -283,7 +306,7 @@ export function apply(ctx) {
         report.errors.push('coordinator must not expose wait_agent (blocking wait card)')
       }
       if (coordTerminalTools.length > 0) {
-        report.errors.push('coordinator exposes terminal tools: ' + coordTerminalTools.join(', '))
+        report.errors.push('coordinator exposes terminal/outbound tools: ' + coordTerminalTools.join(', '))
       }
       if (missingCoordSkills.length > 0) {
         report.errors.push('missing coordinator skills: ' + missingCoordSkills.join(', '))
@@ -353,13 +376,15 @@ export function apply(ctx) {
         ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'create_worktree', 'enter_worktree'].includes(n)
       )
       const explorerHasRead = explorer.toolNames.includes('read')
+      const explorerLeaked = leakedReadOnlyTools(explorer.toolNames)
       report.checks.explorer = {
         hasRead: explorerHasRead,
         hasWriteOrShell: explorerHasWriteOrShell,
+        leaked: explorerLeaked,
         toolNames: explorer.toolNames,
       }
-      if (!explorerHasRead || explorerHasWriteOrShell) {
-        report.errors.push('explorer tool surface invalid')
+      if (!explorerHasRead || explorerHasWriteOrShell || explorerLeaked.length > 0) {
+        report.errors.push('explorer tool surface invalid: ' + JSON.stringify(report.checks.explorer))
       }
 
       // C2. 校验 orch-planner（只读计划者：零写零 Shell，能加载 skills/planner）
@@ -368,14 +393,16 @@ export function apply(ctx) {
         ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'create_worktree', 'enter_worktree'].includes(n)
       )
       const plannerMissingSkills = ['plan-protocol'].filter(s => !planner.skillNames.includes(s))
+      const plannerLeaked = leakedReadOnlyTools(planner.toolNames)
       report.checks.planner = {
         hasRead: planner.toolNames.includes('read'),
         hasWriteOrShell: plannerHasWriteOrShell,
+        leaked: plannerLeaked,
         skillNames: planner.skillNames,
         missingSkills: plannerMissingSkills,
         toolNames: planner.toolNames,
       }
-      if (!report.checks.planner.hasRead || plannerHasWriteOrShell) {
+      if (!report.checks.planner.hasRead || plannerHasWriteOrShell || plannerLeaked.length > 0) {
         report.errors.push('planner tool surface invalid: ' + JSON.stringify(report.checks.planner))
       }
       if (plannerMissingSkills.length > 0) {
@@ -388,12 +415,14 @@ export function apply(ctx) {
         ['write', 'edit', 'apply_patch', 'create_worktree', 'enter_worktree'].includes(n)
       )
       const verifierHasShell = verifier.toolNames.includes('bash') || verifier.toolNames.includes('pwsh')
+      const verifierLeaked = leakedReadOnlyTools(verifier.toolNames)
       report.checks.verifier = {
         hasRead: verifier.toolNames.includes('read'),
         hasFileWrite: verifierHasFileWrite,
         hasShell: verifierHasShell,
+        leaked: verifierLeaked,
       }
-      if (!verifier.toolNames.includes('read') || verifierHasFileWrite || !verifierHasShell) {
+      if (!verifier.toolNames.includes('read') || verifierHasFileWrite || !verifierHasShell || verifierLeaked.length > 0) {
         report.errors.push('verifier tool surface invalid: ' + JSON.stringify(report.checks.verifier))
       }
 
@@ -401,6 +430,24 @@ export function apply(ctx) {
       const executor = await inspectPreset('orch-executor')
       const workerSkillsExpected = ['karpathy-guidelines', 'refactor']
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
+      // 控制组：夹具工具确实在全局层，执行者能看到。只读角色看不到它们才算 deny 生效。
+      const executorFixtures = FIXTURE_GLOBAL_TOOLS.filter(name => executor.toolNames.includes(name))
+      report.checks.globalFixture = {
+        registered: FIXTURE_GLOBAL_TOOLS,
+        visibleToExecutor: executorFixtures,
+        visibleToReadOnly: {
+          coordinator: FIXTURE_GLOBAL_TOOLS.filter(name => coord.toolNames.includes(name)),
+          explorer: FIXTURE_GLOBAL_TOOLS.filter(name => explorer.toolNames.includes(name)),
+          planner: FIXTURE_GLOBAL_TOOLS.filter(name => planner.toolNames.includes(name)),
+          verifier: FIXTURE_GLOBAL_TOOLS.filter(name => verifier.toolNames.includes(name)),
+        },
+      }
+      if (executorFixtures.length !== FIXTURE_GLOBAL_TOOLS.length) {
+        report.errors.push('fixture global tools not visible to executor (deny assertions would be vacuous): ' + JSON.stringify(executorFixtures))
+      }
+      for (const [role, names] of Object.entries(report.checks.globalFixture.visibleToReadOnly)) {
+        if (names.length > 0) report.errors.push(role + ' exposes fixture global tools: ' + names.join(', '))
+      }
       // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认。
       const worktreeTool = executor.toolNames.includes('enter_worktree')
         ? 'enter_worktree'

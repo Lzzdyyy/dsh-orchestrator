@@ -63,7 +63,7 @@ dsh-orchestrator-bundle (cordis:group)
 | `src/assistant.ts` | 助理工具：列工作区、创建/复用协调者会话并投递首条任务 | `tools` / `sessionController` / `workspaceRegistry`、zod |
 | `src/cabin.ts` | 启动时创建并登记「指挥舱」工作区（幂等，失败只 warn） | `workspaceRegistry`、`node:fs` |
 | `src/state.ts` | 状态 schema、`findRepoRoot` / `findStateRoot`、原子读写、损坏恢复 | `node:fs`、zod |
-| `src/guards.ts` | `tools.guard` 的同步纯规则：角色边界、主分支保护、写域、危险 Shell | `node:fs` / `node:path` |
+| `src/guards.ts` | `tools.guard` 的同步纯规则：验收者命令内容、主分支保护、写域 | `node:fs` / `node:path` |
 | `src/observer.ts` | 订阅 `tools/result` 与 `subagent/end`，维护证据与失效标记 | state、guards 的工具名 |
 | `src/prompt.ts` | 每回合注入状态卡（阶段 / 写域 / 证据 / 角色护栏） | state、guards |
 
@@ -89,12 +89,11 @@ dsh-orchestrator-bundle (cordis:group)
 
 ## 护栏（`tools.guard`）
 
-guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 之外的服务调用。返回字符串即拒绝。
+guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 之外的服务调用。返回字符串即拒绝。名称级边界（只读角色不暴露哪些工具）只在各预设的 `preset-tools` deny 里声明，guard 不重复。
 
 | 预设 | 规则 |
 |---|---|
-| `orch-coordinator` | `write` / `edit` / `apply_patch` / `multiedit` 拒绝；`bash` / `pwsh` 拒绝；其余放行 |
-| `orch-verifier` | 写工具拒绝；Shell 命中破坏性模式拒绝（`git commit/push/pull/merge/rebase/reset/clean/checkout/switch/stash/apply/am/cherry-pick/tag`、`git branch -d/-D`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix`、写文件重定向） |
+| `orch-verifier` | Shell 命中破坏性模式拒绝（`git commit/push/pull/merge/rebase/reset/clean/checkout/switch/stash/apply/am/cherry-pick/tag`、`git branch -d/-D`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix`、写文件重定向） |
 | `orch-executor` | 仅当编排开启且是写工具：目标所在分支是 `main`/`master` 且保护开启 → 拒绝并提示先用 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；登记了写域则逐目标校验，越界拒绝；目标全在 `.dsh-orch/` 时两项都豁免 |
 
 分支判定按**写入目标**所在仓库，而不是会话 cwd：worktree 子代理的会话 cwd 可能仍是主仓，但目标路径在 `.agents/worktrees/<name>` 下，分支必须以那份检出为准。主分支保护由 `protectDefaultBranch`（默认 true）或状态里的 `requireWorktreeOnParallel` 触发。`isStatePath` 把 `<任意目录>/.dsh-orch/` 视为本地编排产物：报告、状态与证据不入库，写它们不需要 worktree，也不占写域——避免「报告写 main 被拒后又迁移」的往返。
@@ -139,12 +138,12 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 |---|---|
 | `orch-assistant` | persona、time-context、`ask_user_question`、本插件 `assistant` 模块、`preset-tools` deny（写工具 / Shell / `wait_agent`） |
 | `orch-coordinator` | persona、agent-instructions、time-context、`ask_user_question`、`schedule_*`、`present`、官方 `tool-session-control`（`session_send_message`）、`subagent`（spawn，允许四个子角色）、`subagent-control`、技能目录 `skills/coordinator` 与 `skills/planner`、compaction、`preset-tools` deny 名单 |
-| `orch-explorer` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、compaction |
-| `orch-planner` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、技能目录 `skills/planner`、`tool-skill`、compaction |
+| `orch-explorer` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、`preset-tools` deny 名单、compaction |
+| `orch-planner` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、技能目录 `skills/planner`、`tool-skill`、`preset-tools` deny 名单、compaction |
 | `orch-executor` | persona、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`present`、compaction |
-| `orch-verifier` | persona、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、compaction |
+| `orch-verifier` | persona、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、`preset-tools` deny 名单、compaction |
 
-协调者没有任何文件读写或 Shell 工具；也不需要钉权限预设，因为工具面本身不提供写路径。`preset-tools` 用遮挡式 `deny` 遮掉 `wait_agent`（阻塞等待卡片）、`task_report` / `plan_save` / `artifact_save`、`working_directory`、插件与密钥类工具；0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`tools.guard` 另对协调者的 `wait_agent` 调用硬拒绝，防止旧宿主 `restrict` 漏遮时又出现等待卡片。
+只读靠两层声明：挂载面不提供写路径（协调者没有任何文件读写或 Shell 工具；探索者、计划者、验收者只挂只读 `tool-fs`），`preset-tools` 再用遮挡式 `deny` 遮掉从根作用域继承来的同名工具。四个只读角色共用一份名单（写与 Shell、终端类、`wait_agent`、`working_directory`、`plugin_manager`）：协调者行是唯一真源（`&readOnlyDeny`），探索者、计划者用 YAML 锚点引用，验收者去掉自己挂载的 `bash` / `pwsh`；`test/platform/cordis-patch-yaml.test.ts` 解析锚点并锁定差集。0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。`tools.guard` 不再重复这些名字。
 
 ## 随包技能
 
@@ -158,7 +157,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 ## 失败与降级
 
-- `tools.guard` 不可用：warn，角色护栏缺失，其余功能照常。
+- `tools.guard` 不可用：warn，执行者的分支/写域与验收者命令检查缺失，其余功能照常。
 - `on` 不可用：warn，证据观察器不注册；`complete` 会因无证据而拒绝。
 - `systemPrompt` 不可用：warn，状态卡不注入。
 - 状态文件损坏：改名留证并回落默认值，工具不报错。

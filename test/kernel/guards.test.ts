@@ -32,23 +32,17 @@ const activeState = (patch: Partial<OrchState> = {}): OrchState => ({
 const guard = (execution: GuardExecution, state: OrchState, repo: string, branch = 'feat/x'): string | undefined =>
   guardExecution(execution, CONFIG, { state, root: repo, cwd: repo, branch })
 
-test('协调者：写文件与 Shell 一律拒绝，读工具放行', () => {
+test('名称级边界只声明在预设：协调者的写/Shell/wait_agent 在 guard 里一律放行', () => {
   const repo = repoWithBranch('feat/x')
-  for (const name of ['write', 'edit', 'apply_patch']) {
-    assert.match(String(guard(exec('orch-coordinator', name, { path: 'a.ts' }), activeState(), repo)), /禁止直接写文件/)
+  for (const name of ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'wait_agent']) {
+    assert.equal(guard(exec('orch-coordinator', name, { path: 'a.ts', command: 'ls' }), activeState(), repo), undefined, name)
   }
-  for (const name of ['bash', 'pwsh']) {
-    assert.match(String(guard(exec('orch-coordinator', name, { command: 'ls' }), activeState(), repo)), /禁止运行 Shell/)
-  }
-  assert.equal(guard(exec('orch-coordinator', 'read', { path: 'a.ts' }), activeState(), repo), undefined)
 })
 
-test('验收者：拒绝写工具与写仓/破坏性命令，放行只读命令与测试', () => {
+test('验收者：拒绝写仓/破坏性命令，放行只读命令与测试', () => {
   const repo = repoWithBranch('feat/x')
   const state = activeState()
-  for (const name of ['write', 'edit', 'apply_patch']) {
-    assert.match(String(guard(exec('orch-verifier', name, { path: 'a.ts' }), state, repo)), /禁止修改文件/)
-  }
+  assert.equal(guard(exec('orch-verifier', 'write', { path: 'a.ts' }), state, repo), undefined)
   for (const command of ['git commit -m x', 'git push', 'git reset --hard', 'rm -rf src', 'pnpm test > log.txt', 'sed -i s/a/b/ a.ts', 'pnpm install']) {
     assert.match(String(guard(exec('orch-verifier', 'bash', { command }), state, repo)), /只允许读命令/, command)
   }
@@ -86,7 +80,7 @@ test('写域硬拦截：范围内放行、越界拒绝；没有匹配写域时�
   assert.equal(guard(exec('orch-executor', 'write', { path: 'src/a.ts' }), state, repo), undefined)
   assert.match(String(guard(exec('orch-executor', 'write', { path: 'docs/b.md' }), state, repo)), /写域越界/)
   assert.equal(guard(exec('orch-executor', 'write', { path: 'docs/b.md', file_path: 'docs/b.md' }), activeState(), repo), undefined)
-  assert.equal(guard(exec('orch-verifier', 'write', { path: 'docs/b.md' }), state, repo) === undefined, false)
+  assert.equal(guard(exec('orch-verifier', 'write', { path: 'docs/b.md' }), state, repo), undefined)
 })
 
 test('写域按仓库根解析：子目录相对路径不越界，跨目录逃逸被拒', () => {
