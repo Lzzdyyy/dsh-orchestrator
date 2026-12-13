@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0-rc.1（2026-12-13）—— v1 轻量 Hook 编排内核
+## 1.0.0（2026-12-13）—— v1 轻量 Hook 编排内核
 
 **一句话**：把自建重型运行时整体退役，只用一层同步 Hook（写域护栏、主分支保护、证据门禁、状态卡）补官方插件缺失的编排正确性；子代理、任务板、worktree、技能全部改由官方插件承担，整个 bundle 一次安装。
 
@@ -14,6 +14,7 @@
 - **删除**：`packages/`、`client/`、`entry/`、`packs/`、`tools/`、SQLite 台账、队列、通知、面板、能力包、跨项目记忆、专家角色、计划审批、日报、看门狗与旧 `task_*` 工具。
 - **发布面**：`main` 指向 `lib/src/index.js`，六个导出（`.`、`./preset-tools`、locale、icon、patch、package.json），`files` 只含 `lib/`、`skills/` 与文档；运行时依赖只剩 `zod`。
 - **验证**：`pnpm test` 全绿（架构、内核、平台、打包冒烟）；`pnpm run probe` 在 DSH `0.2.2-rc.5` 跑通 `plan → 并行 worktree execute → verifier verify → deliver`。
+- **修复（1.0.0 正式版）**：宿主已有 `worktrees` 服务时（如 desktop 的 forge bundle）跳过自带服务行，避免 Cordis 重复注册服务导致整行未激活、插件安装被回滚。
 
 **破坏性变更与迁移**：
 
@@ -26,7 +27,7 @@
 | 28 个配置键 | 只剩 `protectDefaultBranch` |
 | `$DSH_HOME/state/orchestrator` 台账 / 日志 / 交接 JSONL | 不读取、不迁移、不删除；继续用 `0.55.x` 才能访问旧数据 |
 
-升级步骤：装 `@wjj865-code/dsh-orchestrator@1.0.0-rc.1`，**彻底退出 DSH 再启动**，新开 `orch-coordinator` 会话执行 `orch_mode({action:"start"})`。旧 profile 里残留的配置键会被 zod 忽略。建议把 `.dsh-orch/` 加入项目 `.gitignore`。
+升级步骤：装 `@wjj865-code/dsh-orchestrator@1.0.0`，**彻底退出 DSH 再启动**，新开 `orch-coordinator` 会话执行 `orch_mode({action:"start"})`。旧 profile 里残留的配置键会被 zod 忽略。建议把 `.dsh-orch/` 加入项目 `.gitignore`。
 
 ## 0.55.1（2026-12-08）—— 对账按协调者归属判定 + 巡检跳过在途投递 + 交付补收集与登记清理收口
 
