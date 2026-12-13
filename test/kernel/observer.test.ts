@@ -84,7 +84,11 @@ test('createObserver：tools/result 写回状态并追加 evidence.jsonl，subag
       return () => {}
     },
   }
-  createObserver(ctx)
+  const coordinator = { id: 'c-1', session: { id: 'c-1', header: { agentPreset: 'orch-coordinator', cwd: dir } } }
+  createObserver({
+    ...ctx,
+    agents: () => ({ get: (id: string) => id === 'c-1' ? coordinator : undefined }),
+  })
   const agent = { id: 'e-1', session: { id: 'e-1', header: { agentPreset: 'orch-executor', cwd: dir } } }
   handlers.get('tools/result')?.({ name: 'bash', arguments: { command: 'pnpm test' }, agent }, { isError: false })
   let state = readStateAt(path)
@@ -94,9 +98,28 @@ test('createObserver：tools/result 写回状态并追加 evidence.jsonl，subag
   state = readStateAt(path)
   assert.equal(state.evidence[0].stale, true)
   assert.ok(Number(state.lastWriteAt) > 0)
-  handlers.get('subagent/end')?.({ agent })
+  handlers.get('subagent/end')?.({ runId: 'run-1', provider: 'spawn', parentSessionId: 'c-1', id: 'e-1', local: true })
   assert.ok(Number(readStateAt(path).lastSubagentEndAt) > 0)
   assert.equal(existsSync(join(dir, '.dsh-orch', 'state.json')), true)
+})
+
+test('createObserver：subagent/end 只认 parentSessionId，查不到父 agent 就不写状态', () => {
+  const dir = repo()
+  const path = stateFileForRoot(dir)
+  writeStateAt(path, active())
+  const handlers = new Map<string, (...args: unknown[]) => unknown>()
+  const ctx = {
+    on(event: string, handler: (...args: unknown[]) => unknown) {
+      handlers.set(event, handler)
+      return () => {}
+    },
+  }
+  createObserver({ ...ctx, agents: () => ({ get: () => undefined }) })
+  const before = readStateAt(path)
+  handlers.get('subagent/end')?.({ runId: 'run-1', parentSessionId: 'missing', id: 'e-1' })
+  assert.equal(readStateAt(path).lastSubagentEndAt, before.lastSubagentEndAt)
+  handlers.get('subagent/end')?.({ runId: 'run-1', id: 'e-1' })
+  assert.equal(readStateAt(path).lastSubagentEndAt, before.lastSubagentEndAt)
 })
 
 test('createObserver：观察器异常只 warn，不向宿主抛出', () => {

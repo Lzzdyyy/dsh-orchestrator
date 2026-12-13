@@ -2,7 +2,7 @@
 // guard 只看执行入参，不依赖宿主服务；状态从仓库根的 `.dsh-orch/state.json` 同步读取。
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { findRepoRoot, findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
+import { findRepoRoot, findStateRoot, isStatePath, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState, WriteScope } from './state.ts'
 
 export const COORDINATOR_PRESET = 'orch-coordinator'
@@ -180,14 +180,17 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   }
 
   if (preset === EXECUTOR_PRESET && state.active && WRITE_TOOLS.has(name)) {
+    // `.dsh-orch/` 里的报告与状态不入库，不受保护分支与写域约束。
+    const codeTargets = targets.filter(target => !isStatePath(target.resolved))
+    if (targets.length > 0 && codeTargets.length === 0) return undefined
     const protect = config.protectDefaultBranch || state.requireWorktreeOnParallel
     const protectedBranch = branch !== undefined && DEFAULT_BRANCHES.has(branch) ? branch : undefined
     if (protect && protectedBranch !== undefined) {
-      return deny(`当前在受保护分支 ${protectedBranch} 上修改文件。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）。`)
+      return deny(`当前在受保护分支 ${protectedBranch} 上修改文件。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）；状态与报告请写 .dsh-orch/。`)
     }
     const hasScope = state.writeScopes.some(scope => scopeMatches(scope, preset, agentId))
     if (hasScope) {
-      const outside = targets.filter(target => !withinAnyScope(state, context, preset, agentId, target.resolved))
+      const outside = codeTargets.filter(target => !withinAnyScope(state, context, preset, agentId, target.resolved))
       if (outside.length > 0) {
         return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在本任务登记的 writeScopes 内。只改分配给你的文件。`)
       }

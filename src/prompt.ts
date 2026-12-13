@@ -8,9 +8,9 @@ import type { OrchState } from './state.ts'
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, 'orch-explorer'])
 
 const ROLE_HINT: Record<string, string> = {
-  [COORDINATOR_PRESET]: '禁止写文件/Shell；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；验收走 orch-verifier。',
-  [EXECUTOR_PRESET]: '并行改码先用 worktree 工具隔离（0.3.0+ enter_worktree / 0.2.x create_worktree）；只改分配的 writeScopes；改完运行验证命令并报告退出码。',
-  [VERIFIER_PRESET]: '只读复查 diff 与命令输出；验证必须发生在最后一次写入之后，结论写 PASS 或 FAIL。',
+  [COORDINATOR_PRESET]: '禁止写文件/Shell；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；计划/汇报先结论、只留改变决策的信息，报告落 .dsh-orch/reports/；验收先看证据，高风险或自证不足才派 orch-verifier。',
+  [EXECUTOR_PRESET]: '并行改码先用 worktree 工具隔离（0.3.0+ enter_worktree / 0.2.x create_worktree）；只改分配的 writeScopes；回报结论+改动+验证输出+未决项，报告落 .dsh-orch/reports/。',
+  [VERIFIER_PRESET]: '只读复查改动面与直接依赖；验证必须发生在最后一次写入之后；报告先给 PASS 或 FAIL（环境阻塞标 ENV-BLOCKED），再列证据。',
 }
 
 export function renderStatusCard(state: OrchState, preset: string | undefined): string {

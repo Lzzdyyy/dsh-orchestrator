@@ -30,7 +30,7 @@
 | 工具名视图 | `ctx.tools.view()` | 移除 | 无 `view` 时改走一次 `restrict({ deny })` |
 | `restrict` 语义 | 只收已注册名字；`tools/change` 异步补遮 | 接受未注册名字，一次覆盖；`tools/change` 同步发出 | 同一入口；先置位再 `restrict`，避免重入 |
 | worktree 工具 | `create_worktree` | `enter_worktree` / `exit_worktree` | 提示写两代名字；probe 按工具表选择 |
-| `subagent/end` 载荷 | 带 `agent` / `session` | 只带 `runId` / `parentSessionId` / `id` | 只影响状态卡活性，不参与门禁 |
+| `subagent/end` 载荷 | 带 `agent` / `session` | 只带 `runId` / `parentSessionId` / `id` | 观察器按 `parentSessionId` 反查父 agent 写 `lastSubagentEndAt`；不参与门禁 |
 | 宿主自带 worktree 行 | forge bundle 会插入 | 同左 | `disabled: !!js` 用 `ctx.loader.entries()` 在组合期去重 |
 
 ## 3. 冒烟
@@ -51,6 +51,6 @@ pnpm run probe       # 真机 E2E：plan → 并行 worktree 执行 → 独立�
 | `ctx.tools.guard` | 角色与写域硬拦 | warn，护栏缺失 |
 | `ctx.systemPrompt.context` | 每回合状态卡 | warn，状态卡不注入 |
 | `ctx.on('tools/result')` | 证据观察 | warn，`complete` 恒因无证据拒绝 |
-| `ctx.on('subagent/end')` | 子代理结束时间 | 观察器 warn，状态卡少一项活性 |
+| `ctx.on('subagent/end')` | 子代理结束时间 | 跳过更新（需 `agents` 服务反查父会话） |
 
 官方插件（subagent、agent-team、worktree、skill、fs、shell、web、compaction）由 `cordis.patch.yml` 随包声明，不满足版本时宿主按各自规则禁用；本插件没有第二套实现。升级 DSH 后先跑 `pnpm run probe`，失败优先怀疑平台契约漂移。

@@ -83,8 +83,15 @@ export function findStateRoot(start: string): string {
   }
 }
 
-export const stateFileForRoot = (root: string): string => join(root, STATE_DIR, STATE_FILE)
-export const evidenceFileForRoot = (root: string): string => join(root, STATE_DIR, EVIDENCE_FILE)
+const stateDirForRoot = (root: string): string => join(root, STATE_DIR)
+export const stateFileForRoot = (root: string): string => join(stateDirForRoot(root), STATE_FILE)
+export const evidenceFileForRoot = (root: string): string => join(stateDirForRoot(root), EVIDENCE_FILE)
+
+/**
+ * `.dsh-orch/` 是本地编排产物（状态、证据、报告），永不入库：
+ * 因此不受主分支保护与 writeScopes 约束，任何分支上都能直接写。
+ */
+export const isStatePath = (path: string): boolean => path.split(/[\\/]/).includes(STATE_DIR)
 
 /** 读状态：缺文件或坏内容都回落默认值；坏文件先改名留证，不阻断工具调用。 */
 export function readStateAt(path: string, now = Date.now()): OrchState {

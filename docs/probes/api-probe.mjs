@@ -30,8 +30,9 @@ check('agents 服务注册', /super\(ctx, ["']agents["']\)/)
 check('真实工具插件 inject 声明', /const inject = \[\s*["']agents["'],\s*["']agentTeams["'],\s*["']tools["'],\s*["']systemPrompt["']\s*\]/)
 check('agent 查找：shared agent/session id', 'the shared agent/session id to look up')
 check('agent 查找：ctx.agents.get(id) 返回 agent', /get\(id\) \{\s*return this\.store\.get\(id\)\?\.agent;/)
-// 看门狗接线依据：宿主只用单个 info 调 subagent/start 监听器，父 agent 必须按 info.parentSessionId 反查。
+// 观察器/看门狗接线依据：宿主只把单个 info 交给监听器，父 agent 必须按 info.parentSessionId 反查。
 check('subagent/start 只给 info（无父对象参数）', /['"]subagent\/start['"]\(this: Scoped<SubagentRuntime>, info: SubagentRunInfo\): void/)
+check('subagent/end 只给 info（含 parentSessionId）', /['"]subagent\/end['"]\(this: Scoped<SubagentRuntime>, info: SubagentRunEndInfo\): void/)
 check('工具执行拿到调用方 agent', 'callingAgent(exec.agent, "send_message")')
 check('teammate 记录 id 就是子会话 id', /const childId = brandString\(randomUUID\(\)\);\s*const member = \{\s*id: childId,/)
 check('spawnTeammate provider 必填', 'requiredText(request.provider, "provider", 200)')

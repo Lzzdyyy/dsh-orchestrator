@@ -94,9 +94,9 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 |---|---|
 | `orch-coordinator` | `write` / `edit` / `apply_patch` / `multiedit` 拒绝；`bash` / `pwsh` 拒绝；其余放行 |
 | `orch-verifier` | 写工具拒绝；Shell 命中破坏性模式拒绝（`git commit/push/pull/merge/rebase/reset/clean/checkout/switch/stash/apply/am/cherry-pick/tag`、`git branch -d/-D`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix`、写文件重定向） |
-| `orch-executor` | 仅当编排开启且是写工具：目标所在分支是 `main`/`master` 且保护开启 → 拒绝并提示先用 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；登记了写域则逐目标校验，越界拒绝 |
+| `orch-executor` | 仅当编排开启且是写工具：目标所在分支是 `main`/`master` 且保护开启 → 拒绝并提示先用 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；登记了写域则逐目标校验，越界拒绝；目标全在 `.dsh-orch/` 时两项都豁免 |
 
-分支判定按**写入目标**所在仓库，而不是会话 cwd：worktree 子代理的会话 cwd 可能仍是主仓，但目标路径在 `.agents/worktrees/<name>` 下，分支必须以那份检出为准。主分支保护由 `protectDefaultBranch`（默认 true）或状态里的 `requireWorktreeOnParallel` 触发。
+分支判定按**写入目标**所在仓库，而不是会话 cwd：worktree 子代理的会话 cwd 可能仍是主仓，但目标路径在 `.agents/worktrees/<name>` 下，分支必须以那份检出为准。主分支保护由 `protectDefaultBranch`（默认 true）或状态里的 `requireWorktreeOnParallel` 触发。`isStatePath` 把 `<任意目录>/.dsh-orch/` 视为本地编排产物：报告、状态与证据不入库，写它们不需要 worktree，也不占写域——避免「报告写 main 被拒后又迁移」的往返。
 
 `isDestructiveShell` 还有一条结构化规则：命令里出现 `>` 且目标不是 `&…`、`/dev/null`、`NUL`，即视为写文件。正则匹配的是命令文本，绕过方式客观存在，见 [LIMITATIONS](LIMITATIONS.md)。
 
@@ -112,7 +112,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 `evidenceGate` 要求存在「未失效且 `at >= lastWriteAt`」的证据；否则 `orch_mode complete` 拒绝，并区分「从未验证」与「最后一次写入后未重新验证」。证据写入失败只写日志，不影响工具结果。
 
-`subagent/end` 只更新 `lastSubagentEndAt`，供状态卡显示活性，不参与门禁。
+`subagent/end` 只带 `parentSessionId`：观察器用宿主 `agents` 服务反查父 agent 的 cwd 定位状态根，更新 `lastSubagentEndAt` 供排查；不参与门禁，状态卡也不显示。查不到父 agent 时直接跳过，不写状态。
 
 ## 空闲看门狗
 
@@ -148,7 +148,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 | 目录 | 技能 |
 |---|---|
-| `skills/coordinator` | `grill-me`（需求澄清）、`orch-plan`（探索与任务图）、`orch-execute`（波次与 worktree）、`orch-verify`（独立验收） |
+| `skills/coordinator` | `grill-me`（需求澄清）、`orch-plan`（机制分析、不变量与短计划）、`orch-execute`（波次、worktree 与回报格式）、`orch-verify`（按证据验收，必要时独立复核） |
 | `skills/worker` | `karpathy-guidelines`（写码纪律）、`refactor`（结构重构） |
 
 技能通过官方 `skill-filesystem` 的 `customSkillDirs` 指向包内目录，由 `tool-skill` 加载；插件不再自己解析 SKILL.md、不注册 `ctx.skills`。

@@ -174,10 +174,14 @@ export function apply(ctx: KernelContext, rawConfig: unknown = {}): void {
     })
   }
   registerPrompt(ctx)
+  // subagent/* 只带 info.parentSessionId；父 agent 通过 agents 服务按需反查（观察器与看门狗共用）。
+  const agentsService = (): unknown => {
+    try { return ctx.get?.('agents') } catch { return undefined }
+  }
   if (ctx.on === undefined) {
     warn('orchestrator: 事件服务不可用，证据观察器未注册')
   } else {
-    createObserver({ on: ctx.on, logger: ctx.logger })
+    createObserver({ on: ctx.on, agents: agentsService, logger: ctx.logger })
   }
   if (config.idleWatchdog) {
     if (ctx.on === undefined) {
@@ -185,10 +189,7 @@ export function apply(ctx: KernelContext, rawConfig: unknown = {}): void {
     } else {
       createWatchdog({
         on: ctx.on,
-        // subagent/start 只有 info.parentSessionId；父 agent 通过 agents 服务按需反查。
-        agents: () => {
-          try { return ctx.get?.('agents') } catch { return undefined }
-        },
+        agents: agentsService,
         effect: ctx.effect,
         logger: ctx.logger,
         idleMs: config.idleWatchdogMinutes * 60_000,

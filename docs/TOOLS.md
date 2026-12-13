@@ -28,7 +28,7 @@
 
 `cwd` 必须是列表里的原样路径（Windows 忽略大小写）；非法时返回可选路径，不创建会话。工作区选择、复用/新建与是否追问都由模型决定，工具不做启发式匹配。助理预设用 `preset-tools` 遮掉写工具、Shell、终端类工具（`terminal_*` / `user_terminal_*` / `exec_command` / `write_stdin` / `cua_run_code`）、`orch_mode` 与 `team_task_*`，只保留会话入口与 `ask_user_question`。协调者同样遮掉终端组；`run_code` 是平台保留传输，不能 deny。
 
-协调者因此挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险。
+协调者因此挂载官方 `dsh-tool-session-control`，用 `session_send_message` 向发起任务的助理会话回报结论、改动、验证结果与风险；先结论后证据，不复述过程。
 
 ## 各角色工具面
 
@@ -68,7 +68,7 @@
 
 | 预设 | 技能目录 | 技能 |
 |---|---|---|
-| 协调者 | `skills/coordinator` | `grill-me`、`orch-plan`、`orch-execute`、`orch-verify` |
+| 协调者 | `skills/coordinator` | `grill-me`、`orch-plan`（机制分析与短计划）、`orch-execute`（回报格式）、`orch-verify`（按需复核） |
 | 执行者 | `skills/worker` | `karpathy-guidelines`、`refactor` |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。

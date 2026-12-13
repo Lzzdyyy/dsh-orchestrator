@@ -23,7 +23,7 @@
 - 证据依据工具名与命令文本判定，不解析输出；退出码为 0 即记录。命令内部吞掉失败（`|| true`）仍会被当成通过。
 - 只观察 `bash` / `pwsh` 且调用方是 `orch-executor` / `orch-verifier`；协调者或其他预设跑同样的命令不记证据。
 - 任何成功写入都会让旧证据失效，包括无意义写入（改注释、格式化）。门禁只保证「写入之后重新验证过」，不保证验证覆盖了改动。
-- 证据最多保留 50 条；`lastWriteAt` 之后的证据才算新鲜。`subagent/end` 只更新活性时间，不参与门禁。
+- 证据最多保留 50 条；`lastWriteAt` 之后的证据才算新鲜。`subagent/end` 只更新 `lastSubagentEndAt` 供排查，不参与门禁。
 
 ## 编排边界
 
@@ -53,7 +53,7 @@
 
 ## 协调者能力面
 
-- 协调者没有 `read` / `glob` / `grep`，也没有写工具、Shell 与终端类工具。要看代码必须派 `orch-explorer`；要验证必须派 `orch-verifier`。
+- 协调者没有 `read` / `glob` / `grep`，也没有写工具、Shell 与终端类工具。要看代码必须派 `orch-explorer`；要独立复核才派 `orch-verifier`，执行者自证充分的验证证据可直接采信。
 - `working_directory` 被 `preset-tools` 遮掉，避免会话 cwd 漂移；协调者无法切换自己的目录。
 - 助理、探索者、执行者、验收者的工具面由静态预设决定；`preset-tools` 只挂在协调者与助理行上，改预设需要改 `cordis.patch.yml` 并重启。
 

@@ -71,6 +71,15 @@ test('执行者主分支保护：开启时拒绝写 main/master，隔离分支�
   assert.equal(relaxed, undefined)
 })
 
+test('执行者：.dsh-orch 里的报告/状态不受主分支保护与写域约束', () => {
+  const main = repoWithBranch('main')
+  const state = activeState({ writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })
+  assert.equal(guard(exec('orch-executor', 'write', { path: '.dsh-orch/reports/plan.md' }), state, main, 'main'), undefined)
+  assert.equal(guard(exec('orch-executor', 'write', { path: join(main, '.dsh-orch', 'reports', 'plan.md') }), state, main, 'main'), undefined)
+  assert.match(String(guard(exec('orch-executor', 'write', { path: 'src/a.ts' }), state, main, 'main')), /create_worktree/)
+  assert.match(String(guard(exec('orch-executor', 'write', { path: 'docs/report.md' }), state, main, 'feat/x')), /写域越界/)
+})
+
 test('写域硬拦截：范围内放行、越界拒绝；没有匹配写域时不限制', () => {
   const repo = repoWithBranch('feat/x')
   const state = activeState({ writeScopes: [{ agentPreset: 'orch-executor', paths: ['src'] }] })

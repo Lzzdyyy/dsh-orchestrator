@@ -2,8 +2,9 @@
 // 结单门禁只看「最后一次写入之后的新鲜验证证据」，落实 no-fake-completion 红线。
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { commandOf, presetOf, WRITE_TOOLS, EXECUTOR_PRESET, VERIFIER_PRESET } from './guards.ts'
-import type { GuardExecution } from './guards.ts'
+import { agentById, parentSessionIdOf } from './agents.ts'
+import { commandOf, cwdOf, presetOf, WRITE_TOOLS, EXECUTOR_PRESET, VERIFIER_PRESET } from './guards.ts'
+import type { GuardAgent, GuardExecution } from './guards.ts'
 import {
   evidenceFileForRoot, findStateRoot, readStateAt, stateFileForRoot, writeStateAt,
 } from './state.ts'
@@ -77,9 +78,8 @@ export function evidenceGate(state: OrchState): EvidenceGate {
   return { ok: true, evidence: fresh }
 }
 
-const stateOf = (exec: GuardExecution): { root: string; path: string; state: OrchState } => {
-  const cwd = exec.agent?.session?.header?.cwd
-  const root = findStateRoot(typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd())
+const stateOf = (agent: unknown): { root: string; path: string; state: OrchState } => {
+  const root = findStateRoot(cwdOf(agent as GuardAgent | undefined))
   const path = stateFileForRoot(root)
   return { root, path, state: readStateAt(path) }
 }
@@ -94,6 +94,8 @@ const appendLog = (root: string, line: Record<string, unknown>): void => {
 
 export interface ObserverContext {
   on(event: string, handler: (...args: unknown[]) => unknown): () => void
+  /** 惰性取宿主 `agents` 服务：`subagent/end` 只带 `parentSessionId`，仓库根要从父 agent 的 cwd 推。 */
+  agents?: () => unknown
   logger?: { warn?: (message: string) => unknown }
 }
 
@@ -119,7 +121,7 @@ export function createObserver(ctx: ObserverContext): void {
       const execution = exec as GuardExecution
       const outcome = toolResultOf(result)
       if (execution.name === undefined || outcome === undefined) return
-      const { root, path, state } = stateOf(execution)
+      const { root, path, state } = stateOf(execution.agent)
       if (!state.active) return
       const next = applyToolResult(state, {
         name: execution.name,
@@ -141,9 +143,13 @@ export function createObserver(ctx: ObserverContext): void {
       warn(`orchestrator observer: ${error instanceof Error ? error.message : String(error)}`)
     }
   })
-  ctx.on('subagent/end', exec => {
+  ctx.on('subagent/end', info => {
     try {
-      const { path, state } = stateOf(exec as GuardExecution)
+      const parentSessionId = parentSessionIdOf(info)
+      if (parentSessionId === undefined) return
+      const parent = agentById(ctx.agents?.(), parentSessionId)
+      if (parent === undefined || parent === null) return
+      const { path, state } = stateOf(parent)
       if (!state.active) return
       writeStateAt(path, { ...state, lastSubagentEndAt: Date.now(), updatedAt: Date.now() })
     } catch (error) {

@@ -1,6 +1,7 @@
 // 空闲看门狗：协调者派出的子代理长时间没有活动时，向协调者投递一次提醒。
 // 只提醒，不取消、不改任务状态；活动水位抬高后允许再次提醒。
 import { randomUUID } from 'node:crypto'
+import { agentById } from './agents.ts'
 
 export const DEFAULT_WATCHDOG_IDLE_MS = 15 * 60_000
 export const DEFAULT_WATCHDOG_INTERVAL_MS = 5 * 60_000
@@ -75,12 +76,6 @@ const parentOf = (value: unknown): WatchdogParent | undefined => {
 const statusOf = (value: unknown): string | undefined => {
   const status = fieldOf(value, 'status')
   return typeof status === 'string' ? status : undefined
-}
-
-/** 宿主 agents 服务：`get(共享 agent/session id)` 返回 live agent；形状不合就当未命中。 */
-const agentById = (service: unknown, id: string): unknown => {
-  const get = fieldOf(service, 'get')
-  return typeof get === 'function' ? get.call(service, id) : undefined
 }
 
 /** 纯判定：running 且超过空闲阈值，且同一活动水位尚未提醒过。 */

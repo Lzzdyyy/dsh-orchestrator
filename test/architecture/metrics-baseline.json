@@ -7,18 +7,18 @@
     "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 8,
-    "totalLines": 1252,
-    "codeLines": 1074,
-    "commentLines": 52,
-    "blankLines": 126,
-    "astStatements": 759
+    "files": 9,
+    "totalLines": 1279,
+    "codeLines": 1093,
+    "commentLines": 59,
+    "blankLines": 127,
+    "astStatements": 784
   },
   "type": {
     "asExpressions": 8,
     "asConst": 1,
-    "questionTokens": 121,
-    "conditionalExpressions": 50,
+    "questionTokens": 120,
+    "conditionalExpressions": 48,
     "catchClauses": 23,
     "anyKeywords": 0,
     "tsIgnore": 0,
@@ -29,7 +29,7 @@
     "sites": [
       {
         "file": "src/state.ts",
-        "line": 98,
+        "line": 105,
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       }
@@ -77,8 +77,8 @@
     }
   ],
   "assertions": {
-    "raw": 464,
-    "adjusted": 464,
+    "raw": 470,
+    "adjusted": 470,
     "implementationLock": 0,
     "duplicateScenario": 0,
     "rewriteRemoved": 0,
@@ -87,10 +87,10 @@
   },
   "tests": {
     "files": 17,
-    "lines": 1938
+    "lines": 1970
   },
   "docs": {
     "files": 8,
-    "lines": 759
+    "lines": 762
   }
 }
