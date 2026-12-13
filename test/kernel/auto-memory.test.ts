@@ -62,6 +62,15 @@ test('自动记忆已加载：不提示缺失', () => {
   assert.equal(f.tools.length, 1)
 })
 
+test('loader.entries 返回迭代器（宿主 0.3.0 的 Iterator Helper）：按可迭代对象读取，不误报缺失', () => {
+  const f = setup({
+    entries: () => (function* () { yield { options: { id: 'auto-memory', name: 'dsh-auto-memory' } } })(),
+  })
+  apply(f.ctx)
+  assert.equal(promptText(f.prompts, f.repo).includes('记忆能力未启用'), false)
+  assert.equal(f.warnings.some(message => message.includes('记忆能力未启用')), false)
+})
+
 test('loader 未注入或 entries 抛错：apply 不崩，orch_mode 仍注册', () => {
   const missing = setup(undefined)
   assert.doesNotThrow(() => apply(missing.ctx))

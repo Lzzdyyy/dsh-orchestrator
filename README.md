@@ -3,7 +3,7 @@
 > **一句话定位**：给 DeepSeek Harness 加一套轻量编排——协调者只规划与派活，执行者在 worktree 里改码，验收者用真实命令取证；插件只保留一层写域护栏、证据门禁和状态卡。
 
 - npm：`@wjj865-code/dsh-orchestrator`（当前 `1.5.0`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
-- Node `>= 22.18`｜兼容基线 **DSH 0.3.0-rc.1**（同时兼容 0.2.2-rc.2–rc.5）：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.4.0-0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
+- Node `>= 22.18`｜兼容基线 **DSH 0.3.0-rc.1**（同时兼容 0.2.2-rc.2–rc.5）：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.3.0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
 - 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.5.0` → **彻底退出 DSH 再启动**
 
 **三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、优先 `send_message` 续派已有子代理、没有可复用的才 `subagent` 新派 → 并行改码的执行者各开 worktree → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。也可以点左栏「主会话」：它在固定的「指挥舱」工作区里打开 `orch-assistant` 会话，由助理按任务选择工作区并创建协调者会话。

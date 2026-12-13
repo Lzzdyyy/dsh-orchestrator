@@ -12,10 +12,17 @@ interface LoaderEntryLike {
   options?: { name?: unknown }
 }
 
+const asList = (value: unknown): Array<LoaderEntryLike | undefined> | undefined => {
+  if (Array.isArray(value)) return value
+  if (value !== null && typeof value === 'object' && Symbol.iterator in value) {
+    return Array.from(value as Iterable<LoaderEntryLike | undefined>)
+  }
+  return undefined
+}
+
 const entriesOf = (ctx: AutoMemoryProbeContext): Array<LoaderEntryLike | undefined> | undefined => {
   try {
-    const value = ctx.loader?.entries?.()
-    return Array.isArray(value) ? value : undefined
+    return asList(ctx.loader?.entries?.())
   } catch {
     return undefined
   }
