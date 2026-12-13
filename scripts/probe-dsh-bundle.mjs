@@ -4,12 +4,13 @@
 //   2. 在隔离的 DSH_HOME（位于用户目录外挂临时根，避开 os.tmpdir() 默认可写白名单）下执行：
 //        dsh plugin add <packed-tgz>
 //   3. 挂探针插件拉起真实 `dsh web`，检查：
-//      - cordis:group 原子挂载：5 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-executor / orch-verifier）全部就绪
+//      - cordis:group 原子挂载：6 个静态 Preset（orch-assistant / orch-coordinator / orch-explorer / orch-planner / orch-executor / orch-verifier）全部就绪
 //      - orch-assistant 工具面：assistant_list_workspaces / assistant_create_coordinator，零写工具、零 Shell
-//      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 3 个子角色）、
+//      - orch-coordinator 工具面：无 write/edit/apply_patch/bash/pwsh 与 wait_agent，含 subagent（agent_preset enum 精确匹配 4 个子角色）、
 //        list_agents / send_message / interrupt_agent、官方 team_task_*（defaultEnabled 生效）、session_send_message（完成回报）
-//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）
+//      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）与 skills/planner（plan-protocol）
 //      - orch-explorer 工具面：零写工具、零 Shell
+//      - orch-planner 工具面：零写工具、零 Shell，含只读文件族与 skills/planner
 //      - orch-executor 工具面：含 write/edit + worktree 工具（0.3.0+ enter_worktree / 0.2.x create_worktree）
 //        + skills/worker（karpathy-guidelines / refactor）
 //      - orch-verifier 工具面：零 write/edit/apply_patch，保留只读与 shell
@@ -172,12 +173,12 @@ export function apply(ctx) {
   const run = async () => {
     const report = { ok: false, errors: [], presets: [], checks: {} }
     try {
-      // A. 检查 5 个静态 Preset 是否由 cordis:group 原子挂载
+      // A. 检查 6 个静态 Preset 是否由 cordis:group 原子挂载
       step('A: listing presets')
       const rawPresets = await ctx.agentPresets.list()
       const presetIds = rawPresets.map(p => p.id)
       report.presets = presetIds
-      for (const expected of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
+      for (const expected of ['orch-assistant', 'orch-coordinator', 'orch-explorer', 'orch-planner', 'orch-executor', 'orch-verifier']) {
         if (!presetIds.includes(expected)) {
           report.errors.push('missing preset: ' + expected)
         }
@@ -251,7 +252,7 @@ export function apply(ctx) {
       const hasWaitAgent = coord.toolNames.includes('wait_agent')
       const hasSessionSendMessage = coord.toolNames.includes('session_send_message')
       const coordTerminalTools = coord.toolNames.filter(name => TERMINAL_TOOLS.includes(name))
-      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me']
+      const coordSkillsExpected = ['orch-plan', 'orch-execute', 'orch-verify', 'grill-me', 'plan-protocol']
       const missingCoordSkills = coordSkillsExpected.filter(s => !coord.skillNames.includes(s))
       report.checks.coordinator = {
         liveAgent: coord.liveAgent,
@@ -269,7 +270,7 @@ export function apply(ctx) {
       }
       if (coordHasWriteOrShell) report.errors.push('coordinator exposes write/shell tools')
       if (!hasSessionSendMessage) report.errors.push('coordinator missing session_send_message (completion report)')
-      if (JSON.stringify([...subagentPresetEnum].sort()) !== JSON.stringify(['orch-executor', 'orch-explorer', 'orch-verifier'])) {
+      if (JSON.stringify([...subagentPresetEnum].sort()) !== JSON.stringify(['orch-executor', 'orch-explorer', 'orch-planner', 'orch-verifier'])) {
         report.errors.push('unexpected subagent agent_preset enum: ' + JSON.stringify(subagentPresetEnum))
       }
       if (!coord.teamEnabled || !hasTeamTools) {
@@ -359,6 +360,26 @@ export function apply(ctx) {
       }
       if (!explorerHasRead || explorerHasWriteOrShell) {
         report.errors.push('explorer tool surface invalid')
+      }
+
+      // C2. 校验 orch-planner（只读计划者：零写零 Shell，能加载 skills/planner）
+      const planner = await inspectPreset('orch-planner')
+      const plannerHasWriteOrShell = planner.toolNames.some(n =>
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'create_worktree', 'enter_worktree'].includes(n)
+      )
+      const plannerMissingSkills = ['plan-protocol'].filter(s => !planner.skillNames.includes(s))
+      report.checks.planner = {
+        hasRead: planner.toolNames.includes('read'),
+        hasWriteOrShell: plannerHasWriteOrShell,
+        skillNames: planner.skillNames,
+        missingSkills: plannerMissingSkills,
+        toolNames: planner.toolNames,
+      }
+      if (!report.checks.planner.hasRead || plannerHasWriteOrShell) {
+        report.errors.push('planner tool surface invalid: ' + JSON.stringify(report.checks.planner))
+      }
+      if (plannerMissingSkills.length > 0) {
+        report.errors.push('missing planner skills: ' + plannerMissingSkills.join(', '))
       }
 
       // D. 校验 orch-verifier（零文件写工具，保留 read 与 shell）
@@ -595,7 +616,7 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、5 个 Preset、agent-team、customSkillDirs、worktree 工具与 v1 Hook 护栏全部真机通过。')
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、6 个 Preset、agent-team、customSkillDirs、worktree 工具与 v1 Hook 护栏全部真机通过。')
 } finally {
   cleanup()
 }

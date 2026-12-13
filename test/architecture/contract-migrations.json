@@ -1,4 +1,13 @@
 {
   "version": 1,
-  "entries": []
+  "entries": [
+    {
+      "label": "cordis id",
+      "reason": "新增按需计划预设 orch-planner 与 orch-planner-preset，bundle 拓扑从 5 个静态预设扩为 6 个"
+    },
+    {
+      "label": "随包技能名",
+      "reason": "新增 skills/planner/plan-protocol，供 orch-planner 与协调者按需加载计划协议"
+    }
+  ]
 }

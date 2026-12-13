@@ -10,20 +10,21 @@
 
 ## 安装与升级
 
-1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.3.0`。编排内核、worktree 服务、客户端入口与 5 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
+1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.3.0`。编排内核、worktree 服务、客户端入口与 6 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
 2. **彻底退出 DSH 再启动**（只关窗口不生效）：宿主侧代码在进程启动时加载，刷新页面不会换版本。
-3. 自检：新建会话时能看到 `orch-assistant` / `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 五个预设，左栏出现「主会话」，工作区列表里出现「指挥舱」；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`、`session_send_message`，没有 `write` / `edit` / `pwsh` / `wait_agent` 与终端类工具。
+3. 自检：新建会话时能看到 `orch-assistant` / `orch-coordinator` / `orch-explorer` / `orch-planner` / `orch-executor` / `orch-verifier` 六个预设，左栏出现「主会话」，工作区列表里出现「指挥舱」；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`、`session_send_message`，没有 `write` / `edit` / `pwsh` / `wait_agent` 与终端类工具。
 4. 升级 = 装新版 + 彻底重启。`1.0.0` 是破坏性架构升级，旧 `0.55.x` 的 `task_*`、面板、能力包与 SQLite 台账已退役，迁移说明见下文「从 0.55.x 升级」。
 
 从源码开发见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
 
-## 五个角色
+## 六个角色
 
 | 预设 | 定位 | 工具面 |
 |---|---|---|
 | `orch-assistant` | 主会话：判断工作区，创建或复用协调者会话并汇总回报 | `assistant_list_workspaces` / `assistant_create_coordinator` / `ask_user_question`；无写文件、无 Shell、无终端、无任务板工具 |
 | `orch-coordinator` | 规划、拆 DAG、派子代理、按证据验收 | 无写文件、无 Shell、无终端；`subagent` / `subagent-control` / `team_task_*` / `orch_mode` / `session_send_message` / 技能 |
 | `orch-explorer` | 只读调研、定位代码与根因 | 只读 `read` / `glob` / `grep` + web |
+| `orch-planner` | 先计划时做机制分析并产出带证据的计划草稿 | 只读 `read` / `glob` / `grep` + web + `plan-protocol` 技能；无写工具、无 Shell |
 | `orch-executor` | 按写域或独立 worktree 改码并自测 | 完整文件读写 + Shell + worktree 工具（`enter_worktree`，0.2.x 为 `create_worktree`）+ worker 技能 |
 | `orch-verifier` | 独立复查 diff、跑测试与类型检查 | 只读文件 + Shell；Shell 禁写仓/提交/推送/删除/重定向 |
 
@@ -64,7 +65,7 @@
 
 ### 4. 派执行者
 
-派发遵循「最少子代理」：先 `list_agents` 看有没有同角色、上下文可复用的已有子代理，有就用 `send_message` 续派，不新建；有依赖的任务串成链按顺序做；只有互不依赖且写域不重叠的任务才并行；调研默认只派一个 `orch-explorer`，追问续派同一个（规则全文在 `orch-plan` 与 `orch-execute` 技能里）。重构/迁移/找 bug 先做机制分析（基线、不变量、入口矩阵、接缝、分级证据），再把结论压成决策完备、形式紧凑的 3–5 小节计划。新建用官方 `subagent` 工具，按 `agent_preset` 选角色；并行改码时执行者先进入隔离 worktree（DSH 0.3.0+ 调 `enter_worktree`，0.2.x 调 `create_worktree`）：
+派发遵循「最少子代理」：先 `list_agents` 看有没有同角色、上下文可复用的已有子代理，有就用 `send_message` 续派，不新建；有依赖的任务串成链按顺序做；只有互不依赖且写域不重叠的任务才并行；调研默认只派一个 `orch-explorer`，追问续派同一个（规则全文在 `orch-plan` 与 `orch-execute` 技能里）。计划按需进入：单点、可回退、验收清楚的小改直接派执行者；跨仓库、≥5 文件、重构/迁移、不可逆或推远端/发布才走计划——派一个 `orch-planner` 做机制分析（基线、不变量、入口矩阵、接缝、分级证据），再把结论压成决策完备、形式紧凑的 3–5 小节计划。新建用官方 `subagent` 工具，按 `agent_preset` 选角色；并行改码时执行者先进入隔离 worktree（DSH 0.3.0+ 调 `enter_worktree`，0.2.x 调 `create_worktree`）：
 
 - 官方 `@deepseek-ai/dsh-experimental-worktree` 在 `<repo>/.agents/worktrees/<name>` 建隔离检出；
 - 会话切到新检出后，写入按该检出分支判定，主分支保护不会误伤；
@@ -148,7 +149,7 @@ worktree 的 `.git` 指针会解析回主仓根，所以协调者与 worktree �
 
 - 写域与主分支保护是**执行期硬拦**，不是提示词约束；
 - 证据门禁只认可识别的验证命令，且要求发生在最后一次写入之后；
-- 协调者不挂文件系统工具，需要看代码就派 `orch-explorer`；
+- 协调者不挂文件系统工具，需要看代码就派 `orch-explorer`，需要计划就派 `orch-planner`；
 - 状态文件在仓库内，敏感信息不应写入任务描述或证据命令；
 - 平台沙箱、Windows ACL、worktree 回收等限制见 [docs/LIMITATIONS.md](docs/LIMITATIONS.md)。
 

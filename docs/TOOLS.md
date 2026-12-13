@@ -32,25 +32,25 @@
 
 ## 各角色工具面
 
-| 工具 | 协调者 | 探索者 | 执行者 | 验收者 | 来源 |
-|---|:-:|:-:|:-:|:-:|---|
-| `orch_mode` | ✓ | ✓ | ✓ | ✓ | 本插件（四个编排角色都能看到全局工具；助理不用它） |
-| `subagent` / 子代理控制 | ✓ | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
-| `team_task_*` | ✓ | — | — | — | `dsh-agent-team`（`defaultEnabled`） |
-| `session_send_message` | ✓ | — | — | — | `dsh-tool-session-control`（向助理会话回报） |
-| `ask_user_question` | ✓ | — | — | — | `dsh-tool-ask-user` |
-| `schedule_*` | ✓ | — | — | — | `dsh-tool-schedule` |
-| `present` | ✓ | — | ✓ | — | `dsh-tool-present` |
-| `read` | — | ✓ | ✓ | ✓ | `dsh-tool-fs` |
-| `write` / `edit` / `apply_patch` | — | — | ✓ | — | `dsh-tool-fs` |
-| `glob` / `grep` | — | ✓ | ✓ | ✓ | `dsh-tool-fs-search` |
-| `bash` / `pwsh` | — | — | ✓ | ✓ | `dsh-tool-bash` / `dsh-tool-pwsh` |
-| `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
-| `web_fetch` / `web_search` | — | ✓ | ✓ | — | `dsh-tool-web` |
-| `skill` | ✓ | — | ✓ | — | `dsh-tool-skill` |
-| `todo` / `jobs` | — | — | ✓ / ✓ | — / ✓ | `dsh-tool-todo` / `dsh-tool-jobs` |
+| 工具 | 协调者 | 探索者 | 计划者 | 执行者 | 验收者 | 来源 |
+|---|:-:|:-:|:-:|:-:|:-:|---|
+| `orch_mode` | ✓ | ✓ | ✓ | ✓ | ✓ | 本插件（五个编排角色都能看到全局工具；助理不用它） |
+| `subagent` / 子代理控制 | ✓ | — | — | — | — | `dsh-tool-subagent` / `dsh-tool-subagent-control`（协调者遮掉 `wait_agent`，派发后结束回合） |
+| `team_task_*` | ✓ | — | — | — | — | `dsh-agent-team`（`defaultEnabled`） |
+| `session_send_message` | ✓ | — | — | — | — | `dsh-tool-session-control`（向助理会话回报） |
+| `ask_user_question` | ✓ | — | — | — | — | `dsh-tool-ask-user` |
+| `schedule_*` | ✓ | — | — | — | — | `dsh-tool-schedule` |
+| `present` | ✓ | — | — | ✓ | — | `dsh-tool-present` |
+| `read` | — | ✓ | ✓ | ✓ | ✓ | `dsh-tool-fs` |
+| `write` / `edit` / `apply_patch` | — | — | — | ✓ | — | `dsh-tool-fs` |
+| `glob` / `grep` | — | ✓ | ✓ | ✓ | ✓ | `dsh-tool-fs-search` |
+| `bash` / `pwsh` | — | — | — | ✓ | ✓ | `dsh-tool-bash` / `dsh-tool-pwsh` |
+| `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | — | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
+| `web_fetch` / `web_search` | — | ✓ | ✓ | ✓ | — | `dsh-tool-web` |
+| `skill` | ✓ | — | ✓ | ✓ | — | `dsh-tool-skill` |
+| `todo` / `jobs` | — | — | — | ✓ / ✓ | — / ✓ | `dsh-tool-todo` / `dsh-tool-jobs` |
 
-协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者。验收者只读文件并跑验证命令，不写源码。`working_directory` 被 `preset-tools` 遮掉，避免协调者会话 cwd 漂移。
+协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者；需要先计划时派 `orch-planner`，它同样是零写零 Shell。验收者只读文件并跑验证命令，不写源码。`working_directory` 被 `preset-tools` 遮掉，避免协调者会话 cwd 漂移。
 
 ## 官方 Team 板工具
 
@@ -68,7 +68,8 @@
 
 | 预设 | 技能目录 | 技能 |
 |---|---|---|
-| 协调者 | `skills/coordinator` | `grill-me`、`orch-plan`（机制分析与短计划）、`orch-execute`（回报格式）、`orch-verify`（按需复核） |
+| 协调者 | `skills/coordinator`、`skills/planner` | `grill-me`、`orch-plan`（按需计划与计划预算）、`orch-execute`（回报格式）、`orch-verify`（按需复核）、`plan-protocol` |
+| 计划者 | `skills/planner` | `plan-protocol`（机制分析、不变量、计划草稿） |
 | 执行者 | `skills/worker` | `karpathy-guidelines`、`refactor` |
 
 技能由官方 `skill-filesystem` 发现、`skill` 工具按需加载；正文不进系统提示，只有名称与描述出现在技能目录。用户本地技能（`~/.agents/skills`、项目 `.agents/skills` 等）仍按宿主规则合并。

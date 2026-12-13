@@ -5,7 +5,7 @@ import type { GuardAgent } from './guards.ts'
 import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState } from './state.ts'
 
-const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, 'orch-explorer'])
+const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, 'orch-explorer', 'orch-planner'])
 
 const ROLE_HINT: Record<string, string> = {
   [COORDINATOR_PRESET]: '禁止写文件/Shell；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；计划/汇报先结论、只留改变决策的信息，报告落 .dsh-orch/reports/；验收先看证据，高风险或自证不足才派 orch-verifier。',

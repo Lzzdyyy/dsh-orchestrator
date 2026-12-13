@@ -29,6 +29,7 @@ dsh-orchestrator-bundle (cordis:group)
 ├─ orch-assistant            静态预设（主会话助理）
 ├─ orch-coordinator          静态预设
 ├─ orch-explorer             静态预设
+├─ orch-planner              静态预设（按需计划）
 ├─ orch-executor             静态预设
 └─ orch-verifier             静态预设
 ```
@@ -130,15 +131,16 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 - 本角色护栏：…
 ```
 
-不在编排中、或预设不是四个编排角色时返回空串。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 另带一句技能路由（何时用 `skill` 加载 `orch-plan` / `orch-execute` / `orch-verify`）：官方技能目录只有名称与描述，正文不会被自动读取，这句只负责提示主动加载，不复制流程。
+不在编排中、或预设不是五个编排角色时返回空串。流程细节不进系统提示，放在随包技能里；状态卡只负责压缩/重启后约束不丢。协调者 persona 另带一句技能路由（何时用 `skill` 加载 `orch-plan` / `orch-execute` / `orch-verify`）：官方技能目录只有名称与描述，正文不会被自动读取，这句只负责提示主动加载，不复制流程。`orch-plan` 只在「先计划」档位派 `orch-planner`，单点小改直接派执行者。
 
 ## 官方面与预设
 
 | 预设 | 挂载要点 |
 |---|---|
 | `orch-assistant` | persona、time-context、`ask_user_question`、本插件 `assistant` 模块、`preset-tools` deny（写工具 / Shell / `wait_agent`） |
-| `orch-coordinator` | persona、agent-instructions、time-context、`ask_user_question`、`schedule_*`、`present`、官方 `tool-session-control`（`session_send_message`）、`subagent`（spawn，允许三个子角色）、`subagent-control`、技能目录 `skills/coordinator`、compaction、`preset-tools` deny 名单 |
+| `orch-coordinator` | persona、agent-instructions、time-context、`ask_user_question`、`schedule_*`、`present`、官方 `tool-session-control`（`session_send_message`）、`subagent`（spawn，允许四个子角色）、`subagent-control`、技能目录 `skills/coordinator` 与 `skills/planner`、compaction、`preset-tools` deny 名单 |
 | `orch-explorer` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、compaction |
+| `orch-planner` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、技能目录 `skills/planner`、`tool-skill`、compaction |
 | `orch-executor` | persona、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`present`、compaction |
 | `orch-verifier` | persona、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、compaction |
 
@@ -148,7 +150,8 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 | 目录 | 技能 |
 |---|---|
-| `skills/coordinator` | `grill-me`（需求澄清）、`orch-plan`（机制分析、不变量与短计划）、`orch-execute`（波次、worktree 与回报格式）、`orch-verify`（按证据验收，必要时独立复核） |
+| `skills/coordinator` | `grill-me`（需求澄清）、`orch-plan`（按需计划与计划预算）、`orch-execute`（波次、worktree 与回报格式）、`orch-verify`（按证据验收，必要时独立复核） |
+| `skills/planner` | `plan-protocol`（机制分析、不变量与入口矩阵、计划草稿与报告格式） |
 | `skills/worker` | `karpathy-guidelines`（写码纪律）、`refactor`（结构重构） |
 
 技能通过官方 `skill-filesystem` 的 `customSkillDirs` 指向包内目录，由 `tool-skill` 加载；插件不再自己解析 SKILL.md、不注册 `ctx.skills`。

@@ -33,6 +33,7 @@ test('状态卡：阶段、写域、证据新鲜度与角色护栏齐备且足�
   assert.ok(card.length < 600, `状态卡应保持短小，实际 ${card.length}`)
   assert.match(renderStatusCard(active(), 'orch-executor'), /create_worktree/)
   assert.match(renderStatusCard(active(), 'orch-verifier'), /PASS 或 FAIL/)
+  assert.match(renderStatusCard(active(), 'orch-planner'), /阶段：execute/)
   assert.equal(renderStatusCard(active(), 'orch-explorer').includes('本角色护栏'), false)
 })
 

@@ -20,7 +20,7 @@ src/assistant.ts  助理工具：列工作区、创建/复用协调者会话
 src/cabin.ts      指挥舱工作区：启动时建目录并登记
 preset-tools.ts   预设层工具遮挡（独立导出）
 client/src/       左栏「主会话」入口（vite + React TS）
-cordis.patch.yml  bundle、官方依赖插件、五个静态预设
+cordis.patch.yml  bundle、官方依赖插件、六个静态预设
 skills/           coordinator 与 worker 两组随包技能
 scripts/          门禁、版本口径、发布资产、真机探针
 test/             kernel / architecture / platform / release

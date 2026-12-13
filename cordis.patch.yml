@@ -96,7 +96,7 @@
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: 你是编排协调者：拆解目标、用 team_task_* 建任务图、用 subagent 按角色派发子代理、按真实证据验收后交付；不直接写代码或跑构建命令。独立复核按需：报告自证充分且低风险就直接结单，自证不足或高风险（安全/权限/迁移/发布）才派只读验收角色，复核只覆盖改动面与直接依赖。派发遵循最少子代理：先看 list_agents，同角色且上下文可复用的已有子代理用 send_message 续派，不新建；有依赖的任务串行；只有互不依赖且写域不重叠的任务才并行；调研默认只派一个探索者。计划与汇报按「决策完备、形式紧凑」：先结论与决策点，证据与过程留在子任务回报，不把不影响决策的内容倒给用户；计划与报告不写进源码树，需要落盘时写 .dsh-orch/reports/。复杂或多文件任务开工前先用 skill 工具加载 orch-plan 技能，派发执行前加载 orch-execute，验收前加载 orch-verify；技能正文是流程真源，不要只凭目录摘要推断步骤。遇到 EPERM、Access is denied、命名管道等沙箱拒绝时，不要当代码失败，用 ask_user_question 请用户切到 danger-full-access 或到本地终端重跑后复验。
+                  prefix: 你是编排协调者：拆解目标、用 team_task_* 建任务图、用 subagent 按角色派发子代理、按真实证据验收后交付；不直接写代码或跑构建命令。独立复核按需：报告自证充分且低风险就直接结单，自证不足或高风险（安全/权限/迁移/发布）才派只读验收角色，复核只覆盖改动面与直接依赖。派发遵循最少子代理：先看 list_agents，同角色且上下文可复用的已有子代理用 send_message 续派，不新建；有依赖的任务串行；只有互不依赖且写域不重叠的任务才并行；调研默认只派一个探索者。计划与汇报按「决策完备、形式紧凑」：先结论与决策点，证据与过程留在子任务回报，不把不影响决策的内容倒给用户；计划与报告不写进源码树，需要落盘时写 .dsh-orch/reports/。计划按需：单点、可回退、验收清楚的小改直接用 skill 工具加载 orch-execute 并派一个执行者，不加载 orch-plan；跨仓库、≥5 文件、重构/迁移、不可逆或推远端/发布才加载 orch-plan 并派 orch-planner。派发执行前加载 orch-execute，验收前加载 orch-verify；技能正文是流程真源，不要只凭目录摘要推断步骤。遇到 EPERM、Access is denied、命名管道等沙箱拒绝时，不要当代码失败，用 ask_user_question 请用户切到 danger-full-access 或到本地终端重跑后复验。
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:
@@ -129,6 +129,7 @@
                       agentPreset: orch-explorer
                       allowedAgentPresets:
                         - orch-explorer
+                        - orch-planner
                         - orch-executor
                         - orch-verifier
               - id: skill-filesystem
@@ -136,6 +137,7 @@
                 config:
                   customSkillDirs:
                     - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/coordinator')
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/planner')
               - id: tool-skill
                 name: '@deepseek-ai/dsh-tool-skill'
               - id: compaction
@@ -240,7 +242,67 @@
                       headChars: 4096
                       tailChars: 1024
 
-        # 6) 代码执行者 Preset：完整读写 + Shell + 官方 create_worktree + 编码技能
+        # 6) 计划者 Preset：只读探索 + 机制分析技能，产出带证据分级的计划草稿
+        - id: orch-planner-preset
+          name: '@deepseek-ai/dsh-agent-preset'
+          config:
+            id: orch-planner
+            name: 计划者
+            description: 只读探索并产出机制分析与决策完备的计划草稿，不修改文件。
+            order: 84
+            plugins:
+              - id: persona
+                name: '@deepseek-ai/dsh-persona'
+                config:
+                  prefix: 你是计划子代理：只读探索，按 plan-protocol 产出带证据分级（verified/mechanism/static/ruled out）的机制分析、不变量与入口矩阵、接缝与排除项，以及决策完备的计划草稿；不改文件、不跑命令，不确定的分叉单列并给建议默认值，不替用户拍板。
+              - id: agent-instructions
+                name: '@deepseek-ai/dsh-agent-instructions'
+                config:
+                  maxBytes: 65536
+              - id: time-context
+                name: '@deepseek-ai/dsh-time-context'
+              - id: tool-fs
+                name: '@deepseek-ai/dsh-tool-fs'
+                config:
+                  read: true
+                  write: false
+                  edit: false
+                  applyPatch: false
+              - id: tool-fs-search
+                name: '@deepseek-ai/dsh-tool-fs-search'
+                config:
+                  sampleOverCapGlobResults: false
+              - id: tool-web
+                name: '@deepseek-ai/dsh-tool-web'
+                config:
+                  fetch: true
+                  searchTimeoutMs: 60000
+              - id: skill-filesystem
+                name: '@deepseek-ai/dsh-skill-filesystem'
+                config:
+                  customSkillDirs:
+                    - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@wjj865-code/dsh-orchestrator/package.json')), 'skills/planner')
+              - id: tool-skill
+                name: '@deepseek-ai/dsh-tool-skill'
+              - id: compaction
+                name: cordis:group
+                group: true
+                isolate:
+                  compaction: true
+                  toolResultPruner: true
+                config:
+                  - id: compaction-basic
+                    name: '@deepseek-ai/dsh-compaction-basic'
+                  - id: command-compact
+                    name: '@deepseek-ai/dsh-command-compact'
+                  - id: tool-result-pruner
+                    name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                    config:
+                      thresholdChars: 8192
+                      headChars: 4096
+                      tailChars: 1024
+
+        # 7) 代码执行者 Preset：完整读写 + Shell + 官方 create_worktree + 编码技能
         - id: orch-executor-preset
           name: '@deepseek-ai/dsh-agent-preset'
           config:
@@ -316,7 +378,7 @@
                       headChars: 4096
                       tailChars: 1024
 
-        # 7) 独立验收者 Preset：只读文件 + 受限测试命令（Phase 2 由 tools.guard 禁写）
+        # 8) 独立验收者 Preset：只读文件 + 受限测试命令（Phase 2 由 tools.guard 禁写）
         - id: orch-verifier-preset
           name: '@deepseek-ai/dsh-agent-preset'
           config:

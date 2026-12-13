@@ -131,6 +131,8 @@
       "orch-executor-preset",
       "orch-explorer",
       "orch-explorer-preset",
+      "orch-planner",
+      "orch-planner-preset",
       "orch-verifier",
       "orch-verifier-preset",
       "orch-worktree-service",
@@ -159,7 +161,9 @@
     "toolMentions": [
       "create_worktree",
       "enter_worktree",
+      "list_agents",
       "orch_mode",
+      "send_message",
       "subagent",
       "team_task_create",
       "team_task_get",
@@ -174,6 +178,7 @@
       "coordinator/orch-execute",
       "coordinator/orch-plan",
       "coordinator/orch-verify",
+      "planner/plan-protocol",
       "worker/karpathy-guidelines",
       "worker/refactor"
     ]
