@@ -2,15 +2,15 @@
 
 > **一句话定位**：给 DeepSeek Harness 加一套轻量编排——协调者只规划与派活，执行者在 worktree 里改码，验收者用真实命令取证；插件只保留一层写域护栏、证据门禁和状态卡。
 
-- npm：`@wjj865-code/dsh-orchestrator`（当前 `1.0.0`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
-- Node `>= 22.18`｜兼容基线 **DSH 0.2.2-rc.5**：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.3.0-0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
-- 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.0.0` → **彻底退出 DSH 再启动**
+- npm：`@wjj865-code/dsh-orchestrator`（当前 `1.0.1`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
+- Node `>= 22.18`｜兼容基线 **DSH 0.3.0-rc.1**（同时兼容 0.2.2-rc.2–rc.5）：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.4.0-0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
+- 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.0.1` → **彻底退出 DSH 再启动**
 
 **三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、`subagent` 派 `orch-executor` / `orch-verifier` → 执行者并行开 worktree 改码 → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。
 
 ## 安装与升级
 
-1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.0`。编排内核、worktree 服务与 4 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
+1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.0.1`。编排内核、worktree 服务与 4 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
 2. **彻底退出 DSH 再启动**（只关窗口不生效）：宿主侧代码在进程启动时加载，刷新页面不会换版本。
 3. 自检：新建会话时能看到 `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 四个预设；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`，没有 `write` / `edit` / `pwsh`。
 4. 升级 = 装新版 + 彻底重启。`1.0.0` 是破坏性架构升级，旧 `0.55.x` 的 `task_*`、面板、能力包与 SQLite 台账已退役，迁移说明见下文「从 0.55.x 升级」。
@@ -23,7 +23,7 @@
 |---|---|---|
 | `orch-coordinator` | 规划、拆 DAG、派子代理、按证据验收 | 无写文件、无 Shell；`subagent` / `subagent-control` / `team_task_*` / `orch_mode` / 技能 |
 | `orch-explorer` | 只读调研、定位代码与根因 | 只读 `read` / `glob` / `grep` + web |
-| `orch-executor` | 按写域或独立 worktree 改码并自测 | 完整文件读写 + Shell + `create_worktree` + worker 技能 |
+| `orch-executor` | 按写域或独立 worktree 改码并自测 | 完整文件读写 + Shell + worktree 工具（`enter_worktree`，0.2.x 为 `create_worktree`）+ worker 技能 |
 | `orch-verifier` | 独立复查 diff、跑测试与类型检查 | 只读文件 + Shell；Shell 禁写仓/提交/推送/删除/重定向 |
 
 协调者的只读不是权限预设，而是「预设不挂写工具 + `tools.guard` 硬拦」双保险。
@@ -59,7 +59,7 @@
 
 ### 4. 派执行者
 
-协调者用官方 `subagent` 工具，按 `agent_preset` 选角色。并行改码时执行者先调 `create_worktree`：
+协调者用官方 `subagent` 工具，按 `agent_preset` 选角色。并行改码时执行者先进入隔离 worktree（DSH 0.3.0+ 调 `enter_worktree`，0.2.x 调 `create_worktree`）：
 
 - 官方 `@deepseek-ai/dsh-experimental-worktree` 在 `<repo>/.agents/worktrees/<name>` 建隔离检出；
 - 会话切到新检出后，写入按该检出分支判定，主分支保护不会误伤；
@@ -83,7 +83,7 @@
 
 - **协调者**：任何写工具或 Shell 直接拒绝，提示改派执行者/验收者。
 - **验收者**：写工具拒绝；Shell 命中 `git commit/push/reset/checkout…`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix` 或文件重定向时拒绝。
-- **执行者**：编排开启时，写入目标所在分支是 `main` / `master` 且开启 `protectDefaultBranch`（默认 true）→ 拒绝并提示 `create_worktree`；有写域时逐路径校验。
+- **执行者**：编排开启时，写入目标所在分支是 `main` / `master` 且开启 `protectDefaultBranch`（默认 true）→ 拒绝并提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；有写域时逐路径校验。
 - **证据**：只观察执行者/验收者的成功验证命令；任何成功写入都会让旧证据失效；状态卡每回合注入到四个编排预设。
 
 ## 状态与文件
@@ -118,7 +118,7 @@ worktree 的 `.git` 指针会解析回主仓根，所以协调者与 worktree �
 | 任务台 / 主会话面板 / 能力包 / 专家角色 / 跨项目记忆 | 已移出核心；需要时用对应外部插件或 DSH 原生能力 |
 | SQLite 台账、队列、自动续跑、日报、看门狗 | 已删除；任务图与状态改由 Team 板 + `.dsh-orch/state.json` 承担 |
 | `dsh-orchestrator-coordinator` / `dsh-orchestrator-worker` 预设 | 换成 `orch-coordinator` / `orch-executor`（另有 explorer / verifier） |
-| 计划审批、worktree 分支命名、机器验收 `checks` | 用技能流程、官方 `create_worktree` 与真实验证命令 + 证据门禁 |
+| 计划审批、worktree 分支命名、机器验收 `checks` | 用技能流程、官方 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）与真实验证命令 + 证据门禁 |
 | 旧 `$DSH_HOME/state/orchestrator` 数据 | 保留不删；新版不读取。需要旧行为就继续用 `0.55.x` |
 
 ## 常见问题
@@ -127,7 +127,7 @@ worktree 的 `.git` 指针会解析回主仓根，所以协调者与 worktree �
 |---|---|
 | 装完还是旧行为 | 没有彻底退出 DSH 再启动；刷新页面不会换版本。 |
 | 协调者工具表没有 `write` / `pwsh` | 设计如此：协调者只规划与派活。改码派 `orch-executor`。 |
-| 执行者写文件被拒，提示 `create_worktree` | 当前在 `main`/`master` 上写。先 `create_worktree`，或由协调者登记写域并允许直写（不推荐）。 |
+| 执行者写文件被拒，提示先开 worktree | 当前在 `main`/`master` 上写。先调 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`），或由协调者登记写域并允许直写（不推荐）。 |
 | `orch_mode complete` 被拒 | 最后一次写入后没有新的测试/类型检查证据；重跑验证命令再结单。 |
 | 找不到 `orch-*` 预设 | 宿主版本不在兼容区间，或安装后没重启；看插件页报错与 [docs/compat.md](docs/compat.md)。 |
 | 技能没出现 | 协调者从 `skills/coordinator` 发现，执行者从 `skills/worker` 发现；确认插件包内 `skills/` 完整。 |

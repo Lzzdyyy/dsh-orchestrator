@@ -133,7 +133,7 @@ const REQUIRED_ASSETS = [
 ] as const
 
 const NATIVE_TOOL_MENTIONS = [
-  'orch_mode', 'subagent', 'create_worktree',
+  'orch_mode', 'subagent', 'create_worktree', 'enter_worktree',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
   'list_agents', 'send_message', 'interrupt_agent', 'wait_agent',
 ] as const

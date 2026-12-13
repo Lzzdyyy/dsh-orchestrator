@@ -120,7 +120,8 @@ test('v1 bundle 拓扑：cordis:group 收口 4 个静态 preset 与内核', () =
   assert.equal(worktreeRows.length, 1, '必须只有一行 orch-worktree-service')
   const worktreeGuard = childOf(worktreeRows[0] as YamlRow, 'disabled')
   assert.ok(worktreeGuard !== undefined, 'orch-worktree-service 必须带 disabled 守卫')
-  assert.match(worktreeGuard.text, /ctx\.get\(''worktrees''\)/)
+  assert.match(worktreeGuard.text, /ctx\.loader\.entries\(\)/)
+  assert.match(worktreeGuard.text, /@deepseek-ai\/dsh-experimental-worktree/)
   for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
     assert.ok(source.includes(`id: ${preset}`), `缺少静态 preset id：${preset}`)
   }

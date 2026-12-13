@@ -37,7 +37,7 @@
 
 - 子代理、任务板、worktree、技能、文件与 Shell 工具全部来自官方插件。某个官方插件被裁掉或版本不兼容时，对应能力直接消失；本插件没有替代实现。
 - `team_task_*` 需要官方 `dsh-agent-team`。Team 未启用时协调者没有任务板，只能靠 `subagent` 直接派活。
-- `create_worktree` 只在执行者预设挂载，目录固定为 `<repo>/.agents/worktrees`。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
+- worktree 工具只在执行者预设挂载（0.3.0+ 为 `enter_worktree` / `exit_worktree`，0.2.x 为 `create_worktree`），目录固定为 `<repo>/.agents/worktrees`。Git 缺失、权限不足或路径冲突时由官方插件报错，本插件不降级。
 - 技能目录指向 npm 包内 `skills/`。插件被 `link:` 安装、包被移动或文件缺失时技能目录为空，编排仍可用。
 
 ## 协调者能力面

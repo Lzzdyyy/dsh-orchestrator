@@ -19,13 +19,14 @@
         - id: orchestrator
           name: '@wjj865-code/dsh-orchestrator'
 
-        # 3) 官方内置 Worktree 服务（根注册服务，create_worktree 工具仅挂载到 orch-executor）
-        #    宿主已有 worktrees 服务时跳过本行：Cordis 不允许同名 service 重复注册，
-        #    重复注册会让整行激活失败并回滚插件安装（desktop 的 forge bundle 自带 worktree 行）。
-        #    最小 profile 里没有该服务，本行才会挂载；两种情况下 create_worktree 复用同一个服务。
+        # 3) 官方内置 Worktree 服务（根注册服务，worktree 工具仅挂载到 orch-executor；
+        #    0.3.0+ 工具名 enter_worktree / exit_worktree，0.2.x 为 create_worktree）
+        #    宿主已有同一插件的行时跳过本行：Cordis 不允许同名 service 重复注册，重复注册会让整行
+        #    激活失败并回滚插件安装（desktop 的 forge bundle 自带 worktree 行）。不能查 ctx.get('worktrees')：
+        #    同级行并发激活，服务可能还没注册完；loader.entries() 在组合阶段就能看到宿主那一行。
         - id: orch-worktree-service
           name: '@deepseek-ai/dsh-experimental-worktree'
-          disabled: !!js '!!ctx.get(''worktrees'')'
+          disabled: !!js 'ctx.loader.entries().some((entry) => entry.options.name === ''@deepseek-ai/dsh-experimental-worktree'' && entry.options.id !== ''orch-worktree-service'')'
           config:
             retainOnArchive: false
             directory: '.agents/worktrees'
@@ -185,7 +186,7 @@
               - id: persona
                 name: '@deepseek-ai/dsh-persona'
                 config:
-                  prefix: "你是代码执行子代理。并行改码前用 create_worktree({ name: '<type>/<slug>' }) 隔离分支（name 同时是分支名与检出目录，没有 branch 参数）；严守指派的写域并给出真实命令验证结果。遇到 EPERM、Access is denied、命名管道等沙箱拒绝时，停止重试并报告环境限制，不要改代码绕过。"
+                  prefix: "你是代码执行子代理。并行改码前用 worktree 工具隔离分支：DSH 0.3.0+ 调 enter_worktree，0.2.x 调 create_worktree，参数都是 { name: '<type>/<slug>' }（name 同时是分支名与检出目录，没有 branch 参数）；严守指派的写域并给出真实命令验证结果。遇到 EPERM、Access is denied、命名管道等沙箱拒绝时，停止重试并报告环境限制，不要改代码绕过。"
               - id: agent-instructions
                 name: '@deepseek-ai/dsh-agent-instructions'
                 config:

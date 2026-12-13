@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.1（2026-12-13）—— DSH 0.3.0-rc.1 兼容
+
+**一句话**：兼容区间放宽到 0.3.x，并修掉 0.3.0 下会中断启动或丢工具的三处契约变化：`tools.view()` 移除后的重入、worktree 工具改名、以及 preset-tools 的自激循环。
+
+**改了什么**：
+
+- **区间**：`engines.dsh` 从 `>=0.2.2-rc.2 <0.3.0-0` 放宽到 `>=0.2.2-rc.2 <0.4.0-0`，契约基线同步。
+- **preset-tools（0.3.0+）**：没有 `ctx.tools.view()` 时改走一次 `restrict({ deny })`（0.3.0 接受未注册名字，后续注册一并覆盖，不再增量补遮）；`allow` 直接交给 `restrict`。**先置位再调用 `restrict`**：平台会在 `restrict` 内同步发 `tools/change`，置位晚一步会重入成死循环并让 profile 启动静默挂住。补了同步重入的回归用例。
+- **worktree 工具改名**：0.3.0 把 `create_worktree` 改为 `enter_worktree` / `exit_worktree`。护栏拒绝提示、执行者 persona、状态卡与 `orch-execute` 技能同时写两代名字；probe 按执行者工具表选择实际工具名，0.2.x 与 0.3.x 都能跑。
+- **worktree 行去重**：保留 `disabled: !!js ctx.loader.entries()` 的组合期判定。forge 宿主真机验证：本行 `disabled=true` 且未激活，宿主 `worktree` 行激活，`worktrees` 服务存在，四个 Preset 正常加载。
+- **probe（0.3.0）**：工具面改用 `ctx.tools.getAll(agent)`（`definitions` 已移除）；worktree 断言改按 `enter_worktree` / `create_worktree` 自适应。
+- **文档**：`docs/compat.md` 增加 0.2.x / 0.3.0 宿主契约差异表；README、TOOLS、ARCHITECTURE、LIMITATIONS、CONFIG 同步 worktree 双名字。
+
+**验证**：
+
+- `pnpm test` 全绿（含 preset-tools 的 0.3.0 重入回归）。
+- `pnpm run probe` 在本机 Desktop `0.3.0-rc.1` 通过：单次装卸、四个 Preset、工具面、coordinator/explorer/verifier 零写、executor `enter_worktree` + worktree 内写入、主分支护栏、证据门禁与 `orch_mode complete`。
+- `0.2.x` 的 legacy `view()` / 增量 deny 路径由单元测试覆盖；本次未在 `0.2.2-rc.5` 复跑真机 probe。
+
 ## 1.0.0（2026-12-13）—— v1 轻量 Hook 编排内核
 
 **一句话**：把自建重型运行时整体退役，只用一层同步 Hook（写域护栏、主分支保护、证据门禁、状态卡）补官方插件缺失的编排正确性；子代理、任务板、worktree、技能全部改由官方插件承担，整个 bundle 一次安装。

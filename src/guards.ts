@@ -180,7 +180,7 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
     const protect = config.protectDefaultBranch || state.requireWorktreeOnParallel
     const protectedBranch = branch !== undefined && DEFAULT_BRANCHES.has(branch) ? branch : undefined
     if (protect && protectedBranch !== undefined) {
-      return deny(`当前在受保护分支 ${protectedBranch} 上修改文件。请先调用 create_worktree 创建隔离分支后再改。`)
+      return deny(`当前在受保护分支 ${protectedBranch} 上修改文件。请先调用 worktree 工具创建隔离分支后再改（DSH 0.3.0+：enter_worktree；0.2.x：create_worktree）。`)
     }
     const hasScope = state.writeScopes.some(scope => scopeMatches(scope, preset, agentId))
     if (hasScope) {

@@ -71,7 +71,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 |---|---|
 | `orch-coordinator` | `write` / `edit` / `apply_patch` / `multiedit` 拒绝；`bash` / `pwsh` 拒绝；其余放行 |
 | `orch-verifier` | 写工具拒绝；Shell 命中破坏性模式拒绝（`git commit/push/pull/merge/rebase/reset/clean/checkout/switch/stash/apply/am/cherry-pick/tag`、`git branch -d/-D`、`rm -rf`、`sed -i`、`tee`、包管理器安装、`mv/cp/mkdir/touch`、`node -e`、`--fix`、写文件重定向） |
-| `orch-executor` | 仅当编排开启且是写工具：目标所在分支是 `main`/`master` 且保护开启 → 拒绝并提示 `create_worktree`；登记了写域则逐目标校验，越界拒绝 |
+| `orch-executor` | 仅当编排开启且是写工具：目标所在分支是 `main`/`master` 且保护开启 → 拒绝并提示先用 worktree 工具（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）；登记了写域则逐目标校验，越界拒绝 |
 
 分支判定按**写入目标**所在仓库，而不是会话 cwd：worktree 子代理的会话 cwd 可能仍是主仓，但目标路径在 `.agents/worktrees/<name>` 下，分支必须以那份检出为准。主分支保护由 `protectDefaultBranch`（默认 true）或状态里的 `requireWorktreeOnParallel` 触发。
 
@@ -111,10 +111,10 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 |---|---|
 | `orch-coordinator` | persona、agent-instructions、time-context、`ask_user_question`、`schedule_*`、`present`、`subagent`（spawn，允许三个子角色）、`subagent-control`、技能目录 `skills/coordinator`、compaction、`preset-tools` deny 名单 |
 | `orch-explorer` | persona、只读 `tool-fs`、`tool-fs-search`、`tool-web`、compaction |
-| `orch-executor` | persona、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、`create_worktree`、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`present`、compaction |
+| `orch-executor` | persona、`bash`（非 Windows）/ `pwsh`（Windows）、可写 `tool-fs`、`tool-fs-search`、`tool-jobs`、worktree 工具（0.3.0+ `enter_worktree` / `exit_worktree`，0.2.x `create_worktree`）、`tool-todo`、`tool-web`、技能目录 `skills/worker`、`present`、compaction |
 | `orch-verifier` | persona、只读 `tool-fs`、`tool-fs-search`、`bash`/`pwsh`、`tool-jobs`、compaction |
 
-协调者没有任何文件读写或 Shell 工具；也不需要钉权限预设，因为工具面本身不提供写路径。`preset-tools` 用遮挡式 `deny` 遮掉 `task_report` / `plan_save` / `artifact_save`、`working_directory`、插件与密钥类工具，并继续对晚注册的全局工具增量补遮。
+协调者没有任何文件读写或 Shell 工具；也不需要钉权限预设，因为工具面本身不提供写路径。`preset-tools` 用遮挡式 `deny` 遮掉 `task_report` / `plan_save` / `artifact_save`、`working_directory`、插件与密钥类工具；0.2.x 宿主对晚注册的全局工具增量补遮，0.3.0 起一次 `restrict({ deny })` 即覆盖后续注册。
 
 ## 随包技能
 

@@ -28,8 +28,11 @@
 //     子会话预设就走这个形态——没有该遮的全局工具，又需要声明「出生即可用」。
 //   - allow 模式不需要 keep（allow 名单本身就是保留声明），给了就是配置错误。
 //
-// 时序：预设是 profile 加载时 eager 挂载的，我们的 `task_*` 可能还没注册。这里在
-// `tools/change` 上增量补 deny（只 deny 新出现的命中项），不硬抛、不一次性削成空表。
+// 时序：预设是 profile 加载时 eager 挂载的，我们的 `task_*` 可能还没注册。
+// - DSH 0.2.x：`view()` 列出当前已知全局工具，但 `restrict` 拒绝未知名字，所以在
+//   `tools/change` 上增量补 deny（只 deny 新出现的命中项），不硬抛、不削成空表。
+// - DSH 0.3.0 起：`view()` 移除，`restrict` 接受尚未注册的 deny 名字，一次挂上即可覆盖
+//   后续注册；allow 仍要求名字已经继承（自己的工具不能列进来）。
 //
 // 审计：平台 `ctx.logger.info` 在隔离 profile 里不一定落盘，所以同时写插件自己的
 // `$DSH_HOME/state/orchestrator/logs/orchestrator-*.jsonl`，真机可查。
@@ -46,10 +49,10 @@ const RUN_CODE = 'run_code'
 /** 插件日志目录与 index.ts 保持一致。 */
 const stateDir = (): string => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'state', 'orchestrator')
 
-/** 预设 scope 的 `tools` 服务面（`view` 给当前 scope 的已知全局工具，`restrict` 返回撤销函数）。 */
+/** 预设 scope 的 `tools` 服务面（`view` 只存在于 DSH 0.2.x；`restrict` 返回撤销函数）。 */
 export interface PresetToolsService {
-  view: () => { restrictableNames: ReadonlySet<string> }
-  restrict: (options: { deny: string[] }) => () => void
+  view?: () => { restrictableNames: ReadonlySet<string> }
+  restrict: (options: { allow?: string[]; deny?: string[] }) => () => void
 }
 
 /** 预设 scope 的 `ctx` 面（logger 只用来留痕，缺失时审计仍走文件日志）。 */
@@ -107,6 +110,8 @@ export function apply(ctx: PresetToolsContext, config: PresetToolsConfig = {}): 
   const denied = new Set<string>()
   const kept = new Set<string>()
   const lifts: Array<() => void> = []
+  const legacyView = typeof ctx.tools.view === 'function' ? ctx.tools.view : undefined
+  const scopedLifted = { allow: false, deny: false, keep: false }
   const resolveLogDir = (): string => typeof config.stateDir === 'function' ? config.stateDir() : (config.stateDir ?? stateDir())
   const audit = (event: string, fresh: unknown): void => {
     // 审计日志失败不能打断预设挂载。
@@ -117,8 +122,41 @@ export function apply(ctx: PresetToolsContext, config: PresetToolsConfig = {}): 
       appendFileSync(join(dir, `orchestrator-${at.slice(0, 10)}.jsonl`), `${JSON.stringify({ at, event, detail: { tools: fresh } })}\n`)
     } catch { /* 忽略 */ }
   }
+  /** DSH 0.3.0+：没有名字视图，deny 一次点名即可（平台允许未知名字），allow 直接交给 restrict。 */
+  const syncScoped = (): void => {
+    if (mode === 'allow') {
+      if (scopedLifted.allow) return
+      // 先置位再 restrict：平台在 restrict 内同步发 `tools/change`，置位晚一步就会重入成死循环。
+      scopedLifted.allow = true
+      const allowNames = [...allow].filter(item => item !== RUN_CODE)
+      lifts.push(ctx.tools.restrict({ allow: allowNames }))
+      ctx.logger?.info?.(`preset-tools: allow ${allowNames.join(', ')}`)
+      audit('preset.allow', allowNames)
+      return
+    }
+    if (!scopedLifted.deny) {
+      scopedLifted.deny = true
+      const denyNames = [...deny].filter(item => item !== RUN_CODE)
+      if (denyNames.length > 0) {
+        lifts.push(ctx.tools.restrict({ deny: denyNames }))
+        ctx.logger?.info?.(`preset-tools: deny ${denyNames.join(', ')}`)
+        audit('preset.deny', denyNames)
+      }
+    }
+    // 0.3.0 不再暴露当前 scope 的名字视图，keep 只留「声明 + 审计」，可见性由平台真值决定。
+    if (keep.size > 0 && !scopedLifted.keep) {
+      scopedLifted.keep = true
+      const keptNames = [...keep]
+      ctx.logger?.info?.(`preset-tools: keep ${keptNames.join(', ')}`)
+      audit('preset.keep', keptNames)
+    }
+  }
   const sync = (): void => {
-    const known = ctx.tools.view().restrictableNames
+    if (legacyView === undefined) {
+      syncScoped()
+      return
+    }
+    const known = legacyView().restrictableNames
     // 保留式：deny 补集；遮挡式：只 deny 点名的（都只对「当前已注册的全局工具」生效）。
     const fresh = mode === 'allow'
       ? [...known].filter(item => !allow.has(item) && !denied.has(item) && item !== RUN_CODE)

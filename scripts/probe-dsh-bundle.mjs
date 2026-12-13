@@ -9,9 +9,10 @@
 //        list_agents / send_message / interrupt_agent / wait_agent、官方 team_task_*（defaultEnabled 生效）
 //      - orch-coordinator customSkillDirs 发现 skills/coordinator（orch-plan / orch-execute / orch-verify / grill-me）
 //      - orch-explorer 工具面：零写工具、零 Shell
-//      - orch-executor 工具面：含 write/edit/create_worktree + skills/worker（karpathy-guidelines / refactor）
+//      - orch-executor 工具面：含 write/edit + worktree 工具（0.3.0+ enter_worktree / 0.2.x create_worktree）
+//        + skills/worker（karpathy-guidelines / refactor）
 //      - orch-verifier 工具面：零 write/edit/apply_patch，保留只读与 shell
-//      - 同仓库根下：orch-executor 真机 write + create_worktree + 在新 worktree 内落盘全部成功
+//      - 同仓库根下：orch-executor 真机 write + 进入/创建 worktree + 在新 worktree 内落盘全部成功
 //   4. 执行 `dsh plugin remove @wjj865-code/dsh-orchestrator` 验证单次卸净，清理全部临时目录。
 //
 // 用法：node scripts/probe-dsh-bundle.mjs [--keep-temp] [--skip-build]
@@ -190,9 +191,12 @@ export function apply(ctx) {
         const agent = resolved?.agent ?? resolved
         const liveAgent = ctx.get('agents')?.get(agent.id) === agent
         const ac = new AbortController()
-        // 用 definitions（可见定义，不求值 when 条件）：isolated profile 里 web_search 等条件工具的
+        // 用 definitions / getAll（可见定义，不求值 when 条件）：isolated profile 里 web_search 等条件工具的
         // 可用性求值会抛 ToolActivationError，但这不影响工具面本身的断言。
-        const toolList = ctx.tools.definitions(agent)
+        // DSH 0.3.0 移除了 definitions(agent)，改用 getAll(agent)；两者都按 agent scope 取可见工具。
+        const toolList = typeof ctx.tools.definitions === 'function'
+          ? ctx.tools.definitions(agent)
+          : ctx.tools.getAll(agent)
         const toolNames = toolList.map(t => t.name).sort()
         const subagentTool = toolList.find(t => t.name === 'subagent')
         const skillsSvc = ctx.get('skills')
@@ -210,7 +214,7 @@ export function apply(ctx) {
         return { sessionId, agent, liveAgent, toolNames, subagentTool, skillNames, teamEnabled }
       }
 
-      // 不传 toolSet：只放行无条件注册的工具（write / create_worktree 都是预设立即注册的）。
+      // 不传 toolSet：只放行无条件注册的工具（write 与 worktree 工具都是预设立即注册的）。
       const execOne = async (agent, name, callId, args) => {
         const ac = new AbortController()
         const batch = await ctx.tools.execute({
@@ -261,7 +265,7 @@ export function apply(ctx) {
       // C. 校验 orch-explorer（零写零 Shell）
       const explorer = await inspectPreset('orch-explorer')
       const explorerHasWriteOrShell = explorer.toolNames.some(n =>
-        ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'create_worktree'].includes(n)
+        ['write', 'edit', 'apply_patch', 'bash', 'pwsh', 'create_worktree', 'enter_worktree'].includes(n)
       )
       const explorerHasRead = explorer.toolNames.includes('read')
       report.checks.explorer = {
@@ -276,7 +280,7 @@ export function apply(ctx) {
       // D. 校验 orch-verifier（零文件写工具，保留 read 与 shell）
       const verifier = await inspectPreset('orch-verifier')
       const verifierHasFileWrite = verifier.toolNames.some(n =>
-        ['write', 'edit', 'apply_patch', 'create_worktree'].includes(n)
+        ['write', 'edit', 'apply_patch', 'create_worktree', 'enter_worktree'].includes(n)
       )
       const verifierHasShell = verifier.toolNames.includes('bash') || verifier.toolNames.includes('pwsh')
       report.checks.verifier = {
@@ -288,11 +292,15 @@ export function apply(ctx) {
         report.errors.push('verifier tool surface invalid: ' + JSON.stringify(report.checks.verifier))
       }
 
-      // E. 校验 orch-executor + 同仓真机 write + create_worktree + 在 worktree 中写入
+      // E. 校验 orch-executor + 同仓真机 write + 进入/创建 worktree + 在 worktree 中写入
       const executor = await inspectPreset('orch-executor')
       const workerSkillsExpected = ['karpathy-guidelines', 'refactor']
       const missingWorkerSkills = workerSkillsExpected.filter(s => !executor.skillNames.includes(s))
-      const hasWorktreeTool = executor.toolNames.includes('create_worktree')
+      // 0.3.0 把 create_worktree 改名为 enter_worktree（另加 exit_worktree），两代名字都要认。
+      const worktreeTool = executor.toolNames.includes('enter_worktree')
+        ? 'enter_worktree'
+        : executor.toolNames.includes('create_worktree') ? 'create_worktree' : undefined
+      const hasWorktreeTool = worktreeTool !== undefined
 
       step('E1: direct write')
       const directFile = join(targetRepo, 'PROBE_DIRECT.txt')
@@ -301,8 +309,8 @@ export function apply(ctx) {
         content: 'hello direct\\n',
       })
 
-      step('E2: create_worktree')
-      const wtRes = await execOne(executor.agent, 'create_worktree', 'probe-create-wt', {
+      step('E2: ' + worktreeTool)
+      const wtRes = await execOne(executor.agent, worktreeTool, 'probe-create-wt', {
         name: 'probe-wt-1',
       })
       const wtDir = ctx.workingDirectory.get(executor.agent.session)
@@ -314,6 +322,7 @@ export function apply(ctx) {
       })
 
       report.checks.executor = {
+        worktreeTool,
         hasWorktreeTool,
         skillNames: executor.skillNames,
         missingWorkerSkills,
@@ -325,10 +334,10 @@ export function apply(ctx) {
         wtWriteOk: wtWriteRes?.isError === false,
         wtFileExists: existsSync(wtFile),
       }
-      if (!hasWorktreeTool) report.errors.push('executor missing create_worktree')
+      if (!hasWorktreeTool) report.errors.push('executor missing worktree tool (enter_worktree / create_worktree)')
       if (missingWorkerSkills.length > 0) report.errors.push('missing worker skills: ' + missingWorkerSkills.join(', '))
       if (directWriteRes?.isError !== false || !existsSync(directFile)) report.errors.push('executor direct write failed: ' + JSON.stringify(directWriteRes))
-      if (wtRes?.isError !== false || !report.checks.executor.wtSwitched) report.errors.push('executor create_worktree failed: ' + JSON.stringify(wtRes))
+      if (wtRes?.isError !== false || !report.checks.executor.wtSwitched) report.errors.push('executor ' + worktreeTool + ' failed: ' + JSON.stringify(wtRes))
       if (wtWriteRes?.isError !== false || !existsSync(wtFile)) report.errors.push('executor worktree write failed: ' + JSON.stringify(wtWriteRes))
 
       // F. v1 Hook 内核真机回归：开启编排模式后，主分支上的 executor 写入必须被 tools.guard 拒绝。
@@ -354,7 +363,7 @@ export function apply(ctx) {
       if (!report.checks.kernel.hasOrchMode) report.errors.push('kernel orch_mode tool missing')
       if (startRes?.isError !== false) report.errors.push('orch_mode start failed: ' + JSON.stringify(startRes))
       if (guardRes?.isError !== true) report.errors.push('executor write on protected branch was not blocked: ' + guardText)
-      if (!guardText.includes('create_worktree')) report.errors.push('guard denial missing create_worktree hint: ' + guardText)
+      if (!/create_worktree|enter_worktree/.test(guardText)) report.errors.push('guard denial missing worktree tool hint: ' + guardText)
       if (cancelRes?.isError !== false) report.errors.push('orch_mode cancel failed: ' + JSON.stringify(cancelRes))
       if (existsSync(guardFile)) report.errors.push('guarded write unexpectedly created a file')
 
@@ -366,8 +375,8 @@ export function apply(ctx) {
         writeScopes: [{ agentPreset: 'orch-executor', paths: ['.agents/worktrees'] }],
       })
       const makeWorktree = async (agent, name, letter) => {
-        step('G2: ' + name + ' create_worktree')
-        const created = await execOne(agent, 'create_worktree', 'probe-wt-' + name, { name })
+        step('G2: ' + name + ' ' + worktreeTool)
+        const created = await execOne(agent, worktreeTool, 'probe-wt-' + name, { name })
         const dir = ctx.workingDirectory.get(agent.session)
         const artifact = join(dir, 'ARTIFACT.txt')
         const testFile = join(dir, 'e2e.test.mjs')
@@ -416,7 +425,7 @@ export function apply(ctx) {
       }
       if (e2eStart?.isError !== false) report.errors.push('e2e orch_mode start failed: ' + JSON.stringify(e2eStart))
       if (e2eScope?.isError !== false) report.errors.push('e2e scope registration failed: ' + JSON.stringify(e2eScope))
-      if (!report.checks.e2e.wtCreated) report.errors.push('e2e create_worktree failed')
+      if (!report.checks.e2e.wtCreated) report.errors.push('e2e worktree create failed')
       if (!report.checks.e2e.writesOk) report.errors.push('e2e worktree writes failed: ' + JSON.stringify(report.checks.e2e))
       if (!report.checks.e2e.verifyOk) report.errors.push('e2e verifier command failed: ' + report.checks.e2e.verifyText)
       if (!report.checks.e2e.completeOk) report.errors.push('e2e complete blocked: ' + report.checks.e2e.completeText)
@@ -502,7 +511,7 @@ export function apply(ctx) {
   const installedPkgDir = join(dshHome, 'profiles', 'web', 'node_modules', '@wjj865-code', 'dsh-orchestrator')
   assert(!existsSync(installedPkgDir), `卸载后残留包目录：${installedPkgDir}`)
 
-  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、4 个 Preset、agent-team、customSkillDirs、create_worktree 与 v1 Hook 护栏全部真机通过。')
+  console.log('[probe-dsh-bundle] PASS: 单次装卸、cordis:group、4 个 Preset、agent-team、customSkillDirs、worktree 工具与 v1 Hook 护栏全部真机通过。')
 } finally {
   cleanup()
 }

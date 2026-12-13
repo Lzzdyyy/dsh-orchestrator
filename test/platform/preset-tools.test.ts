@@ -12,7 +12,8 @@ const applyIsolated = (ctx: PresetToolsContext, config: PresetToolsConfig = {}):
 after(() => { rmSync(logHome, { recursive: true, force: true }) })
 /** `restrict` 收到的过滤条件。 */
 interface RestrictFilter {
-  deny: string[]
+  allow?: string[]
+  deny?: string[]
 }
 /** `restrict` 返回的撤销函数（测试里用 `called` 记录是否被调用）。 */
 interface FakeLift {
@@ -30,8 +31,8 @@ interface FakeCtx extends PresetToolsContext {
   listenerCount: () => number
   cleanup: () => void
 }
-/** 假 ctx：模拟预设 scope 的 tools/change 事件、restrict 返回值与 effect 清理。 */
-const makeCtx = (globals: string[] = []): FakeCtx => {
+/** 假 ctx：模拟预设 scope 的 tools/change 事件、restrict 返回值与 effect 清理。`legacy=false` 模拟 0.3.0 起没有 `view()` 的宿主。`reentrant=true` 模拟平台在 `restrict` 内同步发 `tools/change`。 */
+const makeCtx = (globals: string[] = [], legacy = true, reentrant = false): FakeCtx => {
   let names = [...globals]
   const listeners: Array<() => void> = []
   const calls: RestrictFilter[] = []
@@ -40,11 +41,12 @@ const makeCtx = (globals: string[] = []): FakeCtx => {
   const logLines: string[] = []
   return {
     tools: {
-      view: () => ({ restrictableNames: new Set(names) }),
+      ...legacy ? { view: () => ({ restrictableNames: new Set(names) }) } : {},
       restrict: filter => {
         calls.push(filter)
         const lift: FakeLift = Object.assign(() => { lift.called = true }, { called: false })
         lifts.push(lift)
+        if (reentrant) for (const listener of [...listeners]) listener()
         return lift
       },
     },
@@ -202,6 +204,52 @@ test('dispose 时移除 tools/change 监听并解除 deny', () => {
   assert.equal(ctx.listenerCount(), 1); assert.equal(ctx.calls.length, 1)
   ctx.cleanup()
   assert.equal(ctx.listenerCount(), 0); assert.equal(ctx.lifts[0].called, true)
+})
+
+test('0.3.0（无 view）：deny 一次点名，未注册的工具也覆盖，后续注册不再补', () => {
+  const ctx = makeCtx(['context'], false)
+  applyIsolated(ctx, { deny: ['memory_note'] })
+  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
+  ctx.setGlobals(['context', 'memory_note'])
+  ctx.fire()
+  assert.equal(ctx.calls.length, 1)
+  assert.deepEqual(ctx.visible(), ['context'])
+  ctx.cleanup()
+  assert.equal(ctx.lifts[0].called, true)
+})
+
+test('0.3.0：allow 直接交给 restrict，不再做 deny 补集', () => {
+  const ctx = makeCtx(['read'], false)
+  applyIsolated(ctx, { allow: ['read'] })
+  assert.deepEqual(ctx.calls, [{ allow: ['read'] }])
+})
+
+test('0.3.0：keep 只做声明与审计，不依赖名字视图', () => {
+  const ctx = makeCtx([], false)
+  applyIsolated(ctx, { deny: ['memory_note'], keep: ['context', 'task_query'] })
+  assert.deepEqual(ctx.calls, [{ deny: ['memory_note'] }])
+  assert.deepEqual(ctx.logLines, ['preset-tools: deny memory_note', 'preset-tools: keep context, task_query'])
+  ctx.fire()
+  assert.equal(ctx.logLines.length, 2)
+})
+
+test('0.3.0：restrict 内同步补发 tools/change 时不重入（只发一次，不栈溢出）', () => {
+  const denyCtx = makeCtx([], false, true)
+  applyIsolated(denyCtx, { deny: ['memory_note'], keep: ['context'] })
+  assert.deepEqual(denyCtx.calls, [{ deny: ['memory_note'] }])
+  denyCtx.fire()
+  assert.equal(denyCtx.calls.length, 1)
+  const allowCtx = makeCtx([], false, true)
+  applyIsolated(allowCtx, { allow: ['read'] })
+  assert.deepEqual(allowCtx.calls, [{ allow: ['read'] }])
+  allowCtx.fire()
+  assert.equal(allowCtx.calls.length, 1)
+})
+
+test('0.3.0：run_code 仍不可 deny，跳过', () => {
+  const ctx = makeCtx([], false)
+  applyIsolated(ctx, { deny: ['run_code', 'read'] })
+  assert.deepEqual(ctx.calls, [{ deny: ['read'] }])
 })
 
 test('deny 审计同时写插件自己的 JSONL', () => {

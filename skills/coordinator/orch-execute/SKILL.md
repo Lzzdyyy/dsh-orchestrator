@@ -16,20 +16,20 @@ whenToUse: 任务图已经就绪、准备派发子代理写代码或排查修复
 
 2. **按角色选择 `agent_preset`**
    - 纯代码阅读/根因排查：`agent_preset: 'orch-explorer'`（零写权限，可任意并发）。
-   - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + `create_worktree`）。
+   - 代码实现/测试编写/重构：`agent_preset: 'orch-executor'`（完整读写 + Shell + worktree 工具：0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。
    - 独立代码审查与验收：`agent_preset: 'orch-verifier'`（零写文件工具，仅读与跑验证命令，详见 `orch-verify`）。
    - 如需按复杂度选模型，先用 `list_subagent_models` 查看可用模型，再在 `subagent` 中传入 `model` / `reasoning_effort`。
 
 3. **并行写强制 Worktree 隔离**
    - 当同波次有 **2 个及以上写任务**，或用户/项目规范要求不在默认分支（`main`/`master`）直接修改时，必须在派发 prompt 中明确要求 `orch-executor`：
-     > 动手修改任何文件前，先调用 `create_worktree({ name: '<type>/<slug>' })` 创建隔离分支。官方工具只接受 `name` 和 `from`，没有 `branch` 参数；`name` 同时是分支名和检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`。在新 worktree 内完成改动与自测，汇报实际分支名、worktree 路径、改动文件列表与实测命令输出；实际分支与预期不符时停下来报告。
-   - 单个串行小改动且允许在当前特性分支直接改时，可省略 `create_worktree`，但仍必须遵守任务的 `writeScopes`。
+     > 动手修改任何文件前，先进入隔离 worktree：DSH 0.3.0+ 调用 `enter_worktree({ name: '<type>/<slug>' })`（已有同名 worktree 则直接进入，否则新建；回到源检出用 `exit_worktree`），0.2.x 调用 `create_worktree({ name: '<type>/<slug>' })`。工具只接受 `name` 和 `from`，没有 `branch` 参数；`name` 同时是分支名和检出目录，省略 `name` 会自动生成 `orch-<id>-<rand>`。在新 worktree 内完成改动与自测，汇报实际分支名、worktree 路径、改动文件列表与实测命令输出；实际分支与预期不符时停下来报告。
+   - 单个串行小改动且允许在当前特性分支直接改时，可省略 worktree 隔离，但仍必须遵守任务的 `writeScopes`。
    - **同一 worktree 不允许两个写任务同时修改**；需要复用同一分支继续改时，先等前一个任务结束，或用 `send_message` 追问原执行者。
 
 4. **派发 Prompt 必含 4 要素**
    - **目标**：要达成什么可观测结果。
    - **写域约束**：允许修改哪些文件/目录（与 `writeScopes` 一致），明确禁止越界修改无关文件。
-   - **隔离要求**：是否必须先调用 `create_worktree({ name: '<type>/<slug>' })`，以及建议的 `name`（同时作为分支名和检出目录）。
+   - **隔离要求**：是否必须先进入 worktree（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`，参数 `{ name: '<type>/<slug>' }`），以及建议的 `name`（同时作为分支名和检出目录）。
    - **自测要求**：完成前必须实际运行的验证命令及需要回报的输出摘要。
 
 ## 执行期管理

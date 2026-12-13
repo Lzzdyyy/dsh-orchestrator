@@ -4,7 +4,7 @@
   "package": {
     "name": "@wjj865-code/dsh-orchestrator",
     "main": "./lib/src/index.js",
-    "enginesDsh": ">=0.2.2-rc.2 <0.3.0-0",
+    "enginesDsh": ">=0.2.2-rc.2 <0.4.0-0",
     "peerDependencies": {},
     "bundlePatch": "./cordis.patch.yml"
   },
@@ -143,6 +143,7 @@
     ],
     "toolMentions": [
       "create_worktree",
+      "enter_worktree",
       "orch_mode",
       "subagent"
     ]

@@ -6,7 +6,7 @@ v1 只有一个配置键。改法：编辑当前 profile 的 `cordis.patch.yml` 
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `protectDefaultBranch` | `true` | 编排开启时禁止 `orch-executor` 直接在 `main` / `master` 上写文件，提示先 `create_worktree`。`start` 与 `cancel` 会把它同步到状态里的 `requireWorktreeOnParallel`，所以设为 `false` 即关闭该保护 |
+| `protectDefaultBranch` | `true` | 编排开启时禁止 `orch-executor` 直接在 `main` / `master` 上写文件，提示先用 worktree 工具隔离（0.3.0+ `enter_worktree` / 0.2.x `create_worktree`）。`start` 与 `cancel` 会把它同步到状态里的 `requireWorktreeOnParallel`，所以设为 `false` 即关闭该保护 |
 
 字段规格的唯一真源是 `src/index.ts` 的 `kernelConfigSchema`。给未知键不会报错，zod 会忽略；值的类型不对时回落默认值并写一条 `warn`。
 

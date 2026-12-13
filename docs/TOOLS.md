@@ -31,7 +31,7 @@
 | `write` / `edit` / `apply_patch` | — | — | ✓ | — | `dsh-tool-fs` |
 | `glob` / `grep` | — | ✓ | ✓ | ✓ | `dsh-tool-fs-search` |
 | `bash` / `pwsh` | — | — | ✓ | ✓ | `dsh-tool-bash` / `dsh-tool-pwsh` |
-| `create_worktree` | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
+| `enter_worktree` / `exit_worktree`（0.2.x：`create_worktree`） | — | — | ✓ | — | `dsh-experimental-tool-worktree` |
 | `web_fetch` / `web_search` | — | ✓ | ✓ | — | `dsh-tool-web` |
 | `skill` | ✓ | — | ✓ | — | `dsh-tool-skill` |
 | `todo` / `jobs` | — | — | ✓ / ✓ | — / ✓ | `dsh-tool-todo` / `dsh-tool-jobs` |
