@@ -8,18 +8,18 @@
   },
   "code": {
     "files": 5,
-    "totalLines": 670,
-    "codeLines": 578,
-    "commentLines": 24,
-    "blankLines": 68,
-    "astStatements": 420
+    "totalLines": 709,
+    "codeLines": 609,
+    "commentLines": 31,
+    "blankLines": 69,
+    "astStatements": 439
   },
   "type": {
-    "asExpressions": 4,
+    "asExpressions": 5,
     "asConst": 1,
-    "questionTokens": 45,
-    "conditionalExpressions": 18,
-    "catchClauses": 11,
+    "questionTokens": 56,
+    "conditionalExpressions": 22,
+    "catchClauses": 12,
     "anyKeywords": 0,
     "tsIgnore": 0,
     "longFunctionCount": 0,
@@ -29,7 +29,7 @@
     "sites": [
       {
         "file": "src/state.ts",
-        "line": 79,
+        "line": 98,
         "classification": "validated",
         "reason": "readStateAt 用 zod stateSchema.safeParse 校验，坏内容改名留证并回落默认值"
       }
@@ -64,8 +64,8 @@
   },
   "deadExports": [],
   "assertions": {
-    "raw": 338,
-    "adjusted": 338,
+    "raw": 347,
+    "adjusted": 347,
     "implementationLock": 0,
     "duplicateScenario": 0,
     "rewriteRemoved": 0,
@@ -74,10 +74,10 @@
   },
   "tests": {
     "files": 14,
-    "lines": 1398
+    "lines": 1443
   },
   "docs": {
-    "files": 9,
-    "lines": 1546
+    "files": 8,
+    "lines": 692
   }
 }

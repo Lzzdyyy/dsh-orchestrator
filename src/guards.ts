@@ -2,7 +2,7 @@
 // guard 只看执行入参，不依赖宿主服务；状态从仓库根的 `.dsh-orch/state.json` 同步读取。
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { findRepoRoot, readStateAt, stateFileForRoot } from './state.ts'
+import { findRepoRoot, findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState, WriteScope } from './state.ts'
 
 export const COORDINATOR_PRESET = 'orch-coordinator'
@@ -144,9 +144,14 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
   const preset = presetOf(exec.agent)
   const agentId = exec.agent?.id
   const cwd = options.cwd ?? cwdOf(exec.agent)
-  const root = options.root ?? findRepoRoot(cwd)
+  const root = options.root ?? findStateRoot(cwd)
   const state = options.state ?? readStateAt(stateFileForRoot(root))
-  const context: GuardContext = { state, root, cwd, branch: options.branch ?? branchOf(root), config }
+  // 分支按真实写入目标所在的仓库判定：worktree 子代理的会话 cwd 可能仍是主仓，
+  // 但写入目标在 `.agents/worktrees/<name>` 下，分支要以那份检出为准。
+  const targets = writePathsOf(exec).map(target => ({ raw: target, resolved: resolveTarget(root, cwd, target) }))
+  const targetBranches = targets.map(target => branchOf(findRepoRoot(dirname(target.resolved))))
+  const branch = options.branch ?? targetBranches.find(item => item !== undefined) ?? branchOf(findRepoRoot(cwd))
+  const context: GuardContext = { state, root, cwd, branch, config }
 
   if (preset === COORDINATOR_PRESET) {
     if (WRITE_TOOLS.has(name)) {
@@ -173,18 +178,15 @@ export function guardExecution(exec: GuardExecution, config: GuardConfig, option
 
   if (preset === EXECUTOR_PRESET && state.active && WRITE_TOOLS.has(name)) {
     const protect = config.protectDefaultBranch || state.requireWorktreeOnParallel
-    if (protect && context.branch !== undefined && DEFAULT_BRANCHES.has(context.branch)) {
-      return deny(`当前在受保护分支 ${context.branch} 上修改文件。请先调用 create_worktree 创建隔离分支后再改。`)
+    const protectedBranch = branch !== undefined && DEFAULT_BRANCHES.has(branch) ? branch : undefined
+    if (protect && protectedBranch !== undefined) {
+      return deny(`当前在受保护分支 ${protectedBranch} 上修改文件。请先调用 create_worktree 创建隔离分支后再改。`)
     }
     const hasScope = state.writeScopes.some(scope => scopeMatches(scope, preset, agentId))
     if (hasScope) {
-      const targets = writePathsOf(exec)
-      const outside = targets.filter(target => {
-        const resolved = resolveTarget(root, cwd, target)
-        return !withinAnyScope(state, context, preset, agentId, resolved)
-      })
+      const outside = targets.filter(target => !withinAnyScope(state, context, preset, agentId, target.resolved))
       if (outside.length > 0) {
-        return deny(`写域越界：${outside.join('、')} 不在本任务登记的 writeScopes 内。只改分配给你的文件。`)
+        return deny(`写域越界：${outside.map(target => target.raw).join('、')} 不在本任务登记的 writeScopes 内。只改分配给你的文件。`)
       }
     }
   }

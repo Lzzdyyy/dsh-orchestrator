@@ -358,6 +358,70 @@ export function apply(ctx) {
       if (cancelRes?.isError !== false) report.errors.push('orch_mode cancel failed: ' + JSON.stringify(cancelRes))
       if (existsSync(guardFile)) report.errors.push('guarded write unexpectedly created a file')
 
+      // G. 端到端：plan → 并行 worktree execute → verifier 真实命令 → deliver 门禁。
+      step('G1: e2e orch_mode start + write scope')
+      const e2eStart = await execOne(coord.agent, 'orch_mode', 'probe-e2e-start', { action: 'start' })
+      const e2eScope = await execOne(coord.agent, 'orch_mode', 'probe-e2e-scope', {
+        action: 'scope',
+        writeScopes: [{ agentPreset: 'orch-executor', paths: ['.agents/worktrees'] }],
+      })
+      const makeWorktree = async (agent, name, letter) => {
+        step('G2: ' + name + ' create_worktree')
+        const created = await execOne(agent, 'create_worktree', 'probe-wt-' + name, { name })
+        const dir = ctx.workingDirectory.get(agent.session)
+        const artifact = join(dir, 'ARTIFACT.txt')
+        const testFile = join(dir, 'e2e.test.mjs')
+        const testSource = [
+          "import test from 'node:test'",
+          "import assert from 'node:assert/strict'",
+          "import { readFileSync } from 'node:fs'",
+          "test('artifact " + letter + "', () => {",
+          "  assert.equal(readFileSync(new URL('./ARTIFACT.txt', import.meta.url), 'utf8').trim(), '" + letter + "')",
+          '})',
+        ].join('\\n')
+        const writeArtifact = await execOne(agent, 'write', 'probe-artifact-' + name, { file_path: artifact, content: letter + '\\n' })
+        const writeTest = await execOne(agent, 'write', 'probe-test-' + name, { file_path: testFile, content: testSource })
+        return { created, dir, artifact, testFile, writeArtifact, writeTest }
+      }
+      const wtA = await makeWorktree((await inspectPreset('orch-executor')).agent, 'probe-e2e-a', 'A')
+      const wtB = await makeWorktree((await inspectPreset('orch-executor')).agent, 'probe-e2e-b', 'B')
+
+      step('G3: verifier runs node --test in both worktrees')
+      const e2eVerifier = await inspectPreset('orch-verifier')
+      const shellTool = process.platform === 'win32' ? 'pwsh' : 'bash'
+      const asArg = (path) => JSON.stringify(path.replaceAll('\\\\', '/'))
+      const verifyCommand = 'node --test --experimental-test-isolation=none '
+        + asArg(wtA.testFile) + ' ' + asArg(wtB.testFile)
+      const verifyRes = await execOne(e2eVerifier.agent, shellTool, 'probe-e2e-verify', {
+        command: verifyCommand,
+        description: '验证两个 worktree 的产物',
+      })
+
+      step('G4: coordinator complete with fresh evidence')
+      const completeRes = await execOne(coord.agent, 'orch_mode', 'probe-e2e-complete', { action: 'complete' })
+      const e2eCancel = await execOne(coord.agent, 'orch_mode', 'probe-e2e-cancel', { action: 'cancel' })
+
+      const verifyText = JSON.stringify(verifyRes)
+      report.checks.e2e = {
+        scopeOk: e2eScope?.isError === false,
+        wtCreated: wtA.created?.isError === false && wtB.created?.isError === false,
+        writesOk: [wtA.writeArtifact, wtA.writeTest, wtB.writeArtifact, wtB.writeTest].every(result => result?.isError === false),
+        worktreeDirs: [wtA.dir, wtB.dir],
+        verifyCommand,
+        verifyOk: verifyRes?.isError === false && !verifyText.includes('not ok') && verifyText.includes('# fail 0'),
+        verifyText: verifyText.slice(0, 600),
+        completeOk: completeRes?.isError === false && JSON.stringify(completeRes).includes('结单通过'),
+        completeText: JSON.stringify(completeRes).slice(0, 600),
+        cancelled: e2eCancel?.isError === false,
+      }
+      if (e2eStart?.isError !== false) report.errors.push('e2e orch_mode start failed: ' + JSON.stringify(e2eStart))
+      if (e2eScope?.isError !== false) report.errors.push('e2e scope registration failed: ' + JSON.stringify(e2eScope))
+      if (!report.checks.e2e.wtCreated) report.errors.push('e2e create_worktree failed')
+      if (!report.checks.e2e.writesOk) report.errors.push('e2e worktree writes failed: ' + JSON.stringify(report.checks.e2e))
+      if (!report.checks.e2e.verifyOk) report.errors.push('e2e verifier command failed: ' + report.checks.e2e.verifyText)
+      if (!report.checks.e2e.completeOk) report.errors.push('e2e complete blocked: ' + report.checks.e2e.completeText)
+      if (!report.checks.e2e.cancelled) report.errors.push('e2e orch_mode cancel failed')
+
       report.ok = report.errors.length === 0
       step('done ok=' + report.ok)
     } catch (err) {

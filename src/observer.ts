@@ -5,7 +5,7 @@ import { dirname } from 'node:path'
 import { commandOf, presetOf, WRITE_TOOLS, EXECUTOR_PRESET, VERIFIER_PRESET } from './guards.ts'
 import type { GuardExecution } from './guards.ts'
 import {
-  evidenceFileForRoot, findRepoRoot, readStateAt, stateFileForRoot, writeStateAt,
+  evidenceFileForRoot, findStateRoot, readStateAt, stateFileForRoot, writeStateAt,
 } from './state.ts'
 import type { Evidence, OrchState } from './state.ts'
 
@@ -33,13 +33,16 @@ export interface ToolResultInput {
   preset: string | undefined
   command?: string
   isError: boolean
+  exitCode?: number
+  timedOut?: boolean
   at: number
 }
 
 /** 纯折叠：成功验证追加证据；文件写入让全部旧证据失效并记录写入时间。 */
 export function applyToolResult(state: OrchState, input: ToolResultInput): OrchState {
   if (!state.active) return state
-  if (input.isError) return state
+  // 工具协议成功不等于命令成功：Shell 的 exitCode / timedOut 必须一起判，否则失败测试也会被记成证据。
+  if (input.isError || input.timedOut === true || (input.exitCode !== undefined && input.exitCode !== 0)) return state
   if (WRITE_TOOLS.has(input.name)) {
     return {
       ...state,
@@ -50,7 +53,7 @@ export function applyToolResult(state: OrchState, input: ToolResultInput): OrchS
   const isShell = input.name === 'bash' || input.name === 'pwsh'
   const client = input.preset === EXECUTOR_PRESET || input.preset === VERIFIER_PRESET
   if (!isShell || !client || input.command === undefined || !isVerificationCommand(input.command)) return state
-  const evidence: Evidence = { command: input.command, at: input.at, exitCode: 0, stale: false }
+  const evidence: Evidence = { command: input.command, at: input.at, exitCode: input.exitCode ?? 0, stale: false }
   return { ...state, evidence: [...state.evidence, evidence].slice(-MAX_EVIDENCE) }
 }
 
@@ -76,7 +79,7 @@ export function evidenceGate(state: OrchState): EvidenceGate {
 
 const stateOf = (exec: GuardExecution): { root: string; path: string; state: OrchState } => {
   const cwd = exec.agent?.session?.header?.cwd
-  const root = findRepoRoot(typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd())
+  const root = findStateRoot(typeof cwd === 'string' && cwd !== '' ? cwd : process.cwd())
   const path = stateFileForRoot(root)
   return { root, path, state: readStateAt(path) }
 }
@@ -94,10 +97,18 @@ export interface ObserverContext {
   logger?: { warn?: (message: string) => unknown }
 }
 
-const toolResultOf = (value: unknown): { isError: boolean } | undefined => {
+const toolResultOf = (value: unknown): { isError: boolean; exitCode?: number; timedOut?: boolean } | undefined => {
   if (value === null || typeof value !== 'object') return undefined
-  const isError = (value as { isError?: unknown }).isError
-  return typeof isError === 'boolean' ? { isError } : undefined
+  const record = value as { isError?: unknown; value?: unknown }
+  if (typeof record.isError !== 'boolean') return undefined
+  const payload = record.value !== null && typeof record.value === 'object'
+    ? record.value as { exitCode?: unknown; timedOut?: unknown }
+    : undefined
+  return {
+    isError: record.isError,
+    ...(typeof payload?.exitCode === 'number' ? { exitCode: payload.exitCode } : {}),
+    ...(payload?.timedOut === true ? { timedOut: true } : {}),
+  }
 }
 
 /** 接线：所有失败只 warn，不影响宿主工具执行。 */
@@ -115,6 +126,8 @@ export function createObserver(ctx: ObserverContext): void {
         preset: presetOf(execution.agent),
         command: commandOf(execution.arguments),
         isError: outcome.isError,
+        exitCode: outcome.exitCode,
+        timedOut: outcome.timedOut,
         at: Date.now(),
       })
       if (next === state) return

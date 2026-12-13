@@ -2,7 +2,7 @@
 // 流程细节归 Skills，这里只保证压缩或重启后不丢当前编排约束。
 import { COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, cwdOf, presetOf } from './guards.ts'
 import type { GuardAgent } from './guards.ts'
-import { findRepoRoot, readStateAt, stateFileForRoot } from './state.ts'
+import { findStateRoot, readStateAt, stateFileForRoot } from './state.ts'
 import type { OrchState } from './state.ts'
 
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, 'orch-explorer'])
@@ -58,7 +58,7 @@ export function registerPrompt(ctx: PromptContext): void {
       const preset = presetOf(agent)
       if (preset === undefined) return ''
       const cwd = cwdOf(agent)
-      const state = readStateAt(stateFileForRoot(findRepoRoot(cwd)))
+      const state = readStateAt(stateFileForRoot(findStateRoot(cwd)))
       return renderStatusCard(state, preset)
     },
   })

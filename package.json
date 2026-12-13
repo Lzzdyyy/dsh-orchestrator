@@ -1,7 +1,7 @@
 {
   "name": "@wjj865-code/dsh-orchestrator",
-  "version": "0.55.1",
-  "description": "给 DeepSeek Harness 加一位协调者：静态 Preset + 官方 agent-team/subagent + 极轻 Hook 内核（写域护栏、证据门禁、状态卡）。",
+  "version": "1.0.0-rc.1",
+  "description": "给 DeepSeek Harness 加一套轻量编排：官方 subagent/team/worktree + 一层 Hook 内核（写域护栏、主分支保护、证据门禁、状态卡）。",
   "type": "module",
   "license": "MIT",
   "main": "./lib/src/index.js",

@@ -40,6 +40,14 @@ test('成功验证在 executor/verifier 下追加证据；失败或无关角色�
   assert.equal(applyToolResult({ ...base, active: false }, { name: 'bash', preset: 'orch-executor', command: 'pnpm test', isError: false, at: 10 }).evidence.length, 0)
 })
 
+test('验证证据只认 exitCode 0：非零退出与超时都不记录', () => {
+  const base = active()
+  const input = { name: 'pwsh', preset: 'orch-verifier', command: 'node --test a.mjs', isError: false, at: 10 }
+  assert.equal(applyToolResult(base, { ...input, exitCode: 1 }).evidence.length, 0)
+  assert.equal(applyToolResult(base, { ...input, timedOut: true }).evidence.length, 0)
+  assert.equal(applyToolResult(base, { ...input, exitCode: 0 }).evidence.length, 1)
+})
+
 test('文件写入让旧证据全部失效并记录 lastWriteAt', () => {
   const withEvidence = active({ evidence: [{ command: 'pnpm test', at: 5, exitCode: 0, stale: false }] })
   const afterWrite = applyToolResult(withEvidence, { name: 'edit', preset: 'orch-executor', isError: false, at: 9 })

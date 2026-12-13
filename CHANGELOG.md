@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.0-rc.1（2026-12-13）—— v1 轻量 Hook 编排内核
+
+**一句话**：把自建重型运行时整体退役，只用一层同步 Hook（写域护栏、主分支保护、证据门禁、状态卡）补官方插件缺失的编排正确性；子代理、任务板、worktree、技能全部改由官方插件承担，整个 bundle 一次安装。
+
+**改了什么**：
+
+- **Bundle 化**：`cordis.patch.yml` 用 `cordis:group` 收口内核、官方 worktree 服务与四个静态预设（`orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier`），安装、启停、卸载都只发生一次。
+- **新内核**：`src/` 只保留 `state` / `guards` / `observer` / `prompt` / `index` 五个模块，对外仅注册 `orch_mode`；状态落在 `<仓库根>/.dsh-orch/`，worktree 的 `.git` 指针会解析回主仓，协调者与 worktree 执行者共享同一份状态与证据。
+- **护栏**：协调者禁写文件与 Shell；验收者禁写并拦截写仓 / 提交 / 推送 / 删除 / 重定向命令；执行者在编排开启时禁止直接写 `main`/`master`，按目标检出分支判定，支持写域白名单。
+- **证据门禁**：成功写入让旧证据全部失效；执行者/验收者的成功验证命令追加新鲜证据；`orch_mode complete` 要求「最后一次写入之后」的证据。
+- **官方依赖**：子代理、任务板、worktree、技能发现与加载、文件/Shell/Web/压缩均改用 `@deepseek-ai/dsh-*` 插件；随包技能只剩 `skills/coordinator`（4 个）与 `skills/worker`（2 个）。
+- **删除**：`packages/`、`client/`、`entry/`、`packs/`、`tools/`、SQLite 台账、队列、通知、面板、能力包、跨项目记忆、专家角色、计划审批、日报、看门狗与旧 `task_*` 工具。
+- **发布面**：`main` 指向 `lib/src/index.js`，六个导出（`.`、`./preset-tools`、locale、icon、patch、package.json），`files` 只含 `lib/`、`skills/` 与文档；运行时依赖只剩 `zod`。
+- **验证**：`pnpm test` 全绿（架构、内核、平台、打包冒烟）；`pnpm run probe` 在 DSH `0.2.2-rc.5` 跑通 `plan → 并行 worktree execute → verifier verify → deliver`。
+
+**破坏性变更与迁移**：
+
+| 旧能力（0.55.x） | 1.0.0 |
+|---|---|
+| `task_create` / `task_query` / `task_message` / `task_report` / `plan_save` / `artifact_save` | 删除。任务图用官方 `team_task_*`，派活用 `subagent`，执行结果由子代理返回 |
+| 协调者 `dsh-orchestrator-coordinator` / worker 预设 | 改为 `orch-coordinator` / `orch-executor`，另有 `orch-explorer` / `orch-verifier` |
+| 任务台、面板、队列、自动续跑、日报、看门狗 | 删除；进度用 Team 板与子代理结果，状态用 `.dsh-orch/state.json` |
+| 能力包、专家角色、跨项目记忆、计划审批流程 | 移出核心；需要时用外部插件、官方技能或人工流程 |
+| 28 个配置键 | 只剩 `protectDefaultBranch` |
+| `$DSH_HOME/state/orchestrator` 台账 / 日志 / 交接 JSONL | 不读取、不迁移、不删除；继续用 `0.55.x` 才能访问旧数据 |
+
+升级步骤：装 `@wjj865-code/dsh-orchestrator@1.0.0-rc.1`，**彻底退出 DSH 再启动**，新开 `orch-coordinator` 会话执行 `orch_mode({action:"start"})`。旧 profile 里残留的配置键会被 zod 忽略。建议把 `.dsh-orch/` 加入项目 `.gitignore`。
+
 ## 0.55.1（2026-12-08）—— 对账按协调者归属判定 + 巡检跳过在途投递 + 交付补收集与登记清理收口
 
 **一句话**：三个 bug 修复，都是「该等的时候不等 / 该判的时候判错」——重启对账不再拿别人的目录当自己任务的存在性证据，也不再误判存活的 running 任务；交付确认超时巡检让开在途投递，追问投递到已收尾任务留审计；交付补收集按已交付结算，被下游挡住的 worktree 登记清理可以在下次终态清理时真清掉。

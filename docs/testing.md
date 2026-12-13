@@ -1,193 +1,74 @@
-# 测试与复核（维护者）
+# 测试、门禁与真机探针
 
-本文件是**测试/复核的唯一入口**：怎么跑、判据是什么、历史复核落在哪。用户文档看 [README](../README.md)，
-内部设计看 [ARCHITECTURE.md](ARCHITECTURE.md)，平台/沙箱边界看 [LIMITATIONS.md](LIMITATIONS.md)。
+维护者入口。用户文档看 [README](../README.md)，架构看 [ARCHITECTURE](ARCHITECTURE.md)。
 
 ## 1. 怎么跑
 
 | 命令 | 作用 | 判据 |
-| --- | --- | --- |
-| `pnpm test` | `pretest` = `pnpm run build` + `check:client-size` + `check:docs`，然后 `node --test … "test/**/*.test.ts"` | 0 fail；pass 数与用例数一致；无未说明的 skip；进程正常退出不挂起 |
-| `pnpm run check:client` | `node --check dist/client.js`（构建产物语法） | exit 0 |
-| `pnpm run check:client-size` | `dist/client.js` 字节数 ≤ **228 KiB**（`scripts/check-client-size.ts`） | exit 0 |
-| `pnpm run check:version` | `package.json` / README / CHANGELOG 三处版本口径 | exit 0 |
-| `pnpm run check:docs` | 文档行数预算（**1,550**）+ README 首屏结构 + 参考表（`docs/CONFIG.md` / `docs/TOOLS.md`）与代码同源 + 文档链接与内链可达 | exit 0（详见 §3.3） |
-| `npm pack --dry-run` | 包内容与 `package.json.files` | 含 `README`/`CHANGELOG`/`docs/testing.md`，不含被删文档与调试预设 |
-| `node --test test/<模块>/<file>.test.ts` | 单文件复跑（先跑 `pnpm run build`，客户端用例读 `dist/client.js`） | 同上 |
-| `node docs/probes/<probe>.mjs` | 宿主契约探针（升级 DSH 后按 `docs/probes/` 逐条重跑） | 探针自报 PASS/FAIL |
-| `pnpm run mirror:check` | npm 镜像是否已有本版本（版本端点 `/:name/:version`，带 `?t=` + `no-cache` 绕缓存；`mirror:sync` 会先等上游版本可下载，空跑时按间隔重触发） | 发版后核对 |
+|---|---|---|
+| `pnpm test` | `pretest`：typecheck → metrics → boundaries → build → contracts → docs → docrefs，然后 `node --test "test/**/*.test.ts"` | 0 fail，无挂起 |
+| `pnpm run typecheck` | `tsconfig.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
+| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、断言数量下限 | 与 `test/architecture/metrics-baseline.json` 一致 |
+| `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
+| `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
+| `pnpm run check:docs` | 文档总行数 ≤ 1,550、README 首屏四要素、内链可达 | exit 0 |
+| `pnpm run check:docrefs` | 文档里引用的代码符号仍存在 | exit 0 |
+| `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
+| `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |
+| `pnpm run prepublishOnly` | typecheck + test + version + docs | exit 0 |
 
-- **干净副本**：复核在 worktree / 干净 clone 上做，只认自己跑出来的输出，不采信开发自测数字；记录「命令 + 关键输出 + 未过项」。
-- **先 `pnpm install`**：`node_modules/` 不入库，新检出目录直接 `pnpm test` 会 `vite: not found`。
-- **沙箱**：`vite build` 要写 `dist/` 并 spawn 子进程，DSH 默认沙箱里可能被拒；用 `sandbox:'full'` 的子任务跑构建，或交给 CI/终端。
-- **两个面**：**开发与安装 = Desktop**（桌面 GUI + 本地 `link:` 装插件，见 [CONTRIBUTING](CONTRIBUTING.md)）；**真机验收 = Web 测试 profile**（隔离 `DSH_HOME` + 临时 profile + 无头浏览器/HTTP 断言，见 §7.0）。能自动化的一律走 web profile，只有确实自动化不了的才请用户手工验（§7.4）。
-- **不碰真实数据**：涉及台账/日志的用例一律走临时 `DSH_HOME`（`test/helpers.ts`），真机冒烟也用临时 home。
+`pnpm install` 必须先跑；`node_modules/` 不入库。
 
-## 2. 门禁（每个提交都要过）
+## 2. 测试布局
 
-| # | 门禁 | 怎么验 | 判据 |
-| --- | --- | --- | --- |
-| G1 | 全量测试绿 | 干净副本 `pnpm test` | 0 fail、无挂起（见 §1） |
-| G2 | 提交干净 | `git show --stat <sha>`、`git status --porcelain` | 只含本次改动；无 `node_modules/`、`*.sqlite`、临时脚本、`.env`、任务产物 |
-| G3 | **JSON 绝不进子会话** | 捕获派发收到的 prompt 文本，用含 `{}`、引号、换行、超长的 brief 渲染 | prompt 是渲染文字；无 `"title":`/`"acceptance":` 键名；整体不是可 `JSON.parse` 的对象 |
-| G4 | **台账/日志只写 `$DSH_HOME/state/orchestrator`** | 临时 `DSH_HOME` 跑「建任务→回报→停止」，审计整个临时 home 与仓库 | 除 `state/orchestrator/` 外零新增；仓库内无 sqlite/wal/shm；真实 `~/.dsh` 不被写 |
-| G5 | 工具 schema 契约 | 逐个工具体检 | `parameters.type === 'object'`、schema 不出现 `minimum`/`maximum`（含嵌套；宿主 provider 不接受数值边界）；`output.schema` 与 `output.render` 都在；`render(args, value)` 返回 `[{type:'text', text:string}]` |
-| G6 | 错误全转可读中文 | 每个失败路径：不存在 id、非法参数、底层抛错 | 中文可读；无 `SQLITE_`、`TypeError`、`at …` 堆栈、`undefined` 字面 |
-| G7 | 依赖收窄 | 源码扫描 `ctx.` / `agentTeams.` | 派活只走 `startActivation`（+ 子会话 `task_report` 链路），不偷用未声明的服务 |
-| G8 | 工具面 / 配置面 | `Object.keys(loadConfig({}))`、`createTools({}).length`、`cordis.patch.yml` 的 `preset-tools` deny/keep 与预设行 | 配置 28 键；全局工具 12 个（协调者 9 + worker 专属 3）；协调者另有预设自有的 `skill`；**协调者不挂 `tool-fs` / `tool-fs-search`（无 `read`/`glob`/`grep`）**；直连子代理协调者硬拦、子会话可用；deny/keep 名单与工具表一致 |
-| G9 | 文档面 | `pnpm run check:docs` | 见 §3.3（总行数 ≤1,550、README 首屏四要素、参考表同源、内链可达） |
-| G10 | **面板体积闸门** | `pnpm run check:client-size`（`pretest` / `prepublishOnly` 已跑） | `dist/client.js` ≤ **228 KiB**；228 KiB 之下按子预算表（脚本头部，合计 = 228）逐块核算，某一页超了先删重复渲染/收敛样式，再谈抬预算。**为什么从 95 调到 148**：工作台 v1 要新增总览/任务组/组工作台/排期/自动化五页与常驻只读 dock，平台只 serve 一个 `dist/client.js`（无代码分割），全功能实测 143–146 KiB；先定 128 KiB 实测不够（差 12–16 KiB），用户拍板保留全功能 → 148 KiB。**0.32.0 能力包面板**（独立 main panel + 侧栏入口 + 安装确认卡 + EnvVarsCard）没有代码分割，只能加进同一个产物 → 用户拍板抬到 **160 KiB**。**0.33.0 自动化创建入口**（删自定义表单、加「创建自动化」按钮 + 主会话预填 + 会话头角色判定）是**净减**，不抬预算。**0.35.0 引用 chip**（正文 `tk-xxxxxx` 渲染成任务名 chip）无代码分割 → 用户拍板抬到 **164 KiB**。**首轮（原 0.36.3）关系图视图**（`dependencyGraph` 布局 + `GraphView` SVG 边，无代码分割）实测 173,475 B 超 168 KiB 1,443 B、删尽新增样式仍超 504 B → 用户拍板 168 → **172 KiB**。**v2（原 0.36.4）关系图交互重设计**（干道 `mainIds` + `impactOf` 影响面高亮 + 层带 + 跨层绕行 + 图例 + 卡片事实行，不是换皮）实测 177,298 B 超 172 KiB 1,170 B → 用户拍板 172 → **176 KiB**。**0.37.0 界面系统重做**（公共设计系统 + 五页重排 + 看板三档 + ConfirmDialog 收敛，无代码分割）基线 179,149 B → 用户拍板 176 → **200 KiB**（可用增量 25,651 B，按页分配；实测见 CHANGELOG 0.37.0 段） **未发布 0.52.0 角色编辑器**（插件页配置卡内的列表 + 新增/编辑表单 + 服务端 `roles-catalog` 目录 + 行内校验 + 行内删除确认，无代码分割）改前实测 201,828 B、200 KiB 下只剩 2,972 B → 用户拍板 200 → **212 KiB**（217,088 B）。**结构收敛重构**（无新功能，只把两个巨石文件拆成模块；实测 217,028 → 218,542 B）→ 用户拍板 212 → **214 KiB**。**结构收敛重构·第二轮**（React 改由宿主模块表提供 + zustand + 面板按视图拆 8 个模块；改前实测 214,086 B）→ 用户拍板 214 → **228 KiB** |
-
-## 3. 断言口径（测试怎么写）
-
-### 3.1 基本约定
-
-- `node:test` + `assert/strict`，一个模块一个 `test/<模块>/*.test.ts`（目录镜像 `packages/*/src` 的模块边界，`test/helpers.ts` 留在根）；`--experimental-test-isolation=none`（共享进程省启动）。
-- 新增/修改行为：**先补一条会红的用例**，再改实现；台账类用例用临时 `DSH_HOME` + 独立 db 文件。
-- 纯函数优先：状态机、筛选、分组、prompt 渲染都提到组件/模块外层再断言，避免靠 UI 快照兜底。
-- 未注入能力（`ctx.schedule`、`ctx.goals`、`sessionPersistence` 等）一律测「缺失不崩 + 明确降级文案」，不模拟成功。
-
-### 3.2 文案与提示词的单一事实源
-
-- `test/prompt/copy-consistency.test.ts` 锁口径：`done` 不是终态、协调者默认不主动确认交付、`present` 1–4 个、
-  brief 不越权定义交付语义、计划/完整访问的原子句只允许在 `packages/kernel/src/copy.ts` 定义一次。
-- `test/prompt/prompt-layers.test.ts` 锁分层：L1 policy / W1 任务执行者 policy / L2 brief / L3 task_query / L4 onboarding / 通知 hint 各自独占，
-  `layerViolations` 防「删掉的重叠又抄回来」（L2 探针会抓「W1 的静态句被抄回 brief」）；brief 行数为 **2 行基准（只给引用），
-  有任务名 +1、`sandbox:'full'` +1 → 2–4 行**，静态提示（上报 / 交付 / 装依赖 / 主动读 `context`）只在 W1 出现一次。
-- `test/plugin/index.test.ts` 锁 W1 注入：`orchestrator:worker-policy` 的 `order` 是 131（与 L1 的 130 分开注册）、
-  只命中 `tasks.session_id` 属于任务的子会话（协调者、无关会话、孙会话都拿到空串）；隔离任务（台账
-  `worktree_state=created`）多一句装依赖授权。worker 预设 persona 只剩身份一句，不再内联 `WORKER_CONTEXT_HINT`。
-- `test/platform/preset-tools.test.ts` 锁预设层收窄：保留式（`allow` 补集）与遮挡式（`deny` 点名 + `keep` 声明）二选一、
-  互斥/冲突配置直接抛错、`preset.deny` / `preset.keep` 审计；真机语义（真实 `ToolsService`）由
-  `docs/probes/preset-scope-restrict.mjs` 覆盖（10/10 PASS）。
-- `test/state/status-facts.test.ts` 锁能力位：`STATUS_CAPS` 是唯一状态能力表；`test/state/status-property.test.ts` 用固定种子
-  跑 10k 步随机迁移，断言无非法边、终态闭包、`delivered` 可追问不可轮换（<2s，确定性可复现）。
-- `test/tools/tool-migrations.test.ts`：旧工具名 → 新调用的映射表是唯一真源，README「工具迁移映射」必须与它逐条一致；并行策略（t-c8adaeb1）由 `test/prompt/parallel-policy.test.ts` 锁 L1 判据句、README / ARCHITECTURE / testing 三处同口径与「并行句只在 `copy.ts` 定义一次」。
-- **兼容声明（0.32.x）**：`test/platform/engines-compat.test.ts` 锁 `package.json:engines.dsh` 与 `HOST_BASELINE` 逐字一致、区间语义矩阵（rc.2–rc.5 放行；`0.2.1`、`0.2.2-rc.1`、`0.3.0-rc.1`、`0.3.0-rc.2`、`0.3.0` 拒绝——上界必须是 `<0.3.0-0`，写 `<0.3.0` 会被 `0.3.0-rc.1 < 0.3.0` 钻过去）、README / docs/compat.md 同口径，以及「不许再写区间外只 warn」。改区间 = 声明 + 常量 + 文档三处同改，少一处就红。
-- 交互三闸门（0.26.0；0.41.x 第二批「结构重排」）：**常驻=判级一句 + T1 不可逆闸门 + 四类堵塞项一句 + 追加一句；判级全表 / 不算堵塞项清单 / R0–R2 与评估三行在 `skills/dispatch-gates/SKILL.md`**。`test/prompt/interaction-policy.test.ts` 只锁结构：段落位置（硬规则之后、worktree/写域之前）、常驻段技能指针可达（目录存在 + 已登记），以及四类堵塞项与 `packages/kernel/src/copy.ts` 的 `BLOCKER_RULE` 同源；技能正文措辞不写内容断言。两个新技能（`dispatch-gates` / `approval-flow`）的目录、frontmatter whenToUse 与预设作用域注册由同一文件锁住（缺失或未登记即红）。
-- 拍板流程（版本 A，0.32.x 同版，**只改提示词/文案**；第二批把仪式细节下沉 `skills/approval-flow/SKILL.md`，L1 只留拍板硬闸门一句）：技能正文与四选一措辞不写内容断言；`test/scenarios/decision-flow.test.ts` 锁决策汇总顺序（3 项样例）、blocked 通知「待拍板 N 项」措辞、`plan_save` **参数面未变**（仍只有 `task_id` / `content`，无结构化参数/文档 lint）、回执「子会话」保留会话 id；P0-4 的显式批准（`test/plan/plan-mode.test.ts`）锁「普通 message 不批准 / approve 前置 / 审计落库 / 四态收口」；L1 结构预算由 `test/prompt/policy-budget.test.ts` 锁 full ≤2450（实测 2410）、minimal ≤1350、硬规则段 ≤1050、gates ≤520、decision ≤330、advance ≤230、W1 ≤1350，并断言硬规则段不再承载判级表、计划批准细则、工具数量/旧工具迁移表，以及下沉细节（判级表 / 不算清单 / 四选一 / 决策汇总 / 推进会细则）不许回涨到常驻段。`test/prompt/copy-consistency.test.ts 另锁 inbox 与自动化细节的落点（`task_query` 描述 + 三份文档 + 新技能），落点被删即红。
-- 随包技能（0.26.0 起，0.44.0 合并注册器）：`test/platform/skill-bundled.test.ts` 锁注册行为——`skills/grill-me/SKILL.md` 的 frontmatter（name=kebab / description / whenToUse）与文件路径可定位，`BUNDLED_SKILL_NAMES` 与 `skills/` 目录一一对应，统一注册模块「读包内文件 → 预设作用域 `ctx.skills.register`」与 `config.skills` 子集过滤，frontmatter 坏格式给可读报错、文件缺失/注册失败只 warn 不阻断预设挂载；技能正文措辞不写内容断言。`test/config/config.test.ts` 锁协调者预设挂 `skill-bundled`（默认全量）+ `tool-skill`、worker 只挂 `karpathy-guidelines` + `plan-protocol` + `refactor` 子集（2026-12-01 内置 `refactor` 并锁「重构 → `refactor`、其余 → `karpathy-guidelines`」路由，`test/prompt/copy-consistency.test.ts` 锁两份 policy 同口径）；0.35.0 P0 追加锁 `skill-filesystem`（本地技能发现：协调者一行、纯行无 `config`/`disabled`、排在 `tool-skill` 之前，整份补丁恰好协调者+worker 两行），并锁「技能发现不是工具面变更」（协调者仍不挂 `tool-bash`/`tool-pwsh`/`tool-web`/`tool-todo`，也不挂 `tool-fs`/`tool-fs-search`）。
-
-### 3.3 `scripts/check-docs.ts` 校验什么
-
-1. **行数预算**：`README.md` + `docs/*.md`（顶层，不含 `docs/superpowers/`、`docs/probes/`）总行数 ≤ **1,550**；
-   超了直接打印「多几行、最大的是哪几篇」，并列出各文件行数。减码重构收尾又收一次：预算不是目标，是天花板。
-2. **README 首屏结构**：前 60 行必须有一句话定位、兼容基线（含 `rc.5`）、带版本号的安装命令、demo 入口；
-   README 不许再出现已删除的 `keepAlive*` 配置键（迁移只在 CHANGELOG / LIMITATIONS 里讲）。
-3. **配置参考表 == 代码**：`docs/CONFIG.md` 的 `## 配置` 表里反引号键集合必须与 `loadConfig({})` 的键集合完全一致（缺一行/多一行都红）；README 的「常用项」表只能列真键，且必须链到 `docs/CONFIG.md`。
-4. **工具参考表 == 代码**：`docs/TOOLS.md` 的 `## 工具清单` 两张表工具名集合必须与 `createTools()` 逐名一致；README 必须链到 `docs/TOOLS.md`。
-5. **包内文档**：`package.json.files` 里的 `docs/*.md` 必须真实存在（防止发出去 404）。
-6. **相对链接可达**：README 与 `docs/*.md` 里的 `.md` 相对链接（含锚点）必须指向存在的文件/标题。
-7. **交接契约字段同源**：`docs/ARCHITECTURE.md` 的「契约字段」表必须与 `packages/runtime-agents/src/handoff.ts` 的 `HANDOFF_FIELDS` 逐字一致，事件名逐个出现。
-
-## 4. 已知 flaky / 环境限制
-
-- **headless 收尾竞态**：一次性进程在合并窗口内退出时，`agent.steer` 可能抛 `initiator scope is disposed`，
-  `notifications` 记 `failed` 是正确审计；长驻 desktop 不受影响。
-- **测试进程不挂起**：通知/看门狗/轮询都测「卸载后清 timer」；出现挂起先看泄漏的定时器而不是加 `--test-force-exit`。
-- **Windows**：`pwsh`/`bash` 写 target 仍受平台沙箱限制（只对 harness 文件工具生效）；`target` 不要用符号链接。
-- **首回合窗口**：只读 / 计划 / 完整访问在 `agent/created` 之后设置，极短窗口内仍是继承模式，用例按「最终生效」断言。
-- **探针依赖宿主 asar 契约**：升级 DSH 后先重跑 `docs/probes/`，探针红优先怀疑平台契约漂移，不要直接改断言。
-- **UI 渲染**：单测用 React 垫片只渲染一帧（结构 + 骨架）；有数据/抽屉/产物视图靠探针 `docs/probes/qa-stage2-slots.mjs`、
-  `docs/probes/qa-taskchip-dom.mjs` 与真机矩阵（§7）兜底，不承诺像素级回归。
-
-## 7. 真机复核（开发/安装面 = Desktop；自动化验收面 = Web 测试 profile）
-
-**主次**：交付前的自动化冒烟与回归**一律**在 Web 测试 profile 上跑——隔离 `DSH_HOME` + 临时 profile + 无头浏览器/HTTP 断言，不碰 Desktop、不影响用户正在用的桌面实例，可复跑、可取证。Desktop 是**开发与安装面**，只承担「用户真实入口」的手工冒烟（§7.1、§7.2）与自动化确实覆盖不了的项（§7.4）；**测试结论优先引用 web 测试 profile 的证据**。
-
-**为什么外部自动化不盯桌面 GUI**：桌面窗口的 `?token=` 由宿主在启动时注入窗口，调用方没有受支持的取法（只有 `dsh web` 会把带 token 的 URL 打到 stdout）；对着用户真实桌面实例做自动化还会写真实台账、用真实账号凭据，违反 §1「不碰真实数据」。
-
-结果栏：`[ ]` 未验 / `[x]` 通过 / `[!]` 不通过（记现象）。宿主端口用实际 DSH Web 端口。
-
-### 7.0 起一个 Web 测试 profile（自动化冒烟/回归的固定入口）
-
-每次验收从零起：隔离 `DSH_HOME`（真实 `~/.dsh` 零读写）+ 临时 profile（不动 `desktop`）+ 空闲端口。
-
-```powershell
-$env:DSH_HOME = "$env:TEMP\orch-verify-$(Get-Random)"                     # 隔离 home
-dsh --profile verify --from-default-profile web --dump-config | Out-Null   # 临时 profile（web 模板）
-pnpm pack --pack-destination "$env:TEMP"                                   # 发版前：验「用户装到的东西」
-dsh plugin --profile verify add "$env:TEMP\wjj865-code-dsh-orchestrator-<version>.tgz"
-# 改代码时用 link：dsh plugin --profile verify add "link:<仓库路径>"
-dsh --profile verify web --no-open --port <空闲端口> --host 127.0.0.1
-# 打印：dsh web: http://127.0.0.1:<端口>/?token=<token>   ← 自动化就吃这一行
+```text
+test/kernel/        state / guards / observer / prompt / index
+test/architecture/  contracts / package-graph / package-map / 基线 JSON
+test/platform/      cordis 补丁、preset-tools、版本口径、探针短语、镜像
+test/release/       tarball 冒烟（打包后加载入口）
 ```
 
-- 模型：真验收用账号凭据；不想烧额度就把 `DEEPSEEK_BASE_URL` 指向本地 Messages 兼容 stub（`reports/main-permission-badge-verify/harness/mock-llm.mjs`）+ 假 key，不读用户凭据。
-- 浏览器：系统 Chrome `--headless=new` + 独立 `--user-data-dir` + 原生 CDP（`reports/*/harness/cdp.mjs`，零第三方依赖）；只验接口就直接对 `/api/orchestrator` 发 HTTP。
-- 端口挑空闲的（`--port 0` 也行），别占用户正在用的实例；收工停服务、关 Chrome、删临时 home。
+约定：
 
-**典型步骤（按需挑，证据口径见 §7.3）**
+- `node:test` + `assert/strict`，一条用例一个场景；行为断言优先，不锁源码文本或内部函数名。
+- 不写内容断言去锁 SKILL.md / persona / 系统提示词；注册与目录存在用结构断言。
+- 新增或修改行为先补一条会红的用例，再改实现。
+- 用例不读写真实 `~`；状态类用例用 `test/helpers.ts` 的 `tempDir`。
+- 不加 `test.skip` / `test.only` / TODO 占位；无法验证的路径要么实现，要么在报告里标为未验证。
 
-1. HTTP 面：`POST /api/orchestrator` 取 `snapshot` → 结构与筛选档正确；无 cookie 401/405 均可（拒绝即通过）、跨站 Origin 403；调接口前后 `tasks.sqlite` 行数不变。
-2. UI 面：无头 Chrome 打开带 token 的 URL → 侧栏「主会话」/ 会话头「任务」可点、`data-page` 五页切换、抽屉与 dock 实渲染、console 零 error（§7.1 逐条挑）。
-3. 任务流面：派任务 → `task_report` → 「已交付待确认」→ `close` 收 `done`；只读任务写文件被拒；worktree 按传入的 `<type>/<slug>` 建出分支与检出（漏传报错）（§7.2）。
-4. 插件页：`[data-orchestrator-config]` 存在，配置卡片组数/行数与代码一致。
-5. 隔离审计：临时 home 之外零新增；真实 `~/.dsh` 与用户 profile 未被写；收工清理（§1「不碰真实数据」）。
+## 3. 门禁语义
 
-### 7.1 入口与面板
+| 门禁 | 防的是什么 |
+|---|---|
+| `check:boundaries` | 内核反向依赖脚本/测试、根模块 import `src` 之外的东西 |
+| `check:metrics` | 死导出回流、绕过 zod 的裸 `JSON.parse`、断言数量下降 |
+| `check:contracts` | 导出键、`files` 必备资产、插件入口形状、cordis 挂载与技能目录漂移 |
+| `check:docs` | 文档重新膨胀、README 首屏丢失「装什么/怎么跑」、相对链接 404 |
+| `check:docrefs` | 文档引用了已删除的文件或符号 |
+| `check:version` | README 与 CHANGELOG 落后于 `package.json` |
 
-| # | 操作 | 期望 |
-| --- | --- | --- |
-| 1 | 侧栏「插件」下方点「主会话」 | 一帧占位后进入主会话对话（新建或复用），侧栏无残留高亮 |
-| 2 | 已在主会话时再点一次 | 不重复创建、不报错 |
-| 3 | 会话头「任务」按钮 | 打开任务面板：顶栏、4 张指标卡、筛选轨、列表（首帧骨架） |
-| 4 | 点任务卡/详情 | 抽屉滑入、遮罩变暗；`Esc`/遮罩/关闭都收起 |
-| 5 | 切 6 档筛选与搜索 | 分类正确、无匹配显示「没有匹配的任务。」 |
-| 6 | 点产物「预览」 | 主栏切回会话、右侧栏打开该文件 Tab；缺侧栏时给可读原因 |
-| 7 | 无 cookie / 跨站 Origin 调 `/api/orchestrator` | 401/405 均可（拒绝即通过） / 跨站 403 |
-| 8 | 停宿主后看面板 | 5s 内「台账暂不可用」，恢复后刷新或等 30s 自动恢复 |
-| 9 | 官方 Team 开启时打开面板 | 出现「官方 Team（只读）」折叠分区；行内**没有**按钮；关掉 Team 或宿主没装 Agent Teams 时整区不渲染（不显示提示条） |
-| 10 | 在区间外宿主（如 `0.3.0`）装本包 | 插件页**拒装**（`incompatible-version`，列出未满足的 `engines.dsh`）；若已装，启动 stderr 有 `disabling profile plugin …`、该行不加载；按 `docs/compat.md` §1.1 给 `compatibility.json` 精确豁免后能加载 |
+基线更新必须显式执行：`node scripts/check-contracts.ts --update`、`node scripts/check-metrics.ts --update`。更新前先确认变化是设计变更而不是回归。
 
-### 7.2 任务流
+## 4. 真机 E2E（`pnpm run probe`）
 
-| # | 操作 | 期望 |
-| --- | --- | --- |
-| 1 | `task_create` 派一条普通任务 | 子会话在 target 目录跑，面板出现任务并变「待确认」 |
-| 2 | 子会话 `task_report done` | 协调者收到通知；`task_message({action:'close'})` 收成「已完成」 |
-| 3 | 交付后追问 | 复用同一个子会话，任务回「进行中」，完成后再次交付 |
-| 4 | `task_message({action:'stop'})` | 任务「已取消」，子会话被中断 |
-| 5 | 计划任务 `gate:'plan'` | 只读沙箱；计划落任务产物目录 `docs/<任务名>-<版本>.md`；`blocked` 上报后**普通 message 不批准**，`task_message({action:'approve'})` 才切可写并落审计 |
-| 6 | 只读任务 `sandbox:'readonly'` | 写文件/写 shell 被拒且可读；续派仍只读 |
-| 7 | `worktree:true` + `worktreeBranch:"feat/smoke"` | 真的按传入名建出 `feat/smoke` 与检出；漏传 `worktreeBranch` 直接报错（带 type 白名单）；通知/`task_query` 标「隔离」；`git status` 无 `.agents/` |
-| 8 | 多分支仓库不给 `worktreeBase` | 任务不创建、返回候选，带基线重调后建树 |
-| 9 | 同目录并发派两条 | 默认拒绝并给四条出路（含 `dependsOn` 串行）；`allowConcurrent:true` 放行并标风险 |
-| 10 | 多协调者与主会话上下文维护（0.25.0 / 0.36.0 / 跨工作区） | 在指挥舱建两个会话各选「协调者」→ 会话头「设为协调者」后 `settings.main_session_ids` = `[B,A]`、`main_session_id=B`、两侧 `session-role` 都 `isMain:true`；A 派的任务回报投 A、B 派的任务投 B。面板「主会话」行显示「协调者 2」并给「本会话退出协调者」（两步确认）；退出首位后 `main_session_id` 变下一位、该会话 5 秒内失去「任务」入口。压力 ≥ `contextPressureThreshold`（可先调低到 0.1 复现）时弹一次问题卡，选「继续当前会话」后同一 band 不再问。**跨工作区**：在另一个已登记工作区（如 `gomoku-ai`）新建空白会话、选「协调者」预设后同样能设为协调者（`main_session_ids[0]` 变成它、钉只读），派任务的产物仍落 `<state>/workspace/artifacts/<taskId>`；归档该主协调者后点「打开主会话」，新会话落在同一工作区（会话记录都没了才回指挥舱） |
-| 11 | 配了 `checks` 的任务报 done | 全过才「待确认」并显示「验收 N/N」；有失败项即拒绝交付、任务仍「进行中」、回执给退出码与输出尾部 |
-| 12 | 关联官方板的任务被**人**确认交付 | 官方任务按 CAS 标 `complete`；超时自动完成时官方板**不变**，日志有 `team.board.skipped` |
-| 13 | 主会话权限徽标（0.25.1） | 新建主会话后输入区徽标显示「Read Only / 仅可查看」（日志 `main.session.permission-pinned`）；`/permission danger-full-access` 切走后徽标如实变「Full access」，再点「打开主会话」被拉回 `read-only`（日志再记一条 `permission-pinned`，返回 `permissionRestored`）；同批普通任务子会话 `sandbox/mode` 停在 `workspace-write`（日志 `subagent.workspace-write`），照常写文件 |
+`scripts/probe-dsh-bundle.mjs` 在本机 DSH Desktop 上执行：
 
-### 7.3 取证
+1. 加载安装包，确认插件与四个预设注册；
+2. 开两个 `orch-executor` 会话，各建一个 worktree，写入产物与测试文件；
+3. 在 `main` 上直接写入，确认被 guard 拒绝；
+4. 开 `orch-verifier` 会话，在两个 worktree 上跑 `node --test`；
+5. 协调者 `orch_mode complete` 必须因新鲜证据通过，然后 `cancel`；
+6. 清理临时会话与 worktree。
 
-- 宿主日志有 `只读路由已注册 /api/orchestrator`；`state/orchestrator/logs/*.jsonl` 无异常新增。
-- 面板打开期间 network 每 2s 一次 `snapshot`，关闭面板后无请求（失败退避 30s）。
-- 调接口前后 `tasks.sqlite` 的 `tasks/messages/notifications/settings` 行数不变（只读端点）。
-- 真机判定结论进 `logs/`（`main.rotation.decided`、`task.*`、`workspace.read.rejected` 等），复核对日志而不是靠界面猜。
+输出 `checks.kernel` / `checks.guards` / `checks.e2e`，任一失败退出码非 0。探针依赖桌面安装包与当前宿主版本；升级 DSH 后先跑它，再动单元测试。
 
-交报告时按这张表给证据（自动化证据优先）：
+## 5. 发布包冒烟
 
-| 证据 | 要求 |
-| --- | --- |
-| 结论表 | 「验证点 / PASS·FAIL / 证据文件名」一条一行；FAIL 写现象与判据，不写「偶发」 |
-| 截图 | 关键状态各一张（面板、抽屉、徽标、配置卡），放 `reports/<主题>/screenshots/` |
-| console / network | 浏览器 console 零 error（warn 逐条说明来源）；network 的 `snapshot` 节奏与面板开关一致 |
-| 服务端日志 | 临时 home 的 `state/orchestrator/logs/*.jsonl` 关键事件（`task.*`、`main.session.permission-pinned`、`host.capabilities`）；启动瞬间能力数 ≠ 最终能力面（见 compat.md §3） |
-| 隔离证明 | 临时 `DSH_HOME`、profile 名、端口、被测包版本（读**安装副本**的 `package.json`，不是仓库里的） |
+`pnpm pack` 后用 `test/release/tarball-smoke.test.ts` 的同一口径检查：
 
-### 7.4 人工验收：确实自动化不了的项
+- `files` 含 `lib/`、`skills/`、`cordis.patch.yml`、locale、icon、README、CHANGELOG 与七篇 docs；
+- `main` 指向 `lib/src/index.js`，六个导出目标都存在；
+- 包内没有 `packages/`、`client/`、`dist/`、`packs/`；
+- 技能按 `group/skill` 出现在包内。
 
-以下三类允许把本地插件 link 进用户环境（`desktop` 或指定 profile），由用户手动操作并回报现象——动手前先确认没有更便宜的 web 自动化路径：
-
-- **GUI 交互细节**：真实鼠标/键盘手感、滚动与动画、拖拽排序、剪贴板、焦点与输入法、宿主主题切换下的观感；
-- **桌面特有行为**：桌面窗口的菜单/快捷键、托盘与单实例、Electron 与 Web 的差异分支、装完「彻底退出再启动」的生效路径；
-- **真实安装态**：在用户自己的 `desktop` profile 里装正式包或 `link:` 之后的表现、真实账号凭据下的模型行为。
-
-请用户验时按这四项写清（缺一项就不算可执行的人工验证）：
-
-1. **为什么必须人工**：哪条自动化断言覆盖不了，写到具体项，不写「不好测」；
-2. **影响哪个 profile**：改 `desktop` 还是某个测试 profile、装 tarball 还是 `link:`、要不要重启宿主；
-3. **怎么回滚**：先给回滚动作（`dsh plugin --profile <p> remove <包名>`、把 profile `package.json` 的 link 改回版本号、或恢复备份的 profile 目录），再让人动手；
-4. **要回报什么**：操作步骤 + 截图（哪一屏）+ 日志片段（`$DSH_HOME/state/orchestrator/logs/*.jsonl` 或宿主日志）+ 结论（通过 / 现象 / 能否复现）。
-
-结论进报告时标「用户手动验证」，与 web 测试 profile 的自动化证据**分列**；同一项两种证据都有时，优先引用 web profile 的。
+`prepublishOnly` 全绿后再打 tag。

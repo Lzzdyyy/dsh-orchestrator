@@ -6,14 +6,13 @@ node_modules/
 *.sqlite-wal
 *.sqlite-shm
 coverage/
-# 客户端构建产物（client/src/** --vite--> dist/client.js + .map，约 700 KB）；不入库是为了本地 diff/评审
-# 不被单个 500 KB 的 sourcemap 拖慢。需要它的场景现建：pnpm test（pretest）/ npm pack、npm publish（prepack）。
-/dist/
-# 服务端发布产物（tsc -p tsconfig.build.json：index.ts/preset-tools.ts + src/** → lib/**/*.js）。
-# 与 dist/ 一样不入库：本地由 pretest / prepack 现建，npm 包只发 lib/ 的编译结果。
+# 服务端发布产物（tsc -p tsconfig.build.json：preset-tools.ts + src/** → lib/**/*.js）。
+# 不入库：本地由 pretest / prepack 现建，npm 包只发 lib/ 的编译结果。
 /lib/
-# 任务产物（验收与发版证据留档）不入库，见 docs/CONTRIBUTING.md「发版前清仓库」
+# 任务产物（验收与发版证据留档）不入库
 reports/
-
-# 子代理隔离 worktree（本地临时，不入库）
+# v1 编排状态与证据（仓库内，本地运行数据）
+.dsh-orch/
+# 子代理隔离 worktree（官方插件目录）
+.agents/worktrees/
 .claude/worktrees/

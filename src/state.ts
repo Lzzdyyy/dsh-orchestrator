@@ -1,6 +1,6 @@
 // v1 Hook 内核状态：`.dsh-orch/state.json` 的 zod 边界与原子读写。
-// 状态按仓库根定位（worktree 目录向上找到主仓 `.git`），协调者与其 worktree 子代理共享一份。
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+// 状态按主仓根定位（worktree 的 `.git` 指针会解析回主仓），协调者与其 worktree 子代理共享一份。
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 
@@ -52,7 +52,7 @@ export const defaultState = (now = Date.now()): OrchState => ({
   updatedAt: now,
 })
 
-/** 从任意会话目录向上找仓库根；没有 `.git` 时退回起始目录。 */
+/** 从任意会话目录向上找仓库根；没有 `.git` 时退回起始目录。worktree 根也会命中（`.git` 是文件）。 */
 export function findRepoRoot(start: string): string {
   const origin = resolve(start)
   let dir = origin
@@ -61,6 +61,25 @@ export function findRepoRoot(start: string): string {
     const parent = dirname(dir)
     if (parent === dir) return origin
     dir = parent
+  }
+}
+
+/**
+ * 编排状态根：worktree 的 `.git` 是指向 `<主仓>/.git/worktrees/<name>` 的文件，
+ * 状态要落回主仓根，协调者与其 worktree 子代理才共享同一份 `.dsh-orch/state.json`。
+ */
+export function findStateRoot(start: string): string {
+  const root = findRepoRoot(start)
+  const gitEntry = join(root, '.git')
+  try {
+    if (!existsSync(gitEntry) || !statSync(gitEntry).isFile()) return root
+    const pointer = readFileSync(gitEntry, 'utf8').trim()
+    const gitdir = /^gitdir:\s*(.+)$/.exec(pointer)?.[1]
+    if (gitdir === undefined) return root
+    const match = /^(.*)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(resolve(root, gitdir))
+    return match?.[1] === undefined || match[1] === '' ? root : match[1]
+  } catch {
+    return root
   }
 }
 

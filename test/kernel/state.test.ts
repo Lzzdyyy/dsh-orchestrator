@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
-  defaultState, findRepoRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema, writeStateAt,
+  defaultState, findRepoRoot, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema, writeStateAt,
 } from '../../src/state.ts'
 import { tempDir } from '../helpers.ts'
 
@@ -20,6 +20,18 @@ test('findRepoRoot：从深层目录向上找到 .git；没有 .git 时退回起
   assert.equal(findRepoRoot(deep), repo)
   const bare = tempDir('orch-kernel-bare-')
   assert.equal(findRepoRoot(bare), bare)
+})
+
+test('findStateRoot：普通仓库就是仓库根；worktree 的 .git 指针解析回主仓根', () => {
+  const repo = makeRepo()
+  assert.equal(findStateRoot(repo), repo)
+  const wt = join(repo, '.agents', 'worktrees', 'wt-1')
+  mkdirSync(join(repo, '.git', 'worktrees', 'wt-1'), { recursive: true })
+  mkdirSync(wt, { recursive: true })
+  writeFileSync(join(wt, '.git'), 'gitdir: ../../../.git/worktrees/wt-1\n', 'utf8')
+  assert.equal(findStateRoot(wt), repo)
+  const bare = tempDir('orch-kernel-bare-')
+  assert.equal(findStateRoot(bare), bare)
 })
 
 test('状态读写：缺文件回落默认值，写入后可完整读回', () => {

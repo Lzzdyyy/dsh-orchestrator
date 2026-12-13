@@ -6,7 +6,7 @@ import { createObserver, evidenceGate } from './observer.ts'
 import { registerPrompt } from './prompt.ts'
 import type { PromptContext } from './prompt.ts'
 import {
-  defaultState, findRepoRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
+  defaultState, findStateRoot, readStateAt, stateFileForRoot, updateStateAt, writeScopeSchema,
 } from './state.ts'
 import type { OrchState } from './state.ts'
 
@@ -92,7 +92,7 @@ const summaryOf = (state: OrchState): string => JSON.stringify({
 }, null, 2)
 
 const stateTarget = (exec: GuardExecution | undefined): { root: string; path: string } => {
-  const root = findRepoRoot(cwdOf(exec?.agent))
+  const root = findStateRoot(cwdOf(exec?.agent))
   return { root, path: stateFileForRoot(root) }
 }
 
@@ -115,7 +115,12 @@ function createOrchModeTool(config: KernelConfig): KernelTool {
         }
         case 'start': {
           const next = updateStateAt(target.path, state => ({
-            ...state, active: true, phase: 'plan', evidence: [], lastWriteAt: undefined,
+            ...state,
+            active: true,
+            phase: 'plan',
+            requireWorktreeOnParallel: config.protectDefaultBranch,
+            evidence: [],
+            lastWriteAt: undefined,
           }))
           return `编排模式已开启（阶段 ${next.phase}）。用 team_task_* 建 DAG，subagent 派角色子代理；写域用 orch_mode({ action: "scope" }) 登记。`
         }

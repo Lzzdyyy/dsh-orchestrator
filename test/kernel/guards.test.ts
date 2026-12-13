@@ -101,6 +101,20 @@ test('apply_patch 从补丁头提取全部目标文件并逐个校验', () => {
   assert.match(String(denied), /写域越界/)
 })
 
+test('worktree 写入按目标检出判分支：主仓 cwd + 绝对 worktree 路径放行', () => {
+  const main = repoWithBranch('main')
+  const wt = join(main, '.agents', 'worktrees', 'wt-1')
+  mkdirSync(join(main, '.git', 'worktrees', 'wt-1'), { recursive: true })
+  mkdirSync(wt, { recursive: true })
+  writeFileSync(join(main, '.git', 'worktrees', 'wt-1', 'HEAD'), 'ref: refs/heads/feat/wt\n', 'utf8')
+  writeFileSync(join(wt, '.git'), 'gitdir: ../../../.git/worktrees/wt-1\n', 'utf8')
+  const target = join(wt, 'a.ts')
+  const denied = guardExecution(exec('orch-executor', 'write', { path: target, file_path: target }), CONFIG, {
+    state: activeState(), root: main, cwd: main,
+  })
+  assert.equal(denied, undefined)
+})
+
 test('branchOf：普通仓库读 .git/HEAD，worktree 的 gitdir 指针也能解析', () => {
   const repo = repoWithBranch('main')
   assert.equal(branchOf(repo), 'main')

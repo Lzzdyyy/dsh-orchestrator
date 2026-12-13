@@ -1,124 +1,98 @@
-# 贡献与发布（维护者）
+# 贡献与发布
 
-面向**改这个仓库的人**。用户文档看 [README](../README.md)；内部设计看 [ARCHITECTURE.md](ARCHITECTURE.md)；
-平台/沙箱边界看 [LIMITATIONS.md](LIMITATIONS.md)。
+面向改这个仓库的人。用户文档看 [README](../README.md)，设计看 [ARCHITECTURE](ARCHITECTURE.md)，边界看 [LIMITATIONS](LIMITATIONS.md)。
 
 ## 环境
 
-- Node `>= 22.18`（`package.json` 的 `engines`；测试与本地 dev 依赖原生 type stripping），包管理器是 **pnpm**（`packageManager` 固定版本，锁文件 `pnpm-lock.yaml` 入库）。
-- 唯一 devDependency 是 `vite`（构建 `client/src/**` → `dist/client.js`）。
-- 仓库约定：`*.ts` 一律 LF（`.gitattributes`）；`dist/` **不入库**（`.gitignore` 忽略，单个 500 KB sourcemap 会拖慢本地 diff），由 `pnpm run build` 现建、不手改，发布时 `prepack` 自动重建。
+- Node `>= 22.18`（原生 type stripping 直接跑 `.ts`），pnpm 版本由 `packageManager` 固定。
+- 运行时依赖只有 `zod`；devDependencies 只有 `@types/node` 与 `typescript`。
+- 全部 TypeScript 使用 LF；`lib/` 是构建产物，不入库。
 
 ## 仓库结构
 
 ```text
-index.ts             插件入口：apply()、协调者系统提示（COORDINATOR_POLICY / worktree 策略）、
-                     COORDINATOR_DENY、工具注册、派发/通知/队列/看门狗/结算的接线
-packages/kernel/src/        零依赖内核（所有包单向依赖它）
-  state.ts                  状态机（STATUSES / 迁移 / 文案）
-  status-facts.ts           状态能力表（唯一真源，别在别处再写一份 Set）
-  copy.ts                   文案单一真源（计划/交付/完整访问的原子句）
-packages/pack/src/          能力包与随包技能（manifest、安装、注册器）
-packages/runtime-core/src/  运行时内核：台账（SQLite）、记忆、产物、快照、失败记录、写域边界
-packages/runtime-agents/src/ 角色/目标/偏好/交接契约 v1/看门狗/计划模式
-packages/runtime-task/src/  派发与任务执行：dispatch、worktree、workspace、write 闸门
-packages/runtime-flow/src/  流程推进：队列、结算、交付、对账、自动续跑
-packages/surfaces-core/src/ 表面共享层：面板闸门、追问、任务视图、提示词因子、宿主端口类型
-packages/surfaces-domain/src/ 面板域：main-context / main-session / main-nav / panel-actions / workbench
-packages/surfaces-host/src/ 宿主接线：config、host-route、协调策略、wiring/**
-packages/surfaces-tools/src/ 工具面：tools.ts 注册表与 tools/<name>.ts（schema + 文案 + 门控）
-client/src/**        面板/入口/抽屉/工作台（vite 构建成 dist/client.js，≤228 KiB）
-scripts/             文档预算、客户端体积、版本口径、镜像同步、发版资产与离线验证（全部 .ts）
-tools/debug-preset/ orch-debug 预设生成器（维护者工具，不随 npm 包发货）
-cordis.patch.yml     随包预设：协调者 + worker
-test/                node:test，按模块分目录（test/<模块>/*.test.ts，镜像 packages/*/src；helpers.ts 在根）
-docs/                ARCHITECTURE / LIMITATIONS / testing / compat / api-notes / probes
+src/index.ts      插件入口：配置、guard、状态卡、观察器、orch_mode
+src/state.ts      状态 schema 与原子读写
+src/guards.ts     角色 / 分支 / 写域 / 危险 Shell 判定
+src/observer.ts   证据记录与失效
+src/prompt.ts     每回合状态卡
+preset-tools.ts   预设层工具遮挡（独立导出）
+cordis.patch.yml  bundle、官方依赖插件、四个静态预设
+skills/           coordinator 与 worker 两组随包技能
+scripts/          门禁、版本口径、发布资产、真机探针
+test/             kernel / architecture / platform / release
+docs/             用户与维护者文档
 ```
-
-## TypeScript 工作流
-
-- 源码、测试、入口全是 `.ts`/`.tsx`；`pnpm test` 由 Node 22.18+ 原生 type stripping 直接跑 `test/**/*.test.ts`，不经过转译。
-- 类型门禁是 `pnpm run typecheck`：服务端 `tsconfig.json`、客户端 `tsconfig.client.json`、测试 `tsconfig.test.json`、工具脚本 `tsconfig.scripts.json` 四份分别检查。
-- 发布产物由 `pnpm run build:server`（`tsconfig.build.json`）编译到 `lib/`；`package.json` 的 `main`/`exports` 指向 `lib/`，消费方用普通 Node 加载，不需要 type stripping。
 
 ## 本地开发
 
 ```bash
-pnpm install             # 装依赖（按 pnpm-lock.yaml；CI 用 pnpm install --frozen-lockfile）
-pnpm test                # pretest = typecheck + build + build:server + check:client-size + check:docs，再跑 node --test
-pnpm run build           # client/src/** --vite--> dist/client.js（+ .map，不入库；默认 esbuild minify）
-pnpm run check:client    # node --check dist/client.js
-pnpm run check:client-size  # dist/client.js ≤ 228 KiB 闸门
-pnpm run check:docs      # 文档行数预算（1,550）+ docs/CONFIG.md 配置表与 docs/TOOLS.md 工具表同源 + README 入口 + 内链
-pnpm run check:version   # package.json / README / CHANGELOG 版本口径
+pnpm install
+pnpm test                 # 全量门禁 + node --test
+pnpm run typecheck        # 三份 tsconfig
+pnpm run build:server     # src/** → lib/
 ```
 
-- **没有 pnpm？** `corepack enable pnpm`（按 `packageManager` 取版本）或 `npm i -g pnpm@11`；CI 的 `pnpm/action-setup@v4` 也读同一字段，
-  本地 / CI / 文档只有这一个版本真源。
-- **worktree 或新克隆里第一步先 `pnpm install`**：`node_modules/` 不入库，不装就直接 `pnpm test` 会 `vite: not found`，
-  或读到别处留下的旧产物；pnpm 全局 store 跨目录共享，暖过的 store 下第二个 worktree 装依赖通常 1–2 秒。
-- **沙箱里跑不了完整构建**：`vite build` 要写 `dist/` 并 spawn 子进程，在 DSH 子会话的默认沙箱里可能被拒。
-  用 `access:'full'` 的子任务跑构建，或交给 CI / 本地终端。
-- 装依赖报 `ERR_PNPM_IGNORED_BUILDS` 时：有包想跑构建脚本而没被审过。在 `pnpm-workspace.yaml` 的
-  `allowBuilds` 里显式写 `true`（`esbuild` 已经写好）或 `false` 再重装；不要用 `dangerouslyAllowAllBuilds` 一把放开。
-- **本地开发 = 装到 Desktop（主开发/安装面）**：官方入口
-  `dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator"`；或手改 profile 的 `package.json` 加
-  `"@wjj865-code/dsh-orchestrator": "link:<仓库路径>"` 并加入 `dsh.profile.bundles`，重启 profile。
-  改完 `pnpm run build` 要**彻底退出 DSH 再启动**（刷新页面不会换服务端代码）。
-- **验收不在 desktop 里做**：自动化冒烟/回归另起 Web 测试 profile（隔离 `DSH_HOME` + 临时 profile + 无头浏览器/HTTP 断言），
-  搭法与典型步骤见 [testing.md §7.0](testing.md#70-起一个-web-测试-profile自动化冒烟回归的固定入口)。
-  **别拿桌面 GUI 做外部自动化**：桌面窗口的 `?token=` 由宿主注入、调用方没有受支持的取法，且会写真实台账、用真实凭据。
+只改文档时至少跑 `pnpm run check:docs` 与 `pnpm run check:docrefs`；改 `src/` 时跑 `pnpm test`。
 
-## 测试与门禁
+安装到桌面做真机验证：
 
-测试怎么写、门禁判据、已知 flaky 与真机矩阵都在 [testing.md](testing.md)（唯一入口）；这里只提醒两条容易踩的：
+```powershell
+dsh plugin --profile desktop add "link:C:/Users/72489/Documents/dsh-orchestrator"
+```
 
-- 全量门槛：`pnpm test` 全绿 + `pnpm run check:client` + `check:client-size` + `check:version` + `check:docs`（`prepublishOnly` 同口径）。
-- **主次**：能自动化的一律 Web 测试 profile（[testing.md §7.0](testing.md#70-起一个-web-测试-profile自动化冒烟回归的固定入口)），
-  Desktop 只做用户真实入口的手工冒烟（§7.1–§7.2）；测试结论优先引用 web profile 的自动化证据。
-- **确需人工**：只限 GUI 交互细节、桌面特有行为、真实安装态这类自动化覆盖不了的项——先说明影响哪个 profile 与回滚方式，
-  再按 [testing.md §7.4](testing.md#74-人工验收确实自动化不了的项) 请用户回报「步骤 + 截图 + 日志 + 结论」。
+`link:` 安装后，改代码需要 `pnpm run build:server`，然后**彻底退出 DSH 再启动**（刷新页面不会换服务端代码）。
+
+## TypeScript 约定
+
+- 严格模式 + `noUncheckedIndexedAccess`；`erasableSyntaxOnly` 与 `verbatimModuleSyntax` 开启，import 写 `.ts` 后缀。
+- 对外输入一律过 zod；不要用 `as` 把未知值硬转成内部类型。
+- 纯函数优先：判定、折叠、渲染与 IO 分开，测试直接断言纯函数。
+- 失败路径返回可读中文，不把底层堆栈或内部列名抛给用户。
+- 注释只解释「为什么」，不重复代码已表达的内容。
+
+## 门禁
+
+每个提交都要过：
+
+| 门禁 | 命令 |
+|---|---|
+| 类型 | `pnpm run typecheck` |
+| 测试 | `pnpm test`（含全部静态门禁） |
+| 文档 | `pnpm run check:docs` / `check:docrefs` |
+| 版本 | `pnpm run check:version` |
+| 真机 | `pnpm run probe`（改 guard / 状态 / 预设后必跑） |
+
+契约或度量基线只在确认是设计变更时更新：
+
+```bash
+node scripts/check-contracts.ts --update
+node scripts/check-metrics.ts --update
+```
+
+## 改动边界
+
+- `cordis.patch.yml` 的 group 只增不减地复用官方插件；新增共享服务时不要加 `isolate`。
+- 新增预设行要同步 `preset-tools` 的 `deny` 与 `scripts/check-contracts.ts` 的工具提及清单。
+- 状态 schema 变更必须兼容旧文件：新字段给默认值，不能直接让旧 `state.json` 解析失败。
+- guard 是同步纯判定，不要在里面引入异步服务调用或网络 IO。
+- 删除或重命名源码符号后跑 `check:docrefs`，同步文档引用。
 
 ## 发版
 
-版本号**唯一真源是 `package.json`**，并遵循 SemVer；`CHANGELOG.md` 每个版本写清「为什么改 / 改了什么 / 边界」。
+版本号唯一真源是 `package.json`，遵循 SemVer；`CHANGELOG.md` 首条必须与版本一致。
 
-- **别在本机 `npm publish`**：本机 `~/.npmrc` 的 npm token 已失效（`npm whoami` 返回 `E401 Unauthorized`），
-  本地发布必失败；直接 push `v*` tag 交给 `release.yml`（secret `NPM_TOKEN` + provenance），发版后按第 5、6 步用 `npm view` 与 npmmirror 两边都核实。
-
-1. 更新 `CHANGELOG.md`（新版本一节）与 `package.json` 的 `version`。
-2. 发版前清仓库：任务产物（`reports/`、`workspace/`、`.agents/`）不进提交；只提交代码/测试/文档/版本文件（`dist/client.js` 不入库，`prepack` 现建）。
-3. 本地全绿后打 tag：
+1. 更新 `CHANGELOG.md` 与 `package.json.version`；README 的「当前 `x.y.z`」与安装命令同步。
+2. `pnpm run prepublishOnly` 全绿，`pnpm run probe` PASS。
+3. 提交并打 tag，推送触发 release workflow：
 
    ```powershell
-   pnpm version patch --no-git-tag-version
-   git add package.json CHANGELOG.md
+   git add package.json CHANGELOG.md README.md
    git commit -m "release: vX.Y.Z"
    git tag -a vX.Y.Z -m "vX.Y.Z"
    git push origin main --follow-tags
    ```
 
-4. `.github/workflows/ci.yml`（push main / PR）跑测试；`.github/workflows/release.yml`（推 `v*` tag）：
-   两个工作流都用 `pnpm/action-setup@v4`（版本取自 `packageManager`）+ `actions/setup-node` 的 pnpm 缓存 +
-   `pnpm install --frozen-lockfile`。发布工作流还会校验 tag 与 `package.json` 一致 → 该版本未发布过 →
-   `pnpm test` + `pnpm run check:client` → `npm publish --provenance --access public --ignore-scripts`
-   （发布这一步仍走 npm CLI，provenance/`--ignore-scripts` 语义最稳）→ 先等 npm 版本端点可下载，再触发 npmmirror（空跑自动重触发，最多 10 分钟）。
-   仓库 Secrets 需要 `NPM_TOKEN`（npm Granular Token，Read and write，Bypass 2FA）；长期可换 Trusted Publishing（OIDC）。
-5. **补镜像同步**：`registry.npmmirror.com` 是独立的库，新版本常延迟出现，国内用户装不到新版。
-   `release.yml` 会先等 npm 版本端点，再 `PUT /-/package/<name>/syncs`；镜像仍未出现时每 60 秒重触发，最多等 10 分钟。失败或手动发版时：
+4. 发布后核对 `npm view @wjj865-code/dsh-orchestrator dist-tags` 与 provenance，再等镜像同步（`pnpm run mirror:check`）。
 
-   ```powershell
-   pnpm run mirror:check  # 只看镜像有没有 package.json 的版本（打版本端点，判定「已同步」不吃 CDN 缓存）
-   pnpm run mirror:sync   # 先等 npm 版本出现再触发；空跑自动重触发（--no-wait 只探一次上游、不等镜像）
-   ```
-
-   本地 `npm view` 有缓存，怀疑时加 `--prefer-online`；`mirror:check` 每次发真请求（`/:name/:version` 版本端点 + `?t=` 时间戳与 `no-cache` 头，绕过 packument 的 CDN 缓存）。
-6. 发布后核对：`npm view @wjj865-code/dsh-orchestrator dist-tags` 的 `latest` 是新版本、`dist.attestations` 有 provenance、`gitHead` 与发版提交一致。
-
-## 改动边界（容易踩的）
-
-- 只读/计划/完整访问都靠平台的 `sandbox/mode` 注入；改沙箱逻辑前先读 [LIMITATIONS.md](LIMITATIONS.md) 的「平台 / 沙箱」。
-- 协调者工具面由 `cordis.patch.yml` 的 `preset-tools` 名单收窄（0.26.0 起两个预设都是遮挡式 `deny` + `keep`），执行层还有 `COORDINATOR_DENY` + guard 兜底；两处要一起改。新增只读/技能类工具时记得它是**预设自有行**（own 工具），不写进 `deny`/`keep`。
-- 新增文案先确认受众（协调者 / 子会话 / 用户），`task_report` 的返回是给**子会话**看的，别写只有协调者能做的动作。
-- 会话头「任务」入口依赖宿主身份信号，默认隐藏；不要把它当安全边界。
-- 平台契约会变（rc 包），升级 DSH 后按 `docs/probes/` 重跑探针再动代码。
+不要在本机直接 `npm publish`；发布走 release workflow 的 `NPM_TOKEN` 与 provenance。

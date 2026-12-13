@@ -86,6 +86,17 @@ test('orch_mode：start → phase → scope → 未验证结单拒绝 → 验证
   assert.match(await call(tool, f.repo, { action: 'nope' }), /参数非法/)
 })
 
+test('protectDefaultBranch=false：start 后执行者可直接在主分支写入', async () => {
+  const f = setup()
+  apply(f.ctx, { protectDefaultBranch: false })
+  writeFileSync(join(f.repo, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+  await call(f.tools[0], f.repo, { action: 'start' })
+  assert.equal(readStateAt(stateFileForRoot(f.repo)).requireWorktreeOnParallel, false)
+  assert.equal(f.judges[0]({
+    name: 'write', arguments: { path: 'a.ts' }, agent: agentOf(f.repo, 'orch-executor'),
+  }), undefined)
+})
+
 test('guard 接线：协调者写工具被拒，普通角色放行；judge 内部异常只 warn', () => {
   const f = setup()
   apply(f.ctx)
