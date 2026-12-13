@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.1（2026-12-14）—— 空闲看门狗接回真实宿主事件契约
+
+**一句话**：看门狗原来从 `subagent/start` 的第二实参取父 agent，真实宿主只传 `info`，导致从未生效；现在按 `info.parentSessionId` 经宿主 `agents` 服务反查父 agent。
+
+**改了什么**：
+
+- **看门狗接线**：`subagent/start` 的监听器只收单个 `info`；用 `parentSessionId` 反查 live agent，父会话预设是 `orch-coordinator` 才建档并盯活动水位。`agents` 服务不可用时 warn 一次并降级，不再静默空转。
+- **单测**：改成宿主真实 payload（`runId / provider / parentSessionId / id / local`，无第二实参），覆盖非协调者、未注册父会话、空服务降级与同一空闲段去重。
+- **探针**：`docs/probes/api-probe.mjs` 增加 `subagent/start` 只给 `info` 的源码级契约断言。
+- **度量基线**：接线代码增加，按设计变更更新 `test/architecture/metrics-baseline.json`。
+
+**验证**：`pnpm run prepublishOnly` 全绿（`pnpm test` 120/120）；`node scripts/probe-dsh-bundle.mjs` PASS。
+
 ## 1.2.0（2026-12-14）—— 派发策略：最少子代理
 
 **一句话**：编排者不再对任何任务都并行或新建子代理：同角色且上下文可复用的就用 `send_message` 续派，有依赖的任务串行，只有互不依赖且写域不重叠的任务才并行；调研默认只派一个探索者。
