@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Task orchestration",
-    "description": "A coordinator plus task sessions: delegate work to sub-sessions and keep progress, results, and cross-project memory in a durable ledger, with a task workbench, capability packs, and automation.",
+    "description": "A lightweight orchestration kernel: a coordinator dispatches work through official subagents, executors land scoped changes in isolated worktrees, and verifiers run commands for evidence; state cards and an evidence gate require re-verification after writes before completion.",
     "detail": "README.md"
   }
 }
