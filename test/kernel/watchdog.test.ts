@@ -32,34 +32,64 @@ test('watchdogMessage：文案标明只提醒，不改状态也不杀进程', ()
   assert.match(String(message.content[0]?.text), /只提醒，不取消、不改任务状态/)
 })
 
-test('createWatchdog：协调者的子代理同一段空闲只提醒一次，新活动后再次空闲才再提醒', () => {
+test('createWatchdog：按 subagent/start 的 parentSessionId 反查父 agent，只盯编排协调者的子代理', () => {
   const messages: WatchdogMessage[] = []
-  const parent = {
+  const coordinator = {
     session: { header: { agentPreset: 'orch-coordinator' } },
     followup(message: WatchdogMessage) { messages.push(message) },
   }
-  const other = { session: { header: { agentPreset: 'default' } }, followup() {} }
+  const plain = { session: { header: { agentPreset: 'default' } }, followup() {} }
   const handlers = new Map<string, (...args: unknown[]) => void>()
   let at = NOW
   const watchdog = createWatchdog({
     on(event, handler) { handlers.set(event, handler); return () => {} },
+    agents: () => ({
+      get(id: string) {
+        if (id === 'session-coord') return coordinator
+        if (id === 'session-plain') return plain
+        return undefined
+      },
+    }),
     intervalMs: 60 * MIN,
     now: () => at,
   })
-  handlers.get('subagent/start')?.({ id: 'c-1' }, other)
+  // 宿主真实事件只带 info（runId / provider / parentSessionId / id / local），没有第二个父对象参数。
+  const start = (parentSessionId: string, id: string): void => {
+    handlers.get('subagent/start')?.({ runId: 'run-1', provider: 'spawn', parentSessionId, id, local: true })
+  }
+  start('session-missing', 'c-missing')
+  start('session-plain', 'c-plain')
   at += 20 * MIN
-  assert.deepEqual(watchdog.scan(), [], '非编排协调者派出的子代理不盯')
-  handlers.get('subagent/start')?.({ id: 'c-1' }, parent)
+  assert.deepEqual(watchdog.scan(), [], '父会话未注册或不是协调者时不建档')
+  start('session-coord', 'c-1')
   at += 20 * MIN
   assert.equal(watchdog.scan().length, 1)
   assert.match(String(messages[0]?.content[0]?.text), /空闲看门狗/)
   assert.deepEqual(watchdog.scan(), [], '同一段空闲不重复提醒')
-  handlers.get('agent/assistant-stream')?.({ agent: { id: 'c-1', session: { header: { agentPreset: 'orch-executor' } } } })
+  handlers.get('agent/assistant-stream')?.({ agent: { id: 'c-1', session: { header: { agentPreset: 'orch-executor' } } }, frame: {} })
   at += 16 * MIN
   assert.equal(watchdog.scan().length, 1)
   assert.equal(messages.length, 2)
   handlers.get('subagent/end')?.({ id: 'c-1' })
   at += 16 * MIN
   assert.deepEqual(watchdog.scan(), [])
+  watchdog.stop()
+})
+
+test('createWatchdog：agents 服务不可用时忽略 subagent/start，只 warn 一次', () => {
+  const warnings: string[] = []
+  const handlers = new Map<string, (...args: unknown[]) => void>()
+  const watchdog = createWatchdog({
+    on(event, handler) { handlers.set(event, handler); return () => {} },
+    logger: { warn: message => { warnings.push(message) } },
+    intervalMs: 60 * MIN,
+    now: () => NOW,
+  })
+  const start = (id: string): void => { handlers.get('subagent/start')?.({ parentSessionId: 'p-1', id }) }
+  assert.doesNotThrow(() => start('c-1'))
+  assert.doesNotThrow(() => start('c-2'))
+  assert.deepEqual(watchdog.scan(), [])
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0] ?? '', /agents 服务不可用/)
   watchdog.stop()
 })

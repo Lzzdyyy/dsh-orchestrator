@@ -116,7 +116,7 @@ guard 是**同步**判定，只看工具名、入参与状态文件，不做 IO 
 
 ## 空闲看门狗
 
-`src/watchdog.ts` 只盯编排子代理（`origin=subagent` 且预设是 explorer / executor / verifier）：`agent/assistant-stream`、`tools/result`、`agent/status`、`subagent/start|end` 更新内存里的活动水位；定时器按 `idleWatchdogIntervalMinutes` 巡检，running 且超过 `idleWatchdogMinutes` 没有新活动时，向父会话 `followup` 一条 `orchestrator-watchdog` 来源的 user 消息。同一段空闲只提醒一次，活动水位抬高后允许再提醒；`subagent/end` 用哨兵水位压住已结算子代理。看门狗不取消子代理、不改 Team 板或 `.dsh-orch/state.json`。
+`src/watchdog.ts` 只盯编排子代理（`origin=subagent` 且父会话预设是 `orch-coordinator`）：`subagent/start` 只带 `parentSessionId`，用宿主 `agents` 服务反查父 agent 建档（宿主事件没有第二个父对象参数）；`agent/assistant-stream`、`tools/result`、`agent/status`、`subagent/end` 更新内存里的活动水位；定时器按 `idleWatchdogIntervalMinutes` 巡检，running 且超过 `idleWatchdogMinutes` 没有新活动时，向父会话 `followup` 一条 `orchestrator-watchdog` 来源的 user 消息。同一段空闲只提醒一次，活动水位抬高后允许再提醒；`subagent/end` 用哨兵水位压住已结算子代理。看门狗不取消子代理、不改 Team 板或 `.dsh-orch/state.json`。
 
 ## 状态卡
 

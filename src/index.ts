@@ -46,6 +46,7 @@ export interface KernelContext extends PromptContext {
     guard?: (judge: (exec: GuardExecution) => string | undefined) => () => void
   }
   on?: (event: string, handler: (...args: unknown[]) => unknown) => () => void
+  get?: (name: string) => unknown
   effect?: (register: () => () => void) => unknown
   logger?: { warn?: (message: string) => unknown; info?: (message: string) => unknown }
 }
@@ -184,6 +185,10 @@ export function apply(ctx: KernelContext, rawConfig: unknown = {}): void {
     } else {
       createWatchdog({
         on: ctx.on,
+        // subagent/start 只有 info.parentSessionId；父 agent 通过 agents 服务按需反查。
+        agents: () => {
+          try { return ctx.get?.('agents') } catch { return undefined }
+        },
         effect: ctx.effect,
         logger: ctx.logger,
         idleMs: config.idleWatchdogMinutes * 60_000,

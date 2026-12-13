@@ -31,6 +31,11 @@ export type WatchdogEventHook = (event: string, handler: (...args: unknown[]) =>
 
 export interface WatchdogContext {
   on: WatchdogEventHook
+  /**
+   * 惰性取宿主 `agents` 服务：`subagent/start` 只把 info 传给监听器，
+   * 父 agent 必须按 `info.parentSessionId` 反查（见宿主事件签名 `(this, info)`）。
+   */
+  agents?: () => unknown
   logger?: { warn?: (message: string) => unknown }
   effect?: (register: () => () => void) => unknown
   idleMs?: number
@@ -72,6 +77,12 @@ const statusOf = (value: unknown): string | undefined => {
   return typeof status === 'string' ? status : undefined
 }
 
+/** 宿主 agents 服务：`get(共享 agent/session id)` 返回 live agent；形状不合就当未命中。 */
+const agentById = (service: unknown, id: string): unknown => {
+  const get = fieldOf(service, 'get')
+  return typeof get === 'function' ? get.call(service, id) : undefined
+}
+
 /** 纯判定：running 且超过空闲阈值，且同一活动水位尚未提醒过。 */
 export function findStalled(
   children: Iterable<TrackedChild>,
@@ -111,7 +122,7 @@ export interface Watchdog {
 
 /** 接线：subagent/start 建档，活动事件更新水位，定时器只做纯判定与一次投递。 */
 export function createWatchdog({
-  on, logger, effect, idleMs = DEFAULT_WATCHDOG_IDLE_MS,
+  on, agents, logger, effect, idleMs = DEFAULT_WATCHDOG_IDLE_MS,
   intervalMs = DEFAULT_WATCHDOG_INTERVAL_MS, now = () => Date.now(),
 }: WatchdogContext): Watchdog {
   const children = new Map<string, TrackedChild>()
@@ -124,10 +135,23 @@ export function createWatchdog({
     children.set(id, { ...child, lastSeenAt: now(), ...preset === undefined ? {} : { preset } })
   }
 
-  on('subagent/start', (info, parent) => {
+  let warnedNoAgents = false
+  on('subagent/start', info => {
     const id = idOf(info)
+    const parentSessionId = fieldOf(info, 'parentSessionId')
+    if (id === undefined || typeof parentSessionId !== 'string') return
+    // 宿主只以单个 info 调监听器；父 agent 按 parentSessionId 从 agents 服务反查。
+    const service = agents?.()
+    if (service === undefined || service === null) {
+      if (!warnedNoAgents) {
+        warnedNoAgents = true
+        warn('orchestrator: agents 服务不可用，空闲看门狗无法解析父会话')
+      }
+      return
+    }
+    const parent = agentById(service, parentSessionId)
     const target = parentOf(parent)
-    if (id === undefined || target === undefined || presetOf(parent) !== COORDINATOR_PRESET) return
+    if (target === undefined || presetOf(parent) !== COORDINATOR_PRESET) return
     children.set(id, { id, preset: 'subagent', status: 'running', lastSeenAt: now(), parent: target })
   })
   on('subagent/end', info => {
