@@ -114,6 +114,13 @@ test('v1 bundle 拓扑：cordis:group 收口 4 个静态 preset 与内核', () =
   for (const expected of ['orchestrator', 'orch-worktree-service', 'orch-coordinator-preset', 'orch-explorer-preset', 'orch-executor-preset', 'orch-verifier-preset']) {
     assert.ok(ids.includes(expected), `bundle 组缺少 ${expected}`)
   }
+  // worktree 是根服务：宿主的 forge 等 bundle 已经注册时，本行必须跳过，否则重复注册会让
+  // 整行激活失败并触发插件管理器回滚（1.0.0-rc.1 的 desktop 安装失败形态）。
+  const worktreeRows = rowsWhereId('orch-worktree-service')
+  assert.equal(worktreeRows.length, 1, '必须只有一行 orch-worktree-service')
+  const worktreeGuard = childOf(worktreeRows[0] as YamlRow, 'disabled')
+  assert.ok(worktreeGuard !== undefined, 'orch-worktree-service 必须带 disabled 守卫')
+  assert.match(worktreeGuard.text, /ctx\.get\(''worktrees''\)/)
   for (const preset of ['orch-coordinator', 'orch-explorer', 'orch-executor', 'orch-verifier']) {
     assert.ok(source.includes(`id: ${preset}`), `缺少静态 preset id：${preset}`)
   }

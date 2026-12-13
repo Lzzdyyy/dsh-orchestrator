@@ -20,8 +20,12 @@
           name: '@wjj865-code/dsh-orchestrator'
 
         # 3) 官方内置 Worktree 服务（根注册服务，create_worktree 工具仅挂载到 orch-executor）
+        #    宿主已有 worktrees 服务时跳过本行：Cordis 不允许同名 service 重复注册，
+        #    重复注册会让整行激活失败并回滚插件安装（desktop 的 forge bundle 自带 worktree 行）。
+        #    最小 profile 里没有该服务，本行才会挂载；两种情况下 create_worktree 复用同一个服务。
         - id: orch-worktree-service
           name: '@deepseek-ai/dsh-experimental-worktree'
+          disabled: !!js '!!ctx.get(''worktrees'')'
           config:
             retainOnArchive: false
             directory: '.agents/worktrees'
