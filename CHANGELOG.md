@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.0（2026-12-13）—— 主会话助理与指挥舱工作区
+
+**一句话**：左栏「主会话」进入固定的「指挥舱」工作区，由 `orch-assistant` 判断任务归属并创建协调者会话；新建的协调者会话在投递前切到完整权限，派出的执行者/验收者继承完整沙箱，可执行 `git` 与构建命令。
+
+**改了什么**：
+
+- **主会话助理**：新增 `orch-assistant` 预设与左栏入口；`assistant_list_workspaces` 列出已登记工作区，`assistant_create_coordinator` 按模型判断新建或复用协调者会话，首条任务尾部附带 `session_send_message` 汇报要求。
+- **指挥舱工作区**：服务端启动时创建并登记 `~/.dsh/state/orchestrator/workspace`（幂等，失败只 `warn`），左栏入口在指挥舱内创建助理会话。
+- **协调者完整权限**：新建协调者后、投递任务前调用 `permissionPresets.setPreset('danger-full-access')`；切换失败降级为默认权限并带 `permissionWarning`，不阻断派发；`reuse_session_id` 沿用当前权限。子代理继承完整沙箱与 `approval: never`。
+- **投递契约**：`sessionController.prompt(request, AbortSignal)`；创建失败与投递失败分开报告，投递失败返回 sessionId 并提示复用重试。
+- **工具面**：助理与协调者预设 deny 终端类工具；助理保留 `ask_user_question` 与会话入口。
+- **构建**：客户端改用 vite 构建 `dist/client.js`，`dist` 不入库，`prepack` 现场构建。
+- **文档与门禁**：README / 架构 / 工具 / 限制 / 贡献文档、真机探针（含协调者权限断言）、单测与指标基线同步。
+
+**验证**：`pnpm test` 119/119；`node scripts/probe-dsh-bundle.mjs` PASS（协调者 preset 与沙箱 override 均为 `danger-full-access`）。
+
 ## 1.0.4（2026-12-13）—— 协调者不再阻塞等待，新增空闲看门狗
 
 **一句话**：协调者派发子代理后不再把 `wait_agent` 当作常规同步手段；子代理长时间无活动时，空闲看门狗向协调者投递一条提醒，只提醒、不取消、不改任务状态。
