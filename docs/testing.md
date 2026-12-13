@@ -8,10 +8,10 @@
 |---|---|---|
 | `pnpm test` | `pretest`：typecheck → metrics → boundaries → build → contracts → docs → docrefs，然后 `node --test "test/**/*.test.ts"` | 0 fail，无挂起 |
 | `pnpm run typecheck` | `tsconfig.json` / `tsconfig.test.json` / `tsconfig.scripts.json` | exit 0 |
-| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、断言数量下限 | 与 `test/architecture/metrics-baseline.json` 一致 |
+| `pnpm run check:metrics` | 死导出、`JSON.parse` 分类、断言数量下限（文档行数只统计不设限） | 与 `test/architecture/metrics-baseline.json` 一致 |
 | `pnpm run check:boundaries` | `src` / 根 / 脚本 / 测试的 import 边界 | exit 0 |
 | `pnpm run check:contracts` | 包导出、`files`、插件入口、cordis 挂载、随包技能 | 与 `contract-baseline.json` 一致 |
-| `pnpm run check:docs` | 文档总行数 ≤ 1,550、README 首屏四要素、内链可达 | exit 0 |
+| `pnpm run check:docs` | 文档总行数 ≤ 1,200、README 首屏四要素、内链可达 | exit 0 |
 | `pnpm run check:docrefs` | 文档里引用的代码符号仍存在 | exit 0 |
 | `pnpm run check:version` | `package.json` / README 版本点位 / CHANGELOG 首条 | exit 0 |
 | `pnpm run probe` | 真机加载桌面包，跑完整 E2E | 自报 PASS |

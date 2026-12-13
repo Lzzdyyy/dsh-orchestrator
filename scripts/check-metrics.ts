@@ -602,7 +602,7 @@ function checkAgainstBaseline(current: Baseline, baseline: Baseline): string[] {
   atMost('未校验 JSON.parse', current.jsonParse.unvalidatedCount, baseline.jsonParse.unvalidatedCount)
   atMost('角色 id 正则数量', current.roleId.regexLiterals.length, baseline.roleId.regexLiterals.length)
   // 测试行数不再设上限：重写波次先删旧测试再写新测试，行数上下波动属正常；断言下限仍由 ledger 管。
-  atMost('文档行数', current.docs.lines, baseline.docs.lines)
+  // 文档行数不在这里设上限：唯一预算在 check-docs（README + docs 顶层 ≤ 1200 行），这里只统计进基线。
   // 断言下限：每少一条 effective 断言，必须有一条 ledger `rewrite-removed` 记录（带理由）顶上。
   const assertionFloor = baseline.assertions.adjusted
   const assertionNow = current.assertions.adjusted + current.assertions.rewriteRemoved

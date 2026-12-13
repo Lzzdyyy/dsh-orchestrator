@@ -8,7 +8,7 @@ import type { OrchState } from './state.ts'
 const ORCH_PRESETS: ReadonlySet<string> = new Set([COORDINATOR_PRESET, EXECUTOR_PRESET, VERIFIER_PRESET, 'orch-explorer'])
 
 const ROLE_HINT: Record<string, string> = {
-  [COORDINATOR_PRESET]: '禁止写文件/Shell；用 team_task_* 建 DAG，subagent 派角色子代理，验收走 orch-verifier。',
+  [COORDINATOR_PRESET]: '禁止写文件/Shell；派发先看 list_agents：同角色且上下文可复用就 send_message 续派不新建，有依赖串行，独立才并行；验收走 orch-verifier。',
   [EXECUTOR_PRESET]: '并行改码先用 worktree 工具隔离（0.3.0+ enter_worktree / 0.2.x create_worktree）；只改分配的 writeScopes；改完运行验证命令并报告退出码。',
   [VERIFIER_PRESET]: '只读复查 diff 与命令输出；验证必须发生在最后一次写入之后，结论写 PASS 或 FAIL。',
 }

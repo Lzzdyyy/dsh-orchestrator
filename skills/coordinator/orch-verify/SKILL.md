@@ -25,7 +25,7 @@ whenToUse: 实现子代理汇报完成、准备收尾合并、或准备向用户
 
 3. **闭环处理与交付**
    - 若 `VERDICT: ENV-BLOCKED`：不要重试或改代码绕过；协调者用 `ask_user_question` 请用户把权限切到 `danger-full-access`（启动前设置 `DSH_PERMISSION_MODE=danger-full-access` 可覆盖新建子代理）或在本地终端重跑，然后重新派 `orch-verifier` 复验。
-   - 若 `VERDICT: FAIL`：不要强行结单；用 `send_message`（或新派 `orch-executor`）按阻塞项定点修复，修复后**必须重新派 `orch-verifier` 复验**（旧的验证证据在写文件后自动失效）。
+   - 若 `VERDICT: FAIL`：不要强行结单；用 `send_message`（或新派 `orch-executor`）按阻塞项定点修复，修复后**必须复验**（旧的验证证据在写文件后自动失效）：优先 `send_message` 让原验收者复验（它已掌握 diff 与上次结论），原验收者不可用时才新派 `orch-verifier`；复验者不能是写代码的执行者。
    - 若 `VERDICT: PASS`：更新对应 `team_task_update` 为 `completed`，如有需交付的报告/产物文件使用 `present` 声明给用户，并在最终总结里写明：
      - 实际改动摘要（含各 worktree 分支与路径，如有）；
      - 独立验收跑过的命令与真实结果；

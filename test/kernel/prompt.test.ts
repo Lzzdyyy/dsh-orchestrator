@@ -29,6 +29,7 @@ test('状态卡：阶段、写域、证据新鲜度与角色护栏齐备且足�
   assert.match(card, /写域：1 条/)
   assert.match(card, /1 条新鲜 \/ 1 条失效/)
   assert.match(card, /禁止写文件\/Shell/)
+  assert.match(card, /send_message 续派/)
   assert.ok(card.length < 600, `状态卡应保持短小，实际 ${card.length}`)
   assert.match(renderStatusCard(active(), 'orch-executor'), /create_worktree/)
   assert.match(renderStatusCard(active(), 'orch-verifier'), /PASS 或 FAIL/)

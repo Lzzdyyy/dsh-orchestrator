@@ -50,7 +50,7 @@
 | `skill` | ✓ | — | ✓ | — | `dsh-tool-skill` |
 | `todo` / `jobs` | — | — | ✓ / ✓ | — / ✓ | `dsh-tool-todo` / `dsh-tool-jobs` |
 
-协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`。验收者只读文件并跑验证命令，不写源码。`working_directory` 被 `preset-tools` 遮掉，避免协调者会话 cwd 漂移。
+协调者没有 `read` / `glob` / `grep`：要读代码就派 `orch-explorer`，追问优先用 `send_message` 续派同一探索者。验收者只读文件并跑验证命令，不写源码。`working_directory` 被 `preset-tools` 遮掉，避免协调者会话 cwd 漂移。
 
 ## 官方 Team 板工具
 

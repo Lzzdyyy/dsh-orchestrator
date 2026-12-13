@@ -16,14 +16,13 @@ import { dirname, join, resolve } from 'node:path'
 import { ROOT, isMainScript, readPackageJsonSync } from './lib.ts'
 
 /**
- * 文档总行数预算（P2-6 从 2,250 收到 1,800；减码重构收尾再收到 1,550）。
+ * 文档总行数预算：README.md + docs 顶层 *.md 的唯一上限。
  *
- * 为什么再收：1,800 是「用户要看的 + 维护者必须查的」真实体量；减码重构收尾删掉
- * 重复段落、过期重构流水与过时说明后，实际基线降到 1,550。再多就该先删重复或下沉到 docs/superpowers/。
- *
- * 2026-12-11：1830 → 1550（减码重构收尾，基线见 docs/testing.md §3.3）。
+ * 历史：P2-6 从 2,250 收到 1,800；减码重构收尾收到 1,550。
+ * 2026-12-14：预算定为 1,200，并删掉 check-metrics 里「文档行只降不升」的棘轮——
+ * 那条实际卡在 759 行，正常补文档都要先删行。文档预算只留这一处；代码行棘轮仍在 check-metrics。
  */
-const DOC_LINE_BUDGET = 1550
+const DOC_LINE_BUDGET = 1200
 
 /** README 首屏（前 60 行）必须能独立回答「这是什么、能不能装、怎么跑通」。 */
 const README_FIRST_SCREEN_LINES = 60
