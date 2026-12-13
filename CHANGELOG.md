@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.6.0（2026-12-14）—— 自动记忆：随包依赖、协调者记忆回路与真机断言
+
+**一句话**：编排插件把 `dsh-auto-memory` 作为正式依赖随包安装——宿主没装时一次装齐，已装时不重复挂载；协调者在任务前补查项目/用户记忆，告一段落或验收后整理并清理记忆。
+
+**改了什么**：
+
+- **依赖与装载**：`dsh-auto-memory@^1.13.0` 写入 `dependencies`；bundle 新增 `orch-auto-memory` 行，宿主已有同名实例时跳过，模块不可解析时禁用该行，缺失只降级、不拖垮 profile。
+- **降级可观察**：未加载时启动 warn 安装命令，编排状态卡追加一行「记忆能力未启用」。
+- **协调者 persona**：任务开始前用 `memory_search` 按目标补查项目/用户记忆（跨仓 `cross_project`、同仓 worktree 用 `worktree`），需要正文用 `memory_read`；告一段落或验收后先查重再 `memory_write`；清理用 `memory_prune`（先 dryRun 列候选给用户过目），明确写错的单条用 `memory_delete`。
+- **兼容**：`engines.dsh` 上界与 `dsh-auto-memory` 对齐为 `<0.3.0`；0.3.0 的 `loader.entries()` 返回迭代器，运行时探测按可迭代对象读取，避免总是回退模块解析。
+- **测试与探针**：新增依赖声明、缺失/已加载/迭代器三种探测用例；probe 断言 loader 只有 `orch-auto-memory` 一行、协调者具备六个 `memory_*` 工具。
+
+**验证**：`pnpm run prepublishOnly` 全绿（`pnpm test` 129/129；类型、构建、度量、边界、契约、文档、内链门禁全过）；`pnpm run probe` PASS（单实例记忆行、协调者记忆工具、6 个预设、worktree 与 v1 Hook 护栏真机通过）。
+
 ## 1.5.0（2026-12-14）—— 只读边界声明化：preset deny 收口，guard 不再重复
 
 **一句话**：只读角色的工具边界统一由预设声明——挂载面不提供写路径，`preset-tools` 再用一份 YAML 锚点名单遮掉根作用域继承来的写/Shell/终端/插件管理类工具；运行期 `tools.guard` 只保留声明式表达不了的执行者分支/写域与验收者命令内容检查。
