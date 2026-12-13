@@ -2,15 +2,15 @@
 
 > **一句话定位**：给 DeepSeek Harness 加一套轻量编排——协调者只规划与派活，执行者在 worktree 里改码，验收者用真实命令取证；插件只保留一层写域护栏、证据门禁和状态卡。
 
-- npm：`@wjj865-code/dsh-orchestrator`（当前 `1.1.0`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
+- npm：`@wjj865-code/dsh-orchestrator`（当前 `1.2.0`）｜仓库：<https://github.com/wjj865-code/dsh-orchestrator>｜License：MIT
 - Node `>= 22.18`｜兼容基线 **DSH 0.3.0-rc.1**（同时兼容 0.2.2-rc.2–rc.5）：`engines.dsh` 声明 `>=0.2.2-rc.2 <0.4.0-0`，区间外宿主拒装或启动时禁用（见 [docs/compat.md](docs/compat.md)）
-- 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.1.0` → **彻底退出 DSH 再启动**
+- 安装：插件页「添加插件」→ 粘贴 `@wjj865-code/dsh-orchestrator@1.2.0` → **彻底退出 DSH 再启动**
 
-**三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、`subagent` 派 `orch-executor` / `orch-verifier` → 执行者并行开 worktree 改码 → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。也可以点左栏「主会话」：它在固定的「指挥舱」工作区里打开 `orch-assistant` 会话，由助理按任务选择工作区并创建协调者会话。
+**三分钟看懂**：装插件 → 新开 `orch-coordinator` 会话 → `orch_mode` 开启编排 → 用 `team_task_*` 拆任务、优先 `send_message` 续派已有子代理、没有可复用的才 `subagent` 新派 → 并行改码的执行者各开 worktree → 验收者跑真实测试 → 证据新鲜才允许 `orch_mode complete` 交付。也可以点左栏「主会话」：它在固定的「指挥舱」工作区里打开 `orch-assistant` 会话，由助理按任务选择工作区并创建协调者会话。
 
 ## 安装与升级
 
-1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.1.0`。编排内核、worktree 服务、客户端入口与 5 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
+1. DSH → 插件 → **添加插件**，粘贴 `@wjj865-code/dsh-orchestrator@1.2.0`。编排内核、worktree 服务、客户端入口与 5 个 Preset 收口在一个 `cordis:group` 里，只需装这一次。
 2. **彻底退出 DSH 再启动**（只关窗口不生效）：宿主侧代码在进程启动时加载，刷新页面不会换版本。
 3. 自检：新建会话时能看到 `orch-assistant` / `orch-coordinator` / `orch-explorer` / `orch-executor` / `orch-verifier` 五个预设，左栏出现「主会话」，工作区列表里出现「指挥舱」；协调者会话的工具表里有 `orch_mode`、`subagent`、`team_task_*`、`session_send_message`，没有 `write` / `edit` / `pwsh` / `wait_agent` 与终端类工具。
 4. 升级 = 装新版 + 彻底重启。`1.0.0` 是破坏性架构升级，旧 `0.55.x` 的 `task_*`、面板、能力包与 SQLite 台账已退役，迁移说明见下文「从 0.55.x 升级」。
@@ -64,7 +64,7 @@
 
 ### 4. 派执行者
 
-协调者用官方 `subagent` 工具，按 `agent_preset` 选角色。并行改码时执行者先进入隔离 worktree（DSH 0.3.0+ 调 `enter_worktree`，0.2.x 调 `create_worktree`）：
+派发遵循「最少子代理」：先 `list_agents` 看有没有同角色、上下文可复用的已有子代理，有就用 `send_message` 续派，不新建；有依赖的任务串成链按顺序做；只有互不依赖且写域不重叠的任务才并行；调研默认只派一个 `orch-explorer`，追问续派同一个（规则全文在 `orch-plan` 与 `orch-execute` 技能里）。新建用官方 `subagent` 工具，按 `agent_preset` 选角色；并行改码时执行者先进入隔离 worktree（DSH 0.3.0+ 调 `enter_worktree`，0.2.x 调 `create_worktree`）：
 
 - 官方 `@deepseek-ai/dsh-experimental-worktree` 在 `<repo>/.agents/worktrees/<name>` 建隔离检出；
 - 会话切到新检出后，写入按该检出分支判定，主分支保护不会误伤；
