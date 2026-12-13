@@ -44,7 +44,10 @@ export interface PromptContext {
 export const PROMPT_NAME = 'orchestrator:v1-status'
 export const PROMPT_ORDER = 134
 
-export function registerPrompt(ctx: PromptContext): void {
+// 自动记忆缺失时只加一行短提示；能力本身由 dsh-auto-memory 提供，这里不实现记忆。
+const MEMORY_MISSING_LINE = '- 记忆能力未启用：安装 dsh-auto-memory 后重启 DSH（dsh plugin --profile <profile> add dsh-auto-memory）'
+
+export function registerPrompt(ctx: PromptContext, memoryMissing = false): void {
   const systemPrompt = ctx.systemPrompt
   if (systemPrompt === undefined) {
     try { ctx.logger?.warn?.('orchestrator: systemPrompt 不可用，状态卡未注册') } catch { /* 忽略 */ }
@@ -59,7 +62,8 @@ export function registerPrompt(ctx: PromptContext): void {
       if (preset === undefined) return ''
       const cwd = cwdOf(agent)
       const state = readStateAt(stateFileForRoot(findStateRoot(cwd)))
-      return renderStatusCard(state, preset)
+      const card = renderStatusCard(state, preset)
+      return memoryMissing && card !== '' ? `${card}\n${MEMORY_MISSING_LINE}` : card
     },
   })
 }
