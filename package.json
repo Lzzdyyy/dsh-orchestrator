@@ -1,28 +1,21 @@
 {
   "name": "@wjj865-code/dsh-orchestrator",
   "version": "0.55.1",
-  "description": "给 DeepSeek Harness 加一位协调者：主会话拆活派子会话，进度与结论落进持久台账，带任务台、能力包、跨项目记忆与自动化。",
+  "description": "给 DeepSeek Harness 加一位协调者：静态 Preset + 官方 agent-team/subagent + 极轻 Hook 内核（写域护栏、证据门禁、状态卡）。",
   "type": "module",
   "license": "MIT",
-  "main": "./lib/index.js",
+  "main": "./lib/src/index.js",
   "exports": {
-    ".": "./lib/index.js",
-    "./client": "./dist/client.js",
+    ".": "./lib/src/index.js",
     "./preset-tools": "./lib/preset-tools.js",
-    "./skill-bundled": "./lib/packages/pack/src/skill-bundled.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./kernel": "./lib/src/index.js",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/",
-    "dist/",
-    "packs/",
     "skills/",
-    "packages/",
-    "scripts/",
     ".dsh-package-root",
     "cordis.patch.yml",
     "locale/*.json",
@@ -54,14 +47,12 @@
     "url": "https://github.com/wjj865-code/dsh-orchestrator/issues"
   },
   "scripts": {
-    "build": "vite build --config vite.client.config.ts",
     "build:server": "pnpm run clean:lib && tsc -p tsconfig.build.json",
     "clean:lib": "node -e \"require('node:fs').rmSync('lib',{recursive:true,force:true})\"",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
-    "pretest": "pnpm run typecheck && pnpm run check:metrics && pnpm run check:boundaries && pnpm run build && pnpm run build:server && pnpm run check:contracts && node scripts/check-client-size.ts && pnpm run check:docs && pnpm run check:docrefs",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && tsc -p tsconfig.scripts.json",
+    "pretest": "pnpm run typecheck && pnpm run check:metrics && pnpm run check:boundaries && pnpm run build:server && pnpm run check:contracts && pnpm run check:docs && pnpm run check:docrefs",
     "test": "node --test --experimental-test-isolation=none --disable-warning=ExperimentalWarning \"test/**/*.test.ts\"",
-    "check:client": "node --check dist/client.js",
-    "check:client-size": "node scripts/check-client-size.ts",
+    "probe": "node scripts/probe-dsh-bundle.mjs",
     "check:version": "node scripts/check-version.ts",
     "check:docs": "node scripts/check-docs.ts",
     "check:docrefs": "node scripts/check-docrefs.ts",
@@ -70,25 +61,12 @@
     "check:contracts": "node scripts/check-contracts.ts",
     "mirror:sync": "node scripts/mirror-sync.ts",
     "mirror:check": "node scripts/mirror-sync.ts --check",
-    "prepack": "pnpm run build && pnpm run build:server",
-    "prepublishOnly": "pnpm run typecheck && pnpm test && pnpm run check:client && pnpm run check:client-size && pnpm run check:version && pnpm run check:docs"
+    "prepack": "pnpm run build:server",
+    "prepublishOnly": "pnpm run typecheck && pnpm test && pnpm run check:version && pnpm run check:docs"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-client-ui-sidebar",
-        "@deepseek-ai/dsh-client-ui-conversation",
-        "@deepseek-ai/dsh-client-ui-chat",
-        "@deepseek-ai/dsh-client-ui-layout",
-        "@deepseek-ai/dsh-client-ui-workspace",
-        "@deepseek-ai/dsh-client-ui-sidebar-right",
-        "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
-        "@deepseek-ai/dsh-client-ui-settings"
-      ]
     }
   },
   "keywords": [
@@ -97,35 +75,11 @@
     "orchestrator",
     "tasks"
   ],
-  "peerDependencies": {
-    "@deepseek-ai/schemastery": "^3.19.0",
-    "react": "^18.3.1 || ^19.3.1",
-    "react-dom": "^18.3.1 || ^19.3.1"
-  },
-  "peerDependenciesMeta": {
-    "@deepseek-ai/schemastery": {
-      "optional": true
-    },
-    "react": {
-      "optional": true
-    },
-    "react-dom": {
-      "optional": true
-    }
-  },
   "devDependencies": {
-    "@deepseek-ai/schemastery": "3.19.0",
     "@types/node": "^22.20.7",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "typescript": "^7.0.2",
-    "vite": "7.3.8",
-    "zustand": "5.1.0"
+    "typescript": "^7.0.2"
   },
   "dependencies": {
-    "ts-pattern": "^5.9.2",
     "zod": "^4.6.7"
   }
 }

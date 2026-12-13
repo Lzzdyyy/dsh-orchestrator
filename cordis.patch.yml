@@ -14,13 +14,10 @@
       name: cordis:group
       group: true
       config:
-        # 1) 编排内核插件（Phase 2 将切换为极轻 Hook 内核；entry id 暂留 orchestrator 以兼容现有配置卡）
+        # 1) v1 Hook 内核（包唯一入口）：写域护栏 / 状态卡 / 证据观察器 / orch_mode。
+        #    旧的重台账运行时已退役，工具面全部来自官方 Preset 行，本插件只保留这层轻 Hook。
         - id: orchestrator
           name: '@wjj865-code/dsh-orchestrator'
-
-        # 2) v1 Hook 内核：guard / 状态卡 / 证据观察器 / orch_mode（旧入口 Phase 3 退役后再切换为唯一入口）
-        - id: orch-kernel-v1
-          name: '@wjj865-code/dsh-orchestrator/kernel'
 
         # 3) 官方内置 Worktree 服务（根注册服务，create_worktree 工具仅挂载到 orch-executor）
         - id: orch-worktree-service

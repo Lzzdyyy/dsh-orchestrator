@@ -13,7 +13,7 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
 
-    // 刻意不开 noUncheckedIndexedAccess：生产配置（tsconfig.json / tsconfig.client.json）已开启并修到 0 错误；
+    // 刻意不开 noUncheckedIndexedAccess：生产配置（tsconfig.json）已开启并修到 0 错误；
     // 测试里的下标访问绝大多数是夹具数组构造（1625 处），不是生产数据读路径，收益远小于改动风险。
     // 新增测试仍按严格模式写；要跨这条线的用例应在夹具里显式收窄，而不是放宽生产配置。
 
@@ -28,5 +28,5 @@
     "skipLibCheck": true
   },
   "include": ["test/**/*.ts"],
-  "exclude": ["node_modules", "dist", "lib", "client", "scripts", "packs"]
+  "exclude": ["node_modules", "dist", "lib", "scripts"]
 }

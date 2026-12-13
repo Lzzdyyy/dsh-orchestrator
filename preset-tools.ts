@@ -32,11 +32,10 @@
 // `tools/change` 上增量补 deny（只 deny 新出现的命中项），不硬抛、不一次性削成空表。
 //
 // 审计：平台 `ctx.logger.info` 在隔离 profile 里不一定落盘，所以同时写插件自己的
-// `$DSH_HOME/state/orchestrator/logs/orchestrator-*.jsonl`（复用 src/log.ts），真机可查。
+// `$DSH_HOME/state/orchestrator/logs/orchestrator-*.jsonl`，真机可查。
+import { appendFileSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createLogger } from './packages/kernel/src/log.ts'
-import type { Logger } from './packages/kernel/src/log.ts'
 
 export const name = 'dsh-orchestrator-preset-tools'
 export const inject: string[] = ['tools']
@@ -108,13 +107,14 @@ export function apply(ctx: PresetToolsContext, config: PresetToolsConfig = {}): 
   const denied = new Set<string>()
   const kept = new Set<string>()
   const lifts: Array<() => void> = []
-  let fileLog: Logger | undefined
   const resolveLogDir = (): string => typeof config.stateDir === 'function' ? config.stateDir() : (config.stateDir ?? stateDir())
   const audit = (event: string, fresh: unknown): void => {
     // 审计日志失败不能打断预设挂载。
     try {
-      fileLog ??= createLogger({ stateDir: resolveLogDir() })
-      fileLog.log(event, { detail: { tools: fresh } })
+      const dir = join(resolveLogDir(), 'logs')
+      mkdirSync(dir, { recursive: true })
+      const at = new Date().toISOString()
+      appendFileSync(join(dir, `orchestrator-${at.slice(0, 10)}.jsonl`), `${JSON.stringify({ at, event, detail: { tools: fresh } })}\n`)
     } catch { /* 忽略 */ }
   }
   const sync = (): void => {

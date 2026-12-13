@@ -24,12 +24,10 @@ test('当前契约与基线一致（已登记修订除外）', () => {
 test('篡改契约会被逐项检出', () => {
   const cases: Array<[string, ContractBaseline, string[]]> = [
     ['exports 键消失', { ...current, exports: { ...current.exports, keys: current.exports.keys.filter(key => key !== '.') } }, ['exports 键']],
-    ['工具名消失', { ...current, tools: { ...current.tools, names: current.tools.names.filter(name => name !== 'task_create') } }, ['工具名']],
-    ['plugin inject 与 handoff 字段顺序变化', {
+    ['plugin inject 变化', {
       ...current,
       plugin: { ...current.plugin, inject: [...current.plugin.inject, 'unexpected'] },
-      tools: { ...current.tools, handoffFields: [...current.tools.handoffFields].reverse() },
-    }, ['plugin.inject', 'handoff 字段顺序']],
+    }, ['plugin.inject']],
     ['必备资产缺失', {
       ...current,
       files: { ...current.files, entries: current.files.entries.filter(entry => entry !== 'icon.svg') },
@@ -45,17 +43,14 @@ test('篡改契约会被逐项检出', () => {
 test('登记修订只豁免对应契约面，不可修订面不能登记', () => {
   const broken: ContractBaseline = {
     ...current,
-    tools: {
-      ...current.tools,
-      names: current.tools.names.filter(name => name !== 'task_create'),
-      errorCodes: current.tools.errorCodes.slice(1),
-    },
+    skills: { names: current.skills.names.filter(name => name !== 'coordinator/orch-plan') },
+    plugin: { ...current.plugin, inject: [...current.plugin.inject, 'unexpected'] },
   }
   const { problems, waived } = partitionWaived(compareContracts(baseline, broken), [
-    { label: '工具名', reason: '重写工具注册表：task_create 并入 task_message' },
+    { label: '随包技能名', reason: '重写协调者技能组：orch-plan 并入 orch-execute' },
   ])
-  assert.deepEqual(waived.map(entry => entry.label), ['工具名'])
-  assert.ok(problems.some(problem => problem.includes('错误码')))
+  assert.deepEqual(waived.map(entry => entry.label), ['随包技能名'])
+  assert.ok(problems.some(problem => problem.includes('plugin.inject')))
   assert.throws(() => parseContractMigrations({
     version: 1,
     entries: [{ label: 'package.name', reason: '想靠登记豁免改包名' }],

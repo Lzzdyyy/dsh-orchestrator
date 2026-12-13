@@ -120,10 +120,11 @@ export interface BoundaryReport {
 
 export function collectBoundaries(): BoundaryReport {
   const api = new API()
-  const snapshot = api.updateSnapshot({ openProjects: ['tsconfig.json', 'tsconfig.client.json'] })
+  const snapshot = api.updateSnapshot({ openProjects: ['tsconfig.json', 'tsconfig.test.json', 'tsconfig.scripts.json'] })
   const files = [
     ...projectFiles(snapshot.getProject('tsconfig.json')),
-    ...projectFiles(snapshot.getProject('tsconfig.client.json')),
+    ...projectFiles(snapshot.getProject('tsconfig.test.json')),
+    ...projectFiles(snapshot.getProject('tsconfig.scripts.json')),
   ]
   const edges: Edge[] = []
   const typeEdges: Edge[] = []

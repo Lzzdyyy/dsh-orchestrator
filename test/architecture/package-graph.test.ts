@@ -1,4 +1,4 @@
-// P1 包图门禁：逐条值级 import 断言层级单调。值级边由 `scripts/check-boundaries.ts` 用 TS AST 生成
+// 包图门禁：逐条值级 import 断言层级单调。值级边由 `scripts/check-boundaries.ts` 用 TS AST 生成
 //（与边界 lint 同一份解析）；这里只做断言，避免维护第二份手写清单。
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,7 +13,7 @@ const packageEdges = report.edges.filter(
     edge.from !== undefined && edge.to !== undefined && edge.from !== edge.to,
 )
 
-test('值级 import 约束：层级单调、client 只依赖 kernel、roles 不 import config、无 stale', () => {
+test('值级 import 约束：root → kernel 单向、无越层、无 stale', () => {
   assert.ok(packageEdges.length > 0, '扫描不到任何跨包 import，说明项目解析没跑起来')
   for (const edge of packageEdges) {
     assert.ok(
@@ -25,13 +25,7 @@ test('值级 import 约束：层级单调、client 只依赖 kernel、roles 不 
       `${edge.file}:${edge.line} ${edge.from} → ${edge.to} 违反层级顺序`,
     )
   }
-  const violations = packageEdges.filter(edge => edge.from === 'client' && edge.to !== 'kernel')
-  assert.deepEqual(violations, [], `client 只依赖 kernel：${violations.map(edge => `${edge.file}:${edge.line}`).join('、')}`)
-  // roles.ts 只依赖 kernel 的角色事实，不 import surfaces 的 config.ts。
-  const roleEdges = report.edges.filter(edge => edge.file === 'packages/runtime-agents/src/roles.ts')
-  assert.ok(roleEdges.length > 0, 'roles.ts 应至少有一条 import')
-  for (const edge of roleEdges) {
-    assert.notEqual(edge.target, 'packages/surfaces-host/src/config.ts', `roles.ts 仍 import config.ts（${edge.specifier}）`)
-  }
+  const kernelToRoot = packageEdges.filter(edge => edge.from === 'kernel' && edge.to === 'root')
+  assert.deepEqual(kernelToRoot, [], `kernel 不得反向依赖 root：${kernelToRoot.map(edge => `${edge.file}:${edge.line}`).join('、')}`)
   assert.deepEqual(report.stale, [], '没有解析不到的相对 import 或文件路径')
 })

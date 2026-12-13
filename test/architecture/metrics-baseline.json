@@ -2,212 +2,31 @@
   "version": 1,
   "frozenAt": "2026-12-11",
   "definition": {
-    "codeLines": "src/** 与 packages/** 非空且行首不以 //、/*、* 开头",
+    "codeLines": "src/** 非空且行首不以 //、/*、* 开头",
     "assertions": "test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减",
-    "deadExports": "导出名未被任何 repo 文件 import（packages/pack/src/skill-bundled.ts 与包入口除外）"
+    "deadExports": "导出名未被任何 repo 文件 import"
   },
   "code": {
-    "files": 173,
-    "totalLines": 32177,
-    "codeLines": 23156,
-    "commentLines": 6378,
-    "blankLines": 2643,
-    "astStatements": 18269
+    "files": 5,
+    "totalLines": 670,
+    "codeLines": 578,
+    "commentLines": 24,
+    "blankLines": 68,
+    "astStatements": 420
   },
   "type": {
-    "asExpressions": 171,
-    "asConst": 96,
-    "questionTokens": 3193,
-    "conditionalExpressions": 1520,
-    "catchClauses": 344,
+    "asExpressions": 4,
+    "asConst": 1,
+    "questionTokens": 45,
+    "conditionalExpressions": 18,
+    "catchClauses": 11,
     "anyKeywords": 0,
     "tsIgnore": 0,
-    "longFunctionCount": 21,
-    "longFunctions": [
-      {
-        "file": "packages/pack/src/install.ts",
-        "name": "createInstaller",
-        "line": 267,
-        "lines": 160
-      },
-      {
-        "file": "packages/pack/src/service.ts",
-        "name": "createPackService",
-        "line": 156,
-        "lines": 412
-      },
-      {
-        "file": "packages/pack/src/store.ts",
-        "name": "createPackStore",
-        "line": 128,
-        "lines": 286
-      },
-      {
-        "file": "packages/runtime-flow/src/auto-resume.ts",
-        "name": "createAutoResumer",
-        "line": 110,
-        "lines": 191
-      },
-      {
-        "file": "packages/runtime-flow/src/queue.ts",
-        "name": "createQueue",
-        "line": 102,
-        "lines": 379
-      },
-      {
-        "file": "packages/runtime-flow/src/settlement.ts",
-        "name": "createSettlementReporter",
-        "line": 133,
-        "lines": 282
-      },
-      {
-        "file": "packages/runtime-flow/src/settlement.ts",
-        "name": "report",
-        "line": 198,
-        "lines": 214
-      },
-      {
-        "file": "packages/runtime-task/src/dispatch/write-grant.ts",
-        "name": "createWriteGrant",
-        "line": 74,
-        "lines": 234
-      },
-      {
-        "file": "packages/surfaces-domain/src/main-context/observer.ts",
-        "name": "createContextObserver",
-        "line": 228,
-        "lines": 220
-      },
-      {
-        "file": "packages/surfaces-domain/src/main-context/observer.ts",
-        "name": "remind",
-        "line": 308,
-        "lines": 130
-      },
-      {
-        "file": "packages/surfaces-domain/src/main-session.ts",
-        "name": "createMainSession",
-        "line": 212,
-        "lines": 526
-      },
-      {
-        "file": "packages/surfaces-domain/src/panel-actions.ts",
-        "name": "createPanelActions",
-        "line": 162,
-        "lines": 402
-      },
-      {
-        "file": "packages/surfaces-host/src/host-route.ts",
-        "name": "createHostRoute",
-        "line": 222,
-        "lines": 262
-      },
-      {
-        "file": "packages/surfaces-host/src/host-route.ts",
-        "name": "fetch",
-        "line": 291,
-        "lines": 192
-      },
-      {
-        "file": "packages/surfaces-host/src/wiring/lifecycle.ts",
-        "name": "createLifecycle",
-        "line": 101,
-        "lines": 142
-      },
-      {
-        "file": "packages/surfaces-host/src/wiring/panel.ts",
-        "name": "wirePanel",
-        "line": 96,
-        "lines": 131
-      },
-      {
-        "file": "packages/surfaces-tools/src/tools/context.ts",
-        "name": "createContextTool",
-        "line": 42,
-        "lines": 298
-      },
-      {
-        "file": "packages/surfaces-tools/src/tools/deps.ts",
-        "name": "createToolDeps",
-        "line": 78,
-        "lines": 145
-      },
-      {
-        "file": "packages/surfaces-tools/src/tools/task-create.ts",
-        "name": "createTaskCreateTool",
-        "line": 73,
-        "lines": 401
-      },
-      {
-        "file": "packages/surfaces-tools/src/tools/task-create.ts",
-        "name": "<arrow@106>",
-        "line": 106,
-        "lines": 366
-      },
-      {
-        "file": "packages/surfaces-tools/src/tools/task-message.ts",
-        "name": "createTaskMessageTool",
-        "line": 63,
-        "lines": 395
-      }
-    ]
+    "longFunctionCount": 0,
+    "longFunctions": []
   },
   "jsonParse": {
     "sites": [
-      {
-        "file": "packages/kernel/src/coordinator-set.ts",
-        "line": 73,
-        "classification": "validated",
-        "reason": "normalizeCoordinatorIds 归一化并过滤非法项"
-      },
-      {
-        "file": "packages/kernel/src/role-facts.ts",
-        "line": 60,
-        "classification": "validated",
-        "reason": "parseRoles 对解析结果做角色表校验"
-      },
-      {
-        "file": "packages/kernel/src/util.ts",
-        "line": 63,
-        "classification": "best-effort",
-        "reason": "parseJsonValue：坏 JSON 回落 undefined，读取路径不抛错"
-      },
-      {
-        "file": "packages/pack/src/install.ts",
-        "line": 259,
-        "classification": "checked-cast",
-        "reason": "只读取 version/bin，并立即校验锁定版本"
-      },
-      {
-        "file": "packages/pack/src/preset-registry.ts",
-        "line": 38,
-        "classification": "validated",
-        "reason": "读取后走 pack manifest 校验"
-      },
-      {
-        "file": "packages/pack/src/store.ts",
-        "line": 158,
-        "classification": "validated",
-        "reason": "normalizeRegistry 对 registry 做归一化"
-      },
-      {
-        "file": "packages/pack/src/store.ts",
-        "line": 219,
-        "classification": "validated",
-        "reason": "读取后走 manifest/registry 校验"
-      },
-      {
-        "file": "packages/pack/src/store.ts",
-        "line": 375,
-        "classification": "checked-cast",
-        "reason": "StateRead.value 保持 unknown，由调用方收窄"
-      },
-      {
-        "file": "packages/surfaces-tools/src/tools/context.ts",
-        "line": 23,
-        "classification": "best-effort",
-        "reason": "技术栈探测；坏 package.json 静默忽略"
-      },
       {
         "file": "src/state.ts",
         "line": 79,
@@ -219,49 +38,43 @@
   },
   "helpers": {
     "recordOf": {
-      "declarations": 1,
-      "calls": 81
+      "declarations": 0,
+      "calls": 0
     },
     "messageOf": {
-      "declarations": 1,
-      "calls": 6
+      "declarations": 0,
+      "calls": 0
     },
     "errorText": {
-      "declarations": 3,
-      "calls": 31
+      "declarations": 0,
+      "calls": 0
     },
     "errorTextOf": {
       "declarations": 0,
       "calls": 0
     },
     "labelOf": {
-      "declarations": 3,
-      "calls": 21
+      "declarations": 0,
+      "calls": 0
     }
   },
   "roleId": {
-    "identifierOccurrences": 3,
-    "regexLiterals": [
-      {
-        "file": "packages/runtime-agents/src/preferences.ts",
-        "line": 37,
-        "text": "/^[a-z0-9][a-z0-9-]{0,39}$/"
-      }
-    ]
+    "identifierOccurrences": 0,
+    "regexLiterals": []
   },
   "deadExports": [],
   "assertions": {
-    "raw": 9301,
-    "adjusted": 9200,
-    "implementationLock": 7,
-    "duplicateScenario": 94,
-    "rewriteRemoved": 333,
-    "ledgerEntries": 84,
+    "raw": 338,
+    "adjusted": 338,
+    "implementationLock": 0,
+    "duplicateScenario": 0,
+    "rewriteRemoved": 0,
+    "ledgerEntries": 0,
     "skipped": 0
   },
   "tests": {
-    "files": 125,
-    "lines": 35391
+    "files": 14,
+    "lines": 1398
   },
   "docs": {
     "files": 9,

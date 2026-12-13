@@ -1,7 +1,7 @@
 // P0 度量冻结：把重构目标变成可复跑的 AST/行数口径，而不是手写估计。
 //
 // 口径（与 .omc/plans/refactor-monorepo-first.md 附录 A 一致）：
-//   - 代码行 = `src/**` 与 `packages/**` 中非空、且去掉行首空白后不以 `//` / `/*` / `*` 开头的行；
+//   - 代码行 = `src/**` 中非空、且去掉行首空白后不以 `//` / `/*` / `*` 开头的行；
 //     注释行 = 余下非空行里以这三种标记开头的行；空行 = 纯空白行。
 //     这三类互斥且相加等于物理行数（去掉末尾换行造成的第 0 行）。
 //   - AST 指标用 typescript 7.0.2 的 `typescript/unstable/sync` + `unstable/ast`；
@@ -348,19 +348,15 @@ function previousJsonClassification(file: string, line: number): { classificatio
 function collectMetrics(): Metrics {
   const api = new API()
   const snapshot = api.updateSnapshot({
-    openProjects: ['tsconfig.json', 'tsconfig.test.json', 'tsconfig.client.json', 'tsconfig.scripts.json'],
+    openProjects: ['tsconfig.json', 'tsconfig.test.json', 'tsconfig.scripts.json'],
   })
   try {
     const main = projectFiles(snapshot.getProject('tsconfig.json'))
     const test = projectFiles(snapshot.getProject('tsconfig.test.json'))
-    const client = projectFiles(snapshot.getProject('tsconfig.client.json'))
     const scripts = projectFiles(snapshot.getProject('tsconfig.scripts.json'))
-    const all = [...main, ...test, ...client, ...scripts]
+    const all = [...main, ...test, ...scripts]
     const known = new Set(all.map(file => toRepo(file.fileName)))
-    const src = main.filter(file => {
-      const rel = toRepo(file.fileName)
-      return rel.startsWith('src/') || rel.startsWith('packages/')
-    })
+    const src = main.filter(file => toRepo(file.fileName).startsWith('src/'))
     const testOnly = test.filter(file => toRepo(file.fileName).startsWith('test/'))
 
     const counts = src.reduce((sum, file) => {
@@ -474,7 +470,6 @@ function collectMetrics(): Metrics {
 
     const deadExports: Array<z.infer<typeof ExportSite>> = []
     for (const [file, sites] of exported) {
-      if (file === 'packages/pack/src/skill-bundled.ts') continue
       const used = usedByFile.get(file) ?? new Set<string>()
       if (starUsed.has(file)) continue
       for (const site of sites) {
@@ -543,9 +538,9 @@ function collectMetrics(): Metrics {
         version: 1,
         frozenAt: '2026-12-11',
         definition: {
-          codeLines: 'src/** 与 packages/** 非空且行首不以 //、/*、* 开头',
+          codeLines: 'src/** 非空且行首不以 //、/*、* 开头',
           assertions: 'test/**/*.test.ts 非 skip 的 assert 调用，按 assertion-ledger 扣减',
-          deadExports: '导出名未被任何 repo 文件 import（packages/pack/src/skill-bundled.ts 与包入口除外）',
+          deadExports: '导出名未被任何 repo 文件 import',
         },
         code: {
           files: counts.files,

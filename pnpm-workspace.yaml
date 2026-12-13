@@ -1,12 +1,4 @@
-# pnpm 11 起，项目级设置只从本文件（或 .npmrc 的 auth/registry 部分）读取；
-# package.json 的 "pnpm" 字段已不再被读取，旧版的 onlyBuiltDependencies 也已由 allowBuilds 取代。
-#
-# P1 起是 workspace：`packages/kernel` 是内部私有包，根包仍单包发布。
-# 未列出的依赖一律视为「未审查」，安装会以 ERR_PNPM_IGNORED_BUILDS 失败（strictDepBuilds 默认 true）。
+# v1 收敛后只剩根包（无内部 workspace 包）；本文件保留 pnpm 11 的项目级设置位置。
+packages: []
 
-packages:
-  - 'packages/*'
-
-allowBuilds:
-  # vite 的构建链依赖 esbuild，esbuild 装包时要跑 postinstall 校验/落二进制。
-  esbuild: true
+allowBuilds: {}

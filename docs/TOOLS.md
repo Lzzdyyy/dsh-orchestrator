@@ -62,4 +62,4 @@
 
 ### 旧工具名迁移
 
-旧名（`task_stop` / `task_retry` / `task_close` / `task_inbox` / `history_search` / `project_context` / `task_list` / `task_status` / `task_detail`）**已删除**、不注册，照旧名调用会拿到一条可读迁移提示；映射表见 [README「工具迁移映射」](../README.md#从旧版本升级工具迁移映射) 与 [CHANGELOG](../CHANGELOG.md)。真源是 [`packages/kernel/src/tool-migrations.ts`](../packages/kernel/src/tool-migrations.ts)。
+旧名（`task_stop` / `task_retry` / `task_close` / `task_inbox` / `history_search` / `project_context` / `task_list` / `task_status` / `task_detail`）**已删除**、不注册，照旧名调用会拿到一条可读迁移提示；映射表见 [README「工具迁移映射」](../README.md#从旧版本升级工具迁移映射) 与 [CHANGELOG](../CHANGELOG.md)。

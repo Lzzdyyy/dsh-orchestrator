@@ -86,16 +86,10 @@ if (!existsSync(DSH_BIN) && DSH_BIN !== 'dsh') {
 
 // 1. 构建服务端产物并打包 tarball
 if (!SKIP_BUILD) {
-  log('[probe-dsh-bundle] 1/5 构建产物 (pnpm run build && pnpm run build:server)...')
+  log('[probe-dsh-bundle] 1/5 构建产物 (pnpm run build:server)...')
   const buildRes = runCmd('pnpm', ['run', 'build:server'], { cwd: REPO_ROOT, shell: process.platform === 'win32' })
   if (buildRes.status !== 0) {
     fail(`build:server 失败:\n${buildRes.stdout}\n${buildRes.stderr}`)
-  }
-  if (!existsSync(join(REPO_ROOT, 'dist', 'client.js'))) {
-    const clientRes = runCmd('pnpm', ['run', 'build'], { cwd: REPO_ROOT, shell: process.platform === 'win32' })
-    if (clientRes.status !== 0) {
-      fail(`build (client) 失败:\n${clientRes.stdout}\n${clientRes.stderr}`)
-    }
   }
 }
 

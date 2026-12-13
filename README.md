@@ -128,7 +128,7 @@ task_create({
 | `worktreePolicy` | `auto` | 协调者漏传 `worktree` 时的兜底：`required` / `auto` / `off` |
 | `digestAt` | `''` | 每日日报 `HH:MM`；空 = 关闭 |
 | `contextPressureThreshold` | `0.4` | 主会话上下文压力到该比例时提醒换会话（只提醒，不压缩） |
-| `workerPreset` | `dsh-orchestrator-worker` | 子会话预设；调试可切 `orch-debug`（见 [tools/debug-preset/README.md](tools/debug-preset/README.md)，不随包发货） |
+| `workerPreset` | `dsh-orchestrator-worker` | 子会话预设；调试预设已移出主包 |
 | `capabilityPacks` | `true` | 能力包总开关：关掉后不注册内置包、工具返回停用、面板隐藏入口 |
 
 老 profile 里留着已删除的键不影响加载，启动时各给一条弃用警告、按默认值运行；逐键迁移见 [docs/CONFIG.md](docs/CONFIG.md#已删除的键) 与 [CHANGELOG](CHANGELOG.md)。
