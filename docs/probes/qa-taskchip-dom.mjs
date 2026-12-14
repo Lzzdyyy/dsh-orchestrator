@@ -1,21 +1,21 @@
 #!/usr/bin/env node
 /**
- * L1 证据：回复底部「关联任务」chip 的 DOM 快照 + 可截图页面。
+ * L1 证据：助理回复底部「协调者会话状态」条的真实组件产物 + 可截图页面。
  *
  * 做法：把 **构建产物** `dist/client.js` 当经典脚本在 vm 里跑（与平台加载方式一致），
  * 用假 ctx 注册槽位，再拿真实的 conversation.chat.turnTail 注册项渲染一次 —— 得到的 HTML
- * 就是组件真正产出的标记（不是手抄的样例）。样式用产物内联的 STYLE_TEXT（与运行时注入的
- * <style> 逐字一致）。
+ * 就是组件真正产出的标记（不是手抄的样例）。React 由探针里的最小替身提供；样式（含旋转 @keyframes
+ * 与 reduced-motion 降级）随组件内联下发，点击回调也在组件树上直接触发并观察宿主 openSession 入参。
  *
  * 用法: node docs/probes/qa-taskchip-dom.mjs [dist/client.js] [outDir]
  * 产物: <outDir>/taskchip-dom.html（可截图） + <outDir>/taskchip-dom.fragment.html（裸片段）
  * 退出码: 0 全 PASS，1 有 FAIL
  */
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import vm from 'node:vm'
 
 const target = process.argv[2] ?? 'dist/client.js'
-const outDir = process.argv[3] ?? 'workspace/reports'
+const outDir = process.argv[3] ?? '.dsh-orch/reports'
 
 let failures = 0
 const check = (name, cond, detail = '') => {
@@ -26,22 +26,30 @@ const check = (name, cond, detail = '') => {
 // ---------- 经典脚本加载 ----------
 let loaded
 const registered = []
-// 组件用的 h 必须产出“可序列化的 vnode”，否则后面拿不到真实标记（这是本探针的关键一步）。
 const createNode = (type, props, ...children) => ({ type, props, children })
-const requireFn = () => ({
-  createElement: createNode,
-  useState: initial => [initial, () => {}],
-  useRef: initial => ({ current: initial }),
-  useCallback: fn => fn,
-  useEffect: () => {},
-})
+// jsx/jsxs 把子节点放在 props.children；HTML 渲染器需要拆成 children 数组。
+const jsx = (type, props) => {
+  const list = props?.children
+  return createNode(type, props, ...(Array.isArray(list) ? list : list === undefined ? [] : [list]))
+}
+const requireFn = id => (id === 'react/jsx-runtime'
+  ? { jsx, jsxs: jsx }
+  : {
+      createElement: createNode,
+      useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+      useRef: initial => ({ current: initial }),
+      useCallback: fn => fn,
+      useEffect: () => {},
+      useMemo: fn => fn(),
+    })
+const openedSessions = []
 const ctx = {
   slots: {
     inject: (_name, factory) => { factory(); return () => {} },
     register: (spec, component) => { registered.push({ spec, component }); return () => {} },
   },
   layout: { selectPanel: () => {} },
-  uiWorkspace: { openSession: () => {} },
+  uiWorkspace: { openSession: sessionId => { openedSessions.push(sessionId) } },
   get: () => undefined,
   effect: callback => {
     const dispose = callback()
@@ -54,6 +62,8 @@ const sandbox = {
   fetch: () => Promise.reject(new Error('probe: offline')),
   setTimeout: () => 0,
   clearTimeout: () => {},
+  setInterval: () => 0,
+  clearInterval: () => {},
   console,
 }
 vm.runInNewContext(readFileSync(target, 'utf8'), sandbox)
@@ -62,18 +72,14 @@ loaded.apply(ctx)
 
 const row = registered.find(item => item.spec.name === 'conversation.chat.turnTail')
 check('注册到官方 conversation.chat.turnTail 槽位', row !== undefined)
-check('list 槽位用本项目自己的 id/order', row?.spec.id === 'orchestrator-task-chips' && row?.spec.order === 20,
+check('list 槽位用本项目自己的 id/order', row?.spec.id === 'orchestrator-coordinator-status' && row?.spec.order === 20,
   `id=${row?.spec.id} order=${row?.spec.order}`)
-const injected = row.spec.inject()
-check('inject 暴露 openTask/openPanel 与 hooks.mainView + chips 可观测源',
-  typeof injected.openTask === 'function' && typeof injected.openPanel === 'function'
-  && typeof injected.hooks?.mainView?.subscribe === 'function'
-  && typeof injected.chips?.subscribe === 'function' && typeof injected.chips?.getSnapshot === 'function')
+
+// 宿主把 register 的 inject 业务面合并进组件 props（slots README：业务 share 由 inject 推导）。
+const injected = typeof row?.spec.inject === 'function' ? row.spec.inject() : {}
+check('注册项注入跳转能力 openSession', typeof injected?.openSession === 'function')
 
 // ---------- 字符串渲染（假 React：createElement 直接产出 HTML） ----------
-// 关键：React 的 prop 名不是 HTML 属性名。className / htmlFor 必须翻译过去，style 的
-// camelCase 键必须转 kebab —— 否则产物里留下 className="orch-taskchip" 这种无效属性，
-// 页面上的 chip 只会显示浏览器默认按钮样式，截图就变成了「没有证据」的证据。
 const escapeHtml = text => String(text)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const HTML_ATTR_OF = { className: 'class', htmlFor: 'for', tabIndex: 'tabindex' }
@@ -99,94 +105,185 @@ const html = node => {
       return value === true ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`
     })
     .join('')
-  const children = html(node.children)
-  return `<${node.type}${attrs}>${children}</${node.type}>`
+  return `<${node.type}${attrs}>${html(node.children)}</${node.type}>`
 }
-const now = Date.now()
-const chipsSource = tasks => ({
-  getSnapshot: () => ({ tasks, at: now }),
-  subscribe: () => () => {},
-})
-const renderRow = ({ tasks, turn = 12, turnOrder = [10, 11, 12], main = true }) => html(row.component({
-  turn,
-  sessionId: 's-main',
-  useMainView: selector => selector(main),
-  useChat: selector => selector({ timeline: { turnOrder } }),
-  chips: chipsSource(tasks),
-  openTask: injected.openTask,
-  openPanel: injected.openPanel,
-}))
 
-const task = (id, status, title, at) => ({
-  id, title, status, coordinatorSession: 's-main', lastEventAt: now - at, updatedAt: now - at,
-})
+// ---------- 宿主快照替身 ----------
+const MINUTE_MS = 60_000
+const HOUR_MS = 3_600_000
+const MAIN = 's-main'
+const COORDINATOR = 'orch-coordinator'
+const ASSISTANT = 'orch-assistant'
+const now = Date.now()
+
+const makeState = ({ main = {}, rows = [] }) => {
+  const all = [{ id: MAIN, preset: ASSISTANT, title: '主会话', ...main }, ...rows]
+  const ids = all.map(item => item.id)
+  const byId = {}
+  const projectionsBySession = {}
+  const statuses = new Map()
+  for (const item of all) {
+    byId[item.id] = {
+      ...(item.title !== undefined ? { title: item.title } : {}),
+      ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
+      ...(item.parentId !== undefined ? { parentId: item.parentId } : {}),
+      ...(item.origin !== undefined ? { origin: item.origin } : {}),
+      ...(item.lastPromptAt !== undefined
+        ? { projectionValues: { sessionListMetadata: { lastPromptAt: item.lastPromptAt } } }
+        : {}),
+    }
+    projectionsBySession[item.id] = {
+      values: {
+        ...(item.preset !== undefined ? { agentPreset: item.preset } : {}),
+        ...(item.title !== undefined ? { title: item.title } : {}),
+        ...(item.lastPromptAt !== undefined
+          ? { sessionListMetadata: { lastPromptAt: item.lastPromptAt } }
+          : {}),
+      },
+    }
+    if (item.status !== undefined) statuses.set(item.id, item.status)
+  }
+  return { ids, byId, projectionsBySession, statuses }
+}
+
+const coord = (id, extra = {}) => ({ id, preset: COORDINATOR, title: id, ...extra })
+
+// 把函数组件展开成宿主节点（与 html() 的渲染口径一致），断言才能拿到真正的 button。
+const resolve = node => {
+  if (node === null || typeof node !== 'object') return node
+  if (Array.isArray(node)) return node.map(resolve)
+  if (typeof node.type === 'function') return resolve(node.type({ ...(node.props ?? {}), children: node.children }))
+  return { ...node, children: resolve(node.children) }
+}
+const renderTree = ({ state, turn = { turn: 12 }, turnOrder = [10, 11, 12], sessionId = MAIN }) => resolve(row.component({
+  ...injected,
+  turn,
+  sessionId,
+  useChat: selector => selector({ timeline: { turnOrder } }),
+  useSessions: selector => selector(state),
+  useSessionStatus: selector => selector(state.statuses),
+}))
+const render = options => html(renderTree(options))
+const visit = (node, callback) => {
+  if (node === null || typeof node !== 'object') return
+  if (Array.isArray(node)) { node.forEach(child => visit(child, callback)); return }
+  callback(node)
+  visit(node.children, callback)
+}
+const chipNodeOf = (tree, sessionId) => {
+  let found = null
+  visit(tree, node => {
+    if (node.props?.['data-orch-session-id'] === sessionId) found = node
+  })
+  return found
+}
 
 // ---------- 可断言的事实 ----------
-const live = renderRow({
-  tasks: [
-    task('t-run', 'running', '发版 0.17.1：会话头图标对齐修复', 1_000),
-    task('t-dep', 'waiting_dep', '回复底部 chip：状态图标 + 标题 + 点击打开', 2_000),
-    task('t-wait', 'delivered', '等你确认的一单', 3_000),
+const twoCoordinators = makeState({
+  rows: [
+    coord('c-run', { title: '修复登录', lastPromptAt: now - 3 * MINUTE_MS, status: { running: true } }),
+    coord('c-wait', { title: '发布 1.7', lastPromptAt: now - 2 * HOUR_MS, status: { pendingInteraction: { kind: 'approval' } } }),
+    { id: 'w1', preset: 'orch-executor', title: '执行者', lastPromptAt: now - 1_000 },
   ],
 })
-check('有关联时渲染 chip 行', live.includes('data-orch-chip-row="true"'))
-check('运行中 chip 有旋转圆环 class', /orch-taskchip-spin/.test(live))
-check('等前置 chip 用虚线静圈', /orch-taskchip-dashed/.test(live))
-check('悬浮提示写「任务名｜状态」', live.includes('title="发版 0.17.1：会话头图标对齐修复｜进行中"'))
-check('可访问名与提示一致', live.includes('aria-label="发版 0.17.1：会话头图标对齐修复｜进行中"'))
-check('截断只发生在超长标题上', live.includes('发版 0.17.1：会话头图标对齐修复'))
-check('多个任务折算成「+N」', live.includes('+1') && live.includes('还有 1 个关联任务'))
-check('空状态不渲染', renderRow({ tasks: [] }) === '')
-check('子会话不渲染', renderRow({ tasks: [task('t-x', 'running', '别的会话', 1)], main: false }) === '')
-check('历史轮次不渲染', renderRow({ tasks: [task('t-x', 'running', '上一轮', 1)], turnOrder: [10, 11, 12, 13] }) === '')
-// 产物必须是真 HTML 属性：className 留在标记里 = 样式一条都不命中（截图会退化成本地默认按钮）。
-check('class 落成 HTML 的 class 属性', live.includes('class="orch-taskchip') && !live.includes('className='),
-  (live.match(/class="[^"]*"/g) ?? []).slice(0, 3).join(' | '))
-check('style 落成 CSS 合法属性（含 token 变量）', live.includes('style="color:var(--dsw-alias'),
-  (live.match(/style="[^"]*"/g) ?? []).slice(0, 2).join(' | '))
+const live = render({ state: twoCoordinators })
+check('主会话 + 最新轮渲染状态条', live.includes('data-orch-coordinator-status="true"'))
+check('显示协调者总数', live.includes('2 个协调者'))
+check('按最后活动排序并显示标题/状态/相对时间',
+  live.indexOf('修复登录') >= 0 && live.indexOf('修复登录') < live.indexOf('发布 1.7')
+  && live.includes('运行中') && live.includes('等待交互')
+  && live.includes('3 分钟前') && live.includes('2 小时前'))
+check('只渲染协调者，不混入执行者', !live.includes('执行者'))
+check('每个 chip 都带完整可读提示', live.includes('title="修复登录｜运行中｜3 分钟前"')
+  && live.includes('aria-label="修复登录｜运行中｜3 分钟前"'))
+check('内联样式使用宿主 token', live.includes('style="color:var(--dsw-alias') || live.includes('style="background:var(--dsw-alias'))
+check('class 落成 HTML 的合法属性', !live.includes('className='))
 
-const matrix = [
-  ['运行中 / 等前置', [task('t-run', 'running', '跑测试中', 500), task('t-dep', 'waiting_dep', '等前置发版', 900)]],
-  ['待确认 / 已完成', [task('t-del', 'delivered', '待你确认', 400), task('t-done', 'done', '刚跑完', 800)]],
-  ['失败 / 已取消', [task('t-fail', 'failed', '构建失败', 300), task('t-cancel', 'cancelled', '已取消', 700)]],
-]
-check('五个视觉态都能渲染出来', matrix.every(([, tasks]) => renderRow({ tasks }).includes('data-state=')))
+const liveTree = renderTree({ state: twoCoordinators })
+const runChip = chipNodeOf(liveTree, 'c-run')
+const waitChip = chipNodeOf(liveTree, 'c-wait')
+const runHtml = runChip === null ? '' : html(runChip)
+const waitHtml = waitChip === null ? '' : html(waitChip)
+check('每个协调者项是可点击 button，带协调者 session id',
+  runChip?.type === 'button' && waitChip?.type === 'button'
+  && runChip?.props.type === 'button' && waitChip?.props.type === 'button'
+  && runHtml.includes('data-orch-session-id="c-run"') && waitHtml.includes('data-orch-session-id="c-wait"'))
+check('运行中指示器带旋转动画类，其他状态静止',
+  runHtml.includes('data-state="running"') && runHtml.includes('orch-coordinator-spin')
+  && waitHtml.includes('data-state="waiting"') && !waitHtml.includes('orch-coordinator-spin'))
+openedSessions.length = 0
+if (typeof runChip?.props.onClick === 'function') runChip.props.onClick()
+check('点击协调者项调用宿主 openSession(该会话 id)',
+  openedSessions.length === 1 && openedSessions[0] === 'c-run',
+  `opened=${JSON.stringify(openedSessions)}`)
+check('样式表含 @keyframes 旋转与 prefers-reduced-motion 降级',
+  live.includes('@keyframes orch-coordinator-rotate') && live.includes('prefers-reduced-motion')
+  && live.includes('.orch-coordinator-spin'))
+check('旧 chip 样式数值搬运（24 高 / 12 字号 / 6 间距 / 999 圆角 / 260 上限 / 9-8 内边距）',
+  live.includes('height:24px') && live.includes('font-size:12px') && live.includes('gap:6px')
+  && live.includes('border-radius:999px') && live.includes('max-width:260px')
+  && live.includes('padding:0 9px 0 8px'))
+check('hover / focus-visible 使用宿主交互 token',
+  live.includes('.orch-coordinator-chip:hover') && live.includes('.orch-coordinator-chip:focus-visible')
+  && live.includes('--dsw-alias-interactive-bg-hover') && live.includes('--dsw-focus-ring-color'))
+
+const threeCoordinators = makeState({
+  rows: [
+    coord('c1', { lastPromptAt: now - 1 * MINUTE_MS }),
+    coord('c2', { lastPromptAt: now - 2 * MINUTE_MS }),
+    coord('c3', { lastPromptAt: now - 3 * MINUTE_MS }),
+  ],
+})
+const overflow = render({ state: threeCoordinators })
+check('最多两个 chip，其余折算成 +1', (overflow.match(/data-orch-session-id=/g) ?? []).length === 2
+  && overflow.includes('+1') && overflow.includes('还有 1 个协调者会话'))
+
+check('没有协调者时不渲染', render({ state: makeState({ rows: [] }) }) === '')
+check('全是非协调者时不渲染', render({
+  state: makeState({ rows: [{ id: 'w1', preset: 'orch-executor', title: '执行者' }] }),
+}) === '')
+check('历史轮不渲染', render({ state: twoCoordinators, turn: { turn: 11 }, turnOrder: [10, 11, 12, 13] }) === '')
+check('子会话（当前会话带父会话）不渲染', render({
+  state: makeState({ main: { preset: undefined, parentId: 's-parent' }, rows: [coord('c1')] }),
+}) === '')
+check('非助理 preset 不渲染', render({
+  state: makeState({ main: { preset: 'standard' }, rows: [coord('c1')] }),
+}) === '')
+
+const failed = render({
+  state: makeState({
+    rows: [coord('c-fail', { title: '构建失败', lastPromptAt: now - 5 * MINUTE_MS, status: { completionFailed: true, completionUnread: true } })],
+  }),
+})
+check('失败态使用错误色 token', failed.includes('失败') && failed.includes('--dsw-alias-state-error-primary'))
+
+const degraded = render({
+  state: makeState({ rows: [coord('c-empty')] }),
+})
+check('标题/时间缺失时降级为「—」', degraded.includes('—') && degraded.includes('空闲'))
 
 // ---------- 生成可截图页面 ----------
-const STYLE_TEXT = loaded.__test.STYLE_TEXT
 const fragment = live
 const page = `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>orchestrator — 回复底部关联任务 chip</title>
+<title>orchestrator — 回复底部协调者状态</title>
 <style>
-${STYLE_TEXT}
-/* ---- 仅本证据页需要的宿主替身：会话流底色 + 回复正文 + 动作行（复制/分支） ---- */
-html, body { margin: 0; padding: 0; background: var(--dsw-alias-bg-base, #fff); }
-body {
-  font-family: var(--dsw-font-family, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif);
-  color: var(--dsw-alias-label-primary, #1f1f1f);
-}
-.page { width: 860px; padding: 28px 32px 34px; }
-.hint { margin: 0 0 18px; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
-.turn { max-width: 720px; margin-left: 38px; }
-.reply { font-size: 15px; line-height: 1.7; }
-.reply p { margin: 0 0 10px; }
-.mock-actions {
-  display: flex; align-items: center; gap: 8px; height: 28px;
-  margin-top: 4px; margin-left: -6px;
-  color: var(--dsw-alias-label-tertiary, #8a8f99);
-}
-.mock-action {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 6px; border: 0; border-radius: 8px; background: transparent; color: inherit;
-}
-.mock-action svg { width: 17px; height: 17px; }
-.mock-clock { margin-left: 8px; font-size: 12px; }
-.section { margin: 26px 0 6px; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
-.stack { display: flex; flex-direction: column; gap: 14px; margin-left: 38px; }
-.badge { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f99); margin-bottom: 4px; }
+  html, body { margin: 0; padding: 0; background: var(--dsw-alias-bg-base, #fff); }
+  body { font-family: var(--dsw-font-family, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif); color: var(--dsw-alias-label-primary, #1f1f1f); }
+  .page { width: 860px; padding: 28px 32px 34px; }
+  .hint { margin: 0 0 18px; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
+  .turn { max-width: 720px; margin-left: 38px; }
+  .reply { font-size: 15px; line-height: 1.7; }
+  .reply p { margin: 0 0 10px; }
+  .mock-actions { display: flex; align-items: center; gap: 8px; height: 28px; margin-top: 14px; margin-left: -6px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
+  .mock-action { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; }
+  .mock-action svg { width: 17px; height: 17px; }
+  .mock-clock { margin-left: 8px; font-size: 12px; }
+  .section { margin: 26px 0 6px; font-size: 12px; color: var(--dsw-alias-label-tertiary, #8a8f99); }
+  .stack { display: flex; flex-direction: column; gap: 14px; margin-left: 38px; }
+  .badge { font-size: 11px; color: var(--dsw-alias-label-tertiary, #8a8f99); margin-bottom: 4px; }
 </style>
 </head>
 <body>
@@ -195,7 +292,7 @@ body {
 
   <div class="turn">
     <div class="reply">
-      <p>已把「回复底部 chip」这一单拆好并派出去了，两个在跑、一个等你确认。</p>
+      <p>已把这一单拆好并派出去了：一个在跑，一个等你确认。</p>
     </div>
     ${fragment}
     <div class="mock-actions">
@@ -205,9 +302,23 @@ body {
     </div>
   </div>
 
-  <div class="section">状态图标矩阵（同一组件的真实输出；每行两条 —— 最多 2 个 + N）</div>
+  <div class="section">状态矩阵（同一组件的真实输出；每行最多两条 + N）</div>
   <div class="stack">
-    ${matrix.map(([label, tasks]) => `<div><div class="badge">${escapeHtml(label)}</div>${renderRow({ tasks })}</div>`).join('\n    ')}
+    <div><div class="badge">运行中 / 等待交互 / 失败 / 完成未读 / 空闲</div>
+      ${render({ state: makeState({ rows: [
+        coord('m-run', { title: '跑测试中', lastPromptAt: now - 1_000, status: { running: true } }),
+        coord('m-wait', { title: '等你确认', lastPromptAt: now - 2_000, status: { pendingInteraction: { kind: 'approval' } } }),
+      ] }) })}
+      ${render({ state: makeState({ rows: [
+        coord('m-fail', { title: '构建失败', lastPromptAt: now - 1_000, status: { completionFailed: true, completionUnread: true } }),
+        coord('m-unread', { title: '刚跑完', lastPromptAt: now - 2_000, status: { completionUnread: true } }),
+      ] }) })}
+      ${render({ state: makeState({ rows: [
+        coord('m-idle', { title: '空闲中', lastPromptAt: now - 3_000 }),
+        coord('m-overflow-1', { title: '第三个', lastPromptAt: now - 4_000 }),
+        coord('m-overflow-2', { title: '第四个', lastPromptAt: now - 5_000 }),
+      ] }) })}
+    </div>
   </div>
 </div>
 </body>

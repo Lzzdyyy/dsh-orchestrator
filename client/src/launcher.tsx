@@ -1,5 +1,6 @@
 // 左栏「主会话」入口：打开已有助理会话；没有就在「指挥舱」工作区新建一个。
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ASSISTANT_AGENT_PRESET } from './coordinator-status/constants.ts'
 import type {
   HostCtx, LauncherIconProps, LauncherPanelProps, OpenMainResult,
   SessionsService, WorkspaceView, WorkspacesService,
@@ -8,7 +9,7 @@ import type {
 export const MAIN_PANEL_ID = 'orch-assistant-main'
 // v2：丢弃指挥舱之前按 cwd 创建的旧会话 id，确保首次打开落在指挥舱。
 export const MAIN_SESSION_KEY = 'dsh-orch.main-session.v2'
-export const ASSISTANT_PRESET = 'orch-assistant'
+export const ASSISTANT_PRESET = ASSISTANT_AGENT_PRESET
 export const CABIN_TITLE = '指挥舱'
 
 const errorText = (error: unknown): string => error instanceof Error ? error.message : String(error)
