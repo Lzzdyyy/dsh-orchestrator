@@ -28,7 +28,7 @@ whenToUse: 跨仓库/工作区、≥5 文件、重构迁移、不可逆操作、
 ## 规划四步
 
 1. **机制分析（派一个 `orch-planner`）**
-   - 调用 `subagent({ agent_preset: 'orch-planner', prompt: '...' })`，把目标、已知约束、验收与要回答的问题一次问完；planner 会按 `plan-protocol` 回报分级证据、不变量/入口矩阵与计划草稿。
+   - 调用 `subagent({ name: 'planner-api', agent_preset: 'orch-planner', prompt: '...' })`，把目标、已知约束、验收与要回答的问题一次问完；示例名按实际主题替换，探索者同理（如 `explorer-api`）；同级重名加短序号，不支持 `name` 就省略，续派认宿主返回名。planner 会按 `plan-protocol` 回报分级证据、不变量/入口矩阵与计划草稿。
    - 追问、换角度或修订计划：等它结束后用 `send_message` 续派同一个 planner（文件它已读过），不新建。
    - 纯「先确认」的只读调研可派 `orch-explorer`；只有问题互不依赖、且每个问题都要读一批互不重叠的资料时，才并行多个探索者。
    - 要求回报带 `file:line` 与证据分级；不复述整文件、不贴长日志。
