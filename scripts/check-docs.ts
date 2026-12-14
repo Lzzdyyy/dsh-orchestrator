@@ -94,8 +94,32 @@ export interface DocProblems {
   counts: DocLineCount[]
 }
 
+/** 只检查首个章节前有没有介绍正文，不规定标签或句式。 */
+function hasIntroduction(firstScreen: string): boolean {
+  let fence = ''
+  for (const line of firstScreen.replace(/<!--[\s\S]*?(?:-->|$)/g, '').split('\n')) {
+    const body = line.trim().replace(/^>\s*/, '')
+    if (fence) {
+      if (body.startsWith(fence)) fence = ''
+      continue
+    }
+    if (body.startsWith('```') || body.startsWith('~~~')) {
+      fence = body.slice(0, 3)
+      continue
+    }
+    if (/^#{2,6}\s/.test(body)) break
+    if (/^(?:#\s|[-*+]\s|\d+\.\s|\||<)/.test(body)) continue
+    const prose = body
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/[*_`]/g, '').trim()
+    if (/\p{L}/u.test(prose) && !/[:：]$/.test(prose)) return true
+  }
+  return false
+}
+
 /** 主流程：返回问题清单（空数组 = 通过）。 */
-function collectProblems(root: string = ROOT): DocProblems {
+export function collectProblems(root: string = ROOT): DocProblems {
   const problems: string[] = []
   const read = (file: string): string => readFileSync(join(root, file), 'utf8')
 
@@ -117,8 +141,10 @@ function collectProblems(root: string = ROOT): DocProblems {
   // 首屏曾长期是「安装手册」：npm 首页前三屏都在讲怎么装，「这是什么、怎么跑通」要翻到最后。
   // 四要素都必须在首屏，防止它慢慢长回原样；已删除的配置键也不许在 README 里教。
   const firstScreen = read('README.md').split('\n').slice(0, README_FIRST_SCREEN_LINES).join('\n')
+  if (!hasIntroduction(firstScreen)) {
+    problems.push(`README 首屏（前 ${README_FIRST_SCREEN_LINES} 行）缺少开头简介：请在首个章节前简要说明插件能做什么。`)
+  }
   const firstScreenChecks: Array<[string, RegExp]> = [
-    ['一句话定位', /一句话定位/],
     ['兼容基线（点名 rc.5）', /兼容基线[\s\S]{0,80}rc\.5/],
     ['带版本号的安装命令', /@wjj865-code\/dsh-orchestrator@\d+\.\d+\.\d+/],
     ['demo 入口（三分钟看懂 / 跑通）', /三分钟(?:看懂|跑通)/],
