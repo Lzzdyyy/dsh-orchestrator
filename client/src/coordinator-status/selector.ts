@@ -14,6 +14,7 @@ import {
   UNKNOWN_RELATIVE_TIME,
   UNTITLED_COORDINATOR,
 } from './constants.ts'
+import { failedChildCount, runningChildCount } from './session-running.ts'
 import type { StatusPresentation } from './constants.ts'
 
 export interface SessionListMetadataLike {
@@ -24,6 +25,7 @@ export interface ProjectionValuesLike {
   readonly title?: string | null
   readonly agentPreset?: string | null
   readonly sessionListMetadata?: SessionListMetadataLike | null
+  readonly subagentCatalog?: readonly { readonly id?: string }[]
 }
 
 export interface SessionProjectionSnapshotLike {
@@ -36,6 +38,7 @@ export interface SessionRowLike {
   readonly parentSessionId?: string
   readonly origin?: string
   readonly updatedAt?: number
+  readonly running?: boolean
   readonly projectionValues?: ProjectionValuesLike
 }
 
@@ -57,7 +60,10 @@ export interface CoordinatorChip {
   readonly id: string
   readonly title: string
   readonly statusLabel: string
+  readonly statusDetail: string
   readonly tone: StatusPresentation['tone']
+  readonly runningSubagentCount: number
+  readonly failedSubagentCount: number
   readonly lastActivity: number | undefined
   readonly relative: string
 }
@@ -117,13 +123,29 @@ const lastActivityOf = (sources: CoordinatorSources, id: string): number | undef
   return finiteNumber(projected) ?? finiteNumber(summarized) ?? finiteNumber(sources.byId?.[id]?.updatedAt)
 }
 
-const presentationOf = (status: SessionStatusLike | undefined): StatusPresentation => {
+const presentationOf = (
+  status: SessionStatusLike | undefined,
+  rowRunning: boolean | undefined,
+  runningSubagents: number,
+): StatusPresentation => {
+  // running 优先：主会话在跑、宿主行标了 running、或任一子会话在跑，都算运行中。
+  if (status?.running === true || rowRunning === true || runningSubagents > 0) return STATUS_RUNNING
+  // 失败/等待/未读只认主会话状态；子会话失败单独计数，不把整体翻成失败。
   if (status?.completionFailed === true) return STATUS_FAILED
   if (status?.pendingInteraction !== undefined && status.pendingInteraction !== null) return STATUS_WAITING
-  if (status?.running === true) return STATUS_RUNNING
   if (status?.completionUnread === true) return STATUS_UNREAD
   return STATUS_IDLE
 }
+
+const statusDetailOf = (
+  presentation: StatusPresentation,
+  runningSubagents: number,
+  failedSubagents: number,
+): string => [
+  presentation.label,
+  ...(runningSubagents > 0 ? [`（${runningSubagents} 个子任务在跑）`] : []),
+  ...(failedSubagents > 0 ? [`（${failedSubagents} 个子任务失败）`] : []),
+].join('')
 
 const compareChips = (left: CoordinatorChip, right: CoordinatorChip): number => {
   if (left.lastActivity === undefined && right.lastActivity === undefined) return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
@@ -136,7 +158,8 @@ const compareChips = (left: CoordinatorChip, right: CoordinatorChip): number => 
 /**
  * 选出助理主会话当前可见的协调者会话。
  *
- * 状态优先级固定为 `completionFailed > pendingInteraction > running > completionUnread > 空闲`；
+ * 状态优先级固定为 `running（含运行中子会话）> completionFailed > pendingInteraction > completionUnread > 空闲`；
+ * 子会话的失败只计数不冒泡：父会话失败才整体失败；
  * 协调者识别只认宿主投影里的 `agentPreset`，缺失字段一律降级而不是抛错。
  */
 export function selectCoordinatorChips(
@@ -153,13 +176,18 @@ export function selectCoordinatorChips(
     .filter(id => !isSubagent(sources.byId?.[id]))
     .filter(id => presetOf(sources, id) === COORDINATOR_AGENT_PRESET)
   const chips = coordinators.map((id): CoordinatorChip => {
-    const status = presentationOf(sources.statuses?.get(id))
+    const runningSubagentCount = runningChildCount(sources, id, sources.statuses)
+    const failedSubagentCount = failedChildCount(sources, id, sources.statuses)
+    const status = presentationOf(sources.statuses?.get(id), sources.byId?.[id]?.running, runningSubagentCount)
     const lastActivity = lastActivityOf(sources, id)
     return {
       id,
       title: titleOf(sources, id),
       statusLabel: status.label,
+      statusDetail: statusDetailOf(status, runningSubagentCount, failedSubagentCount),
       tone: status.tone,
+      runningSubagentCount,
+      failedSubagentCount,
       lastActivity,
       relative: formatRelativeTime(now, lastActivity),
     }

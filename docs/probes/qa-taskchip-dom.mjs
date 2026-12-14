@@ -128,6 +128,7 @@ const makeState = ({ main = {}, rows = [] }) => {
       ...(item.updatedAt !== undefined ? { updatedAt: item.updatedAt } : {}),
       ...(item.parentId !== undefined ? { parentId: item.parentId } : {}),
       ...(item.origin !== undefined ? { origin: item.origin } : {}),
+      ...(item.running !== undefined ? { running: item.running } : {}),
       ...(item.lastPromptAt !== undefined
         ? { projectionValues: { sessionListMetadata: { lastPromptAt: item.lastPromptAt } } }
         : {}),
@@ -138,6 +139,9 @@ const makeState = ({ main = {}, rows = [] }) => {
         ...(item.title !== undefined ? { title: item.title } : {}),
         ...(item.lastPromptAt !== undefined
           ? { sessionListMetadata: { lastPromptAt: item.lastPromptAt } }
+          : {}),
+        ...(item.children !== undefined
+          ? { subagentCatalog: item.children.map(id => ({ id, createdAt: now })) }
           : {}),
       },
     }
@@ -256,6 +260,27 @@ const failed = render({
   }),
 })
 check('失败态使用错误色 token', failed.includes('失败') && failed.includes('--dsw-alias-state-error-primary'))
+
+// 侧栏口径：父会话 idle + 子会话 running 仍算运行中（宿主 runningChildCount 同一数据源/谓词）。
+const subagentRun = makeState({
+  rows: [
+    coord('c-sub', { title: '子任务在跑', lastPromptAt: now - 1 * MINUTE_MS, children: ['c-sub-child'] }),
+    { id: 'c-sub-child', preset: 'orch-executor', parentId: 'c-sub', title: '子任务', status: { running: true } },
+  ],
+})
+const subagentRunHtml = render({ state: subagentRun })
+const subagentRunChip = chipNodeOf(renderTree({ state: subagentRun }), 'c-sub')
+const subagentRunChipHtml = subagentRunChip === null ? '' : html(subagentRunChip)
+check('父空闲 + 子运行中：chip 显示运行中并计数',
+  subagentRunChipHtml.includes('data-state="running"')
+  && subagentRunHtml.includes('data-orch-subagent-running="1"')
+  && subagentRunHtml.includes('data-orch-child-failed="0"'),
+  `chip=${subagentRunChipHtml.slice(0, 120)}`)
+check('父空闲 + 子运行中：指示器带旋转动画类',
+  subagentRunChipHtml.includes('orch-coordinator-spin'))
+check('父空闲 + 子运行中：title/aria 说明子任务数',
+  subagentRunChipHtml.includes('title="子任务在跑｜运行中（1 个子任务在跑）')
+  && subagentRunChipHtml.includes('aria-label="子任务在跑｜运行中（1 个子任务在跑）'))
 
 const degraded = render({
   state: makeState({ rows: [coord('c-empty')] }),

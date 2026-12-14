@@ -129,7 +129,7 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
       <style>{ROW_CSS}</style>
       <span className="orch-coordinator-count">{chips.total} 个协调者</span>
       {chips.visible.map(chip => {
-        const tooltip = `${chip.title}｜${chip.statusLabel}｜${chip.relative}`
+        const tooltip = `${chip.title}｜${chip.statusDetail}｜${chip.relative}`
         return (
           <button
             key={chip.id}
@@ -138,6 +138,8 @@ function ChipBody({ sessionId, openSession, useSessions, useSessionStatus }: Chi
             data-state={chip.tone}
             data-orch-session-id={chip.id}
             data-orch-open={open === undefined ? 'none' : 'session'}
+            data-orch-subagent-running={chip.runningSubagentCount}
+            data-orch-child-failed={chip.failedSubagentCount}
             title={tooltip}
             aria-label={tooltip}
             onClick={open === undefined ? undefined : () => {
