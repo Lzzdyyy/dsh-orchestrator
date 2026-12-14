@@ -1,6 +1,6 @@
 # AGENTS.md
 
-开发前阅读 [插件开发标准](docs/DEVELOPMENT-STANDARDS.md)。先拆分目标再复用代理；扩大范围先过 Stop Ladder，代码改动须独立验收。
+开发前阅读 [插件开发标准](docs/DEVELOPMENT-STANDARDS.md)。先拆分目标再复用代理；扩大范围先过 Stop Ladder，低风险且自证充分可结单，自证不足或高风险才派只读验收角色。
 
 以下约束「测试怎么写」。怎么跑、门禁判据与真机探针的唯一入口是
 [docs/testing.md](docs/testing.md)；设计看 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
